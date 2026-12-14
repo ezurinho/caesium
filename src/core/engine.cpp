@@ -1,0 +1,227 @@
+#include "core/engine.hpp"
+
+#include "common/json.hpp"
+#include "common/paths.hpp"
+#include "common/pipe.hpp"
+#include "common/version.hpp"
+
+#include <cstdio>
+#include <thread>
+
+namespace cae {
+
+namespace {
+
+std::string narrow(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size,
+                        nullptr, nullptr);
+    return out;
+}
+
+uint32_t load_le32(const unsigned char* bytes) {
+    return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8u) |
+           (static_cast<uint32_t>(bytes[2]) << 16u) | (static_cast<uint32_t>(bytes[3]) << 24u);
+}
+
+} // namespace
+
+bool Engine::initialize(std::string& error) {
+    started_at_ = GetTickCount64();
+    log_path_ = paths::join(paths::temp_directory(),
+                            L"caesium-" + std::to_wstring(GetCurrentProcessId()) + L".log");
+    file_log_.open(log_path_);
+
+    const auto sink = [this](std::string_view level, std::string_view text) {
+        send_log(level, text);
+    };
+
+    if (GetModuleHandleW(L"RobloxPlayerBeta.dll")) {
+        mode_ = CoreMode::Player;
+        std::string bridge_error;
+        if (bridge_.initialize(bridge_error)) {
+            file_log_.info("player bridge ready");
+        } else {
+            file_log_.error("player bridge: " + bridge_error);
+        }
+    } else {
+        mode_ = CoreMode::Sandbox;
+    }
+
+    if (mode_ == CoreMode::Sandbox) {
+        if (!sandbox_.initialize(sink, error)) {
+            file_log_.error("sandbox init failed: " + error);
+            return false;
+        }
+        file_log_.info("sandbox ready (Luau " + std::string("0.750") + ")");
+    }
+    error.clear();
+    return true;
+}
+
+void Engine::run() {
+    const std::wstring name = pipe::name_for(L"workspace", GetCurrentProcessId());
+
+    while (!stopping_) {
+        DWORD error = 0;
+        HANDLE connected = pipe::create_server(name, &error);
+        if (!pipe::valid(connected)) {
+            file_log_.error("pipe server failed: " + std::to_string(error));
+            break;
+        }
+        {
+            std::lock_guard lock(pipe_mutex_);
+            pipe_ = connected;
+        }
+        file_log_.info("workspace connected");
+        send(proto::MessageType::Hello, hello_json());
+
+        while (!stopping_) {
+            proto::Frame frame;
+            std::string read_error;
+            if (!read_frame(frame, read_error)) {
+                if (!read_error.empty() && !stopping_) file_log_.error(read_error);
+                break;
+            }
+
+            switch (frame.type) {
+            case proto::MessageType::Ping:
+                send(proto::MessageType::Pong, frame.body);
+                break;
+            case proto::MessageType::Execute:
+                handle_execute(frame.body);
+                break;
+            case proto::MessageType::Diagnose:
+                send(proto::MessageType::Diagnostics, diagnostics_json());
+                break;
+            case proto::MessageType::Hello:
+                send(proto::MessageType::Hello, hello_json());
+                break;
+            case proto::MessageType::Shutdown:
+                send(proto::MessageType::Result, R"({"ok":true,"ms":0,"bye":true})");
+                stopping_ = true;
+                break;
+            default:
+                send(proto::MessageType::Error,
+                     std::string("unexpected message: ") + proto::name(frame.type));
+                break;
+            }
+        }
+
+        file_log_.info("workspace disconnected");
+        {
+            std::lock_guard lock(pipe_mutex_);
+            pipe::close(pipe_);
+        }
+    }
+
+    sandbox_.close();
+}
+
+void Engine::request_stop() {
+    stopping_ = true;
+    std::lock_guard lock(pipe_mutex_);
+    pipe::close(pipe_);
+}
+
+bool Engine::read_frame(proto::Frame& frame, std::string& error) {
+    unsigned char header[4] = {};
+    if (!pipe::read_exact(pipe_, header, sizeof(header))) {
+        error = "pipe read failed";
+        return false;
+    }
+    const uint32_t payload = load_le32(header);
+    if (payload == 0 || payload > proto::kMaxFrameBytes) {
+        error = "invalid frame length";
+        return false;
+    }
+    std::string body(payload, '\0');
+    if (!pipe::read_exact(pipe_, body.data(), body.size())) {
+        error = "pipe body read failed";
+        return false;
+    }
+    frame.type = static_cast<proto::MessageType>(static_cast<unsigned char>(body[0]));
+    frame.body.assign(body.data() + 1, body.size() - 1);
+    return true;
+}
+
+void Engine::send(proto::MessageType type, std::string_view body) {
+    std::lock_guard lock(pipe_mutex_);
+    if (!pipe::valid(pipe_)) return;
+    pipe::write_all(pipe_, proto::encode(type, body));
+}
+
+void Engine::send_json(proto::MessageType type, const std::string& text) {
+    send(type, text);
+}
+
+void Engine::send_log(std::string_view level, std::string_view text) {
+    json::Value body = json::Value::object();
+    body["level"] = std::string(level);
+    body["text"] = std::string(text);
+    send(proto::MessageType::Log, json::dump(body));
+    if (level == "error") file_log_.error(text);
+    else file_log_.info(text);
+}
+
+void Engine::handle_execute(std::string_view source) {
+    if (source.size() > proto::kMaxScriptBytes) {
+        send_json(proto::MessageType::Error,
+                  R"({"ok":false,"error":"script exceeds the 1 MiB cap"})");
+        return;
+    }
+
+    ExecResult result;
+    if (mode_ == CoreMode::Sandbox) {
+        result = sandbox_.execute(source);
+    } else {
+        result = bridge_.execute(source);
+    }
+
+    json::Value body = json::Value::object();
+    body["ok"] = result.ok;
+    body["ms"] = result.ms;
+    body["mode"] = mode_name(mode_);
+    if (!result.ok) body["error"] = result.error;
+    send_json(proto::MessageType::Result, json::dump(body));
+}
+
+std::string Engine::hello_json() const {
+    json::Value root = json::Value::object();
+    root["name"] = "caesium-core";
+    root["version"] = version();
+    root["mode"] = mode_name(mode_);
+    root["pid"] = static_cast<int>(GetCurrentProcessId());
+    root["pipe"] = pipe_name();
+    root["log"] = narrow(log_path_);
+    return json::dump(root);
+}
+
+std::string Engine::diagnostics_json() const {
+    json::Value root = json::Value::object();
+    root["version"] = version();
+    root["mode"] = mode_name(mode_);
+    root["pid"] = static_cast<int>(GetCurrentProcessId());
+    root["uptime_ms"] = static_cast<double>(GetTickCount64() - started_at_);
+    root["pipe"] = pipe_name();
+    root["log"] = narrow(log_path_);
+
+    std::string runtime_text =
+        mode_ == CoreMode::Sandbox ? sandbox_.describe() : bridge_.describe();
+    std::string parse_error;
+    if (const auto runtime = json::parse(runtime_text, parse_error); runtime) {
+        root["runtime"] = *runtime;
+    } else {
+        root["runtime_error"] = parse_error;
+    }
+    return json::dump(root, true);
+}
+
+std::string Engine::pipe_name() const {
+    return narrow(pipe::name_for(L"workspace", GetCurrentProcessId()));
+}
+
+} // namespace cae

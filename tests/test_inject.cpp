@@ -1,0 +1,151 @@
+#include "harness.hpp"
+
+#include "common/frame.hpp"
+#include "common/json.hpp"
+#include "common/pipe.hpp"
+#include "inject/inject.hpp"
+
+#include <windows.h>
+
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace cae;
+
+namespace {
+
+struct Process {
+    HANDLE handle = nullptr;
+    DWORD pid = 0;
+    ~Process() {
+        if (handle) {
+            TerminateProcess(handle, 0);
+            WaitForSingleObject(handle, 5000);
+            CloseHandle(handle);
+        }
+    }
+};
+
+Process launch_target() {
+    Process process;
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring path(directory);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    path += L"inject-target.exe";
+
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
+    PROCESS_INFORMATION created{};
+    std::wstring command = L"\"" + path + L"\"";
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &info, &created)) {
+        return process;
+    }
+    process.handle = created.hProcess;
+    process.pid = created.dwProcessId;
+    CloseHandle(created.hThread);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    return process;
+}
+
+std::wstring core_path() {
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring path(directory);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    path += L"caesium-core.dll";
+    return path;
+}
+
+bool send(HANDLE pipe, proto::MessageType type, std::string_view body) {
+    return pipe::write_all(pipe, proto::encode(type, body));
+}
+
+} // namespace
+
+TEST(injector_reaches_a_real_process_and_starts_the_core) {
+    CHECK(inject::is_elevated() == inject::is_elevated());
+
+    Process target = launch_target();
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+
+    std::string error;
+    const bool injected = inject::inject(target.pid, core_path(), error);
+    CHECK(injected);
+    if (!injected) {
+        std::fprintf(stderr, "inject error: %s\n", error.c_str());
+        return;
+    }
+
+    std::string module_error;
+    CHECK(inject::module_loaded(target.pid, core_path(), module_error));
+
+    std::string second_error;
+    CHECK(!inject::inject(target.pid, core_path(), second_error));
+    CHECK(!second_error.empty());
+
+    const std::wstring name = pipe::name_for(L"workspace", target.pid);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 100 && !pipe::valid(pipe); ++attempt) {
+        DWORD connect_error = 0;
+        pipe = pipe::connect(name, 250, &connect_error);
+        if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(pipe::valid(pipe));
+    if (!pipe::valid(pipe)) return;
+
+    proto::Reader reader;
+    std::vector<char> buffer(8192);
+    std::string read_error;
+    bool got_hello = false;
+    bool got_result = false;
+    bool printed = false;
+    json::Value result;
+
+    CHECK(send(pipe, proto::MessageType::Execute, "print('injected hello')"));
+    const auto deadline = GetTickCount64() + 8000;
+    while (GetTickCount64() < deadline && !got_result) {
+        DWORD available = 0;
+        if (PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
+            DWORD read = 0;
+            if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
+                break;
+            }
+            CHECK(reader.feed(buffer.data(), read, read_error));
+            while (const auto frame = reader.next()) {
+                if (frame->type == proto::MessageType::Hello) got_hello = true;
+                if (frame->type == proto::MessageType::Log) {
+                    std::string parse_error;
+                    const auto body = json::parse(frame->body, parse_error);
+                    if (body && body->find("text") &&
+                        body->find("text")->as_string() == "injected hello") {
+                        printed = true;
+                    }
+                }
+                if (frame->type == proto::MessageType::Result) {
+                    std::string parse_error;
+                    const auto body = json::parse(frame->body, parse_error);
+                    if (body) result = *body;
+                    got_result = true;
+                }
+            }
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    CHECK(got_hello);
+    CHECK(got_result);
+    CHECK(result.find("ok") && result.find("ok")->as_bool());
+    CHECK(printed);
+
+    CHECK(send(pipe, proto::MessageType::Shutdown, ""));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    pipe::close(pipe);
+}

@@ -1,0 +1,40 @@
+#pragma once
+
+#include "core/types.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace cae {
+
+// Resolves a symbol chain from caesium-signatures.json against one module.
+// The resolver is real: patterns are scanned in readable committed memory,
+// dereferences go through ReadProcessMemory so a wrong offset returns false
+// instead of taking the process down. It does not call Roblox internals.
+class PlayerBridge {
+public:
+    bool initialize(std::string& error);
+    ExecResult execute(std::string_view source);
+    std::string describe() const;
+    bool available() const;
+
+private:
+    struct SymbolState {
+        std::string name;
+        bool required = false;
+        bool found = false;
+        uintptr_t chain_address = 0;
+        uintptr_t final_address = 0;
+        std::string error;
+    };
+
+    std::string module_;
+    uintptr_t base_ = 0;
+    size_t size_ = 0;
+    bool module_found_ = false;
+    std::vector<SymbolState> symbols_;
+    std::string config_error_;
+};
+
+} // namespace cae

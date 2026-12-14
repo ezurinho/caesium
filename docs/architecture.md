@@ -1,0 +1,35 @@
+# Architecture
+
+```
+caesium.exe
+  ├─ workspace UI (Dear ImGui + D3D11)
+  ├─ injector (OpenProcess, VirtualAllocEx, CreateRemoteThread LoadLibraryW)
+  └─ pipe client ───────────────┐
+                                │  \\.\pipe\caesium-workspace-<pid>
+caesium-core.dll                │
+  ├─ engine (pipe server, frame reader, mode dispatch)
+  ├─ sandbox (Luau 0.750, executor API, task queue)
+  └─ Player bridge (signature scan, guarded pointer walk)
+```
+
+## Protocol
+
+Every frame is `uint32 little-endian payload length | uint8 type | body`. The length includes the type byte. `kMaxFrameBytes` is 8 MiB and scripts are capped at 1 MiB. Types are `Hello`, `Execute`, `Log`, `Result`, `Error`, `Ping`, `Pong`, `Diagnose`, `Diagnostics`, `Shutdown`. `Reader` accepts any chunk boundary and fails closed on a zero or oversized length or an unknown type.
+
+The pipe name derives from the target pid on both sides: `\\.\pipe\caesium-workspace-<pid>`. The core creates the server after `DllMain` spawns its boot thread; the workspace connects with a retry window while the loader finishes mapping.
+
+## Core modes
+
+`Engine::initialize` picks the mode once: if `RobloxPlayerBeta.dll` is loaded, the Player bridge; otherwise the sandbox. The sandbox compiles source with `luau_compile`, loads it with `luau_load`, runs it with `lua_pcall` and a traceback handler, then drains the deferred task queue. `print` and `warn` become `Log` frames; `execute` returns a `Result` with `ok`, `ms`, `mode` and, on failure, `error`.
+
+`task.spawn` runs inline. `task.defer` and `task.delay` push onto a registry-backed queue capped at 64 entries, drained after the main chunk in insertion order. The sandbox has no scheduler clock, so `task.delay` does not wait.
+
+## Injection
+
+The injector validates the DLL path, refuses pid 0 and its own pid, refuses a second load, and opens the target with `CREATE_THREAD | VM_OPERATION | VM_WRITE | VM_READ | QUERY_INFORMATION`. It writes the absolute path, calls `LoadLibraryW`, waits 15 s and checks the thread exit code. Every handle is released by RAII; the remote allocation is freed on every path.
+
+## Updates
+
+`UpdateService` runs a worker thread. A background check reads `%APPDATA%\Caesium\update-cache.json` when it is younger than six hours; otherwise it calls the GitHub latest-release API and rewrites the cache atomically. An explicit check skips the cache. A failed background check replaces the state with an error rather than silently claiming success.
+
+A download uses the `browser_download_url` for `caesium.exe`, hashes the file with CNG, fetches `SHA256SUMS.txt`, finds the `caesium.exe` line and compares. On a mismatch the staged file is deleted. On success the installer writes `caesium-install.cmd` in the temp folder, which polls the current pid, copies the verified exe, relaunches it and deletes itself.

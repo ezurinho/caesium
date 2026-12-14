@@ -1,0 +1,44 @@
+# Limitations
+
+Caesium 0.1.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+
+## Player execution is not implemented
+
+`PlayerBridge::execute` resolves every signature in `caesium-signatures.json`, checks the required ones and returns a clear error instead of running anything. Calling Roblox's script context requires a signature set for the current client build and a call into its VM; that work is not in this version. The workspace still injects, connects and reports diagnostics, so the transport and the UI are ready for that step.
+
+## Signatures ship empty
+
+The release includes `caesium-signatures.json` with an empty `symbols` array. Add entries in this shape:
+
+```json
+{
+  "schema": 1,
+  "module": "RobloxPlayerBeta.dll",
+  "symbols": [
+    {
+      "name": "script_context",
+      "pattern": "48 8B ?? ?? ?? ?? ?? 48 85 C0",
+      "deref": [3, 0],
+      "required": true
+    }
+  ]
+}
+```
+
+`pattern` uses IDA syntax with `?` / `??` wildcards. `deref` is a list of byte offsets applied in order; each read is a guarded `ReadProcessMemory`, so a wrong chain reports an error instead of crashing. Keep the file next to `caesium-core.dll`.
+
+## Sandbox, not Roblox
+
+The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring` and HTTP with identity 7+.
+
+## Anti-cheat
+
+Caesium uses the standard `LoadLibraryW` injection. It does not strip handles, load a driver or evade detection. On a protected client the injection can be blocked or the process can be terminated. There is no bypass in this build.
+
+## Updates
+
+The updater trusts GitHub over TLS and the published `SHA256SUMS.txt`. The exe is unsigned, so SmartScreen may warn on first run. The installer waits two seconds and then polls the current PID; if the app is killed by something else in that window, the copy still runs and the relaunch still happens.
+
+## Platforms
+
+Windows 10/11 x64 only. No Linux, no macOS, no ARM build.

@@ -1,0 +1,29 @@
+add_executable(test-common main.cpp test_common.cpp)
+target_link_libraries(test-common PRIVATE caesium-common)
+add_test(NAME common COMMAND test-common)
+
+if(TARGET caesium-core)
+    add_executable(test-core-e2e main.cpp test_core_e2e.cpp)
+    target_link_libraries(test-core-e2e PRIVATE caesium-common)
+    add_dependencies(test-core-e2e caesium-core)
+    add_custom_command(TARGET test-core-e2e POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:caesium-core>
+            $<TARGET_FILE_DIR:test-core-e2e>)
+    add_test(NAME core-e2e COMMAND test-core-e2e)
+endif()
+
+if(TARGET caesium-inject)
+    add_executable(test-inject main.cpp test_inject.cpp)
+    target_link_libraries(test-inject PRIVATE caesium-common caesium-inject)
+    add_dependencies(test-inject caesium-core)
+    add_executable(inject-target inject_target.cpp)
+    add_custom_command(TARGET test-inject POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:caesium-core>
+            $<TARGET_FILE_DIR:test-inject>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:inject-target>
+            $<TARGET_FILE_DIR:test-inject>)
+    add_test(NAME inject COMMAND test-inject)
+endif()

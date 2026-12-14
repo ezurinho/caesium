@@ -1,0 +1,211 @@
+#include "harness.hpp"
+
+#include "common/frame.hpp"
+#include "common/json.hpp"
+#include "common/pipe.hpp"
+
+#include <windows.h>
+
+#include <chrono>
+#include <thread>
+#include <vector>
+
+using namespace cae;
+
+namespace {
+
+using StartFn = int (*)();
+using ShutdownFn = void (*)();
+
+struct Core {
+    HMODULE module = nullptr;
+    StartFn start = nullptr;
+    ShutdownFn shutdown = nullptr;
+};
+
+Core load_core() {
+    Core core;
+    core.module = LoadLibraryW(L"caesium-core.dll");
+    if (!core.module) return core;
+    core.start = reinterpret_cast<StartFn>(
+        reinterpret_cast<void*>(GetProcAddress(core.module, "CaesiumStart")));
+    core.shutdown = reinterpret_cast<ShutdownFn>(
+        reinterpret_cast<void*>(GetProcAddress(core.module, "CaesiumShutdown")));
+    return core;
+}
+
+bool send(HANDLE pipe, proto::MessageType type, std::string_view body) {
+    return pipe::write_all(pipe, proto::encode(type, body));
+}
+
+std::optional<proto::Frame> wait_frame(HANDLE pipe, proto::Reader& reader, int timeout_ms) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    std::vector<char> buffer(8192);
+    std::string error;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (const auto frame = reader.next()) return frame;
+        DWORD available = 0;
+        if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) return std::nullopt;
+        if (available == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        DWORD read = 0;
+        if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
+            return std::nullopt;
+        }
+        if (read == 0) return std::nullopt;
+        if (!reader.feed(buffer.data(), read, error)) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+struct Exchange {
+    bool got_result = false;
+    json::Value result;
+    std::vector<std::string> logs;
+};
+
+Exchange run_script(HANDLE pipe, proto::Reader& reader, std::string_view script, int timeout_ms) {
+    Exchange exchange;
+    if (!send(pipe, proto::MessageType::Execute, script)) return exchange;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (!exchange.got_result && std::chrono::steady_clock::now() < deadline) {
+        const auto frame = wait_frame(pipe, reader, 5000);
+        if (!frame) break;
+        if (frame->type == proto::MessageType::Log) {
+            std::string error;
+            const auto parsed = json::parse(frame->body, error);
+            if (parsed) {
+                exchange.logs.push_back(parsed->find("text") ? parsed->find("text")->as_string()
+                                                              : "");
+            }
+        } else if (frame->type == proto::MessageType::Result) {
+            std::string error;
+            const auto parsed = json::parse(frame->body, error);
+            if (parsed) exchange.result = *parsed;
+            exchange.got_result = true;
+        } else if (frame->type == proto::MessageType::Error) {
+            exchange.got_result = true;
+            exchange.result = json::Value::object();
+            exchange.result["ok"] = false;
+            exchange.result["error"] = frame->body;
+        }
+    }
+    return exchange;
+}
+
+bool contains(const std::vector<std::string>& logs, std::string_view needle) {
+    for (const auto& line : logs) {
+        if (line.find(needle) != std::string::npos) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+TEST(core_sandbox_runs_luau_and_speaks_the_protocol) {
+    const Core core = load_core();
+    CHECK(core.module != nullptr);
+    CHECK(core.start != nullptr);
+    if (!core.start) {
+        if (core.module) FreeLibrary(core.module);
+        return;
+    }
+
+    const int started = core.start();
+    // DllMain already booted the engine when the library loaded; the explicit
+    // call is idempotent and returns 0 in that case.
+    CHECK(started == 1 || started == 0);
+    if (started == 0 && !core.shutdown) {
+        FreeLibrary(core.module);
+        return;
+    }
+
+    const std::wstring name =
+        pipe::name_for(L"workspace", static_cast<uint32_t>(GetCurrentProcessId()));
+    DWORD error = 0;
+    HANDLE pipe = pipe::connect(name, 8000, &error);
+    CHECK(pipe::valid(pipe));
+    if (!pipe::valid(pipe)) {
+        if (core.shutdown) core.shutdown();
+        FreeLibrary(core.module);
+        return;
+    }
+
+    proto::Reader reader;
+    const auto hello = wait_frame(pipe, reader, 8000);
+    CHECK(hello.has_value());
+    CHECK(hello && hello->type == proto::MessageType::Hello);
+    if (hello) {
+        std::string parse_error;
+        const auto body = json::parse(hello->body, parse_error);
+        CHECK(body.has_value());
+        if (body) {
+            CHECK(body->find("mode") && body->find("mode")->as_string() == "sandbox");
+            CHECK(body->find("version") && !body->find("version")->as_string().empty());
+        }
+    }
+
+    const auto first = run_script(
+        pipe, reader,
+        R"LUA(
+local answer = 41 + 1
+print("answer=" .. answer)
+warn("warming")
+task.spawn(function() print("spawned") end)
+task.defer(function() print("deferred") end)
+)LUA",
+        8000);
+    CHECK(first.got_result);
+    CHECK(first.result.is_object());
+    CHECK(first.result.find("ok") && first.result.find("ok")->as_bool());
+    CHECK(contains(first.logs, "answer=42"));
+    CHECK(contains(first.logs, "spawned"));
+    CHECK(contains(first.logs, "deferred"));
+
+    const auto second = run_script(pipe, reader, "print('still alive'); return 5", 5000);
+    CHECK(second.got_result);
+    CHECK(second.result.find("ok") && second.result.find("ok")->as_bool());
+    CHECK(contains(second.logs, "still alive"));
+
+    const auto broken = run_script(pipe, reader, "local x = ", 5000);
+    CHECK(broken.got_result);
+    CHECK(broken.result.find("ok") && !broken.result.find("ok")->as_bool());
+    CHECK(broken.result.find("error") && !broken.result.find("error")->as_string().empty());
+
+    const auto denied = run_script(pipe, reader, "HttpGet('https://example.com')", 5000);
+    CHECK(denied.got_result);
+    CHECK(denied.result.find("ok") && !denied.result.find("ok")->as_bool());
+    const std::string denied_text =
+        denied.result.find("error") ? denied.result.find("error")->as_string() : "";
+    CHECK(denied_text.find("identity") != std::string::npos);
+
+    const auto diagnose = run_script(pipe, reader, "print('before diagnose')", 5000);
+    CHECK(diagnose.got_result);
+    CHECK(send(pipe, proto::MessageType::Diagnose, ""));
+    const auto diagnostics = wait_frame(pipe, reader, 5000);
+    CHECK(diagnostics.has_value());
+    CHECK(diagnostics && diagnostics->type == proto::MessageType::Diagnostics);
+    if (diagnostics && diagnostics->type == proto::MessageType::Diagnostics) {
+        std::string parse_error;
+        const auto body = json::parse(diagnostics->body, parse_error);
+        CHECK(body.has_value());
+        if (body) {
+            CHECK(body->find("mode") && body->find("mode")->as_string() == "sandbox");
+            CHECK(body->find("runtime") && body->find("runtime")->is_object());
+        }
+    }
+
+    CHECK(send(pipe, proto::MessageType::Shutdown, ""));
+    const auto bye = wait_frame(pipe, reader, 3000);
+    CHECK(bye.has_value());
+    CHECK(bye && bye->type == proto::MessageType::Result);
+
+    pipe::close(pipe);
+    if (core.shutdown) core.shutdown();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    FreeLibrary(core.module);
+}

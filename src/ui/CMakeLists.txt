@@ -1,0 +1,17 @@
+add_executable(caesium WIN32
+    main.cpp
+    app.cpp
+    updates.cpp)
+
+target_include_directories(caesium PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(caesium PRIVATE
+    caesium-common
+    caesium-inject
+    imgui
+    d3d11
+    dxgi
+    dwmapi
+    comdlg32
+    shell32)
+
+set_target_properties(caesium PROPERTIES PREFIX "" OUTPUT_NAME "caesium")

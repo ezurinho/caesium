@@ -1,0 +1,14 @@
+build/
+out/
+.vs/
+.vscode/
+*.user
+*.suo
+*.exe
+*.dll
+*.lib
+*.obj
+*.pdb
+*.ilk
+*.zip
+update_staging/

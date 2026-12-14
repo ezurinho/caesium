@@ -1,0 +1,47 @@
+#pragma once
+
+#include "core/player_bridge.hpp"
+#include "core/sandbox_runtime.hpp"
+
+#include "common/frame.hpp"
+#include "common/log.hpp"
+
+#include <windows.h>
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
+
+namespace cae {
+
+class Engine {
+public:
+    bool initialize(std::string& error);
+    void run();
+    void request_stop();
+
+    CoreMode mode() const { return mode_; }
+
+private:
+    bool read_frame(proto::Frame& frame, std::string& error);
+    void send(proto::MessageType type, std::string_view body);
+    void send_json(proto::MessageType type, const std::string& text);
+    void send_log(std::string_view level, std::string_view text);
+    void handle_execute(std::string_view source);
+    std::string hello_json() const;
+    std::string diagnostics_json() const;
+    std::string pipe_name() const;
+
+    HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    mutable std::mutex pipe_mutex_;
+    std::atomic<bool> stopping_{false};
+    CoreMode mode_ = CoreMode::Sandbox;
+    SandboxRuntime sandbox_;
+    PlayerBridge bridge_;
+    FileLog file_log_;
+    std::wstring log_path_;
+    ULONGLONG started_at_ = 0;
+};
+
+} // namespace cae

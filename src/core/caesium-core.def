@@ -1,0 +1,6 @@
+LIBRARY caesium-core
+EXPORTS
+    CaesiumStart
+    CaesiumVersion
+    CaesiumDiagnostics
+    CaesiumShutdown

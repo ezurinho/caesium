@@ -1,0 +1,63 @@
+# CAESIUM
+
+Caesium is a Roblox script workspace for Windows: a dark editor, a live console, a real Luau sandbox and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
+
+Release [0.1.0](https://github.com/ezurinho/caesium/releases/tag/v0.1.0) carries `caesium.exe`, `caesium-core.dll`, `SHA256SUMS.txt` and the license. Both binaries are unsigned.
+
+## What works today
+
+- **Workspace**: dark UI, Luau editor with tab input, output console with levels, Run (F5), open/save scripts, Insert minimizes to the taskbar.
+- **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet` and a small `game`/`workspace`/`Players` stub are implemented and covered by an end-to-end test.
+- **Attach**: the workspace injects `caesium-core.dll` with `OpenProcess` + `VirtualAllocEx` + `CreateRemoteThread(LoadLibraryW)`, then speaks a length-prefixed pipe protocol. A test injects into a real helper process, runs Luau and reads the result.
+- **Player diagnostics**: when `RobloxPlayerBeta.dll` is present, the core loads `caesium-signatures.json`, scans the module for every pattern and resolves its pointer chain with guarded reads. The resolved table is returned by **Diagnose**.
+- **Updates**: **Updates** shows installed, latest and published versions, the release notes, **check now**, **download update** and **install and restart**. The launch check uses a six-hour cache; a click always asks. A download is verified against the release's `SHA256SUMS.txt` before it is staged, and the installer waits for the app to exit before replacing the exe.
+
+## What it does not do yet
+
+Caesium does not execute Luau inside Roblox. The Player bridge resolves signatures and reports them; it deliberately does not call Roblox's script context. An executor needs that final step, and this build does not pretend to have it. Read [docs/limitations.md](docs/limitations.md) before installing anything.
+
+## Install
+
+1. Download `caesium.exe` and `caesium-core.dll` from the latest release and keep them in the same folder.
+2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately.
+3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
+
+## Build
+
+Requirements: Visual Studio 2022 or newer with the C++ desktop workload, CMake 3.24+, and a network connection on the first configure (Luau and Dear ImGui are fetched and pinned).
+
+```bat
+cmake -S . -B build -DCAESIUM_BUILD_TESTS=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Outputs land in `build\bin\Release`:
+
+- `caesium.exe` — the workspace.
+- `caesium-core.dll` — the injected core.
+- `test-common.exe`, `test-core-e2e.exe`, `test-inject.exe` — the suites.
+
+## Tests
+
+- `common`: JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes.
+- `core-e2e`: loads the real DLL, connects to its pipe, runs Luau, checks `print`, `task.spawn`, `task.defer`, a compile error, the `HttpGet` identity gate and diagnostics.
+- `inject`: starts a helper process, injects the core, confirms the module is listed, refuses a second injection, runs a script over the pipe and reads the output.
+
+## Updates
+
+The **Updates** window shows the installed version, the latest release, when the last check ran and whether the answer came from the six-hour cache. **Check now** ignores the cache. **Download update** fetches `caesium.exe`, hashes it and compares the digest with `SHA256SUMS.txt`; a mismatch deletes the staged file and shows both values. **Install and restart** writes a small script that waits for this process to exit, copies the verified exe over the current one and relaunches it. Nothing downloads without a click; the launch check only reads the release feed.
+
+## Layout
+
+```
+src/common   JSON, frames, pipe, HTTP, SHA-256, signatures, paths
+src/core     injected DLL: engine, Luau sandbox, Player signature resolver
+src/inject   process discovery and LoadLibrary injection
+src/ui       workspace: editor, console, updates, installer
+tests        unit, core end-to-end, injector end-to-end
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

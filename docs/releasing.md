@@ -1,0 +1,27 @@
+# Releasing
+
+1. Update `project(caesium VERSION x.y.z)` in `CMakeLists.txt` and the README release line.
+2. Build and test:
+
+```bat
+cmake -S . -B build -DCAESIUM_BUILD_TESTS=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+3. Create the tag and release as the owner (the workflow token is not allowed to create releases):
+
+```bat
+git tag vx.y.z
+git push origin vx.y.z
+gh release create vx.y.z --title "CAESIUM x.y.z" --notes-file docs/RELEASE_NOTES.md
+```
+
+4. Let `.github/workflows/release.yml` build and upload `caesium.exe`, `caesium-core.dll`, `SHA256SUMS.txt` and the license to the existing release. The workflow fails when the release is missing rather than creating one.
+5. Verify:
+
+```bat
+gh release view vx.y.z --json assets --jq '.assets[].name'
+```
+
+The app checks `https://api.github.com/repos/ezurinho/caesium/releases/latest`; a release without `caesium.exe` and `SHA256SUMS.txt` shows a clear error in the Updates window instead of a download button.

@@ -1,0 +1,28 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <windows.h>
+
+namespace cae::pipe {
+
+// Both sides derive the same name from the host process id, so the injected
+// core never needs to be told where to listen.
+std::wstring name_for(std::wstring_view stem, uint32_t pid);
+
+// Blocking server: creates the pipe and waits for one client. Returns
+// INVALID_HANDLE_VALUE on failure; last_error receives GetLastError().
+HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error = nullptr);
+
+// Client connect with retry until timeout_ms. Used after injection while the
+// loader is still mapping the core DLL.
+HANDLE connect(const std::wstring& pipe_name, int timeout_ms, DWORD* last_error = nullptr);
+
+bool write_all(HANDLE pipe, std::string_view bytes);
+bool read_exact(HANDLE pipe, void* buffer, size_t bytes);
+
+bool valid(HANDLE pipe);
+void close(HANDLE& pipe);
+
+} // namespace cae::pipe

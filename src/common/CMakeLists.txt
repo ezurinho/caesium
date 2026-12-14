@@ -1,0 +1,13 @@
+add_library(caesium-common STATIC
+    json.cpp
+    frame.cpp
+    pipe.cpp
+    version.cpp
+    sha256.cpp
+    paths.cpp
+    signature.cpp
+    http.cpp)
+
+target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")
+target_link_libraries(caesium-common PUBLIC bcrypt winhttp)

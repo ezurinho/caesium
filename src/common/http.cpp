@@ -1,0 +1,180 @@
+#include "common/http.hpp"
+
+#include "common/paths.hpp"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <cstdio>
+#include <memory>
+
+namespace cae::http {
+
+namespace {
+
+std::wstring user_agent() {
+    std::wstring agent = L"Caesium/" + std::wstring(CAESIUM_VERSION, CAESIUM_VERSION + std::char_traits<char>::length(CAESIUM_VERSION));
+    return agent;
+}
+
+std::string win32_error_text(DWORD code) {
+    wchar_t* buffer = nullptr;
+    const DWORD size = FormatMessageW(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+        reinterpret_cast<wchar_t*>(&buffer), 0, nullptr);
+    std::string text = "winhttp error " + std::to_string(code);
+    if (size && buffer) {
+        text += ": ";
+        for (DWORD i = 0; i < size; ++i) {
+            const wchar_t c = buffer[i];
+            text.push_back(c < 0x80 ? static_cast<char>(c) : '?');
+        }
+        while (!text.empty() && (text.back() == '\r' || text.back() == '\n' || text.back() == ' ')) {
+            text.pop_back();
+        }
+    }
+    if (buffer) LocalFree(buffer);
+    return text;
+}
+
+struct HandleCloser {
+    void operator()(HINTERNET handle) const {
+        if (handle) WinHttpCloseHandle(handle);
+    }
+};
+
+using Internet = std::unique_ptr<void, HandleCloser>;
+
+Response request(const std::wstring& url, const std::vector<std::wstring>& headers,
+                 size_t max_bytes) {
+    Response response;
+    if (url.empty()) {
+        response.error = "empty URL";
+        return response;
+    }
+
+    URL_COMPONENTS components{};
+    components.dwStructSize = sizeof(components);
+    components.dwSchemeLength = static_cast<DWORD>(-1);
+    components.dwHostNameLength = static_cast<DWORD>(-1);
+    components.dwUrlPathLength = static_cast<DWORD>(-1);
+    components.dwExtraInfoLength = static_cast<DWORD>(-1);
+    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &components)) {
+        response.error = "invalid URL (" + win32_error_text(GetLastError()) + ")";
+        return response;
+    }
+
+    const std::wstring scheme(components.lpszScheme, components.dwSchemeLength);
+    const std::wstring host(components.lpszHostName, components.dwHostNameLength);
+    std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
+    if (components.dwExtraInfoLength > 0) {
+        path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+    }
+    if (path.empty()) path = L"/";
+
+    const bool secure = _wcsicmp(scheme.c_str(), L"https") == 0;
+    if (!secure && _wcsicmp(scheme.c_str(), L"http") != 0) {
+        response.error = "unsupported scheme";
+        return response;
+    }
+
+    Internet session(WinHttpOpen(user_agent().c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session) {
+        response.error = win32_error_text(GetLastError());
+        return response;
+    }
+    WinHttpSetTimeouts(session.get(), 10000, 10000, 15000, 20000);
+
+    Internet connection(WinHttpConnect(session.get(), host.c_str(), components.nPort, 0));
+    if (!connection) {
+        response.error = win32_error_text(GetLastError());
+        return response;
+    }
+
+    Internet handle(WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr,
+                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                       secure ? WINHTTP_FLAG_SECURE : 0));
+    if (!handle) {
+        response.error = win32_error_text(GetLastError());
+        return response;
+    }
+
+    for (const auto& header : headers) {
+        WinHttpAddRequestHeaders(handle.get(), header.c_str(), static_cast<DWORD>(header.size()),
+                                 WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+    }
+
+    if (!WinHttpSendRequest(handle.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                            WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+        response.error = win32_error_text(GetLastError());
+        return response;
+    }
+    if (!WinHttpReceiveResponse(handle.get(), nullptr)) {
+        response.error = win32_error_text(GetLastError());
+        return response;
+    }
+
+    DWORD status = 0;
+    DWORD status_size = sizeof(status);
+    if (!WinHttpQueryHeaders(handle.get(),
+                             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                             WINHTTP_NO_HEADER_INDEX)) {
+        response.error = win32_error_text(GetLastError());
+        return response;
+    }
+    response.status = static_cast<int>(status);
+
+    std::string body;
+    for (;;) {
+        DWORD available = 0;
+        if (!WinHttpQueryDataAvailable(handle.get(), &available)) {
+            response.error = win32_error_text(GetLastError());
+            return response;
+        }
+        if (available == 0) break;
+        const size_t remaining = max_bytes > body.size() ? max_bytes - body.size() : 0;
+        if (remaining == 0) {
+            response.error = "response exceeds the size cap";
+            return response;
+        }
+        const DWORD chunk = available > remaining ? static_cast<DWORD>(remaining) : available;
+        const size_t offset = body.size();
+        body.resize(offset + chunk);
+        DWORD read = 0;
+        if (!WinHttpReadData(handle.get(), body.data() + offset, chunk, &read)) {
+            response.error = win32_error_text(GetLastError());
+            return response;
+        }
+        body.resize(offset + read);
+    }
+
+    response.body = std::move(body);
+    response.ok = response.status >= 200 && response.status < 300;
+    if (!response.ok) {
+        response.error = "HTTP " + std::to_string(response.status);
+    }
+    return response;
+}
+
+} // namespace
+
+Response get(const std::wstring& url, const std::vector<std::wstring>& headers,
+             size_t max_bytes) {
+    return request(url, headers, max_bytes);
+}
+
+bool download(const std::wstring& url, const std::wstring& path,
+              const std::vector<std::wstring>& headers, std::string& error) {
+    error.clear();
+    const Response response = request(url, headers, 128u * 1024u * 1024u);
+    if (!response.ok) {
+        error = response.error;
+        return false;
+    }
+    return paths::write_binary(path, response.body.data(), response.body.size(), error);
+}
+
+} // namespace cae::http
