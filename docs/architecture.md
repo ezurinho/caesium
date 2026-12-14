@@ -22,6 +22,8 @@ The pipe name derives from the target pid on both sides: `\\.\pipe\caesium-works
 
 `Engine::initialize` picks the mode once: if `RobloxPlayerBeta.dll` is loaded, the Player bridge; otherwise the sandbox. The sandbox compiles source with `luau_compile`, loads it with `luau_load`, runs it with `lua_pcall` and a traceback handler, then drains the deferred task queue. `print` and `warn` become `Log` frames; `execute` returns a `Result` with `ok`, `ms`, `mode` and, on failure, `error`.
 
+The bootstrap installs the executor globals in Luau itself: services, a `Player`, a camera and `Instance.new`. Instances are plain tables registered in a weak table; `GetChildren` filters it by `Parent`, so parenting, orphan checks and `GetFullName` behave like the engine without pretending to simulate it.
+
 `task.spawn` runs inline. `task.defer` and `task.delay` push onto a registry-backed queue capped at 64 entries, drained after the main chunk in insertion order. The sandbox has no scheduler clock, so `task.delay` does not wait.
 
 ## Injection
