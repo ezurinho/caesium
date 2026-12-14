@@ -35,8 +35,11 @@ jobs:
           "CAESIUM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $out = "package/caesium-$version"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
+          New-Item -ItemType Directory -Force -Path "$out/scripts" | Out-Null
           Copy-Item build/bin/Release/caesium.exe $out
           Copy-Item build/bin/Release/caesium-core.dll $out
+          Copy-Item build/bin/Release/caesium-sandbox.exe $out
+          Copy-Item scripts/*.lua "$out/scripts"
           Copy-Item caesium-signatures.json $out
           Copy-Item LICENSE $out
           Copy-Item README.md $out

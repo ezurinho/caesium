@@ -1,0 +1,156 @@
+#include "common/frame.hpp"
+#include "common/json.hpp"
+#include "common/paths.hpp"
+#include "common/pipe.hpp"
+
+#include <windows.h>
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+using StartFn = int (*)();
+using ShutdownFn = void (*)();
+
+struct Core {
+    HMODULE module = nullptr;
+    StartFn start = nullptr;
+    ShutdownFn shutdown = nullptr;
+    ~Core() {
+        if (module) FreeLibrary(module);
+    }
+};
+
+std::wstring executable_directory() {
+    wchar_t buffer[MAX_PATH * 2] = {};
+    const DWORD size = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+    std::wstring path(buffer, size);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    return path;
+}
+
+Core load_core(const std::wstring& directory) {
+    Core core;
+    core.module = LoadLibraryW((directory + L"caesium-core.dll").c_str());
+    if (!core.module) return core;
+    core.start = reinterpret_cast<StartFn>(
+        reinterpret_cast<void*>(GetProcAddress(core.module, "CaesiumStart")));
+    core.shutdown = reinterpret_cast<ShutdownFn>(
+        reinterpret_cast<void*>(GetProcAddress(core.module, "CaesiumShutdown")));
+    return core;
+}
+
+bool wait_connect(HANDLE& pipe, const std::wstring& name) {
+    for (int attempt = 0; attempt < 200; ++attempt) {
+        DWORD error = 0;
+        pipe = cae::pipe::connect(name, 100, &error);
+        if (cae::pipe::valid(pipe)) return true;
+        Sleep(25);
+    }
+    return false;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 2) {
+        std::fwprintf(stderr, L"usage: caesium-sandbox <script.lua> [--diagnose]\n");
+        return 2;
+    }
+    const std::wstring directory = executable_directory();
+    const auto script = cae::paths::read_text(argv[1]);
+    if (!script) {
+        std::fwprintf(stderr, L"could not read %ls\n", argv[1]);
+        return 1;
+    }
+
+    Core core = load_core(directory);
+    if (!core.module || !core.start) {
+        std::fwprintf(stderr, L"could not load caesium-core.dll from %ls\n", directory.c_str());
+        return 1;
+    }
+    core.start();
+    if (!core.shutdown) {
+        std::fwprintf(stderr, L"caesium-core.dll has no CaesiumShutdown export\n");
+        return 1;
+    }
+
+    const std::wstring name =
+        cae::pipe::name_for(L"workspace", static_cast<uint32_t>(GetCurrentProcessId()));
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    if (!wait_connect(pipe, name)) {
+        std::fwprintf(stderr, L"could not connect to the core pipe %ls\n", name.c_str());
+        core.shutdown();
+        return 1;
+    }
+
+    const bool diagnose = argc > 2 && std::wstring_view(argv[2]) == L"--diagnose";
+    const auto type = diagnose ? cae::proto::MessageType::Diagnose
+                               : cae::proto::MessageType::Execute;
+    const std::string body = diagnose ? std::string() : *script;
+    if (!cae::pipe::write_all(pipe, cae::proto::encode(type, body))) {
+        std::fwprintf(stderr, L"could not send the frame\n");
+        cae::pipe::close(pipe);
+        core.shutdown();
+        return 1;
+    }
+
+    cae::proto::Reader reader;
+    std::vector<char> buffer(16 * 1024);
+    bool finished = false;
+    int exit_code = 1;
+    while (!finished) {
+        DWORD read = 0;
+        if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) ||
+            read == 0) {
+            break;
+        }
+        std::string error;
+        if (!reader.feed(buffer.data(), read, error)) break;
+        while (const auto frame = reader.next()) {
+            if (frame->type == cae::proto::MessageType::Hello) continue;
+            if (frame->type == cae::proto::MessageType::Log) {
+                std::string parse_error;
+                const auto parsed = cae::json::parse(frame->body, parse_error);
+                if (!parsed) continue;
+                const std::string level =
+                    parsed->find("level") ? parsed->find("level")->as_string() : "info";
+                const std::string text =
+                    parsed->find("text") ? parsed->find("text")->as_string() : "";
+                std::printf("[%s] %s\n", level.c_str(), text.c_str());
+            } else if (frame->type == cae::proto::MessageType::Result) {
+                std::string parse_error;
+                const auto parsed = cae::json::parse(frame->body, parse_error);
+                if (parsed) {
+                    const bool ok = parsed->find("ok") && parsed->find("ok")->as_bool();
+                    const double ms =
+                        parsed->find("ms") ? parsed->find("ms")->as_number() : 0.0;
+                    if (ok) {
+                        std::printf("ok  %.2f ms\n", ms);
+                        exit_code = 0;
+                    } else {
+                        const std::string message =
+                            parsed->find("error") ? parsed->find("error")->as_string()
+                                                  : "unknown error";
+                        std::fprintf(stderr, "error: %s\n", message.c_str());
+                    }
+                }
+                finished = true;
+            } else if (frame->type == cae::proto::MessageType::Diagnostics) {
+                std::printf("%s\n", frame->body.c_str());
+                exit_code = 0;
+                finished = true;
+            } else if (frame->type == cae::proto::MessageType::Error) {
+                std::fprintf(stderr, "error: %s\n", frame->body.c_str());
+                finished = true;
+            }
+        }
+    }
+
+    cae::pipe::close(pipe);
+    core.shutdown();
+    return exit_code;
+}

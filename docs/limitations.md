@@ -29,7 +29,9 @@ The release includes `caesium-signatures.json` with an empty `symbols` array. Ad
 
 ## Sandbox, not Roblox
 
-The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring` and HTTP with identity 7+.
+The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. `Instance.new` tracks `Parent`, children, `GetFullName` and `IsA`, but it is local data with no engine behind it: no physics, no replication, no real properties. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring` and HTTP with identity 7+.
+
+`caesium-sandbox.exe` runs the same core without the UI, which makes it the honest way to check a script from a terminal or CI.
 
 ## Anti-cheat
 

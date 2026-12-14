@@ -2,12 +2,14 @@
 
 Caesium is a Roblox script workspace for Windows: a dark editor, a live console, a real Luau sandbox and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
 
+![The Caesium workspace attached to the sandbox](docs/workspace.png)
+
 Release [0.1.0](https://github.com/ezurinho/caesium/releases/tag/v0.1.0) carries `caesium.exe`, `caesium-core.dll`, `SHA256SUMS.txt` and the license. Both binaries are unsigned.
 
 ## What works today
 
 - **Workspace**: dark UI, Luau editor with tab input, output console with levels, Run (F5), open/save scripts, Insert minimizes to the taskbar.
-- **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet` and a small `game`/`workspace`/`Players` stub are implemented and covered by an end-to-end test.
+- **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet` and a small `game`/`workspace`/`Players` stub are implemented and covered by an end-to-end test. `Instance.new` creates objects that track `Parent`, `GetChildren`, `GetDescendants`, `FindFirstChild`, `GetFullName`, `IsA` and `Destroy`.
 - **Attach**: the workspace injects `caesium-core.dll` with `OpenProcess` + `VirtualAllocEx` + `CreateRemoteThread(LoadLibraryW)`, then speaks a length-prefixed pipe protocol. A test injects into a real helper process, runs Luau and reads the result.
 - **Player diagnostics**: when `RobloxPlayerBeta.dll` is present, the core loads `caesium-signatures.json`, scans the module for every pattern and resolves its pointer chain with guarded reads. The resolved table is returned by **Diagnose**.
 - **Updates**: **Updates** shows installed, latest and published versions, the release notes, **check now**, **download update** and **install and restart**. The launch check uses a six-hour cache; a click always asks. A download is verified against the release's `SHA256SUMS.txt` before it is staged, and the installer waits for the app to exit before replacing the exe.
@@ -19,8 +21,24 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 ## Install
 
 1. Download `caesium.exe` and `caesium-core.dll` from the latest release and keep them in the same folder.
-2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately.
+2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
+
+Shortcuts: **F5** runs the editor, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+
+## Scripts
+
+`scripts/` holds four runnable examples: `hello.lua` (print, identity), `tasks.lua` (spawn/defer/delay ordering), `instance.lua` (game, Players and a parented Instance) and `http.lua` (`HttpGet` behind identity 7). Each one is exercised by the core test.
+
+The same runtime is available from the command line, which is useful in CI or when the UI is not needed:
+
+```bat
+caesium-sandbox scripts\hello.lua
+caesium-sandbox scripts\http.lua
+caesium-sandbox --diagnose
+```
+
+It loads `caesium-core.dll`, starts the pipe, prints every `print`/`warn` line and exits non-zero when the script fails.
 
 ## Build
 
@@ -36,12 +54,13 @@ Outputs land in `build\bin\Release`:
 
 - `caesium.exe` — the workspace.
 - `caesium-core.dll` — the injected core.
+- `caesium-sandbox.exe` — the headless script runner.
 - `test-common.exe`, `test-core-e2e.exe`, `test-inject.exe` — the suites.
 
 ## Tests
 
 - `common`: JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes.
-- `core-e2e`: loads the real DLL, connects to its pipe, runs Luau, checks `print`, `task.spawn`, `task.defer`, a compile error, the `HttpGet` identity gate and diagnostics.
+- `core-e2e`: loads the real DLL, connects to its pipe, runs Luau, checks `print`, `task.spawn`, `task.defer`, `Instance.new` with parent/children semantics, a compile error, the `HttpGet` identity gate and diagnostics.
 - `inject`: starts a helper process, injects the core, confirms the module is listed, refuses a second injection, runs a script over the pipe and reads the output.
 
 ## Updates
@@ -54,7 +73,9 @@ The **Updates** window shows the installed version, the latest release, when the
 src/common   JSON, frames, pipe, HTTP, SHA-256, signatures, paths
 src/core     injected DLL: engine, Luau sandbox, Player signature resolver
 src/inject   process discovery and LoadLibrary injection
+src/sandbox  caesium-sandbox.exe, the headless script runner
 src/ui       workspace: editor, console, updates, installer
+scripts      runnable Luau examples for the sandbox
 tests        unit, core end-to-end, injector end-to-end
 ```
 

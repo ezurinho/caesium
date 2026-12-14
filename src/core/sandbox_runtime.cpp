@@ -25,19 +25,78 @@ constexpr int kMaxTaskSteps = 64;
 
 const char kBootstrap[] = R"LUA(
 local function makeInstance(className)
-    local object = {
-        ClassName = className,
-        Name = className,
-        Parent = nil,
-    }
-    function object:GetChildren() return {} end
-    function object:GetDescendants() return {} end
-    function object:FindFirstChild() return nil end
-    function object:WaitForChild() return nil end
-    function object:IsA(name) return name == "Instance" or name == className end
-    function object:Destroy() end
+    local children = {}
+    local data = { Parent = nil }
+    local object = { ClassName = className, Name = className }
+
+    -- Parent is routed through the metatable so assigning it moves the
+    -- instance between its old and new parent's child lists.
+    setmetatable(object, {
+        __index = function(_, key) return data[key] end,
+        __newindex = function(_, key, value)
+            if key == "Parent" then
+                local previous = data.Parent
+                if previous then
+                    local siblings = previous._children
+                    for index = #siblings, 1, -1 do
+                        if siblings[index] == object then
+                            table.remove(siblings, index)
+                        end
+                    end
+                end
+                data.Parent = value
+                if value and value._children then
+                    table.insert(value._children, object)
+                end
+            else
+                rawset(object, key, value)
+            end
+        end,
+    })
+
+    object._children = children
+
+    function object:GetChildren()
+        local copy = {}
+        for index, child in ipairs(children) do copy[index] = child end
+        return copy
+    end
+    function object:GetDescendants()
+        local copy = {}
+        local function walk(list)
+            for _, child in ipairs(list) do
+                table.insert(copy, child)
+                walk(child._children)
+            end
+        end
+        walk(children)
+        return copy
+    end
+    function object:FindFirstChild(name)
+        for _, child in ipairs(children) do
+            if child.Name == name then return child end
+        end
+        return nil
+    end
+    function object:WaitForChild(name) return self:FindFirstChild(name) end
+    function object:IsA(name)
+        if name == "Instance" or name == className then return true end
+        if className == "Part" and (name == "BasePart" or name == "PVInstance") then
+            return true
+        end
+        return false
+    end
+    function object:Destroy() self.Parent = nil end
     function object:Clone() return makeInstance(className) end
-    function object:GetFullName() return self.Name end
+    function object:GetFullName()
+        local parts = { self.Name }
+        local parent = self.Parent
+        while parent do
+            table.insert(parts, 1, parent.Name)
+            parent = parent.Parent
+        end
+        return table.concat(parts, ".")
+    end
     return object
 end
 
@@ -78,7 +137,12 @@ function Players:GetPlayers() return { localPlayer } end
 workspace.CurrentCamera = makeInstance("Camera")
 workspace.CurrentCamera.FieldOfView = 70
 
-Instance = makeInstance
+Instance = setmetatable({}, {
+    __call = function(_, className) return makeInstance(className) end,
+})
+function Instance.new(className)
+    return makeInstance(className)
+end
 )LUA";
 
 std::string stack_string(lua_State* state) {

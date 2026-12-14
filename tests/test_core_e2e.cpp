@@ -171,6 +171,26 @@ task.defer(function() print("deferred") end)
     CHECK(second.result.find("ok") && second.result.find("ok")->as_bool());
     CHECK(contains(second.logs, "still alive"));
 
+    const auto instances = run_script(
+        pipe, reader,
+        R"LUA(
+local part = Instance.new("Part")
+part.Name = "TestPart"
+part.Parent = workspace
+print("full", part:GetFullName())
+print("children", #workspace:GetChildren())
+print("base", part:IsA("BasePart"), "instance", part:IsA("Instance"))
+part:Destroy()
+print("after", #workspace:GetChildren())
+)LUA",
+        5000);
+    CHECK(instances.got_result);
+    CHECK(instances.result.find("ok") && instances.result.find("ok")->as_bool());
+    CHECK(contains(instances.logs, "full Workspace.TestPart"));
+    CHECK(contains(instances.logs, "children 1"));
+    CHECK(contains(instances.logs, "base true instance true"));
+    CHECK(contains(instances.logs, "after 0"));
+
     const auto broken = run_script(pipe, reader, "local x = ", 5000);
     CHECK(broken.got_result);
     CHECK(broken.result.find("ok") && !broken.result.find("ok")->as_bool());
