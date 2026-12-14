@@ -88,6 +88,7 @@ private:
     UpdateService updates_;
     bool update_started_ = false;
     bool updates_open_ = false;
+    std::string last_update_error_;
     bool quit_ = false;
     std::string status_;
 

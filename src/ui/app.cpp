@@ -100,6 +100,9 @@ bool App::initialize(HWND window, std::string& error) {
         "print(\"identity\", getidentity())\n";
     push("app", "workspace ready; attach a target to run a script");
     poll_targets();
+    if (std::wstring_view(GetCommandLineW()).find(L"--sandbox") != std::wstring_view::npos) {
+        attach_sandbox();
+    }
     error.clear();
     return true;
 }
@@ -526,6 +529,9 @@ void App::draw_sidebar() {
 
     if (ImGui::Button("Attach Roblox", ImVec2(-1, 34))) attach_roblox();
     if (ImGui::Button("Open sandbox", ImVec2(-1, 34))) attach_sandbox();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.50f, 0.62f, 1.0f));
+    ImGui::TextUnformatted("Ctrl+Shift+R attach, Ctrl+Shift+S sandbox");
+    ImGui::PopStyleColor();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.22f, 0.33f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.31f, 0.28f, 0.44f, 1.0f));
     if (ImGui::Button("Detach", ImVec2(-1, 30))) disconnect();
@@ -748,10 +754,21 @@ void App::frame() {
     poll_targets();
 
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+    if (ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyShift) {
+        if (ImGui::IsKeyPressed(ImGuiKey_S, false)) attach_sandbox();
+        if (ImGui::IsKeyPressed(ImGuiKey_R, false)) attach_roblox();
+    }
 
     if (!update_started_) {
         update_started_ = true;
         updates_.check_background();
+    }
+    {
+        const auto update = updates_.snapshot();
+        if (!update.error.empty() && update.error != last_update_error_) {
+            last_update_error_ = update.error;
+            push("warn", "update check: " + update.error);
+        }
     }
 
     ImGuiViewport* viewport = ImGui::GetMainViewport();

@@ -87,6 +87,14 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
     }
     WinHttpSetTimeouts(session.get(), 10000, 10000, 15000, 20000);
 
+    // GitHub refuses anything below TLS 1.2. WinHTTP keeps its own default
+    // list, so pin the floor explicitly instead of trusting the OS build.
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+    protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#endif
+    WinHttpSetOption(session.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+
     Internet connection(WinHttpConnect(session.get(), host.c_str(), components.nPort, 0));
     if (!connection) {
         response.error = win32_error_text(GetLastError());
