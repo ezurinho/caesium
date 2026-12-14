@@ -4,7 +4,7 @@ Caesium is a Roblox script workspace for Windows: a dark editor, a live console,
 
 ![The Caesium workspace attached to the sandbox](docs/workspace.png)
 
-Release [0.1.0](https://github.com/ezurinho/caesium/releases/tag/v0.1.0) carries `caesium.exe`, `caesium-core.dll`, `SHA256SUMS.txt` and the license. Both binaries are unsigned.
+Release [0.1.0](https://github.com/ezurinho/caesium/releases/tag/v0.1.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## What works today
 

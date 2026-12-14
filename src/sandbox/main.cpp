@@ -56,17 +56,32 @@ bool wait_connect(HANDLE& pipe, const std::wstring& name) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc < 2) {
+    bool diagnose = false;
+    std::wstring script_path;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring_view arg(argv[i]);
+        if (arg == L"--diagnose") {
+            diagnose = true;
+        } else if (script_path.empty()) {
+            script_path = argv[i];
+        }
+    }
+    if (!diagnose && script_path.empty()) {
         std::fwprintf(stderr, L"usage: caesium-sandbox <script.lua> [--diagnose]\n");
         return 2;
     }
-    const std::wstring directory = executable_directory();
-    const auto script = cae::paths::read_text(argv[1]);
-    if (!script) {
-        std::fwprintf(stderr, L"could not read %ls\n", argv[1]);
-        return 1;
+
+    std::string script;
+    if (!diagnose && !script_path.empty()) {
+        const auto text = cae::paths::read_text(script_path);
+        if (!text) {
+            std::fwprintf(stderr, L"could not read %ls\n", script_path.c_str());
+            return 1;
+        }
+        script = *text;
     }
 
+    const std::wstring directory = executable_directory();
     Core core = load_core(directory);
     if (!core.module || !core.start) {
         std::fwprintf(stderr, L"could not load caesium-core.dll from %ls\n", directory.c_str());
@@ -87,10 +102,9 @@ int wmain(int argc, wchar_t** argv) {
         return 1;
     }
 
-    const bool diagnose = argc > 2 && std::wstring_view(argv[2]) == L"--diagnose";
     const auto type = diagnose ? cae::proto::MessageType::Diagnose
                                : cae::proto::MessageType::Execute;
-    const std::string body = diagnose ? std::string() : *script;
+    const std::string body = diagnose ? std::string() : script;
     if (!cae::pipe::write_all(pipe, cae::proto::encode(type, body))) {
         std::fwprintf(stderr, L"could not send the frame\n");
         cae::pipe::close(pipe);
