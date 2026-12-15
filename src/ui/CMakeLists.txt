@@ -15,6 +15,8 @@ target_link_libraries(caesium PRIVATE
     dxgi
     dwmapi
     comdlg32
-    shell32)
+    shell32
+    ole32
+    windowscodecs)
 
 set_target_properties(caesium PROPERTIES PREFIX "" OUTPUT_NAME "caesium")

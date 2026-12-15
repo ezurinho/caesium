@@ -3,6 +3,8 @@
 Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with syntax highlighting, in-file search and themes, a live console, a real Luau sandbox with an executor-style file/console/clipboard API, and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
 
 ![The Caesium workspace attached to the sandbox](docs/workspace.png)
+![Caesium workspace at 1920x1080](docs/renders/caesium-1920x1080.png)
+
 
 Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 

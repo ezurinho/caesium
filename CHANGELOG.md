@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-12-15
+
+- Add `caesium.exe --render <folder>`: draws the real workspace into `caesium-1920x1080.png` and `caesium-1366x768.png` with a hidden window (no ShowWindow call, off-screen render target), so docs and CI can check the UI without opening a window. Screenshots saved in `docs/renders/`.
+
 ## 0.5.0 — 2026-12-15
 
 - Add a static lint before F5: bare `wait()`, `spawn()` and `delay()` calls warn in the console with the line and the `task.*` replacement, and lines longer than 120 characters warn too. Comments and strings are skipped and the script still runs. `tests/test_common.cpp` covers the scan.

@@ -64,3 +64,7 @@ Steps for a release:
 - **`cmake` is not recognised** — it is inside Visual Studio; add its CMake `bin` folder to `PATH` (see Requirements).
 - **`caesium-sandbox.exe` says the DLL is missing** — copy `caesium-core.dll` next to the exe.
 - **Core e2e fails on a leftover temp file** — the file tests use `%APPDATA%\Caesium\workspace`; remove the test files they leave behind or rerun once.
+
+## Headless renders
+
+`caesium.exe --render docsenders` draws four real workspace frames into PNG files (1920x1080 and 1366x768) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window.

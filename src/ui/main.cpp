@@ -9,10 +9,14 @@
 #include <imgui_impl_win32.h>
 
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <wincodec.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND window, UINT message,
                                                              WPARAM wparam, LPARAM lparam);
@@ -143,36 +147,10 @@ ImFont* mono = nullptr;
 float scale = 1.0f;
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+namespace {
 
-    WNDCLASSEXW window_class{};
-    window_class.cbSize = sizeof(window_class);
-    window_class.style = CS_CLASSDC;
-    window_class.lpfnWndProc = window_proc;
-    window_class.hInstance = instance;
-    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    window_class.hbrBackground = nullptr;
-    window_class.lpszClassName = L"CaesiumWorkspace";
-    RegisterClassExW(&window_class);
-
-    const DWORD style = WS_OVERLAPPEDWINDOW;
-    RECT rect{0, 0, 1360, 860};
-    AdjustWindowRectEx(&rect, style, FALSE, 0);
-    HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Caesium", style,
-                                  CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
-                                  rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
-    if (!window) return 1;
-
-    if (!create_device(window)) {
-        destroy_device();
-        UnregisterClassW(window_class.lpszClassName, instance);
-        return 1;
-    }
-
-    ShowWindow(window, SW_SHOWDEFAULT);
-    UpdateWindow(window);
-
+// Creates the ImGui context with the same fonts and backends as the window.
+bool setup_imgui(HWND window) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -202,13 +180,186 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     cae::ui::mono = g_mono;
     cae::ui::scale = scale;
 
-    // A light title bar over a dark workspace looks like two products. The
-    // attribute is best-effort: older Windows builds reject it and fall back.
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+    return ImGui_ImplWin32_Init(window) && ImGui_ImplDX11_Init(g_device, g_context);
+}
 
-    ImGui_ImplWin32_Init(window);
-    ImGui_ImplDX11_Init(g_device, g_context);
+// Writes a 32-bit RGBA pixel buffer as a PNG through WIC.
+bool save_png_rgba(const std::wstring& path, UINT width, UINT height, UINT stride,
+                   const BYTE* pixels) {
+    IWICImagingFactory* factory = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&factory)))) {
+        return false;
+    }
+    IWICStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    IPropertyBag2* bag = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(factory->CreateStream(&stream)) &&
+        SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+        SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+        SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+        SUCCEEDED(encoder->CreateNewFrame(&frame, &bag)) && SUCCEEDED(frame->Initialize(bag)) &&
+        SUCCEEDED(frame->SetSize(width, height))) {
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppRGBA;
+        if (SUCCEEDED(frame->SetPixelFormat(&format)) &&
+            SUCCEEDED(frame->WritePixels(height, stride, stride * height,
+                                         const_cast<BYTE*>(pixels))) &&
+            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit())) {
+            ok = true;
+        }
+    }
+    if (bag) bag->Release();
+    if (frame) frame->Release();
+    if (encoder) encoder->Release();
+    if (stream) stream->Release();
+    factory->Release();
+    return ok;
+}
+
+// Renders the real workspace into PNG files without showing a window: the window
+// stays hidden, the frame is drawn into the swap chain back buffer and copied
+// back through a staging texture.
+int render_frames(HINSTANCE instance, const std::wstring& directory) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.style = CS_CLASSDC;
+    window_class.lpfnWndProc = window_proc;
+    window_class.hInstance = instance;
+    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.hbrBackground = nullptr;
+    window_class.lpszClassName = L"CaesiumRender";
+    RegisterClassExW(&window_class);
+
+    const int sizes[][2] = {{1920, 1080}, {1366, 768}};
+    int failures = 0;
+    for (const auto& size : sizes) {
+        HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Caesium", WS_POPUP, 0, 0,
+                                      size[0], size[1], nullptr, nullptr, instance, nullptr);
+        if (!window) {
+            ++failures;
+            continue;
+        }
+        if (!create_device(window) || !setup_imgui(window)) {
+            ++failures;
+            DestroyWindow(window);
+            continue;
+        }
+        cae::ui::App app;
+        std::string error;
+        if (!app.initialize(window, error)) {
+            ++failures;
+        } else {
+            g_app = &app;
+            for (int i = 0; i < 4; ++i) {
+                ImGui_ImplDX11_NewFrame();
+                ImGui_ImplWin32_NewFrame();
+                ImGui::NewFrame();
+                app.frame();
+                ImGui::Render();
+                const float clear[4] = {0.045f, 0.048f, 0.068f, 1.0f};
+                g_context->OMSetRenderTargets(1, &g_target, nullptr);
+                g_context->ClearRenderTargetView(g_target, clear);
+                ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+            }
+            g_app = nullptr;
+            ID3D11Texture2D* back = nullptr;
+            if (SUCCEEDED(g_swap->GetBuffer(0, IID_PPV_ARGS(&back))) && back) {
+                D3D11_TEXTURE2D_DESC description{};
+                back->GetDesc(&description);
+                description.Usage = D3D11_USAGE_STAGING;
+                description.BindFlags = 0;
+                description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                description.MiscFlags = 0;
+                description.ArraySize = 1;
+                description.MipLevels = 1;
+                description.SampleDesc.Count = 1;
+                description.SampleDesc.Quality = 0;
+                ID3D11Texture2D* staging = nullptr;
+                if (SUCCEEDED(g_device->CreateTexture2D(&description, nullptr, &staging)) &&
+                    staging) {
+                    g_context->CopyResource(staging, back);
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    if (SUCCEEDED(g_context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+                        wchar_t name[64] = {};
+                        swprintf_s(name, L"\\caesium-%dx%d.png", size[0], size[1]);
+                        if (!save_png_rgba(directory + name, description.Width, description.Height,
+                                           mapped.RowPitch,
+                                           static_cast<const BYTE*>(mapped.pData))) {
+                            ++failures;
+                        }
+                        g_context->Unmap(staging, 0);
+                    } else {
+                        ++failures;
+                    }
+                    staging->Release();
+                } else {
+                    ++failures;
+                }
+                back->Release();
+            } else {
+                ++failures;
+            }
+            app.shutdown();
+        }
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+        destroy_device();
+        DestroyWindow(window);
+    }
+    UnregisterClassW(window_class.lpszClassName, instance);
+    CoUninitialize();
+    std::printf("render: %d failure(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    std::wstring render_directory;
+    if (int count = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 1; i + 1 < count; ++i) {
+            if (std::wstring(argv[i]) == L"--render") render_directory = argv[++i];
+        }
+        LocalFree(argv);
+    }
+    if (!render_directory.empty()) return render_frames(instance, render_directory);
+
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.style = CS_CLASSDC;
+    window_class.lpfnWndProc = window_proc;
+    window_class.hInstance = instance;
+    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.hbrBackground = nullptr;
+    window_class.lpszClassName = L"CaesiumWorkspace";
+    RegisterClassExW(&window_class);
+
+    const DWORD style = WS_OVERLAPPEDWINDOW;
+    RECT rect{0, 0, 1360, 860};
+    AdjustWindowRectEx(&rect, style, FALSE, 0);
+    HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Caesium", style,
+                                  CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
+                                  rect.bottom - rect.top, nullptr, nullptr, instance, nullptr);
+    if (!window) return 1;
+
+    if (!create_device(window)) {
+        destroy_device();
+        UnregisterClassW(window_class.lpszClassName, instance);
+        return 1;
+    }
+
+    ShowWindow(window, SW_SHOWDEFAULT);
+    UpdateWindow(window);
+
+    setup_imgui(window);
 
     cae::ui::App app;
     std::string error;
