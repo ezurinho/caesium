@@ -9,7 +9,9 @@ add_library(caesium-common STATIC
     http.cpp
     lint.cpp
     color.cpp
-    complete.cpp)
+    complete.cpp
+    replace.cpp
+    nav.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

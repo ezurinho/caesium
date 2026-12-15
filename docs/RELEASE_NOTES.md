@@ -1,3 +1,25 @@
+# CAESIUM 0.6.1
+
+Find and replace in the editor, go to line, and a live cursor readout in the status bar. Player-side execution is still not in this build.
+
+## Find and replace
+
+- `Ctrl+F` finds; `Ctrl+H` opens the same bar focused on the replace field. Enter or F3 steps matches, Shift+F3 goes back, `Aa` toggles case.
+- The bar shows how many matches the query has as you type.
+- `replace` swaps the current match (or the next one) and selects what it wrote; `all` replaces every match and reports the count. Empty queries do nothing and replacement text is never scanned again.
+- The engine is in `src/common/replace.cpp` with tests in `tests/test_common.cpp`.
+
+## Go to line
+
+- `Ctrl+G` (or the command palette, or the editor right-click menu) opens a small input.
+- Enter a 1-based line such as `12` or `:12`; the cursor moves to the first column. Numbers past the end clamp to the last line; other text shows `enter a line from 1 to N`. Esc closes it.
+- The parser is in `src/common/nav.cpp`.
+
+## Status bar
+
+- Shows `ln N, col M` for the active tab and `sel N` when text is selected.
+- The hint names `Ctrl+H replace` and `Ctrl+G line`.
+
 # CAESIUM 0.6.0
 
 A completion popup in the editor, an animated rgb accent theme, and a dark carbon default. Player-side execution is still not in this build.

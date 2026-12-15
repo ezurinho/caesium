@@ -6,7 +6,9 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/paths.hpp"
+#include "common/nav.hpp"
 #include "common/pipe.hpp"
+#include "common/replace.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
 #include "common/version.hpp"
@@ -433,4 +435,84 @@ TEST(completion_apply_replaces_only_the_prefix) {
     CHECK(clamped.ok);
     CHECK(clamped.replaced == 1);
     CHECK(clamped.text == "print()b");
+}
+
+TEST(replace_counts_and_replaces_all) {
+    CHECK(cae::replace::count_matches("a a A a", "a", true) == 3);
+    CHECK(cae::replace::count_matches("a a A a", "a", false) == 4);
+    CHECK(cae::replace::count_matches("aaaa", "aa", true) == 2);
+    CHECK(cae::replace::count_matches("abc", "", true) == 0);
+
+    const auto all = cae::replace::replace_all("print(1)\nprint(2)\n", "print", "warn", true);
+    CHECK(all.ok);
+    CHECK(all.count == 2);
+    CHECK(all.text == "warn(1)\nwarn(2)\n");
+    CHECK(all.offset == 0);
+    CHECK(all.length == 4);
+
+    const auto folded = cae::replace::replace_all("Aa aA", "a", "xy", false);
+    CHECK(folded.ok && folded.count == 4 && folded.text == "xyxy xyxy");
+
+    const auto removed = cae::replace::replace_all("a-b-c", "-", "", true);
+    CHECK(removed.ok && removed.count == 2 && removed.text == "abc" && removed.length == 0);
+
+    const auto none = cae::replace::replace_all("abc", "zz", "x", true);
+    CHECK(!none.ok && none.count == 0 && none.text == "abc");
+
+    const auto empty = cae::replace::replace_all("abc", "", "x", true);
+    CHECK(!empty.ok && empty.text == "abc");
+
+    // Replacement text is never scanned again.
+    const auto grow = cae::replace::replace_all("a", "a", "aa", true);
+    CHECK(grow.ok && grow.count == 1 && grow.text == "aa");
+
+    // UTF-8 bytes around a match keep their layout.
+    const auto utf = cae::replace::replace_all("\xC3\xA9 a \xC3\xA9", "a", "b", true);
+    CHECK(utf.ok && utf.text == "\xC3\xA9 b \xC3\xA9" && utf.offset == 3);
+}
+
+TEST(replace_next_moves_forward_and_wraps) {
+    const auto first = cae::replace::replace_next("a1 a2 a3", 0, "a", "b", true);
+    CHECK(first.ok && first.text == "b1 a2 a3" && first.offset == 0 && first.length == 1);
+
+    const auto middle = cae::replace::replace_next("a1 a2 a3", 1, "a", "b", true);
+    CHECK(middle.ok && middle.text == "a1 b2 a3" && middle.offset == 3);
+
+    const auto wraps = cae::replace::replace_next("a1 a2 a3", 7, "a", "b", true);
+    CHECK(wraps.ok && wraps.text == "b1 a2 a3" && wraps.offset == 0);
+
+    const auto at_end = cae::replace::replace_next("a1", 2, "a", "b", true);
+    CHECK(at_end.ok && at_end.text == "b1");
+
+    const auto past_end = cae::replace::replace_next("a1", 99, "a", "b", true);
+    CHECK(past_end.ok && past_end.text == "b1");
+
+    const auto case_fold = cae::replace::replace_next("xAy", 0, "a", "b", false);
+    CHECK(case_fold.ok && case_fold.text == "xby");
+
+    const auto missing = cae::replace::replace_next("abc", 0, "z", "b", true);
+    CHECK(!missing.ok && missing.text == "abc" && missing.count == 0);
+    CHECK(!cae::replace::replace_next("abc", 0, "", "b", true).ok);
+
+    // Longer replacement shifts later offsets correctly.
+    const auto longer = cae::replace::replace_next("x=a and =a", 0, "=a", "==b", true);
+    CHECK(longer.ok && longer.text == "x==b and =a");
+    const auto second = cae::replace::replace_next(longer.text, longer.offset + longer.length, "=a", "==b", true);
+    CHECK(second.ok && second.text == "x==b and ==b" && second.offset == 9);
+}
+
+TEST(goto_line_parses_clamps_and_refuses) {
+    CHECK(cae::nav::goto_line("12", 30) == 11);
+    CHECK(cae::nav::goto_line(" 3 ", 30) == 2);
+    CHECK(cae::nav::goto_line(":5", 30) == 4);
+    CHECK(cae::nav::goto_line("1", 30) == 0);
+    CHECK(cae::nav::goto_line("30", 30) == 29);
+    CHECK(cae::nav::goto_line("999", 30) == 29);
+    CHECK(cae::nav::goto_line("0", 30) == -1);
+    CHECK(cae::nav::goto_line("-1", 30) == -1);
+    CHECK(cae::nav::goto_line("12abc", 30) == -1);
+    CHECK(cae::nav::goto_line("", 30) == -1);
+    CHECK(cae::nav::goto_line("   ", 30) == -1);
+    CHECK(cae::nav::goto_line(":", 30) == -1);
+    CHECK(cae::nav::goto_line("5", 0) == -1);
 }

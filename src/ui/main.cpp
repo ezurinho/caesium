@@ -315,6 +315,18 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_completion();
             draw(3);
             if (!capture(L"-complete")) ++failures;
+            app.preview_replace();
+            draw(3);
+            if (!capture(L"-replace")) ++failures;
+            // Runs the real replace-all path over the demo script, then shows the bar.
+            app.preview_replace_all();
+            draw(3);
+            if (!capture(L"-replaced")) ++failures;
+            app.preview_replace();
+            draw(2);
+            app.preview_goto();
+            draw(3);
+            if (!capture(L"-goto")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

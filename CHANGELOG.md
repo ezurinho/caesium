@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — 2026-12-15
+
+- Add find and replace in the editor: `Ctrl+H` opens the find bar focused on the replace field (`Ctrl+F` still finds). The bar now shows the live match count, a `replace` button (Enter in the replace field) that swaps the current or next match and selects the inserted text, and an `all` button that replaces every match and reports how many. Case folding and matching follow the `Aa` toggle, empty searches are ignored, and replacement text is never scanned again. The engine lives in `src/common/replace.cpp` with tests.
+- Add go to line: `Ctrl+G` opens a small input; a 1-based line (`12`, `:12`) moves the cursor to its first column, numbers past the last line clamp to the end, anything else shows a clear range message and keeps the box open. Esc closes it. Also in the command palette and the editor right-click menu. Parsing lives in `src/common/nav.cpp` with tests.
+- The status bar shows the cursor position (`ln 12, col 5`) and the selection size (`sel N`), and its shortcut hint names `Ctrl+H replace` and `Ctrl+G line`.
+- `caesium.exe --render` now also writes `caesium-1920x1080-replace.png`, `caesium-1366x768-replace.png`, `caesium-1920x1080-goto.png`, `caesium-1366x768-goto.png` and the `-replaced` pair, which runs the real replace-all path over the demo script before capture.
+
 ## 0.6.0 — 2026-12-15
 
 - Add a completion popup: `Ctrl+Space` opens a filterable list at the cursor with snippets (`for loop`, `if block`, `task.spawn`, `pcall`), Luau keywords, globals, executor helpers (`writefile`, `readfile`, `loadstring`, `request`, ...) and member suggestions after `game:`, `task.`, `Instance.`, `string.`, `table.`, `math.` and `os.`. Enter or a double click inserts the text, replacing the typed prefix; Esc closes. The engine lives in `src/common/complete.cpp` and is covered by tests.

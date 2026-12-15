@@ -54,6 +54,32 @@ public:
     void set_data_root(std::wstring root) { data_root_ = std::move(root); }
     void preview_theme(const std::string& id);
     void preview_completion() { complete_open_at_cursor(); }
+    void preview_replace() {
+        complete_open_ = false;
+        find_open_ = true;
+        find_focus_ = false;
+        replace_focus_ = false;
+        find_buffer_ = "print";
+        replace_buffer_ = "warn";
+        find_status_ = "3 matches";
+    }
+    void preview_replace_all() {
+        complete_open_ = false;
+        find_buffer_ = "print";
+        replace_buffer_ = "warn";
+        find_match_case_ = true;
+        replace_all_matches();
+        find_open_ = true;
+        find_focus_ = false;
+        replace_focus_ = false;
+    }
+    void preview_goto() {
+        find_open_ = false;
+        open_goto();
+        goto_focus_ = false;
+        goto_query_ = "12";
+        goto_status_.clear();
+    }
 
 private:
     void draw_chrome();
@@ -185,14 +211,24 @@ private:
 
     std::vector<Toast> toasts_;
 
-    // Find bar.
+    // Find bar, replace and go to line.
     void draw_find_bar();
     void find_next(bool backwards);
+    void replace_one();
+    void replace_all_matches();
+    void draw_goto();
+    void open_goto();
     bool find_open_ = false;
     bool find_focus_ = false;
+    bool replace_focus_ = false;
     bool find_match_case_ = false;
     std::string find_buffer_;
+    std::string replace_buffer_;
     std::string find_status_;
+    bool goto_open_ = false;
+    bool goto_focus_ = false;
+    std::string goto_query_;
+    std::string goto_status_;
 
     // Quick open palette.
     void draw_palette();

@@ -1,0 +1,83 @@
+#include "common/replace.hpp"
+
+namespace cae::replace {
+
+namespace {
+
+std::string lower_ascii(std::string value) {
+    for (char& c : value) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return value;
+}
+
+} // namespace
+
+size_t count_matches(const std::string& text, const std::string& needle, bool match_case) {
+    if (needle.empty()) return 0;
+    const std::string haystack = match_case ? text : lower_ascii(text);
+    const std::string target = match_case ? needle : lower_ascii(needle);
+    size_t count = 0;
+    size_t position = 0;
+    while ((position = haystack.find(target, position)) != std::string::npos) {
+        ++count;
+        position += target.size();
+    }
+    return count;
+}
+
+Result replace_all(const std::string& text, const std::string& needle,
+                   const std::string& replacement, bool match_case) {
+    Result result;
+    result.text = text;
+    if (needle.empty()) return result;
+    const std::string haystack = match_case ? text : lower_ascii(text);
+    const std::string target = match_case ? needle : lower_ascii(needle);
+    std::string output;
+    output.reserve(text.size());
+    size_t position = 0;
+    size_t copied = 0;
+    while (position < haystack.size()) {
+        const size_t found = haystack.find(target, position);
+        if (found == std::string::npos) break;
+        output.append(text, copied, found - copied);
+        if (result.count == 0) result.offset = output.size();
+        output.append(replacement);
+        ++result.count;
+        copied = found + target.size();
+        position = copied;
+    }
+    if (result.count == 0) return result;
+    output.append(text, copied, text.size() - copied);
+    result.text = std::move(output);
+    result.length = replacement.size();
+    result.ok = true;
+    return result;
+}
+
+Result replace_next(const std::string& text, size_t cursor, const std::string& needle,
+                    const std::string& replacement, bool match_case) {
+    Result result;
+    result.text = text;
+    if (needle.empty()) return result;
+    const std::string haystack = match_case ? text : lower_ascii(text);
+    const std::string target = match_case ? needle : lower_ascii(needle);
+    if (cursor > haystack.size()) cursor = haystack.size();
+    size_t found = haystack.find(target, cursor);
+    if (found == std::string::npos) found = haystack.find(target, 0);
+    if (found == std::string::npos) return result;
+
+    std::string output;
+    output.reserve(text.size() - target.size() + replacement.size());
+    output.append(text, 0, found);
+    result.offset = output.size();
+    output.append(replacement);
+    output.append(text, found + target.size(), text.size() - found - target.size());
+    result.text = std::move(output);
+    result.length = replacement.size();
+    result.count = 1;
+    result.ok = true;
+    return result;
+}
+
+} // namespace cae::replace

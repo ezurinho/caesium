@@ -6,9 +6,11 @@ Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with synt
 ![Caesium workspace at 1920x1080](docs/renders/caesium-1920x1080.png)
 ![The rgb theme accent and the completion popup](docs/renders/caesium-1366x768-rgb.png)
 ![Completion popup with snippets and members](docs/renders/caesium-1366x768-complete.png)
+![Find and replace bar over the editor](docs/renders/caesium-1366x768-replace.png)
+![Go to line box](docs/renders/caesium-1366x768-goto.png)
 
 
-The 0.6.0 line adds the completion popup, the rgb accent theme and the dark carbon default. Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+The 0.6.1 line adds find and replace, go to line and a live cursor readout, on top of the 0.6.0 completion popup, rgb accent theme and dark carbon default. Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## Quickstart
 
@@ -42,14 +44,16 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 
-Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **F3**/**Shift+F3** step matches, **Ctrl+P** opens the command palette, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **Ctrl+H** opens find and replace, **F3**/**Shift+F3** step matches, **Ctrl+G** goes to a line, **Ctrl+P** opens the command palette, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
 
 ## Interface
 
 - **Chrome**: process picker, Attach and Sandbox, a session pill with the pid that doubles as detach, the update chip and the theme picker.
 - **Sidebar**: session card with the core version, the tab list, console filters (print / warn / error / app), copy and clear.
 - **Editor**: per-tab undo, Lua syntax colours, error markers on the line the compiler reports, a right-click menu (cut/copy/paste, undo/redo, find, run, whitespace glyphs), a draggable splitter above the console.
-- **Find bar**: Ctrl+F opens it over the editor; Enter/F3 jumps to the next match, Shift+F3 goes back, Aa toggles case, Esc closes it. The bar reports the line it landed on or "no matches".
+- **Find and replace bar**: Ctrl+F opens it over the editor, Ctrl+H focuses the replace field; Enter/F3 jumps to the next match, Shift+F3 goes back, Aa toggles case, Esc closes it. The bar counts matches as you type. `replace` swaps the current or next match and selects the inserted text; `all` replaces every match and reports how many. Empty searches do nothing.
+- **Go to line**: Ctrl+G opens a small box; type a line (`12` or `:12`) and Enter moves the cursor there. Out-of-range numbers clamp to the last line; other text shows the valid range.
+- **Status bar**: shows the cursor position (`ln 12, col 5`), selection size (`sel N`), session state, shortcut hint and version.
 - **Command palette**: Ctrl+P lists actions (run, save, attach, find, clear console, copy output) and every script under `%APPDATA%\Caesium\workspace`; type to filter, arrows to move, Enter to run.
 
 ![The command palette filtering commands and workspace files](docs/palette.png)

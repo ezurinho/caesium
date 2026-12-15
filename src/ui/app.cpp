@@ -5,7 +5,9 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/paths.hpp"
+#include "common/nav.hpp"
 #include "common/pipe.hpp"
+#include "common/replace.hpp"
 #include "common/version.hpp"
 
 #include <TextEditor.h>
@@ -1126,8 +1128,16 @@ void App::draw_editor() {
             if (ImGui::MenuItem("Find...", "Ctrl+F")) {
                 find_open_ = true;
                 find_focus_ = true;
+                replace_focus_ = false;
                 find_status_.clear();
             }
+            if (ImGui::MenuItem("Replace...", "Ctrl+H")) {
+                find_open_ = true;
+                replace_focus_ = true;
+                find_focus_ = false;
+                find_status_.clear();
+            }
+            if (ImGui::MenuItem("Go to line...", "Ctrl+G")) open_goto();
             if (ImGui::MenuItem("Run script", "F5")) execute();
             if (ImGui::MenuItem("Whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
                 editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
@@ -1242,6 +1252,10 @@ void App::draw_status_bar() {
     ImGui::BeginChild("##status", ImVec2(0, 30), false, ImGuiWindowFlags_NoScrollbar);
     ImGui::SetCursorPos(ImVec2(14, 7));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    float left_end = 14.0f;
+    auto mark_left_end = [&]() {
+        left_end = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 16.0f;
+    };
 
     Session copy;
     std::string result;
@@ -1255,13 +1269,35 @@ void App::draw_status_bar() {
     } else {
         ImGui::TextUnformatted("disconnected · run a script in the sandbox with F5");
     }
+    mark_left_end();
     if (!result.empty()) {
         ImGui::SameLine();
         ImGui::Text(" · %s", result.c_str());
+        mark_left_end();
+    }
+    const int active = tabs_.active_index();
+    if (active >= 0 && active < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(active);
+        const TextEditor::Coordinates cursor = editor.GetCursorPosition();
+        ImGui::SameLine();
+        ImGui::Text(" · ln %d, col %d", cursor.mLine + 1, cursor.mColumn + 1);
+        mark_left_end();
+        if (editor.HasSelection()) {
+            ImGui::SameLine();
+            ImGui::Text(" · sel %zu", editor.GetSelectedText().size());
+            mark_left_end();
+        }
     }
 
-    ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 430, 7));
-    ImGui::TextUnformatted("F5 run · Ctrl+S save · Ctrl+F find · Ctrl+P files · Ctrl+Space complete");
+    const char* hint =
+        "F5 run · Ctrl+S save · Ctrl+F find · Ctrl+H replace · Ctrl+G line · Ctrl+P files · "
+        "Ctrl+Space complete";
+    const float hint_width = ImGui::CalcTextSize(hint).x;
+    const float version_width = ImGui::CalcTextSize("v0.0.0").x;
+    const float x =
+        std::max(left_end, ImGui::GetWindowWidth() - hint_width - version_width - 46.0f);
+    ImGui::SetCursorPos(ImVec2(x, 7));
+    ImGui::TextUnformatted(hint);
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
     ImGui::Text("v%s", version());
@@ -1506,13 +1542,25 @@ void App::find_next(bool backwards) {
 
 void App::draw_find_bar() {
     const Theme& theme = theme_at(theme_index_);
-    const float width = 360.0f;
+    const float width = 430.0f;
     const float x = std::max(10.0f, ImGui::GetWindowWidth() - width - 14.0f);
     ImGui::SetCursorPos(ImVec2(x, 10.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-    ImGui::BeginChild("##find-bar", ImVec2(width, 66), true,
+    ImGui::BeginChild("##find-bar", ImVec2(width, 92), true,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    auto refresh_count = [&]() {
+        const int idx = tabs_.active_index();
+        if (find_buffer_.empty() || idx < 0 || idx >= static_cast<int>(editors_.size())) {
+            find_status_.clear();
+            return;
+        }
+        const size_t count = replace::count_matches(editor_at(idx).GetText(), find_buffer_,
+                                                    find_match_case_);
+        find_status_ = count == 0 ? "no matches"
+                                  : std::to_string(count) + (count == 1 ? " match" : " matches");
+    };
 
     ImGui::SetCursorPos(ImVec2(8, 6));
     ImGui::SetNextItemWidth(width - 138.0f);
@@ -1521,8 +1569,9 @@ void App::draw_find_bar() {
         find_focus_ = false;
     }
     const bool submitted =
-        ImGui::InputTextWithHint("##find-input", "Find in file", &find_buffer_,
+        ImGui::InputTextWithHint("##find-input", "find in file", &find_buffer_,
                                  ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemEdited()) refresh_count();
     if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         find_open_ = false;
         ImGui::SetWindowFocus("##text");
@@ -1532,7 +1581,10 @@ void App::draw_find_bar() {
         find_focus_ = true;
     }
     ImGui::SameLine(0, 6);
-    if (ImGui::SmallButton("Aa")) find_match_case_ = !find_match_case_;
+    if (ImGui::SmallButton("Aa")) {
+        find_match_case_ = !find_match_case_;
+        refresh_count();
+    }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
     ImGui::SameLine(0, 4);
     if (ImGui::SmallButton("up")) {
@@ -1547,10 +1599,25 @@ void App::draw_find_bar() {
     ImGui::SameLine(0, 4);
     if (ImGui::SmallButton("x")) find_open_ = false;
 
-    ImGui::SetCursorPos(ImVec2(10, 36));
+    ImGui::SetCursorPos(ImVec2(8, 33));
+    ImGui::SetNextItemWidth(width - 138.0f);
+    if (replace_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        replace_focus_ = false;
+    }
+    const bool replace_submitted =
+        ImGui::InputTextWithHint("##replace-input", "replace with", &replace_buffer_,
+                                 ImGuiInputTextFlags_EnterReturnsTrue);
+    if (replace_submitted) replace_one();
+    ImGui::SameLine(0, 6);
+    if (ImGui::SmallButton("replace")) replace_one();
+    ImGui::SameLine(0, 4);
+    if (ImGui::SmallButton("all")) replace_all_matches();
+
+    ImGui::SetCursorPos(ImVec2(10, 64));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     if (find_status_.empty()) {
-        ImGui::TextUnformatted("F3 next · Shift+F3 previous · Esc closes");
+        ImGui::TextUnformatted("enter next · F3 next · Shift+F3 back · Ctrl+H replace");
     } else {
         ImGui::TextUnformatted(find_status_.c_str());
     }
@@ -1558,6 +1625,133 @@ void App::draw_find_bar() {
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
+}
+
+void App::replace_one() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size()) || find_buffer_.empty()) {
+        find_status_ = "enter text to find";
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t search_from = cursor;
+    if (editor.HasSelection()) {
+        const std::string selected = editor.GetSelectedText();
+        const bool same = find_match_case_ ? selected == find_buffer_
+                                           : lower_ascii(selected) == lower_ascii(find_buffer_);
+        if (same && cursor >= selected.size()) search_from = cursor - selected.size();
+    }
+    const replace::Result result =
+        replace::replace_next(text, search_from, find_buffer_, replace_buffer_, find_match_case_);
+    if (!result.ok) {
+        find_status_ = "no matches";
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start = coordinates_for_offset(result.text, result.offset);
+    const TextEditor::Coordinates end =
+        coordinates_for_offset(result.text, result.offset + result.length);
+    editor.SetSelection(start, end);
+    editor.SetCursorPosition(end);
+    sync_active_tab();
+    touch_state();
+    find_status_ = "replaced · line " + std::to_string(start.mLine + 1);
+}
+
+void App::replace_all_matches() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size()) || find_buffer_.empty()) {
+        find_status_ = "enter text to find";
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const replace::Result result =
+        replace::replace_all(text, find_buffer_, replace_buffer_, find_match_case_);
+    if (!result.ok || result.count == 0) {
+        find_status_ = "no matches";
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start = coordinates_for_offset(result.text, result.offset);
+    const TextEditor::Coordinates end =
+        coordinates_for_offset(result.text, result.offset + result.length);
+    editor.SetSelection(start, end);
+    editor.SetCursorPosition(end);
+    sync_active_tab();
+    touch_state();
+    find_status_ = std::to_string(result.count) + " replaced";
+    toasts_.push_back(Toast{find_status_, GetTickCount64() + 2200, false});
+    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+}
+
+void App::open_goto() {
+    goto_open_ = true;
+    goto_focus_ = true;
+    goto_query_.clear();
+    goto_status_.clear();
+}
+
+void App::draw_goto() {
+    if (!goto_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(360.0f, viewport->WorkSize.x - 40.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + 96.0f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(width, 88.0f), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 12));
+    if (ImGui::Begin("##goto", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::SetNextItemWidth(-1.0f);
+        if (goto_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            goto_focus_ = false;
+        }
+        const bool submitted = ImGui::InputTextWithHint(
+            "##goto-input", "go to line · enter jumps · esc closes", &goto_query_,
+            ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) goto_open_ = false;
+        if (submitted && goto_open_) {
+            const int idx = tabs_.active_index();
+            if (idx < 0 || idx >= static_cast<int>(editors_.size())) {
+                goto_status_ = "no tab open";
+            } else {
+                TextEditor& editor = editor_at(idx);
+                const int line = nav::goto_line(goto_query_, editor.GetTotalLines());
+                if (line < 0) {
+                    goto_status_ =
+                        "enter a line from 1 to " + std::to_string(std::max(1, editor.GetTotalLines()));
+                } else {
+                    editor.SetCursorPosition(TextEditor::Coordinates(line, 0));
+                    goto_open_ = false;
+                    toasts_.push_back(
+                        Toast{"line " + std::to_string(line + 1), GetTickCount64() + 1800, false});
+                    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+                }
+            }
+        }
+        if (goto_open_) {
+            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            if (goto_status_.empty()) {
+                ImGui::TextUnformatted("the cursor moves to the first column");
+            } else {
+                ImGui::TextUnformatted(goto_status_.c_str());
+            }
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
 }
 
 // ---------------------------------------------------------------------------
@@ -1574,6 +1768,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"Attach to Roblox", "Ctrl+Shift+R", {}, "roblox"});
     palette_entries_.push_back({"Disconnect", "", {}, "disconnect"});
     palette_entries_.push_back({"Find in file", "Ctrl+F", {}, "find"});
+    palette_entries_.push_back({"Replace in file", "Ctrl+H", {}, "replace"});
+    palette_entries_.push_back({"Go to line", "Ctrl+G", {}, "goto"});
     palette_entries_.push_back({"Toggle whitespace glyphs", "", {}, "whitespace"});
     palette_entries_.push_back({"Clear console", "", {}, "clear_console"});
     palette_entries_.push_back({"Copy console output", "", {}, "copy_output"});
@@ -1643,7 +1839,15 @@ void App::palette_activate(int match_index) {
     else if (chosen.command == "find") {
         find_open_ = true;
         find_focus_ = true;
+        replace_focus_ = false;
         find_status_.clear();
+    } else if (chosen.command == "replace") {
+        find_open_ = true;
+        replace_focus_ = true;
+        find_focus_ = false;
+        find_status_.clear();
+    } else if (chosen.command == "goto") {
+        open_goto();
     } else if (chosen.command == "whitespace") {
         const int active = tabs_.active_index();
         if (active >= 0 && active < static_cast<int>(editors_.size())) {
@@ -1815,6 +2019,7 @@ void App::frame() {
     draw_updates_modal();
     draw_palette();
     draw_complete();
+    draw_goto();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
@@ -1829,6 +2034,11 @@ void App::frame() {
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
+    if (goto_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) goto_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space)) complete_open_at_cursor();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) attach_sandbox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) attach_roblox();
@@ -1839,8 +2049,16 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
         find_open_ = true;
         find_focus_ = true;
+        replace_focus_ = false;
         find_status_.clear();
     }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_H)) {
+        find_open_ = true;
+        replace_focus_ = true;
+        find_focus_ = false;
+        find_status_.clear();
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_G)) open_goto();
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
     if (find_open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) find_open_ = false;
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
