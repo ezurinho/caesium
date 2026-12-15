@@ -110,14 +110,14 @@ bool load_tabs(const std::wstring& file, TabsState& state) {
         const json::Value* path = item.find("path");
         const json::Value* body = item.find("text");
         if (!name || !name->is_string() || !body || !body->is_string()) continue;
-        std::string text = body->as_string();
-        if (text.size() > Tabs::kMaxTextBytes) continue;
-        total += text.size();
+        std::string tab_text = body->as_string();
+        if (tab_text.size() > Tabs::kMaxTextBytes) continue;
+        total += tab_text.size();
         if (total > Tabs::kMaxStateBytes) break;
         EditorTab tab;
         tab.name = name->as_string();
         tab.path = path && path->is_string() ? path->as_string() : std::string();
-        tab.text = std::move(text);
+        tab.text = std::move(tab_text);
         loaded.tabs.push_back(std::move(tab));
     }
     if (loaded.tabs.empty()) return false;

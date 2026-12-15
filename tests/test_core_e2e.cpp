@@ -196,6 +196,64 @@ print("after", #workspace:GetChildren())
     CHECK(broken.result.find("ok") && !broken.result.find("ok")->as_bool());
     CHECK(broken.result.find("error") && !broken.result.find("error")->as_string().empty());
 
+    const auto files = run_script(
+        pipe, reader,
+        R"LUA(
+local dir = "e2e-files"
+if isfolder(dir) then
+    for _, entry in ipairs(listfiles(dir)) do
+        if isfile(entry) then delfile(entry) end
+    end
+end
+makefolder(dir)
+writefile(dir .. "/a.txt", "one")
+appendfile(dir .. "/a.txt", "+two")
+print("content=" .. readfile(dir .. "/a.txt"))
+print("isfile=", isfile(dir .. "/a.txt"), "isfolder=", isfolder(dir), "missing=", isfile("e2e-missing.txt"))
+writefile(dir .. "/m.lua", "return 7")
+local chunk = loadfile(dir .. "/m.lua")
+print("chunk=", chunk())
+local entries = listfiles(dir)
+table.sort(entries)
+print("entries=" .. table.concat(entries, ","))
+print("traversal=", not pcall(readfile, "../escape.txt"))
+print("absolute=", not pcall(readfile, "C:/Windows/win.ini"))
+print("dotdot=", not pcall(writefile, "e2e-files/../escape.txt", "x"))
+print("delfile=", pcall(delfile, dir .. "/a.txt"), isfile(dir .. "/a.txt"))
+delfile(dir .. "/m.lua")
+print("delfolder=", pcall(delfolder, dir), isfolder(dir))
+rconsoleerr("rconsole-line")
+)LUA",
+        8000);
+    CHECK(files.got_result);
+    CHECK(files.result.find("ok") && files.result.find("ok")->as_bool());
+    CHECK(contains(files.logs, "content=one+two"));
+    CHECK(contains(files.logs, "isfile= true isfolder= true missing= false"));
+    CHECK(contains(files.logs, "chunk= 7"));
+    CHECK(contains(files.logs, "entries=e2e-files/a.txt,e2e-files/m.lua"));
+    CHECK(contains(files.logs, "traversal= true"));
+    CHECK(contains(files.logs, "absolute= true"));
+    CHECK(contains(files.logs, "dotdot= true"));
+    CHECK(contains(files.logs, "delfile= true false"));
+    CHECK(contains(files.logs, "delfolder= true false"));
+    CHECK(contains(files.logs, "rconsole-line"));
+
+    const auto request_guard = run_script(
+        pipe, reader,
+        R"LUA(
+setidentity(7)
+local response = request({ Url = "https://example.com/", Method = "POST", Body = "x" })
+print("post=", response.Success, response.StatusCode, response.StatusMessage)
+setidentity(2)
+local denied = pcall(request, { Url = "https://example.com/" })
+print("denied=", denied)
+)LUA",
+        8000);
+    CHECK(request_guard.got_result);
+    CHECK(request_guard.result.find("ok") && request_guard.result.find("ok")->as_bool());
+    CHECK(contains(request_guard.logs, "post= false 0"));
+    CHECK(contains(request_guard.logs, "denied= false"));
+
     const auto denied = run_script(pipe, reader, "HttpGet('https://example.com')", 5000);
     CHECK(denied.got_result);
     CHECK(denied.result.find("ok") && !denied.result.find("ok")->as_bool());

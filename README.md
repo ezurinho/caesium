@@ -1,15 +1,15 @@
 # CAESIUM
 
-Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with syntax highlighting and themes, a live console, a real Luau sandbox and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
+Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with syntax highlighting, in-file search and themes, a live console, a real Luau sandbox with an executor-style file/console/clipboard API, and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
 
 ![The Caesium workspace attached to the sandbox](docs/workspace.png)
 
-Release [0.2.0](https://github.com/ezurinho/caesium/releases/tag/v0.2.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+Release [0.3.0](https://github.com/ezurinho/caesium/releases/tag/v0.3.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## What works today
 
-- **Workspace**: tabbed editor with Luau syntax highlighting, swappable themes, a filterable timestamped console, an attach pill that detaches on click, running/finished status, open/save and a draggable console split. Tabs, the active tab, the theme and the console height persist in `%APPDATA%\Caesium`, so a restart comes back where it left off.
-- **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet` and a small `game`/`workspace`/`Players` stub are implemented and covered by an end-to-end test. `Instance.new` creates objects that track `Parent`, `GetChildren`, `GetDescendants`, `FindFirstChild`, `GetFullName`, `IsA` and `Destroy`.
+- **Workspace**: tabbed editor with Luau syntax highlighting, swappable themes, a filterable timestamped console, an attach pill that detaches on click, running/finished status, open/save, drag-and-drop file opening, an editor context menu, a find bar, a command palette, and a draggable console split. Tabs, the active tab, the theme and the console height persist in `%APPDATA%\Caesium`, so a restart comes back where it left off.
+- **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet`, `request`, `checkcaller`, `islclosure`, `newcclosure`, `setclipboard`, `tick`, `rconsoleprint/info/warn/err/clear`, a `game`/`workspace`/`Players` stub and a workspace-scoped file API (`writefile`, `appendfile`, `readfile`, `isfile`, `isfolder`, `listfiles`, `makefolder`, `delfile`, `delfolder`, `loadfile`, `dofile`) are implemented and covered by the end-to-end test. `Instance.new` creates objects that track `Parent`, `GetChildren`, `GetDescendants`, `FindFirstChild`, `GetFullName`, `IsA` and `Destroy`.
 - **Attach**: the workspace injects `caesium-core.dll` with `OpenProcess` + `VirtualAllocEx` + `CreateRemoteThread(LoadLibraryW)`, then speaks a length-prefixed pipe protocol. A test injects into a real helper process, runs Luau and reads the result.
 - **Player diagnostics**: when `RobloxPlayerBeta.dll` is present, the core loads `caesium-signatures.json`, scans the module for every pattern and resolves its pointer chain with guarded reads. The resolved table is returned by **Diagnose**.
 - **Updates**: **Updates** shows installed, latest and published versions, the release notes, **check now**, **download update** and **install and restart**. The launch check uses a six-hour cache; a click always asks. A download is verified against the release's `SHA256SUMS.txt` before it is staged, and the installer waits for the app to exit before replacing the exe.
@@ -24,19 +24,24 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 
-Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **F3**/**Shift+F3** step matches, **Ctrl+P** opens the command palette, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
 
 ## Interface
 
 - **Chrome**: process picker, Attach and Sandbox, a session pill with the pid that doubles as detach, the update chip and the theme picker.
 - **Sidebar**: session card with the core version, the tab list, console filters (print / warn / error / app), copy and clear.
-- **Editor**: per-tab undo, Lua syntax colours, error markers on the line the compiler reports, a draggable splitter above the console.
+- **Editor**: per-tab undo, Lua syntax colours, error markers on the line the compiler reports, a right-click menu (cut/copy/paste, undo/redo, find, run, whitespace glyphs), a draggable splitter above the console.
+- **Find bar**: Ctrl+F opens it over the editor; Enter/F3 jumps to the next match, Shift+F3 goes back, Aa toggles case, Esc closes it. The bar reports the line it landed on or "no matches".
+- **Command palette**: Ctrl+P lists actions (run, save, attach, find, clear console, copy output) and every script under `%APPDATA%\Caesium\workspace`; type to filter, arrows to move, Enter to run.
+
+![The command palette filtering commands and workspace files](docs/palette.png)
+- **Drag and drop**: dropping `.lua`/`.luau`/text files on the window opens them as tabs.
 - **Themes**: Caesium, Carbon, Midnight and Daylight. The whole workspace follows, including the editor palette, and the choice survives a restart.
 - **Console**: timestamps, level colours, follow-scroll, counts for warnings and errors.
 
 ## Scripts
 
-`scripts/` holds four runnable examples: `hello.lua` (print, identity), `tasks.lua` (spawn/defer/delay ordering), `instance.lua` (game, Players and a parented Instance) and `http.lua` (`HttpGet` behind identity 7). Each one is exercised by the core test.
+`scripts/` holds five runnable examples: `hello.lua` (print, identity), `tasks.lua` (spawn/defer/delay ordering), `instance.lua` (game, Players and a parented Instance), `http.lua` (`HttpGet` behind identity 7) and `files.lua` (workspace file API, `loadfile`/`dofile`, `rconsole*`, `request`). Each one is exercised by the core test.
 
 The same runtime is available from the command line, which is useful in CI or when the UI is not needed:
 
@@ -68,7 +73,7 @@ Outputs land in `build\bin\Release`:
 ## Tests
 
 - `common`: JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes.
-- `core-e2e`: loads the real DLL, connects to its pipe, runs Luau, checks `print`, `task.spawn`, `task.defer`, `Instance.new` with parent/children semantics, a compile error, the `HttpGet` identity gate and diagnostics.
+- `core-e2e`: loads the real DLL, connects to its pipe, runs Luau, checks `print`, `task.spawn`, `task.defer`, `Instance.new` with parent/children semantics, a compile error, the file API (`writefile`/`appendfile`/`readfile`/`listfiles`/`loadfile`/`delfile`/`delfolder` and the path-escape guards), `rconsole*`, the `request` method/identity gates, the `HttpGet` identity gate and diagnostics.
 - `inject`: starts a helper process, injects the core, confirms the module is listed, refuses a second injection, runs a script over the pipe and reads the output.
 
 ## Updates

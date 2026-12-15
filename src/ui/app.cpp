@@ -252,6 +252,13 @@ void App::poll_targets() {
 }
 
 void App::push(std::string level, std::string text) {
+    // rconsoleclear arrives as a log line with level "clear"; it wipes the
+    // buffer instead of adding a line of its own.
+    if (level == "clear") {
+        std::lock_guard lock(console_mutex_);
+        console_.clear();
+        return;
+    }
     // Prints belong in the log; only warnings, errors and app events pop a
     // toast, otherwise a chatty script buries the editor in notifications.
     const bool toast = level != "print" && level != "info";
@@ -547,7 +554,10 @@ void App::open_script() {
     dialog.nMaxFile = static_cast<DWORD>(std::size(file));
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&dialog)) return;
+    open_path(file);
+}
 
+void App::open_path(const std::wstring& file) {
     const std::string path_utf8 = utf8(file);
     if (const int existing = tabs_.find_path(path_utf8); existing >= 0) {
         select_tab(existing);
@@ -555,7 +565,11 @@ void App::open_script() {
     }
     const auto text = paths::read_text(file);
     if (!text) {
-        push("error", "could not read the selected file");
+        push("error", "could not read " + path_utf8);
+        return;
+    }
+    if (text->size() > proto::kMaxScriptBytes) {
+        push("error", path_utf8 + " exceeds the 1 MiB editor cap");
         return;
     }
     if (static_cast<int>(tabs_.count()) >= static_cast<int>(Tabs::kMaxTabs)) {
@@ -570,6 +584,10 @@ void App::open_script() {
     select_tab(index);
     touch_state();
     push("app", "opened " + path_utf8);
+}
+
+void App::queue_drop(std::wstring path) {
+    if (!path.empty()) pending_drops_.push_back(std::move(path));
 }
 
 void App::save_script(bool save_as) {
@@ -1021,7 +1039,7 @@ void App::draw_tab_strip() {
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     ImGui::SetCursorPosY(15);
-    if (ImGui::GetWindowWidth() > 900) ImGui::TextUnformatted("ctrl+t new · ctrl+w close");
+    if (ImGui::GetWindowWidth() > 900) ImGui::TextUnformatted("ctrl+t new · ctrl+w close · ctrl+p files");
     ImGui::PopStyleColor();
 
     ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 236, 8));
@@ -1053,10 +1071,35 @@ void App::draw_editor() {
     ImGui::BeginChild("##editor", ImVec2(0, height), false);
     const int index = tabs_.active_index();
     if (index >= 0 && index < static_cast<int>(editors_.size())) {
-        editor_at(index).Render("##text");
+        TextEditor& editor = editor_at(index);
+        editor.Render("##text");
+        const bool over_editor = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+        if (over_editor && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            ImGui::OpenPopup("##editor-menu");
+        }
+        if (ImGui::BeginPopup("##editor-menu")) {
+            if (ImGui::MenuItem("Cut", "Ctrl+X", false, editor.HasSelection())) editor.Cut();
+            if (ImGui::MenuItem("Copy", "Ctrl+C", false, editor.HasSelection())) editor.Copy();
+            if (ImGui::MenuItem("Paste", "Ctrl+V")) editor.Paste();
+            if (ImGui::MenuItem("Select all", "Ctrl+A")) editor.SelectAll();
+            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, editor.CanUndo())) editor.Undo();
+            if (ImGui::MenuItem("Redo", "Ctrl+Y", false, editor.CanRedo())) editor.Redo();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Find...", "Ctrl+F")) {
+                find_open_ = true;
+                find_focus_ = true;
+                find_status_.clear();
+            }
+            if (ImGui::MenuItem("Run script", "F5")) execute();
+            if (ImGui::MenuItem("Whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
+                editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
+            }
+            ImGui::EndPopup();
+        }
     } else {
         ImGui::TextUnformatted("No tab open.");
     }
+    if (find_open_) draw_find_bar();
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -1180,7 +1223,7 @@ void App::draw_status_bar() {
     }
 
     ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 360, 7));
-    ImGui::TextUnformatted("F5 run · Ctrl+S save · Ctrl+Shift+S sandbox");
+    ImGui::TextUnformatted("F5 run · Ctrl+S save · Ctrl+F find · Ctrl+P files");
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
     ImGui::Text("v%s", version());
@@ -1347,11 +1390,352 @@ void App::draw_toasts() {
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Find bar
+
+namespace {
+
+std::string lower_ascii(std::string text) {
+    for (char& item : text) {
+        if (item >= 'A' && item <= 'Z') item = static_cast<char>(item - 'A' + 'a');
+    }
+    return text;
+}
+
+TextEditor::Coordinates coordinates_for_offset(const std::string& text, size_t offset) {
+    TextEditor::Coordinates result;
+    offset = std::min(offset, text.size());
+    for (size_t i = 0; i < offset; ++i) {
+        if (text[i] == '\n') {
+            ++result.mLine;
+            result.mColumn = 0;
+        } else {
+            ++result.mColumn;
+        }
+    }
+    return result;
+}
+
+size_t offset_for_coordinates(const std::string& text,
+                              const TextEditor::Coordinates& coordinates) {
+    int line = 0;
+    size_t offset = 0;
+    while (offset < text.size() && line < coordinates.mLine) {
+        if (text[offset] == '\n') ++line;
+        ++offset;
+    }
+    if (offset + static_cast<size_t>(std::max(0, coordinates.mColumn)) > text.size()) {
+        return text.size();
+    }
+    return offset + static_cast<size_t>(std::max(0, coordinates.mColumn));
+}
+
+} // namespace
+
+void App::find_next(bool backwards) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size()) || find_buffer_.empty()) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const std::string haystack = find_match_case_ ? text : lower_ascii(text);
+    const std::string needle = find_match_case_ ? find_buffer_ : lower_ascii(find_buffer_);
+    const size_t length = needle.size();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    constexpr size_t kNone = std::string::npos;
+
+    size_t position = kNone;
+    const bool at_match_end = cursor >= length && cursor <= text.size() &&
+                              haystack.compare(cursor - length, length, needle) == 0;
+    if (backwards) {
+        const size_t limit = at_match_end ? cursor - length : cursor;
+        if (limit > 0) position = haystack.rfind(needle, limit - 1);
+        if (position == kNone) position = haystack.rfind(needle);
+    } else {
+        if (cursor < haystack.size()) position = haystack.find(needle, cursor);
+        if (position == kNone) position = haystack.find(needle, 0);
+    }
+    if (position == kNone) {
+        find_status_ = "no matches";
+        return;
+    }
+
+    const TextEditor::Coordinates start = coordinates_for_offset(text, position);
+    const TextEditor::Coordinates end = coordinates_for_offset(text, position + length);
+    editor.SetSelection(start, end);
+    editor.SetCursorPosition(end);
+    find_status_ = "line " + std::to_string(start.mLine + 1);
+}
+
+void App::draw_find_bar() {
+    const Theme& theme = theme_at(theme_index_);
+    const float width = 360.0f;
+    const float x = std::max(10.0f, ImGui::GetWindowWidth() - width - 14.0f);
+    ImGui::SetCursorPos(ImVec2(x, 10.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+    ImGui::BeginChild("##find-bar", ImVec2(width, 66), true,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    ImGui::SetCursorPos(ImVec2(8, 6));
+    ImGui::SetNextItemWidth(width - 138.0f);
+    if (find_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        find_focus_ = false;
+    }
+    const bool submitted =
+        ImGui::InputTextWithHint("##find-input", "Find in file", &find_buffer_,
+                                 ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        find_open_ = false;
+        ImGui::SetWindowFocus("##text");
+    }
+    if (submitted) {
+        find_next(!ImGui::GetIO().KeyShift);
+        find_focus_ = true;
+    }
+    ImGui::SameLine(0, 6);
+    if (ImGui::SmallButton("Aa")) find_match_case_ = !find_match_case_;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
+    ImGui::SameLine(0, 4);
+    if (ImGui::SmallButton("Up")) {
+        find_next(true);
+        find_focus_ = true;
+    }
+    ImGui::SameLine(0, 4);
+    if (ImGui::SmallButton("Down")) {
+        find_next(false);
+        find_focus_ = true;
+    }
+    ImGui::SameLine(0, 4);
+    if (ImGui::SmallButton("x")) find_open_ = false;
+
+    ImGui::SetCursorPos(ImVec2(10, 36));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    if (find_status_.empty()) {
+        ImGui::TextUnformatted("F3 next · Shift+F3 previous · Esc closes");
+    } else {
+        ImGui::TextUnformatted(find_status_.c_str());
+    }
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Quick open palette
+
+void App::palette_refresh() {
+    palette_entries_.clear();
+    palette_entries_.push_back({"New tab", "Ctrl+T", {}, "new"});
+    palette_entries_.push_back({"Open file...", "Ctrl+O", {}, "open"});
+    palette_entries_.push_back({"Save", "Ctrl+S", {}, "save"});
+    palette_entries_.push_back({"Save as...", "Ctrl+Shift+S", {}, "save_as"});
+    palette_entries_.push_back({"Run script", "F5", {}, "run"});
+    palette_entries_.push_back({"Attach sandbox", "Ctrl+Shift+S", {}, "sandbox"});
+    palette_entries_.push_back({"Attach to Roblox", "Ctrl+Shift+R", {}, "roblox"});
+    palette_entries_.push_back({"Disconnect", "", {}, "disconnect"});
+    palette_entries_.push_back({"Find in file", "Ctrl+F", {}, "find"});
+    palette_entries_.push_back({"Toggle whitespace glyphs", "", {}, "whitespace"});
+    palette_entries_.push_back({"Clear console", "", {}, "clear_console"});
+    palette_entries_.push_back({"Copy console output", "", {}, "copy_output"});
+
+    for (size_t i = 0; i < tabs_.count(); ++i) {
+        const EditorTab& tab = tabs_.items()[i];
+        palette_entries_.push_back({"Go to tab: " + tab.name + (tab.dirty ? " *" : ""),
+                                    "tab " + std::to_string(i + 1), {}, "tab:" + std::to_string(i)});
+    }
+
+    // Workspace files: anything the sandbox file API wrote and the usual
+    // script extensions anywhere under the workspace folder.
+    static const char* kExtensions[] = {".lua", ".luau", ".txt", ".json", ".md"};
+    const std::wstring root_text = paths::join(paths::app_data_directory(), L"workspace");
+    std::error_code code;
+    std::filesystem::recursive_directory_iterator it(std::filesystem::path(root_text), code);
+    const std::filesystem::recursive_directory_iterator end;
+    int added = 0;
+    while (!code && it != end && added < 240) {
+        const auto& entry = *it;
+        it.increment(code);
+        if (!entry.is_regular_file(code)) continue;
+        const std::wstring name = entry.path().filename().wstring();
+        const std::string name_utf8 = utf8(name);
+        const std::string lower = lower_ascii(name_utf8);
+        bool wanted = false;
+        for (const char* extension : kExtensions) {
+            const size_t length = std::strlen(extension);
+            if (lower.size() >= length && lower.compare(lower.size() - length, length, extension) == 0) {
+                wanted = true;
+                break;
+            }
+        }
+        if (!wanted) continue;
+        std::error_code relative_code;
+        const auto relative = std::filesystem::relative(entry.path(), std::filesystem::path(root_text),
+                                                        relative_code);
+        if (relative_code) continue;
+        palette_entries_.push_back({name_utf8, "workspace/" + utf8(relative.generic_wstring()),
+                                    entry.path().wstring(), "file"});
+        ++added;
+    }
+}
+
+void App::palette_open() {
+    palette_refresh();
+    palette_is_open_ = true;
+    palette_focus_ = true;
+    palette_query_.clear();
+    palette_selected_ = 0;
+    palette_refreshed_at_ = GetTickCount64();
+}
+
+void App::palette_activate(int match_index) {
+    if (match_index < 0 || match_index >= static_cast<int>(palette_matches_.size())) return;
+    const PaletteEntry chosen =
+        palette_entries_[static_cast<size_t>(palette_matches_[static_cast<size_t>(match_index)])];
+    palette_is_open_ = false;
+    if (chosen.command == "new") new_tab();
+    else if (chosen.command == "open") open_script();
+    else if (chosen.command == "save") save_script(false);
+    else if (chosen.command == "save_as") save_script(true);
+    else if (chosen.command == "run") execute();
+    else if (chosen.command == "sandbox") attach_sandbox();
+    else if (chosen.command == "roblox") attach_roblox();
+    else if (chosen.command == "disconnect") disconnect();
+    else if (chosen.command == "find") {
+        find_open_ = true;
+        find_focus_ = true;
+        find_status_.clear();
+    } else if (chosen.command == "whitespace") {
+        const int active = tabs_.active_index();
+        if (active >= 0 && active < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(active);
+            editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
+        }
+    } else if (chosen.command == "clear_console") {
+        std::lock_guard lock(console_mutex_);
+        console_.clear();
+    } else if (chosen.command == "copy_output") {
+        std::string text;
+        {
+            std::lock_guard lock(console_mutex_);
+            for (const auto& line : console_) {
+                text += "[" + line.level + "] " + line.text + "\n";
+            }
+        }
+        ImGui::SetClipboardText(text.c_str());
+        push("app", "output copied");
+    } else if (chosen.command.rfind("tab:", 0) == 0) {
+        select_tab(std::atoi(chosen.command.c_str() + 4));
+    } else if (chosen.command == "file") {
+        open_path(chosen.path);
+    }
+}
+
+void App::draw_palette() {
+    if (!palette_is_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+
+    // Substring match over label and detail; commands stay above files/tabs
+    // because they were inserted first and the sort is stable.
+    palette_matches_.clear();
+    const std::string query = lower_ascii(palette_query_);
+    for (size_t i = 0; i < palette_entries_.size(); ++i) {
+        if (query.empty() ||
+            lower_ascii(palette_entries_[i].label).find(query) != std::string::npos ||
+            lower_ascii(palette_entries_[i].detail).find(query) != std::string::npos) {
+            palette_matches_.push_back(static_cast<int>(i));
+        }
+    }
+    constexpr int kMaxShown = 10;
+    const int shown = std::min<int>(static_cast<int>(palette_matches_.size()), kMaxShown);
+    if (palette_selected_ >= shown) palette_selected_ = std::max(0, shown - 1);
+
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x +
+                                       ImGui::GetMainViewport()->WorkSize.x * 0.5f,
+                                   96.0f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(580.0f, 58.0f + std::max(1, shown) * 30.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 12));
+    if (ImGui::Begin("##palette", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::SetNextItemWidth(-1.0f);
+        if (palette_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            palette_focus_ = false;
+        }
+        const bool submitted = ImGui::InputTextWithHint("##palette-input", "Type a command, file or tab...",
+                                                        &palette_query_,
+                                                        ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            palette_is_open_ = false;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) && shown > 0) {
+            palette_selected_ = (palette_selected_ + 1) % shown;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true) && shown > 0) {
+            palette_selected_ = (palette_selected_ + shown - 1) % shown;
+        } else if (submitted && shown > 0) {
+            palette_activate(palette_selected_);
+        }
+
+        ImGui::Dummy(ImVec2(0, 4));
+        if (shown == 0) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted("no matches");
+            ImGui::PopStyleColor();
+        }
+        for (int row = 0; row < shown; ++row) {
+            const PaletteEntry& entry = palette_entries_[static_cast<size_t>(
+                palette_matches_[static_cast<size_t>(row)])];
+            ImGui::PushID(row);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const bool selected = row == palette_selected_;
+            ImGui::PushStyleColor(ImGuiCol_Header, color_of(theme, ThemeField::Accent));
+            if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_None,
+                                  ImVec2(0, 28))) {
+                palette_activate(row);
+            }
+            ImGui::PopStyleColor();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            if (selected) {
+                draw->AddRectFilled(ImVec2(pos.x, pos.y), ImVec2(pos.x + 3, pos.y + 28),
+                                    ImGui::GetColorU32(color_of(theme, ThemeField::Accent)), 1.0f);
+            }
+            draw->AddText(ImVec2(pos.x + 12, pos.y + 6),
+                          ImGui::GetColorU32(color_of(theme, ThemeField::Text)), entry.label.c_str());
+            if (!entry.detail.empty()) {
+                const ImVec2 size = ImGui::CalcTextSize(entry.detail.c_str());
+                draw->AddText(ImVec2(pos.x + ImGui::GetContentRegionAvail().x - size.x - 8,
+                                     pos.y + 6),
+                              ImGui::GetColorU32(color_of(theme, ThemeField::TextFaint)),
+                              entry.detail.c_str());
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+// ---------------------------------------------------------------------------
 // Frame
 
 void App::frame() {
     if (!state_load_attempted_) load_state();
     drain_actions();
+    if (!pending_drops_.empty()) {
+        std::vector<std::wstring> drops;
+        drops.swap(pending_drops_);
+        for (const std::wstring& path : drops) {
+            std::error_code code;
+            if (std::filesystem::is_regular_file(std::filesystem::path(path), code)) open_path(path);
+        }
+    }
+    if (palette_is_open_ && GetTickCount64() - palette_refreshed_at_ > 4000) palette_refresh();
 
     if (!update_started_) {
         update_started_ = true;
@@ -1387,15 +1771,29 @@ void App::frame() {
     ImGui::End();
 
     draw_updates_modal();
+    draw_palette();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
     // shifted chords are tested first so Ctrl+Shift+S never also saves.
+    if (palette_is_open_) {
+        // The palette owns the keyboard while it is visible.
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) attach_sandbox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) attach_roblox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) new_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) palette_open();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
+        find_open_ = true;
+        find_focus_ = true;
+        find_status_.clear();
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
+    if (find_open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) find_open_ = false;
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
 }
 

@@ -20,6 +20,10 @@ The UI is immediate mode, so state lives in `App`. Each open tab owns a `TextEdi
 
 The chrome lays its right cluster out from the right edge inward, so the session pill can grow with the pid without colliding with the theme and update controls. The attach pill is the detach button.
 
+The command palette (`palette_*`) is rebuilt when it opens and refreshed every four seconds while visible, so files written by a running script show up. It lists commands, tabs and files under the sandbox workspace. The find bar (`find_next`, `draw_find_bar`) scans the active editor's text case-insensitively unless Aa is on, converts between byte offsets and `TextEditor::Coordinates`, and selects the match. Dropped files arrive through `WM_DROPFILES` in `main.cpp` and are queued with `App::queue_drop`, then opened at the start of the next frame.
+
+All pipe I/O on the client side is serialized by `io_mutex_`: the reader thread polls `pipe::available` (a `PeekNamedPipe`) and only issues a `ReadFile` when bytes are waiting, so the UI thread's `write_frame` never stalls behind a blocking read on the same synchronous handle.
+
 
 ## Protocol
 
@@ -34,6 +38,8 @@ The pipe name derives from the target pid on both sides: `\\.\pipe\caesium-works
 The bootstrap installs the executor globals in Luau itself: services, a `Player`, a camera and `Instance.new`. Instances are plain tables registered in a weak table; `GetChildren` filters it by `Parent`, so parenting, orphan checks and `GetFullName` behave like the engine without pretending to simulate it.
 
 `task.spawn` runs inline. `task.defer` and `task.delay` push onto a registry-backed queue capped at 64 entries, drained after the main chunk in insertion order. The sandbox has no scheduler clock, so `task.delay` does not wait.
+
+`SandboxRuntime::resolve_path` maps a Luau path to `%APPDATA%\Caesium\workspace\<segments>`: it rejects empty paths, paths over 512 characters, leading slashes, drive letters (`X:`), `..` segments, segments ending in a dot or space, and the characters Windows forbids. The file API, `loadfile` and `dofile` all go through it. `rconsoleclear` is emitted as a log line with level `clear`, which the workspace interprets as "wipe the console buffer" inside `App::push`.
 
 ## Injection
 

@@ -9,6 +9,7 @@
 #include <imgui_impl_win32.h>
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstdio>
 #include <string>
@@ -90,9 +91,26 @@ void destroy_device() {
 }
 
 
+cae::ui::App* g_app = nullptr;
+
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-    if (ImGui_ImplWin32_WndProcHandler(window, message, wparam, lparam)) return true;
+    if (message != WM_DROPFILES && ImGui_ImplWin32_WndProcHandler(window, message, wparam, lparam)) return true;
     switch (message) {
+    case WM_DROPFILES: {
+        const auto drop = reinterpret_cast<HDROP>(wparam);
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFFu, nullptr, 0);
+        for (UINT i = 0; i < count && i < 16; ++i) {
+            const UINT length = DragQueryFileW(drop, i, nullptr, 0);
+            if (length == 0 || length > 1024) continue;
+            std::wstring path(length + 1, L'\0');
+            const UINT written = DragQueryFileW(drop, i, path.data(), length + 1);
+            path.resize(written);
+            if (g_app) g_app->queue_drop(std::move(path));
+        }
+        DragFinish(drop);
+        SetForegroundWindow(window);
+        return 0;
+    }
     case WM_SIZE:
         if (g_device && wparam != SIZE_MINIMIZED) {
             destroy_target();
@@ -197,6 +215,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (!app.initialize(window, error)) {
         MessageBoxW(window, L"The workspace could not start.", L"Caesium", MB_ICONERROR);
     }
+    g_app = &app;
+    DragAcceptFiles(window, TRUE);
 
     bool running = true;
     while (running) {
@@ -229,6 +249,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
 
     app.shutdown();
+    g_app = nullptr;
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

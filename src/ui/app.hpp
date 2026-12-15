@@ -42,6 +42,10 @@ public:
     void shutdown();
     void frame();
 
+    // Called from the window procedure when files are dropped on the window.
+    // The paths are queued and opened at the start of the next frame.
+    void queue_drop(std::wstring path);
+
     bool wants_quit() const { return quit_; }
 
 private:
@@ -154,6 +158,38 @@ private:
     ULONGLONG state_change_at_ = 0;
 
     std::vector<Toast> toasts_;
+
+    // Find bar.
+    void draw_find_bar();
+    void find_next(bool backwards);
+    bool find_open_ = false;
+    bool find_focus_ = false;
+    bool find_match_case_ = false;
+    std::string find_buffer_;
+    std::string find_status_;
+
+    // Quick open palette.
+    void draw_palette();
+    void palette_open();
+    void palette_refresh();
+    void palette_activate(int match_index);
+    struct PaletteEntry {
+        std::string label;
+        std::string detail;
+        std::wstring path;
+        std::string command;
+    };
+    std::vector<PaletteEntry> palette_entries_;
+    std::vector<int> palette_matches_;
+    bool palette_is_open_ = false;
+    bool palette_focus_ = false;
+    int palette_selected_ = 0;
+    std::string palette_query_;
+    ULONGLONG palette_refreshed_at_ = 0;
+
+    // Files dropped on the window, queued from the window procedure.
+    std::vector<std::wstring> pending_drops_;
+    void open_path(const std::wstring& file);
 };
 
 } // namespace cae::ui

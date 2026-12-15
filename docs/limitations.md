@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.1.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.3.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Player execution is not implemented
 
@@ -29,7 +29,9 @@ The release includes `caesium-signatures.json` with an empty `symbols` array. Ad
 
 ## Sandbox, not Roblox
 
-The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. `Instance.new` tracks `Parent`, children, `GetFullName` and `IsA`, but it is local data with no engine behind it: no physics, no replication, no real properties. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring` and HTTP with identity 7+.
+The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. `Instance.new` tracks `Parent`, children, `GetFullName` and `IsA`, but it is local data with no engine behind it: no physics, no replication, no real properties. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring`, the workspace file API and HTTP with identity 7+.
+
+The file API resolves every path under `%APPDATA%\Caesium\workspace` and refuses absolute paths, drive letters and `..` segments. Each read or write is capped at 16 MiB. `request` sends GET only; other methods return `Success = false` instead of being downgraded, and custom headers are not forwarded. `loadfile` compiles a workspace file into a chunk, `dofile` compiles and runs it; neither can reach files outside the workspace folder.
 
 `caesium-sandbox.exe` runs the same core without the UI, which makes it the honest way to check a script from a terminal or CI.
 

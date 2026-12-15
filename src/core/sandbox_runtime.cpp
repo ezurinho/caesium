@@ -2,14 +2,19 @@
 
 #include "common/http.hpp"
 #include "common/json.hpp"
+#include "common/paths.hpp"
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <thread>
+#include <vector>
 
 #include <lua.h>
 #include <lualib.h>
@@ -22,6 +27,9 @@ namespace {
 SandboxRuntime* g_runtime = nullptr;
 
 constexpr int kMaxTaskSteps = 64;
+// One read or one write may not exceed 16 MiB: enough for generated artifact
+// payloads, small enough that a runaway script cannot exhaust the heap.
+constexpr size_t kMaxFileBytes = 16u * 1024u * 1024u;
 
 const char kBootstrap[] = R"LUA(
 local function makeInstance(className)
@@ -175,6 +183,38 @@ std::string join_arguments(lua_State* state) {
     return text;
 }
 
+std::string utf8_from_wide(std::wstring_view text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size,
+                        nullptr, nullptr);
+    return out;
+}
+
+// Compiles a chunk and leaves the function on the stack. On failure the stack
+// is cleared and the message is returned; callers decide whether that becomes
+// a value (loadfile) or an error (dofile).
+bool compile_chunk(lua_State* state, std::string_view source, const std::string& chunk,
+                   std::string& error) {
+    lua_CompileOptions options{};
+    size_t bytecode_size = 0;
+    char* bytecode = luau_compile(source.data(), source.size(), &options, &bytecode_size);
+    if (!bytecode) {
+        error = "Luau compiler ran out of memory";
+        return false;
+    }
+    const int load = luau_load(state, chunk.c_str(), bytecode, bytecode_size, 0);
+    std::free(bytecode);
+    if (load != 0) {
+        error = stack_string(state);
+        lua_settop(state, 0);
+        return false;
+    }
+    return true;
+}
+
 int traceback(lua_State* state) {
     const char* message = lua_tostring(state, 1);
     if (message) luaL_traceback(state, state, message, 1);
@@ -223,9 +263,16 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     }
     luaL_openlibs(state_);
 
+    workspace_root_ = paths::join(paths::app_data_directory(), L"workspace");
+    {
+        std::error_code code;
+        std::filesystem::create_directories(std::filesystem::path(workspace_root_), code);
+    }
+
     set_global(state_, "print", &SandboxRuntime::l_print);
     set_global(state_, "warn", &SandboxRuntime::l_warn);
     set_global(state_, "HttpGet", &SandboxRuntime::l_http_get);
+    set_global(state_, "request", &SandboxRuntime::l_request);
     set_global(state_, "loadstring", &SandboxRuntime::l_loadstring);
     set_global(state_, "getgenv", &SandboxRuntime::l_getgenv);
     set_global(state_, "getrenv", &SandboxRuntime::l_getrenv);
@@ -234,6 +281,35 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     set_global(state_, "getthreadidentity", &SandboxRuntime::l_getidentity);
     set_global(state_, "setthreadidentity", &SandboxRuntime::l_setidentity);
     set_global(state_, "identifyexecutor", &SandboxRuntime::l_identifyexecutor);
+    set_global(state_, "checkcaller", &SandboxRuntime::l_checkcaller);
+    set_global(state_, "islclosure", &SandboxRuntime::l_islclosure);
+    set_global(state_, "iscclosure", &SandboxRuntime::l_islclosure);
+    set_global(state_, "newcclosure", &SandboxRuntime::l_newcclosure);
+    set_global(state_, "setclipboard", &SandboxRuntime::l_setclipboard);
+    set_global(state_, "toclipboard", &SandboxRuntime::l_setclipboard);
+    set_global(state_, "tick", &SandboxRuntime::l_tick);
+
+    // File API, scoped to %APPDATA%\Caesium\workspace.
+    set_global(state_, "writefile", &SandboxRuntime::l_writefile);
+    set_global(state_, "appendfile", &SandboxRuntime::l_appendfile);
+    set_global(state_, "readfile", &SandboxRuntime::l_readfile);
+    set_global(state_, "isfile", &SandboxRuntime::l_isfile);
+    set_global(state_, "isfolder", &SandboxRuntime::l_isfolder);
+    set_global(state_, "listfiles", &SandboxRuntime::l_listfiles);
+    set_global(state_, "makefolder", &SandboxRuntime::l_makefolder);
+    set_global(state_, "delfile", &SandboxRuntime::l_delfile);
+    set_global(state_, "delfolder", &SandboxRuntime::l_delfolder);
+    set_global(state_, "loadfile", &SandboxRuntime::l_loadfile);
+    set_global(state_, "dofile", &SandboxRuntime::l_dofile);
+
+    // Console aliases route into the workspace console at the script's level.
+    set_global(state_, "rconsoleprint", &SandboxRuntime::l_rconsoleprint);
+    set_global(state_, "consoleprint", &SandboxRuntime::l_rconsoleprint);
+    set_global(state_, "rconsoleinfo", &SandboxRuntime::l_rconsoleinfo);
+    set_global(state_, "rconsolewarn", &SandboxRuntime::l_rconsolewarn);
+    set_global(state_, "rconsoleerr", &SandboxRuntime::l_rconsoleerr);
+    set_global(state_, "rconsoleclear", &SandboxRuntime::l_rconsoleclear);
+    set_global(state_, "consoleclear", &SandboxRuntime::l_rconsoleclear);
 
     lua_createtable(state_, 0, 4);
     lua_pushcfunction(state_, &SandboxRuntime::l_task_wait, "wait");
@@ -300,10 +376,15 @@ std::string SandboxRuntime::describe() const {
     root["identity"] = identity_;
     root["max_script_bytes"] = 1024 * 1024;
     json::Value api = json::Value::array();
-    for (const char* name : {"print", "warn", "HttpGet", "loadstring", "getgenv", "getrenv",
-                             "getidentity", "setidentity", "identifyexecutor", "task.wait",
-                             "task.spawn", "task.defer", "task.delay", "game", "workspace",
-                             "Instance"}) {
+    for (const char* name : {"print", "warn", "HttpGet", "request", "loadstring", "getgenv",
+                             "getrenv", "getidentity", "setidentity", "getthreadidentity",
+                             "setthreadidentity", "identifyexecutor", "checkcaller", "islclosure",
+                             "iscclosure", "newcclosure", "setclipboard", "toclipboard", "tick",
+                             "writefile", "appendfile", "readfile", "isfile", "isfolder",
+                             "listfiles", "makefolder", "delfile", "delfolder", "loadfile",
+                             "dofile", "rconsoleprint", "rconsoleinfo", "rconsolewarn",
+                             "rconsoleerr", "rconsoleclear", "task.wait", "task.spawn",
+                             "task.defer", "task.delay", "game", "workspace", "Instance"}) {
         api.push_back(name);
     }
     root["api"] = std::move(api);
@@ -548,6 +629,463 @@ int SandboxRuntime::l_task_delay(lua_State* state) {
     luaL_checktype(state, 2, LUA_TFUNCTION);
     lua_remove(state, 1);
     return l_task_defer(state);
+}
+
+// ---------------------------------------------------------------------------
+// File API
+
+bool SandboxRuntime::resolve_path(std::string_view relative, std::wstring& full,
+                                  std::string& error) const {
+    full.clear();
+    if (relative.empty()) {
+        error = "the path is empty";
+        return false;
+    }
+    if (relative.size() > 512) {
+        error = "the path exceeds 512 characters";
+        return false;
+    }
+    if (relative.front() == '/' || relative.front() == '\\') {
+        error = "paths are relative to the Caesium workspace folder";
+        return false;
+    }
+    if (relative.size() >= 2 && relative[1] == ':') {
+        error = "drive letters are not allowed";
+        return false;
+    }
+    if (workspace_root_.empty()) {
+        error = "the workspace folder is not ready";
+        return false;
+    }
+
+    const std::wstring text = utf8_to_wide(relative);
+    std::wstring joined = workspace_root_;
+    std::wstring segment;
+    for (size_t index = 0; index <= text.size(); ++index) {
+        const wchar_t character = index < text.size() ? text[index] : L'/';
+        if (character == L'/' || character == L'\\') {
+            if (segment == L"..") {
+                error = "parent traversal is not allowed";
+                return false;
+            }
+            if (!segment.empty() && segment != L".") {
+                // Win32 strips trailing dots and spaces from a segment, which
+                // would turn "a." into "a" and defeat the checks above.
+                if (segment.back() == L' ' || segment.back() == L'.') {
+                    error = "a path segment ends with a space or a dot";
+                    return false;
+                }
+                for (const wchar_t item : segment) {
+                    if (item == L'<' || item == L'>' || item == L':' || item == L'"' ||
+                        item == L'|' || item == L'?' || item == L'*' || item < 32) {
+                        error = "the path contains a character Windows does not allow";
+                        return false;
+                    }
+                }
+                joined.push_back(L'\\');
+                joined.append(segment);
+            }
+            segment.clear();
+            continue;
+        }
+        segment.push_back(character);
+    }
+    full = joined;
+    return true;
+}
+
+std::optional<std::string> SandboxRuntime::read_workspace_file(lua_State* state, const char* api,
+                                                               std::string& chunk_name) {
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    chunk_name.assign(relative, length);
+    std::wstring full;
+    std::string error;
+    if (!resolve_path(std::string_view(relative, length), full, error)) {
+        luaL_error(state, "%s: %s", api, error.c_str());
+    }
+    std::error_code code;
+    if (!std::filesystem::is_regular_file(std::filesystem::path(full), code)) {
+        luaL_error(state, "%s: %s does not exist or is not a file", api, chunk_name.c_str());
+    }
+    const auto size = std::filesystem::file_size(std::filesystem::path(full), code);
+    if (code) luaL_error(state, "%s: could not measure %s", api, chunk_name.c_str());
+    if (size > kMaxFileBytes) {
+        luaL_error(state, "%s: %s exceeds the %d MiB file cap", api, chunk_name.c_str(),
+                   static_cast<int>(kMaxFileBytes >> 20));
+    }
+    std::ifstream file(std::filesystem::path(full), std::ios::binary);
+    if (!file) luaL_error(state, "%s: could not open %s", api, chunk_name.c_str());
+    std::string data(static_cast<size_t>(size), '\0');
+    if (size != 0) file.read(data.data(), static_cast<std::streamsize>(size));
+    if (!file) luaL_error(state, "%s: could not read %s", api, chunk_name.c_str());
+    return data;
+}
+
+int SandboxRuntime::write_file(lua_State* state, const char* api, bool append) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    size_t path_length = 0;
+    const char* relative = luaL_checklstring(state, 1, &path_length);
+    size_t data_length = 0;
+    const char* data = luaL_checklstring(state, 2, &data_length);
+    if (data_length > kMaxFileBytes) {
+        luaL_error(state, "%s: data exceeds the %d MiB file cap", api,
+                   static_cast<int>(kMaxFileBytes >> 20));
+    }
+    std::wstring full;
+    std::string error;
+    if (!g_runtime->resolve_path(std::string_view(relative, path_length), full, error)) {
+        luaL_error(state, "%s: %s", api, error.c_str());
+    }
+    const std::filesystem::path target(full);
+    std::error_code code;
+    if (std::filesystem::is_directory(target, code)) {
+        luaL_error(state, "%s: %.*s is a folder", api, static_cast<int>(path_length), relative);
+    }
+    std::filesystem::create_directories(target.parent_path(), code);
+    std::ofstream file(target, std::ios::binary | (append ? std::ios::app : std::ios::trunc));
+    if (!file) {
+        luaL_error(state, "%s: could not open %.*s for writing", api,
+                   static_cast<int>(path_length), relative);
+    }
+    if (data_length != 0) file.write(data, static_cast<std::streamsize>(data_length));
+    file.flush();
+    if (!file) {
+        luaL_error(state, "%s: writing %.*s failed", api, static_cast<int>(path_length), relative);
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_writefile(lua_State* state) {
+    return write_file(state, "writefile", false);
+}
+
+int SandboxRuntime::l_appendfile(lua_State* state) {
+    return write_file(state, "appendfile", true);
+}
+
+int SandboxRuntime::l_readfile(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    std::string chunk_name;
+    const auto data = g_runtime->read_workspace_file(state, "readfile", chunk_name);
+    lua_pushlstring(state, data->data(), data->size());
+    return 1;
+}
+
+int SandboxRuntime::l_isfile(lua_State* state) {
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    std::wstring full;
+    std::string error;
+    bool exists = false;
+    if (g_runtime && g_runtime->resolve_path(std::string_view(relative, length), full, error)) {
+        std::error_code code;
+        exists = std::filesystem::is_regular_file(std::filesystem::path(full), code) && !code;
+    }
+    lua_pushboolean(state, exists ? 1 : 0);
+    return 1;
+}
+
+int SandboxRuntime::l_isfolder(lua_State* state) {
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    std::wstring full;
+    std::string error;
+    bool exists = false;
+    if (g_runtime && g_runtime->resolve_path(std::string_view(relative, length), full, error)) {
+        std::error_code code;
+        exists = std::filesystem::is_directory(std::filesystem::path(full), code) && !code;
+    }
+    lua_pushboolean(state, exists ? 1 : 0);
+    return 1;
+}
+
+int SandboxRuntime::l_listfiles(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    std::wstring full;
+    std::string error;
+    if (!g_runtime->resolve_path(std::string_view(relative, length), full, error)) {
+        luaL_error(state, "listfiles: %s", error.c_str());
+    }
+    std::error_code code;
+    const std::filesystem::path folder(full);
+    if (!std::filesystem::is_directory(folder, code) || code) {
+        luaL_error(state, "listfiles: %.*s is not a folder", static_cast<int>(length), relative);
+    }
+
+    // UNC expects entries prefixed with the argument, so listfiles("lib")
+    // yields "lib/a.lua" and listfiles(".") yields "a.lua".
+    std::string prefix(relative, length);
+    std::replace(prefix.begin(), prefix.end(), '\\', '/');
+    while (prefix.size() > 1 && prefix.back() == '/') prefix.pop_back();
+    if (prefix == ".") prefix.clear();
+
+    std::vector<std::string> names;
+    std::filesystem::directory_iterator it(folder, code);
+    const std::filesystem::directory_iterator end;
+    while (!code && it != end) {
+        names.push_back(utf8_from_wide(it->path().filename().wstring()));
+        it.increment(code);
+    }
+    if (code) luaL_error(state, "listfiles: could not read %s", prefix.c_str());
+    std::sort(names.begin(), names.end());
+
+    lua_createtable(state, static_cast<int>(names.size()), 0);
+    int index = 0;
+    for (const std::string& name : names) {
+        const std::string entry = prefix.empty() ? name : prefix + "/" + name;
+        lua_pushlstring(state, entry.data(), entry.size());
+        lua_rawseti(state, -2, ++index);
+    }
+    return 1;
+}
+
+int SandboxRuntime::l_makefolder(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    std::wstring full;
+    std::string error;
+    if (!g_runtime->resolve_path(std::string_view(relative, length), full, error)) {
+        luaL_error(state, "makefolder: %s", error.c_str());
+    }
+    const std::filesystem::path folder(full);
+    std::error_code code;
+    if (std::filesystem::exists(folder, code) && !std::filesystem::is_directory(folder, code)) {
+        luaL_error(state, "makefolder: %.*s already exists as a file",
+                   static_cast<int>(length), relative);
+    }
+    std::filesystem::create_directories(folder, code);
+    if (code) {
+        luaL_error(state, "makefolder: could not create %.*s (%s)", static_cast<int>(length),
+                   relative, code.message().c_str());
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_delfile(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    std::wstring full;
+    std::string error;
+    if (!g_runtime->resolve_path(std::string_view(relative, length), full, error)) {
+        luaL_error(state, "delfile: %s", error.c_str());
+    }
+    const std::filesystem::path target(full);
+    std::error_code code;
+    if (std::filesystem::is_directory(target, code)) {
+        luaL_error(state, "delfile: %.*s is a folder; use delfolder", static_cast<int>(length),
+                   relative);
+    }
+    const bool removed = std::filesystem::remove(target, code);
+    if (!removed || code) {
+        luaL_error(state, "delfile: %.*s does not exist or is locked", static_cast<int>(length),
+                   relative);
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_delfolder(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    size_t length = 0;
+    const char* relative = luaL_checklstring(state, 1, &length);
+    std::wstring full;
+    std::string error;
+    if (!g_runtime->resolve_path(std::string_view(relative, length), full, error)) {
+        luaL_error(state, "delfolder: %s", error.c_str());
+    }
+    if (full == g_runtime->workspace_root_) {
+        luaL_error(state, "delfolder: the workspace root cannot be deleted");
+    }
+    const std::filesystem::path target(full);
+    std::error_code code;
+    if (!std::filesystem::is_directory(target, code) || code) {
+        luaL_error(state, "delfolder: %.*s is not a folder", static_cast<int>(length), relative);
+    }
+    // Non-recursive on purpose: the UNC contract says delfolder only removes
+    // an empty folder, and a recursive delete invites accidents.
+    const bool removed = std::filesystem::remove(target, code);
+    if (!removed || code) {
+        luaL_error(state, "delfolder: %.*s is not empty or is locked", static_cast<int>(length),
+                   relative);
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_loadfile(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    std::string chunk_name;
+    const auto data = g_runtime->read_workspace_file(state, "loadfile", chunk_name);
+    std::string error;
+    if (!compile_chunk(state, *data, "@" + chunk_name, error)) {
+        lua_pushnil(state);
+        lua_pushlstring(state, error.data(), error.size());
+        return 2;
+    }
+    return 1;
+}
+
+int SandboxRuntime::l_dofile(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    std::string chunk_name;
+    const auto data = g_runtime->read_workspace_file(state, "dofile", chunk_name);
+    std::string error;
+    if (!compile_chunk(state, *data, "@" + chunk_name, error)) {
+        lua_pushlstring(state, error.data(), error.size());
+        lua_error(state);
+        return 0;
+    }
+    if (lua_pcall(state, 0, 0, 0) != 0) {
+        std::string message = stack_string(state);
+        message = "dofile(" + chunk_name + "): " + message;
+        lua_pushlstring(state, message.data(), message.size());
+        lua_error(state);
+        return 0;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Host helpers
+
+int SandboxRuntime::l_setclipboard(lua_State* state) {
+    size_t length = 0;
+    const char* text = luaL_checklstring(state, 1, &length);
+    const std::wstring wide = utf8_to_wide(std::string_view(text, length));
+    if (OpenClipboard(nullptr)) {
+        if (EmptyClipboard()) {
+            const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+            HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if (memory) {
+                if (void* locked = GlobalLock(memory)) {
+                    std::memcpy(locked, wide.c_str(), bytes);
+                    GlobalUnlock(memory);
+                    SetClipboardData(CF_UNICODETEXT, memory);
+                } else {
+                    GlobalFree(memory);
+                }
+            }
+        }
+        CloseClipboard();
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_tick(lua_State* state) {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const double seconds = std::chrono::duration<double>(now).count();
+    lua_pushnumber(state, seconds);
+    return 1;
+}
+
+int SandboxRuntime::l_checkcaller(lua_State* state) {
+    // Every script in this sandbox is executor code; there is no game thread
+    // to distinguish it from.
+    lua_pushboolean(state, 1);
+    return 1;
+}
+
+int SandboxRuntime::l_islclosure(lua_State* state) {
+    const bool is_lua = lua_isfunction(state, 1) && !lua_iscfunction(state, 1);
+    lua_pushboolean(state, is_lua ? 1 : 0);
+    return 1;
+}
+
+int SandboxRuntime::l_newcclosure(lua_State* state) {
+    // There is no C-call boundary to fake here: the function crosses the
+    // boundary unchanged, so the wrapper returns it as-is.
+    luaL_checktype(state, 1, LUA_TFUNCTION);
+    lua_settop(state, 1);
+    return 1;
+}
+
+int SandboxRuntime::l_request(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    if (g_runtime->identity_ < 7) {
+        luaL_error(state,
+                   "request requires identity 7 or higher (current %d); call setidentity(7)",
+                   g_runtime->identity_);
+    }
+    luaL_checktype(state, 1, LUA_TTABLE);
+
+    lua_getfield(state, 1, "Url");
+    if (!lua_isstring(state, -1)) luaL_error(state, "request: Url must be a string");
+    size_t url_length = 0;
+    const char* url = lua_tolstring(state, -1, &url_length);
+    std::string method = "GET";
+    lua_getfield(state, 1, "Method");
+    if (lua_isstring(state, -1)) {
+        const char* value = lua_tostring(state, -1);
+        if (value) method = value;
+    }
+
+    lua_createtable(state, 0, 5);
+    const int response = lua_gettop(state);
+    lua_pushboolean(state, 0);
+    lua_setfield(state, response, "Success");
+    lua_pushinteger(state, 0);
+    lua_setfield(state, response, "StatusCode");
+    lua_pushstring(state, "");
+    lua_setfield(state, response, "StatusMessage");
+    lua_newtable(state);
+    lua_setfield(state, response, "Headers");
+    lua_pushstring(state, "");
+    lua_setfield(state, response, "Body");
+
+    // Only GET is wired: the shared HTTP client has no POST path yet, and a
+    // silent fallback to GET would corrupt state-changing requests.
+    if (method != "GET" && method != "get") {
+        const char* message = "request: only GET is supported in this build";
+        lua_pushstring(state, message);
+        lua_setfield(state, response, "StatusMessage");
+        return 1;
+    }
+
+    const std::wstring wide = utf8_to_wide(std::string_view(url, url_length));
+    if (wide.empty()) {
+        lua_pushstring(state, "request: Url is empty or not valid UTF-8");
+        lua_setfield(state, response, "StatusMessage");
+        return 1;
+    }
+    const http::Response result = http::get(wide);
+    lua_pushboolean(state, result.ok ? 1 : 0);
+    lua_setfield(state, response, "Success");
+    lua_pushinteger(state, result.status);
+    lua_setfield(state, response, "StatusCode");
+    const std::string message = result.error.empty() ? "OK" : result.error;
+    lua_pushlstring(state, message.data(), message.size());
+    lua_setfield(state, response, "StatusMessage");
+    lua_pushlstring(state, result.body.data(), result.body.size());
+    lua_setfield(state, response, "Body");
+    return 1;
+}
+
+int SandboxRuntime::l_rconsoleprint(lua_State* state) {
+    if (g_runtime) g_runtime->emit("print", join_arguments(state));
+    return 0;
+}
+
+int SandboxRuntime::l_rconsoleinfo(lua_State* state) {
+    if (g_runtime) g_runtime->emit("info", join_arguments(state));
+    return 0;
+}
+
+int SandboxRuntime::l_rconsolewarn(lua_State* state) {
+    if (g_runtime) g_runtime->emit("warn", join_arguments(state));
+    return 0;
+}
+
+int SandboxRuntime::l_rconsoleerr(lua_State* state) {
+    if (g_runtime) g_runtime->emit("error", join_arguments(state));
+    return 0;
+}
+
+int SandboxRuntime::l_rconsoleclear(lua_State*) {
+    if (g_runtime) g_runtime->emit("clear", "");
+    return 0;
 }
 
 } // namespace cae
