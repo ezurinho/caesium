@@ -1,0 +1,66 @@
+# Building Caesium
+
+Caesium is a Windows C++20 project built with CMake and MSVC. Luau 0.750, Dear ImGui 1.93.1 and the syntax editor are fetched and pinned by CMake on the first configure; after that the build folder works offline.
+
+## Requirements
+
+- Windows 10 or 11 x64.
+- Visual Studio 2022 or newer with the **Desktop development with C++** workload (MSVC v143+ and the Windows SDK). Visual Studio 2026 (v18) also works.
+- CMake 3.24 or newer. It ships inside Visual Studio: `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`. Add that folder to `PATH` or pass the full path.
+- Network access on the first configure only (git fetch of Luau, download of the ImGui archive and the editor commit).
+
+## Configure and build
+
+```bat
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DCAESIUM_BUILD_TESTS=ON
+cmake --build build --config Release
+```
+
+Use your installed generator name if it differs (`cmake --help` lists them; for Visual Studio 2022 use `"Visual Studio 17 2022"`). From an ordinary shell without the VS generator, run `cmake` from the VS Developer Command Prompt and add `-G Ninja` if you prefer it.
+
+Outputs land in `build\bin\Release`:
+
+- `caesium.exe` — the workspace window.
+- `caesium-core.dll` — the core that hosts the Luau sandbox and the pipe server.
+- `caesium-sandbox.exe` — runs one script or a diagnostics pass without the window.
+- `caesium-inject.exe` — injects the core into a running process by name or pid.
+- `test-common.exe`, `test-core-e2e.exe`, `test-inject.exe` — the test suites.
+
+## Tests
+
+```bat
+ctest --test-dir build -C Release --output-on-failure
+```
+
+- `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes.
+- `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) and the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`).
+- `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
+
+Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
+
+## Run without the window
+
+```bat
+build\bin\Release\caesium-sandbox.exe scripts\hello.lua
+build\bin\Release\caesium-sandbox.exe --diagnose
+```
+
+The runner loads `caesium-core.dll` from its own folder, prints every `print`/`warn` line and exits non-zero when the script fails. Keep `caesium.exe` and `caesium-core.dll` in the same folder.
+
+## Release binaries
+
+`release.yml` builds, runs the three suites, packages `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`, the scripts, `caesium-signatures.json`, the licence and the limitations note into `caesium-<version>.zip`, writes `SHA256SUMS.txt` and uploads everything to the GitHub release for the tag. The owner creates the release first; on `workflow_dispatch` pass the version (for example `0.4.0`). Binaries are unsigned.
+
+Steps for a release:
+
+1. Bump `project(caesium VERSION x.y.z)` in `CMakeLists.txt`, update `docs/RELEASE_NOTES.md`, commit and push.
+2. Create the release as the owner: `gh release create vx.y.z --repo ezurinho/caesium --target main --title "CAESIUM x.y.z" --notes-file docs/RELEASE_NOTES.md`.
+3. Push the tag `vx.y.z` (or run the release workflow with the version). The workflow uploads the assets; verify with `gh release view vx.y.z`.
+4. `sha256sum -c SHA256SUMS.txt` on the downloaded files.
+
+## Troubleshooting
+
+- **Luau or ImGui fetch fails on configure** — check the network and remove `build/_deps` before configuring again.
+- **`cmake` is not recognised** — it is inside Visual Studio; add its CMake `bin` folder to `PATH` (see Requirements).
+- **`caesium-sandbox.exe` says the DLL is missing** — copy `caesium-core.dll` next to the exe.
+- **Core e2e fails on a leftover temp file** — the file tests use `%APPDATA%\Caesium\workspace`; remove the test files they leave behind or rerun once.

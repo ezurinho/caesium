@@ -191,6 +191,75 @@ print("after", #workspace:GetChildren())
     CHECK(contains(instances.logs, "base true instance true"));
     CHECK(contains(instances.logs, "after 0"));
 
+    // Executor helpers on the sandbox instances: cloneref/compareinstances,
+    // readonly guard, registry lists, gethui, signals (Changed, property,
+    // ChildAdded, BindableEvent) and the teleport/fps/touch helpers.
+    const auto unc = run_script(
+        pipe, reader,
+        R"LUA(
+local folder = Instance.new("Folder")
+local clone = cloneref(folder)
+print("cloneref", compareinstances(folder, clone), clone.Name)
+local changed = 0
+local connection = folder.Changed:Connect(function(property) changed += 1 end)
+folder.Name = "Renamed"
+connection:Disconnect()
+folder.Name = "Silent"
+print("changed", changed, folder.Name, clone.Name)
+local added = {}
+local link = workspace.ChildAdded:Connect(function(child) table.insert(added, child.Name) end)
+folder.Parent = workspace
+link:Disconnect()
+print("childadded", #added, added[1])
+setreadonly(folder, true)
+local guarded = pcall(function() folder.Name = "Blocked" end)
+print("readonly", isreadonly(folder), guarded, folder.Name)
+setreadonly(folder, false)
+local destroyed = Instance.new("Part")
+destroyed.Name = "Gone"
+destroyed.Parent = workspace
+destroyed:Destroy()
+local count = 0
+for _, item in ipairs(getinstances()) do
+    if item.Name == "Gone" then count += 1 end
+end
+local nilCount = 0
+for _, item in ipairs(getnilinstances()) do
+    if item.Name == "Gone" then nilCount += 1 end
+end
+print("lists", count, nilCount)
+print("hud", gethui():GetFullName(), getcallingscript() == nil)
+queue_on_teleport("print('next')")
+print("queued", #getqueuedscripts())
+setfpscap(60)
+print("fps", getfpscap())
+firetouchinterest(folder, workspace, 0)
+local event = Instance.new("BindableEvent")
+local got = nil
+event.Event:Connect(function(value) got = value end)
+event.Event:Fire("hello")
+local once = 0
+event.Event:Once(function() once += 1 end)
+event.Event:Fire("again")
+event.Event:Fire("third")
+print("event", got, once)
+folder.Parent = nil
+print("detached", folder:GetFullName())
+)LUA",
+        8000);
+    CHECK(unc.got_result);
+    CHECK(unc.result.find("ok") && unc.result.find("ok")->as_bool());
+    CHECK(contains(unc.logs, "cloneref true Folder"));
+    CHECK(contains(unc.logs, "changed 1 Silent Silent"));
+    CHECK(contains(unc.logs, "childadded 1 Silent"));
+    CHECK(contains(unc.logs, "readonly true false Silent"));
+    CHECK(contains(unc.logs, "lists 0 0"));
+    CHECK(contains(unc.logs, "hud CaesiumHud true"));
+    CHECK(contains(unc.logs, "queued 1"));
+    CHECK(contains(unc.logs, "fps 60"));
+    CHECK(contains(unc.logs, "event third 1"));
+    CHECK(contains(unc.logs, "detached Silent"));
+
     const auto broken = run_script(pipe, reader, "local x = ", 5000);
     CHECK(broken.got_result);
     CHECK(broken.result.find("ok") && !broken.result.find("ok")->as_bool());

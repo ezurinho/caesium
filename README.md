@@ -4,12 +4,23 @@ Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with synt
 
 ![The Caesium workspace attached to the sandbox](docs/workspace.png)
 
-Release [0.3.0](https://github.com/ezurinho/caesium/releases/tag/v0.3.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+Release [0.4.0](https://github.com/ezurinho/caesium/releases/tag/v0.4.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+
+## Quickstart
+
+1. Download `caesium.exe`, `caesium-core.dll` and the zip from the [latest release](https://github.com/ezurinho/caesium/releases/latest); keep the exe and the DLL in one folder.
+2. Run `caesium.exe --sandbox` to open the workspace with the in-process Luau runtime attached, or press **Open sandbox**.
+3. Press **F5** to run the active tab. `Ctrl+T` opens a tab, `Ctrl+P` opens the command palette, `Ctrl+F` finds in the file.
+4. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose**.
+
+Build from source, tests and release steps: [docs/BUILD.md](docs/BUILD.md).
 
 ## What works today
 
 - **Workspace**: tabbed editor with Luau syntax highlighting, swappable themes, a filterable timestamped console, an attach pill that detaches on click, running/finished status, open/save, drag-and-drop file opening, an editor context menu, a find bar, a command palette, and a draggable console split. Tabs, the active tab, the theme and the console height persist in `%APPDATA%\Caesium`, so a restart comes back where it left off.
 - **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet`, `request`, `checkcaller`, `islclosure`, `newcclosure`, `setclipboard`, `tick`, `rconsoleprint/info/warn/err/clear`, a `game`/`workspace`/`Players` stub and a workspace-scoped file API (`writefile`, `appendfile`, `readfile`, `isfile`, `isfolder`, `listfiles`, `makefolder`, `delfile`, `delfolder`, `loadfile`, `dofile`) are implemented and covered by the end-to-end test. `Instance.new` creates objects that track `Parent`, `GetChildren`, `GetDescendants`, `FindFirstChild`, `GetFullName`, `IsA` and `Destroy`.
+- **Executor helpers (UNC names)**: `cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly` / `setreadonly` (a readonly instance refuses writes with an error), `gethui`, `getcallingscript`, `queue_on_teleport` / `getqueuedscripts`, `setfpscap` / `getfpscap` and `firetouchinterest`.
+- **Instance signals**: `Changed`, `GetPropertyChangedSignal(name)`, `ChildAdded`, `ChildRemoved`, `AncestryChanged` and `Destroying` fire from every write and parent move; `Connect`, `Once` and `Disconnect` work on every signal, and `Instance.new("BindableEvent")` exposes an `Event` signal. `GetAttribute` / `SetAttribute` store attributes on the instance.
 - **Attach**: the workspace injects `caesium-core.dll` with `OpenProcess` + `VirtualAllocEx` + `CreateRemoteThread(LoadLibraryW)`, then speaks a length-prefixed pipe protocol. A test injects into a real helper process, runs Luau and reads the result.
 - **Player diagnostics**: when `RobloxPlayerBeta.dll` is present, the core loads `caesium-signatures.json`, scans the module for every pattern and resolves its pointer chain with guarded reads. The resolved table is returned by **Diagnose**.
 - **Updates**: **Updates** shows installed, latest and published versions, the release notes, **check now**, **download update** and **install and restart**. The launch check uses a six-hour cache; a click always asks. A download is verified against the release's `SHA256SUMS.txt` before it is staged, and the installer waits for the app to exit before replacing the exe.

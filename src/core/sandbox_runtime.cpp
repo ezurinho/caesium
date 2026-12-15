@@ -32,16 +32,89 @@ constexpr int kMaxTaskSteps = 64;
 constexpr size_t kMaxFileBytes = 16u * 1024u * 1024u;
 
 const char kBootstrap[] = R"LUA(
+-- Live instance registry for getinstances/getnilinstances, per-instance
+-- readonly flags for isreadonly/setreadonly and one signal bag per instance
+-- for Changed, ChildAdded, ChildRemoved, AncestryChanged and Destroying.
+local registry = {}
+local destroyed = {}
+local readonly = {}
+local signalBag = {}
+local refs = setmetatable({}, { __mode = "k" })
+local eventNames = {
+    Changed = true, ChildAdded = true, ChildRemoved = true,
+    AncestryChanged = true, Destroying = true,
+}
+
+local function newSignal()
+    local listeners = {}
+    local signal = {}
+    function signal:Connect(callback)
+        assert(type(callback) == "function", "Connect expects a function")
+        local entry = { callback = callback, connected = true }
+        table.insert(listeners, entry)
+        local connection = { Connected = true }
+        function connection:Disconnect()
+            if not entry.connected then return end
+            entry.connected = false
+            connection.Connected = false
+            for index, item in ipairs(listeners) do
+                if item == entry then table.remove(listeners, index) break end
+            end
+        end
+        return connection
+    end
+    function signal:Once(callback)
+        local connection
+        connection = signal:Connect(function(...)
+            connection:Disconnect()
+            callback(...)
+        end)
+        return connection
+    end
+    function signal:Fire(...)
+        local snapshot = {}
+        for index, item in ipairs(listeners) do snapshot[index] = item end
+        for _, item in ipairs(snapshot) do
+            if item.connected then
+                local ok, failure = pcall(item.callback, ...)
+                if not ok then warn("signal handler: " .. tostring(failure)) end
+            end
+        end
+    end
+    return signal
+end
+
+local function signalFor(object, name)
+    local bag = signalBag[object]
+    if not bag then bag = {}; signalBag[object] = bag end
+    local existing = bag[name]
+    if existing then return existing end
+    local created = newSignal()
+    bag[name] = created
+    return created
+end
+
 local function makeInstance(className)
     local children = {}
-    local data = { Parent = nil }
-    local object = { ClassName = className, Name = className }
+    local data = { Parent = nil, Name = className }
+    local object = { ClassName = className }
+    registry[object] = true
+    if className == "BindableEvent" then rawset(object, "Event", newSignal()) end
 
     -- Parent is routed through the metatable so assigning it moves the
-    -- instance between its old and new parent's child lists.
+    -- instance between its old and new parent's child lists. A readonly
+    -- instance refuses every write except Destroy's own Parent clear.
     setmetatable(object, {
-        __index = function(_, key) return data[key] end,
+        __index = function(_, key)
+            local value = data[key]
+            if value ~= nil then return value end
+            if eventNames[key] then return signalFor(object, key) end
+            return nil
+        end,
         __newindex = function(_, key, value)
+            if readonly[object] and not (key == "Parent" and value == nil) then
+                error("attempt to modify a readonly instance (" .. tostring(key) .. ")", 2)
+            end
             if key == "Parent" then
                 local previous = data.Parent
                 if previous then
@@ -56,11 +129,27 @@ local function makeInstance(className)
                 if value and value._children then
                     table.insert(value._children, object)
                 end
+                if previous then signalFor(previous, "ChildRemoved"):Fire(object) end
+                if value then signalFor(value, "ChildAdded"):Fire(object) end
+                signalFor(object, "AncestryChanged"):Fire(object, value)
+                signalFor(object, "Changed"):Fire("Parent")
+                signalFor(object, "Parent"):Fire()
             else
-                rawset(object, key, value)
+                data[key] = value
+                signalFor(object, "Changed"):Fire(key)
+                signalFor(object, key):Fire()
             end
         end,
     })
+
+    function object:GetPropertyChangedSignal(name)
+        return signalFor(self, tostring(name))
+    end
+    function object:GetAttribute(name) return data["attr:" .. tostring(name)] end
+    function object:SetAttribute(name, value)
+        data["attr:" .. tostring(name)] = value
+        signalFor(self, "Changed"):Fire("attr:" .. tostring(name))
+    end
 
     object._children = children
 
@@ -94,7 +183,12 @@ local function makeInstance(className)
         end
         return false
     end
-    function object:Destroy() self.Parent = nil end
+    function object:Destroy()
+        if destroyed[object] then return end
+        signalFor(object, "Destroying"):Fire()
+        self.Parent = nil
+        destroyed[object] = true
+    end
     function object:Clone() return makeInstance(className) end
     function object:GetFullName()
         local parts = { self.Name }
@@ -151,6 +245,87 @@ Instance = setmetatable({}, {
 function Instance.new(className)
     return makeInstance(className)
 end
+
+-- Executor helpers that scripts expect (UNC names). The sandbox has no
+-- Roblox script context: they work on the sandbox instances, so a script can
+-- use the same code path here and in the Player once the bridge is wired.
+function cloneref(instance)
+    if type(instance) ~= "table" then return instance end
+    local proxy = setmetatable({}, {
+        __index = function(_, key) return instance[key] end,
+        __newindex = function(_, key, value) instance[key] = value end,
+        __tostring = function() return tostring(instance) end,
+    })
+    refs[proxy] = refs[instance] or instance
+    return proxy
+end
+
+function compareinstances(a, b)
+    return (refs[a] or a) == (refs[b] or b)
+end
+
+function getinstances()
+    local list = {}
+    for object in pairs(registry) do
+        if not destroyed[object] and object.Parent ~= nil then
+            table.insert(list, object)
+        end
+    end
+    return list
+end
+
+function getnilinstances()
+    local list = {}
+    for object in pairs(registry) do
+        if not destroyed[object] and object.Parent == nil then
+            table.insert(list, object)
+        end
+    end
+    return list
+end
+
+local hud
+function gethui()
+    if not hud then
+        hud = makeInstance("Folder")
+        hud.Name = "CaesiumHud"
+        hud.Parent = nil
+    end
+    return hud
+end
+
+function getcallingscript() return nil end
+
+function isreadonly(instance) return readonly[instance] == true end
+
+function setreadonly(instance, value)
+    readonly[instance] = value ~= false and value ~= nil
+    return nil
+end
+
+local queuedTeleports = {}
+function queue_on_teleport(source)
+    assert(type(source) == "string", "queue_on_teleport expects a string")
+    table.insert(queuedTeleports, source)
+    return nil
+end
+
+function getqueuedscripts()
+    local copy = {}
+    for index, source in ipairs(queuedTeleports) do copy[index] = source end
+    return copy
+end
+
+local fpsCap = 0
+function setfpscap(value)
+    assert(type(value) == "number", "setfpscap expects a number")
+    fpsCap = math.max(0, math.floor(value + 0.5))
+    return nil
+end
+
+function getfpscap() return fpsCap end
+
+function firetouchinterest(_part, _target, _toggle) return nil end
 )LUA";
 
 std::string stack_string(lua_State* state) {
@@ -384,7 +559,11 @@ std::string SandboxRuntime::describe() const {
                              "listfiles", "makefolder", "delfile", "delfolder", "loadfile",
                              "dofile", "rconsoleprint", "rconsoleinfo", "rconsolewarn",
                              "rconsoleerr", "rconsoleclear", "task.wait", "task.spawn",
-                             "task.defer", "task.delay", "game", "workspace", "Instance"}) {
+                             "task.defer", "task.delay", "game", "workspace", "Instance",
+                             "cloneref", "compareinstances", "getinstances", "getnilinstances",
+                             "gethui", "getcallingscript", "isreadonly", "setreadonly",
+                             "queue_on_teleport", "getqueuedscripts", "setfpscap", "getfpscap",
+                             "firetouchinterest"}) {
         api.push_back(name);
     }
     root["api"] = std::move(api);
