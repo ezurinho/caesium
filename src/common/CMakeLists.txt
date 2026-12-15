@@ -6,7 +6,8 @@ add_library(caesium-common STATIC
     sha256.cpp
     paths.cpp
     signature.cpp
-    http.cpp)
+    http.cpp
+    lint.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

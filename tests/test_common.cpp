@@ -2,6 +2,7 @@
 
 #include "common/frame.hpp"
 #include "common/json.hpp"
+#include "common/lint.hpp"
 #include "common/paths.hpp"
 #include "common/pipe.hpp"
 #include "common/sha256.hpp"
@@ -253,4 +254,77 @@ TEST(named_pipe_round_trips) {
     host.join();
     HANDLE server_handle = server.load();
     if (pipe::valid(server_handle)) pipe::close(server_handle);
+}
+TEST(lint_flags_deprecated_globals_with_lines) {
+    const auto clean = lint_luau("task.wait(1)\nprint(\"x\")\n");
+    CHECK(clean.findings.empty());
+    CHECK(clean.deprecated == 0 && clean.long_line == 0);
+    const auto bad = lint_luau("print(1)\nwait(0.1)\nlocal ok = task.spawn(f)\nx:wait(2)\nlocal my_wait = 1\nspawn(f)\ndelay(1, f)\n");
+    CHECK(bad.deprecated == 3);
+    CHECK(bad.findings.size() == 3);
+    CHECK(bad.findings[0].line == 2);
+    CHECK(lint_message(bad.findings[0]) == "line 2: wait() is deprecated; use task.wait()");
+    CHECK(bad.findings[1].line == 6);
+    CHECK(lint_message(bad.findings[1]) == "line 6: spawn() is deprecated; use task.spawn()");
+    CHECK(bad.findings[2].line == 7);
+    CHECK(lint_message(bad.findings[2]) == "line 7: delay() is deprecated; use task.delay()");
+}
+
+TEST(lint_skips_comments_and_strings) {
+    const auto source =
+        "-- wait(1) in a comment\n"
+        "--[[ long comment\n wait(2)\n]]\n"
+        "local s = \"wait(3)\"\n"
+        "local t = [[\nwait(4)\n]]\n"
+        "local u = \"wait(5)\"\n";
+    const auto result = lint_luau(source);
+    CHECK(result.deprecated == 0);
+    CHECK(result.findings.empty());
+}
+
+TEST(lint_flags_long_lines_and_caps_findings) {
+    const std::string long_line(121, 'x');
+    const auto one = lint_luau("local a = 1\n" + long_line + "\n");
+    CHECK(one.long_line == 1);
+    CHECK(one.findings.size() == 1);
+    CHECK(one.findings[0].line == 2);
+    CHECK(lint_message(one.findings[0]) == "line 2: line is longer than 120 characters");
+    const std::string comment_line = "-- " + long_line;
+    const auto commented = lint_luau(comment_line + "\n");
+    CHECK(commented.long_line == 0);
+    std::string many;
+    for (int i = 0; i < 30; ++i) many += "wait(0.1)\n";
+    const auto capped = lint_luau(many);
+    CHECK(capped.deprecated == 30);
+    CHECK(capped.findings.size() == 20);
+}
+
+TEST(profile_slug_normalizes_and_refuses_escape) {
+    CHECK(paths::profile_slug(L"Alt-2") == L"alt-2");
+    CHECK(paths::profile_slug(L"main_1") == L"main_1");
+    CHECK(paths::profile_slug(L"..\\evil").empty());
+    CHECK(paths::profile_slug(L"a/b").empty());
+    CHECK(paths::profile_slug(L"two words").empty());
+    CHECK(paths::profile_slug(L"").empty());
+    CHECK(paths::profile_slug(std::wstring(40, L'a')).size() == 24);
+}
+
+TEST(arg_value_reads_a_flag_and_its_value) {
+    const std::wstring line = L"\"C:\\Caesium.exe\" --profile alt-2 --sandbox";
+    CHECK(paths::arg_value(line, L"--profile") == L"alt-2");
+    CHECK(paths::arg_value(L"caesium.exe --profile=\"work one\"", L"--profile") == L"work one");
+    CHECK(paths::arg_value(L"caesium.exe --profile", L"--profile").empty());
+    CHECK(paths::arg_value(L"caesium.exe --profile-extra name", L"--profile").empty());
+    CHECK(paths::arg_value(L"caesium.exe --sandbox", L"--profile").empty());
+    CHECK(paths::arg_value(L"caesium.exe --profile=alt-2", L"--profile") == L"alt-2");
+}
+
+TEST(profile_directory_is_its_own_folder) {
+    const std::wstring base = paths::app_data_directory();
+    const std::wstring named = paths::app_data_directory(L"alt-2");
+    CHECK(!named.empty());
+    CHECK(named != base);
+    CHECK(named.find(L"profiles") != std::wstring::npos);
+    CHECK(paths::app_data_directory(L"") == base);
+    CHECK(paths::app_data_directory(L"../..") == base);
 }

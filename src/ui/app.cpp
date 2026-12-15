@@ -2,6 +2,7 @@
 #include "ui/fonts.hpp"
 
 #include "common/json.hpp"
+#include "common/lint.hpp"
 #include "common/paths.hpp"
 #include "common/pipe.hpp"
 #include "common/version.hpp"
@@ -136,6 +137,11 @@ bool App::initialize(HWND window, std::string& error) {
     window_ = window;
     updates_.start();
 
+    // A named profile gets its own settings and tabs, so a second window with
+    // another profile runs side by side without sharing state.
+    profile_name_ = paths::profile_slug(paths::arg_value(GetCommandLineW(), L"--profile"));
+    data_root_ = paths::app_data_directory(profile_name_);
+
     load_state();
 
     if (tabs_.empty()) {
@@ -187,7 +193,7 @@ std::string App::core_utf8() const { return utf8(core_path()); }
 
 void App::load_state() {
     state_load_attempted_ = true;
-    const std::wstring root = paths::app_data_directory();
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
 
     const std::wstring settings_path = paths::join(root, L"settings.json");
     if (const auto text = paths::read_text(settings_path)) {
@@ -213,7 +219,7 @@ void App::load_state() {
 }
 
 void App::save_state() {
-    const std::wstring root = paths::app_data_directory();
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
     std::string error;
 
     json::Value settings = json::Value::object();
@@ -675,6 +681,12 @@ void App::execute() {
     if (!write_frame(proto::encode(proto::MessageType::Execute, tab->text))) {
         push("error", "could not send the script");
         return;
+    }
+    // Static warnings run before the script leaves: they never block it, the
+    // console names the line and the replacement.
+    const LintResult lint = lint_luau(tab->text);
+    for (const LintFinding& finding : lint.findings) {
+        push("warn", "lint: " + lint_message(finding));
     }
     executing_ = true;
     set_result("running...", 0.0);
@@ -1549,7 +1561,7 @@ void App::palette_refresh() {
     // Workspace files: anything the sandbox file API wrote and the usual
     // script extensions anywhere under the workspace folder.
     static const char* kExtensions[] = {".lua", ".luau", ".txt", ".json", ".md"};
-    const std::wstring root_text = paths::join(paths::app_data_directory(), L"workspace");
+    const std::wstring root_text = paths::join(data_root_.empty() ? paths::app_data_directory() : data_root_, L"workspace");
     std::error_code code;
     std::filesystem::recursive_directory_iterator it(std::filesystem::path(root_text), code);
     const std::filesystem::recursive_directory_iterator end;

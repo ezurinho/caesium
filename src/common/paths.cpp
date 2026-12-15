@@ -32,6 +32,55 @@ std::wstring app_data_directory() {
     return ensure_directory((root / L"Caesium").wstring());
 }
 
+std::wstring app_data_directory(std::wstring_view profile) {
+    const std::wstring slug = profile_slug(profile);
+    if (slug.empty()) return app_data_directory();
+    return ensure_directory(join(join(app_data_directory(), L"profiles"), slug));
+}
+
+std::wstring profile_slug(std::wstring_view value) {
+    std::wstring out;
+    for (const wchar_t c : value) {
+        if (out.size() >= 24) break;
+        if (c >= L'A' && c <= L'Z') { out.push_back(static_cast<wchar_t>(c - L'A' + L'a')); continue; }
+        if ((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-' || c == L'_') {
+            out.push_back(c);
+            continue;
+        }
+        return {};
+    }
+    return out;
+}
+
+std::wstring arg_value(std::wstring_view command_line, std::wstring_view flag) {
+    if (flag.empty()) return {};
+    const size_t at = command_line.find(flag);
+    if (at == std::wstring_view::npos) return {};
+    // The flag must stand alone: not the tail of `--profile-x` or `x--profile`.
+    if (at > 0) {
+        const wchar_t before = command_line[at - 1];
+        if (before != L' ' && before != L'\t' && before != L'"') return {};
+    }
+    size_t i = at + flag.size();
+    if (i < command_line.size() && command_line[i] == L'=') {
+        ++i;
+    } else if (i < command_line.size() && command_line[i] != L' ' && command_line[i] != L'\t') {
+        return {};
+    }
+    while (i < command_line.size() && (command_line[i] == L' ' || command_line[i] == L'\t')) ++i;
+    if (i >= command_line.size()) return {};
+    std::wstring value;
+    const bool quoted = command_line[i] == L'"';
+    if (quoted) ++i;
+    while (i < command_line.size()) {
+        const wchar_t c = command_line[i];
+        if (quoted ? c == L'"' : (c == L' ' || c == L'\t')) break;
+        value.push_back(c);
+        ++i;
+    }
+    return value;
+}
+
 std::wstring temp_directory() {
     wchar_t buffer[MAX_PATH * 2] = {};
     const DWORD size = GetTempPathW(static_cast<DWORD>(std::size(buffer)), buffer);

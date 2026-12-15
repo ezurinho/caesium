@@ -157,6 +157,11 @@ private:
     bool state_save_pending_ = false;
     ULONGLONG state_change_at_ = 0;
 
+    // Settings and tabs live under this folder: Caesium\ or Caesium\profiles\<slug>
+    // when the window started with --profile <name>.
+    std::wstring data_root_;
+    std::wstring profile_name_;
+
     std::vector<Toast> toasts_;
 
     // Find bar.

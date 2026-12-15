@@ -4,7 +4,7 @@ Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with synt
 
 ![The Caesium workspace attached to the sandbox](docs/workspace.png)
 
-Release [0.4.0](https://github.com/ezurinho/caesium/releases/tag/v0.4.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## Quickstart
 
@@ -18,6 +18,8 @@ Build from source, tests and release steps: [docs/BUILD.md](docs/BUILD.md).
 ## What works today
 
 - **Workspace**: tabbed editor with Luau syntax highlighting, swappable themes, a filterable timestamped console, an attach pill that detaches on click, running/finished status, open/save, drag-and-drop file opening, an editor context menu, a find bar, a command palette, and a draggable console split. Tabs, the active tab, the theme and the console height persist in `%APPDATA%\Caesium`, so a restart comes back where it left off.
+- **Lint before F5**: bare `wait()`, `spawn()` and `delay()` calls print a console warning with the line and the `task.*` replacement; lines over 120 characters warn too. Comments and strings are skipped and the script still runs.
+- **Profiles**: `caesium.exe --profile work` opens a window with its own settings and tabs under `%APPDATA%\Caesium\profiles\work`, so two profiles run side by side; a name with a space or a slash falls back to the default folder.
 - **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet`, `request`, `checkcaller`, `islclosure`, `newcclosure`, `setclipboard`, `tick`, `rconsoleprint/info/warn/err/clear`, a `game`/`workspace`/`Players` stub and a workspace-scoped file API (`writefile`, `appendfile`, `readfile`, `isfile`, `isfolder`, `listfiles`, `makefolder`, `delfile`, `delfolder`, `loadfile`, `dofile`) are implemented and covered by the end-to-end test. `Instance.new` creates objects that track `Parent`, `GetChildren`, `GetDescendants`, `FindFirstChild`, `GetFullName`, `IsA` and `Destroy`.
 - **Executor helpers (UNC names)**: `cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly` / `setreadonly` (a readonly instance refuses writes with an error), `gethui`, `getcallingscript`, `queue_on_teleport` / `getqueuedscripts`, `setfpscap` / `getfpscap` and `firetouchinterest`.
 - **Instance signals**: `Changed`, `GetPropertyChangedSignal(name)`, `ChildAdded`, `ChildRemoved`, `AncestryChanged` and `Destroying` fire from every write and parent move; `Connect`, `Once` and `Disconnect` work on every signal, and `Instance.new("BindableEvent")` exposes an `Event` signal. `GetAttribute` / `SetAttribute` store attributes on the instance.
