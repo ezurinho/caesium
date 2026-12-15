@@ -7,7 +7,9 @@
 #include "common/lint.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
+#include "common/outfmt.hpp"
 #include "common/pipe.hpp"
+#include "common/recent.hpp"
 #include "common/replace.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
@@ -515,4 +517,58 @@ TEST(goto_line_parses_clamps_and_refuses) {
     CHECK(cae::nav::goto_line("   ", 30) == -1);
     CHECK(cae::nav::goto_line(":", 30) == -1);
     CHECK(cae::nav::goto_line("5", 0) == -1);
+}
+
+TEST(cycle_index_wraps_and_handles_empty) {
+    CHECK(cae::nav::cycle_index(0, 3, 1) == 1);
+    CHECK(cae::nav::cycle_index(2, 3, 1) == 0);
+    CHECK(cae::nav::cycle_index(0, 3, -1) == 2);
+    CHECK(cae::nav::cycle_index(1, 3, -1) == 0);
+    CHECK(cae::nav::cycle_index(-1, 3, 1) == 1);
+    CHECK(cae::nav::cycle_index(9, 3, 1) == 1);
+    CHECK(cae::nav::cycle_index(0, 1, 1) == 0);
+    CHECK(cae::nav::cycle_index(0, 0, 1) == -1);
+    CHECK(cae::nav::cycle_index(0, -2, 1) == -1);
+}
+
+TEST(recent_push_dedupes_caps_and_labels) {
+    using namespace cae::recent;
+    std::vector<std::string> list;
+    list = push(list, "");
+    CHECK(list.empty());
+    list = push(list, "   ");
+    CHECK(list.empty());
+    list = push(list, "C:\\scripts\\a.lua");
+    list = push(list, "C:\\scripts\\b.lua");
+    CHECK(list.size() == 2 && list[0] == "C:\\scripts\\b.lua");
+    // Same file with other case and separators moves to the front once.
+    list = push(list, "c:/scripts/A.LUA");
+    CHECK(list.size() == 2 && list[0] == "c:/scripts/A.LUA" && list[1] == "C:\\scripts\\b.lua");
+    for (int i = 0; i < 12; ++i) {
+        list = push(list, "C:\\scripts\\s" + std::to_string(i) + ".lua");
+    }
+    CHECK(list.size() == kMaxRecent);
+    CHECK(list.front() == "C:\\scripts\\s11.lua");
+    CHECK(key("C:\\A\\B.lua") == "c:/a/b.lua");
+    CHECK(label("C:\\scripts\\a.lua") == "a.lua");
+    CHECK(label("c:/scripts/b.lua") == "b.lua");
+    CHECK(label("plain.lua") == "plain.lua");
+    const auto smaller = drop(list, "c:/scripts/S11.lua");
+    CHECK(smaller.size() == kMaxRecent - 1);
+    CHECK(smaller.front() == "C:\\scripts\\s10.lua");
+    CHECK(drop(smaller, "C:\\nope.lua").size() == smaller.size());
+    CHECK(drop(smaller, "").size() == smaller.size());
+}
+
+TEST(outfmt_formats_lines_and_snapshot_names) {
+    const std::vector<std::pair<std::string, std::string>> lines = {
+        {"app", "workspace ready"},
+        {"print", "hello"},
+        {"warn", "line 2: wait() is deprecated"},
+    };
+    CHECK(cae::outfmt::format_lines(lines) ==
+          "[app] workspace ready\n[print] hello\n[warn] line 2: wait() is deprecated\n");
+    CHECK(cae::outfmt::format_lines({}).empty());
+    CHECK(cae::outfmt::snapshot_name(2026, 12, 15, 9, 5, 7) == "output-20261215-090507.txt");
+    CHECK(cae::outfmt::snapshot_name(2026, 1, 2, 0, 0, 0) == "output-20260102-000000.txt");
 }

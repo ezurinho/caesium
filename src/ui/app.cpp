@@ -6,7 +6,9 @@
 #include "common/lint.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
+#include "common/outfmt.hpp"
 #include "common/pipe.hpp"
+#include "common/recent.hpp"
 #include "common/replace.hpp"
 #include "common/version.hpp"
 
@@ -225,6 +227,14 @@ void App::load_state() {
                 height && height->is_number()) {
                 console_height_ = std::clamp(static_cast<float>(height->as_number()), 96.0f, 520.0f);
             }
+            if (const auto* recent = settings->find("recent"); recent && recent->is_array()) {
+                std::vector<std::string> loaded;
+                for (const auto& item : recent->items()) {
+                    if (!item.is_string()) continue;
+                    loaded = cae::recent::push(loaded, item.as_string());
+                }
+                recent_ = std::move(loaded);
+            }
         }
     }
 
@@ -242,6 +252,9 @@ void App::save_state() {
     settings.set("theme", json::Value(theme_at(theme_index_).id));
     settings.set("follow", json::Value(follow_));
     settings.set("console_height", json::Value(static_cast<double>(console_height_)));
+    json::Value recent = json::Value::array();
+    for (const std::string& path : recent_) recent.push_back(path);
+    settings.set("recent", std::move(recent));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -616,8 +629,46 @@ void App::open_path(const std::wstring& file) {
     editor->SetText(*text);
     editors_.insert(editors_.begin() + index, std::move(editor));
     select_tab(index);
+    remember_recent(path_utf8);
     touch_state();
     push("app", "opened " + path_utf8);
+}
+
+void App::remember_recent(const std::string& path) {
+    recent_ = cae::recent::push(recent_, path);
+    touch_state();
+}
+
+void App::cycle_tab(int step) {
+    const int next = cae::nav::cycle_index(tabs_.active_index(), static_cast<int>(tabs_.count()), step);
+    if (next >= 0) select_tab(next);
+}
+
+void App::save_console_output() {
+    std::vector<std::pair<std::string, std::string>> lines;
+    {
+        std::lock_guard lock(console_mutex_);
+        lines.reserve(console_.size());
+        for (const auto& line : console_) lines.emplace_back(line.level, line.text);
+    }
+    if (lines.empty()) {
+        push("warn", "console is empty; nothing to save");
+        return;
+    }
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const std::string name = cae::outfmt::snapshot_name(now.wYear, now.wMonth, now.wDay, now.wHour,
+                                                        now.wMinute, now.wSecond);
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(folder), code);
+    std::string error;
+    if (!paths::write_text(paths::join(folder, wide(name)), cae::outfmt::format_lines(lines), error)) {
+        push("error", "output save failed: " + error);
+        return;
+    }
+    push("app", "output saved · workspace/" + name);
 }
 
 void App::queue_drop(std::wstring path) {
@@ -1207,6 +1258,8 @@ void App::draw_console() {
     ImGui::SameLine(ImGui::GetWindowWidth() - 220);
     ImGui::Checkbox("follow", &follow_);
     ImGui::SameLine();
+    if (ImGui::SmallButton("save")) save_console_output();
+    ImGui::SameLine();
     if (ImGui::SmallButton("clear")) {
         std::lock_guard lock(console_mutex_);
         console_.clear();
@@ -1773,6 +1826,14 @@ void App::palette_refresh() {
     palette_entries_.push_back({"Toggle whitespace glyphs", "", {}, "whitespace"});
     palette_entries_.push_back({"Clear console", "", {}, "clear_console"});
     palette_entries_.push_back({"Copy console output", "", {}, "copy_output"});
+    palette_entries_.push_back({"Save console output", "workspace/output-*.txt", {}, "save_output"});
+    palette_entries_.push_back({"Next tab", "Ctrl+Tab", {}, "next_tab"});
+    palette_entries_.push_back({"Previous tab", "Ctrl+Shift+Tab", {}, "prev_tab"});
+
+    for (const std::string& path : recent_) {
+        if (!paths::file_exists(wide(path))) continue;
+        palette_entries_.push_back({cae::recent::label(path), "recent · " + path, wide(path), "recent"});
+    }
 
     for (size_t i = 0; i < tabs_.count(); ++i) {
         const EditorTab& tab = tabs_.items()[i];
@@ -1858,20 +1919,58 @@ void App::palette_activate(int match_index) {
         std::lock_guard lock(console_mutex_);
         console_.clear();
     } else if (chosen.command == "copy_output") {
-        std::string text;
+        std::vector<std::pair<std::string, std::string>> lines;
         {
             std::lock_guard lock(console_mutex_);
-            for (const auto& line : console_) {
-                text += "[" + line.level + "] " + line.text + "\n";
-            }
+            for (const auto& line : console_) lines.emplace_back(line.level, line.text);
         }
-        ImGui::SetClipboardText(text.c_str());
+        ImGui::SetClipboardText(cae::outfmt::format_lines(lines).c_str());
         push("app", "output copied");
+    } else if (chosen.command == "save_output") {
+        save_console_output();
+    } else if (chosen.command == "next_tab") {
+        cycle_tab(1);
+    } else if (chosen.command == "prev_tab") {
+        cycle_tab(-1);
+    } else if (chosen.command == "recent") {
+        if (paths::file_exists(chosen.path)) {
+            open_path(chosen.path);
+        } else {
+            recent_ = cae::recent::drop(recent_, chosen.path.empty() ? std::string() : utf8(chosen.path));
+            touch_state();
+            push("error", "recent file is gone: " + utf8(chosen.path));
+        }
     } else if (chosen.command.rfind("tab:", 0) == 0) {
         select_tab(std::atoi(chosen.command.c_str() + 4));
     } else if (chosen.command == "file") {
         open_path(chosen.path);
     }
+}
+
+// Cuts a string with "..." until it fits in max_width pixels. keep_tail keeps
+// the end (paths, file names); otherwise the start (commands) is kept.
+std::string ellipsize_text(const std::string& text, float max_width, bool keep_tail) {
+    if (max_width <= 0.0f) return {};
+    if (ImGui::CalcTextSize(text.c_str()).x <= max_width) return text;
+    std::string out = text;
+    auto drop_front = [&]() {
+        size_t cut = 1;
+        while (cut < out.size() && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) ++cut;
+        out.erase(0, cut);
+    };
+    auto drop_back = [&]() {
+        size_t cut = 1;
+        while (cut < out.size() &&
+               (static_cast<unsigned char>(out[out.size() - cut]) & 0xC0) == 0x80) {
+            ++cut;
+        }
+        out.erase(out.size() - cut);
+    };
+    while (!out.empty() &&
+           ImGui::CalcTextSize(("..." + out).c_str()).x > max_width) {
+        if (keep_tail) drop_front(); else drop_back();
+    }
+    return "..." + out;
 }
 
 void App::draw_palette() {
@@ -1897,7 +1996,10 @@ void App::draw_palette() {
                                        ImGui::GetMainViewport()->WorkSize.x * 0.5f,
                                    96.0f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(580.0f, 58.0f + std::max(1, shown) * 30.0f));
+    const float palette_height =
+        std::min(68.0f + std::max(1, shown) * 36.0f,
+                 ImGui::GetMainViewport()->WorkSize.y - 96.0f - 16.0f);
+    ImGui::SetNextWindowSize(ImVec2(580.0f, palette_height));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
     ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
@@ -1946,14 +2048,24 @@ void App::draw_palette() {
                 draw->AddRectFilled(ImVec2(pos.x, pos.y), ImVec2(pos.x + 3, pos.y + 28),
                                     ImGui::GetColorU32(color_of(theme, ThemeField::Accent)), 1.0f);
             }
+            const float row_width = ImGui::GetWindowWidth() - 24.0f;
+            const float max_detail = row_width * 0.55f;
+            const std::string detail_shown =
+                entry.detail.empty() ? std::string() : ellipsize_text(entry.detail, max_detail, true);
+            const float detail_width =
+                detail_shown.empty() ? 0.0f : ImGui::CalcTextSize(detail_shown.c_str()).x;
+            const float max_label =
+                std::max(40.0f, row_width - (detail_width > 0.0f ? detail_width + 28.0f : 8.0f));
+            const std::string label_shown = ellipsize_text(entry.label, max_label, false);
             draw->AddText(ImVec2(pos.x + 12, pos.y + 6),
-                          ImGui::GetColorU32(color_of(theme, ThemeField::Text)), entry.label.c_str());
-            if (!entry.detail.empty()) {
-                const ImVec2 size = ImGui::CalcTextSize(entry.detail.c_str());
-                draw->AddText(ImVec2(pos.x + ImGui::GetContentRegionAvail().x - size.x - 8,
-                                     pos.y + 6),
-                              ImGui::GetColorU32(color_of(theme, ThemeField::TextFaint)),
-                              entry.detail.c_str());
+                          ImGui::GetColorU32(color_of(theme, selected ? ThemeField::AccentText
+                                                                       : ThemeField::Text)),
+                          label_shown.c_str());
+            if (!detail_shown.empty()) {
+                draw->AddText(ImVec2(pos.x + row_width - detail_width - 8, pos.y + 6),
+                              ImGui::GetColorU32(color_of(theme, selected ? ThemeField::AccentText
+                                                                           : ThemeField::TextFaint)),
+                              detail_shown.c_str());
             }
             ImGui::PopID();
         }
@@ -1961,6 +2073,23 @@ void App::draw_palette() {
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+}
+
+void App::preview_recent_palette() {
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring workspace = paths::join(root, L"workspace");
+    for (const wchar_t* name : {L"hello.lua", L"tasks.lua", L"instance.lua", L"http.lua"}) {
+        std::string error;
+        const std::wstring file = paths::join(workspace, name);
+        if (!paths::file_exists(file)) paths::write_text(file, "-- render sample\n", error);
+        recent_ = cae::recent::push(recent_, utf8(file));
+    }
+    palette_open();
+    palette_query_ = "recent";
+    palette_focus_ = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -2044,6 +2173,8 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) attach_roblox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) new_tab();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) palette_open();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Tab)) cycle_tab(-1);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {

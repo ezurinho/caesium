@@ -32,7 +32,7 @@ Outputs land in `build\bin\Release`:
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-- `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
+- `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`) and tab cycling (`nav::cycle_index`), recent files (`recent::push`/`drop`/`label`, capped at eight and deduplicated by key), output snapshot formatting (`outfmt::format_lines`, `outfmt::snapshot_name`), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
 - `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) and the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`).
 - `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
 
@@ -49,7 +49,7 @@ The runner loads `caesium-core.dll` from its own folder, prints every `print`/`w
 
 ## Release binaries
 
-`release.yml` builds, runs the three suites, packages `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`, the scripts, `caesium-signatures.json`, the licence and the limitations note into `caesium-<version>.zip`, writes `SHA256SUMS.txt` and uploads everything to the GitHub release for the tag. The owner creates the release first; on `workflow_dispatch` pass the version (for example `0.4.0`). Binaries are unsigned.
+`.github/workflows/ci.yml` configures, builds Release and runs `ctest` on every push and pull request. `release.yml` builds, runs the three suites, packages `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`, the scripts, `caesium-signatures.json`, the licence and the limitations note into `caesium-<version>.zip`, writes `SHA256SUMS.txt` and uploads everything to the GitHub release for the tag. The owner creates the release first; on `workflow_dispatch` pass the version (for example `0.4.0`). Binaries are unsigned.
 
 Steps for a release:
 

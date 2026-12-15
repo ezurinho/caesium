@@ -1,3 +1,25 @@
+# CAESIUM 0.6.2
+
+Recent files in the palette, output snapshots, tab cycling and a cleaner palette. Player-side execution is still not in this build.
+
+## Recent files
+
+- Files opened as tabs are remembered (max eight, newest first, deduplicated) in `settings.json`.
+- `Ctrl+P` lists them under the search; a row whose file is gone is dropped with an error toast.
+- The helper lives in `src/common/recent.cpp` with tests.
+
+## Save console output
+
+- `save` next to `clear` in the output header, or `Save console output` in the palette, writes `workspace/output-YYYYMMDD-HHMMSS.txt` under `%APPDATA%\Caesium`.
+- Lines keep the `[level] text` shape of Copy output; an empty console warns and writes nothing.
+- Formatting lives in `src/common/outfmt.cpp` with tests.
+
+## Tabs and palette
+
+- `Ctrl+Tab` and `Ctrl+Shift+Tab` cycle tabs with wrap-around; the palette has Next tab / Previous tab.
+- The palette selected row uses the accent ink colour, long detail text is cut from the front with `...`, and the window fits every shown row.
+- `caesium.exe --render` also writes `-palette` and `-saved` captures at 1920x1080 and 1366x768.
+
 # CAESIUM 0.6.1
 
 Find and replace in the editor, go to line, and a live cursor readout in the status bar. Player-side execution is still not in this build.

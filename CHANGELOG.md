@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2 — 2026-12-15
+
+- Add recent files: every file opened as a tab (open dialog, drag and drop, recent row) goes to a front-inserted list of eight, deduplicated by lower-case path with either slash. `Ctrl+P` shows the rows under the search (`recent · path`); Enter opens the file, and a file that has moved away is dropped with a clear error instead of leaving a dead row. Stored in `settings.json` under `recent`; helpers in `src/common/recent.cpp` with tests.
+- Add Save console output (`save` next to `clear` in the output header, and `Save console output` in the palette): writes `workspace/output-YYYYMMDD-HHMMSS.txt` in `%APPDATA%\Caesium` with the same `[level] text` lines Copy output uses and says `output saved · workspace/<name>`. An empty console warns and writes nothing. Formatting in `src/common/outfmt.cpp` with tests.
+- Add `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle tabs forward and back with wrap-around, also in the palette (`Next tab`, `Previous tab`); index math in `nav::cycle_index` with tests.
+- Fix the command palette layout: the selected row text now uses the accent ink colour, long detail paths are cut from the front with `...` so they never print over the label, and the window height follows the visible rows so the last row is no longer clipped. `caesium.exe --render` adds `-palette` (recent files) and `-saved` (real save path) captures at 1920x1080 and 1366x768.
+
 ## 0.6.1 — 2026-12-15
 
 - Add find and replace in the editor: `Ctrl+H` opens the find bar focused on the replace field (`Ctrl+F` still finds). The bar now shows the live match count, a `replace` button (Enter in the replace field) that swaps the current or next match and selects the inserted text, and an `all` button that replaces every match and reports how many. Case folding and matching follow the `Aa` toggle, empty searches are ignored, and replacement text is never scanned again. The engine lives in `src/common/replace.cpp` with tests.

@@ -24,4 +24,11 @@ int goto_line(const std::string& query, int line_count) {
     return static_cast<int>(value - 1);
 }
 
+int cycle_index(int active, int count, int step) {
+    if (count <= 0) return -1;
+    long long base = (active < 0 || active >= count) ? 0 : active;
+    const long long next = ((base + step) % count + count) % count;
+    return static_cast<int>(next);
+}
+
 } // namespace cae::nav

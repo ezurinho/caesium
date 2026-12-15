@@ -80,6 +80,11 @@ public:
         goto_query_ = "12";
         goto_status_.clear();
     }
+    void preview_recent_palette();
+    void preview_save_output() {
+        palette_is_open_ = false;
+        save_console_output();
+    }
 
 private:
     void draw_chrome();
@@ -252,6 +257,12 @@ private:
     // Files dropped on the window, queued from the window procedure.
     std::vector<std::wstring> pending_drops_;
     void open_path(const std::wstring& file);
+
+    // Recent files (Ctrl+P > recent) and tab cycling (Ctrl+Tab / Ctrl+Shift+Tab).
+    void remember_recent(const std::string& path);
+    void cycle_tab(int step);
+    void save_console_output();
+    std::vector<std::string> recent_;
 };
 
 } // namespace cae::ui

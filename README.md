@@ -8,9 +8,10 @@ Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with synt
 ![Completion popup with snippets and members](docs/renders/caesium-1366x768-complete.png)
 ![Find and replace bar over the editor](docs/renders/caesium-1366x768-replace.png)
 ![Go to line box](docs/renders/caesium-1366x768-goto.png)
+![Command palette listing recent files](docs/renders/caesium-1366x768-palette.png)
 
 
-The 0.6.1 line adds find and replace, go to line and a live cursor readout, on top of the 0.6.0 completion popup, rgb accent theme and dark carbon default. Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+The 0.6.2 line adds recent files in the palette, output snapshots, Ctrl+Tab tab cycling and a cleaner palette, on top of the 0.6.1 find and replace, go to line and cursor readout. Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## Quickstart
 
@@ -44,7 +45,7 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 
-Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **Ctrl+H** opens find and replace, **F3**/**Shift+F3** step matches, **Ctrl+G** goes to a line, **Ctrl+P** opens the command palette, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **Ctrl+H** opens find and replace, **F3**/**Shift+F3** step matches, **Ctrl+G** goes to a line, **Ctrl+P** opens the command palette, **Ctrl+Tab**/**Ctrl+Shift+Tab** cycle tabs, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
 
 ## Interface
 
@@ -54,12 +55,13 @@ Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes
 - **Find and replace bar**: Ctrl+F opens it over the editor, Ctrl+H focuses the replace field; Enter/F3 jumps to the next match, Shift+F3 goes back, Aa toggles case, Esc closes it. The bar counts matches as you type. `replace` swaps the current or next match and selects the inserted text; `all` replaces every match and reports how many. Empty searches do nothing.
 - **Go to line**: Ctrl+G opens a small box; type a line (`12` or `:12`) and Enter moves the cursor there. Out-of-range numbers clamp to the last line; other text shows the valid range.
 - **Status bar**: shows the cursor position (`ln 12, col 5`), selection size (`sel N`), session state, shortcut hint and version.
-- **Command palette**: Ctrl+P lists actions (run, save, attach, find, clear console, copy output) and every script under `%APPDATA%\Caesium\workspace`; type to filter, arrows to move, Enter to run.
+- **Recent files**: every opened file is remembered (eight newest, deduplicated). The palette lists them under the search as `recent · path`; a moved file is dropped with a clear error. Stored in `settings.json`.
+- **Command palette**: Ctrl+P lists actions (run, save, attach, find, clear console, copy and save output, next/previous tab), recent files, open tabs and every script under `%APPDATA%\Caesium\workspace`; type to filter, arrows to move, Enter to run. Long rows cut the path from the front with `...` and never overlap the label.
 
 ![The command palette filtering commands and workspace files](docs/palette.png)
 - **Drag and drop**: dropping `.lua`/`.luau`/text files on the window opens them as tabs.
 - **Themes**: caesium, carbon (default), midnight, rgb and daylight. The rgb skin cycles its accent, buttons and borders through the hue circle every 9 seconds and holds still when Windows animations are off. The whole workspace follows, including the editor palette, and the choice survives a restart.
-- **Console**: timestamps, level colours, follow-scroll, counts for warnings and errors.
+- **Console**: timestamps, level colours, follow-scroll, counts for warnings and errors. `save` writes `workspace/output-YYYYMMDD-HHMMSS.txt` with the same `[level] text` lines as `copy output`.
 
 ## Scripts
 
