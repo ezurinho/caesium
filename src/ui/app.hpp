@@ -1,7 +1,9 @@
 #pragma once
 
+#include "common/autoexec.hpp"
 #include "common/complete.hpp"
 #include "common/frame.hpp"
+#include "common/settings_io.hpp"
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
@@ -267,6 +269,21 @@ private:
     void cycle_tab(int step);
     void save_console_output();
     std::vector<std::string> recent_;
+
+    // Editor font zoom, autoexec folder, settings export/import and the
+    // workspace scripts list in the sidebar.
+    void zoom_font(int delta);
+    void reset_font();
+    void refresh_workspace_scripts();
+    void run_autoexec();
+    void export_settings();
+    void import_settings();
+    void apply_typing_helpers(TextEditor& editor, const std::string& before_text, size_t before_offset);
+    void toast(std::string text, bool error = false, ULONGLONG ms = 2200);
+    int font_size_ = settings_io::kDefaultFontSize;
+    bool autoexec_enabled_ = false;
+    std::vector<autoexec::ScriptEntry> workspace_scripts_;
+    ULONGLONG last_scripts_scan_ = 0;
 };
 
 } // namespace cae::ui

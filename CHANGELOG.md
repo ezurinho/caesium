@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 — 2026-12-15
+
+- Add auto-execute folder: `%APPDATA%\Caesium\autoexec` runs its `.lua`/`.luau` files in name order when the sandbox attaches, each logged (`autoexec · name`), with a 256 KiB per-file cap, a 32-file cap, a sidebar `autoexec on/off` row and a palette toggle persisted in `settings.json`. Scanning lives in `src/common/autoexec.cpp` with tests.
+- Add editor typing helpers: Enter after a block opener indents the new line by 4 spaces; openers `( [ { ' "` insert their closer with the cursor inside; typing a closer or quote already at the cursor skips it; Backspace on an empty pair removes both. Helpers in `src/common/editops.cpp` with tests.
+- Add font zoom: `Ctrl+=`, `Ctrl+-` and `Ctrl+0` (plus keypad and palette rows) change the editor font between 12 and 28 px and persist it in `settings.json`.
+- Add settings export/import: palette rows write and read `workspace/caesium-settings.json` (theme, follow, console height, font size, autoexec); corrupt or out-of-range files show a clear error and leave live settings untouched. Logic in `src/common/settings_io.cpp` with tests.
+- Add a sidebar `workspace · N` list of `.lua`/`.luau` files under `%APPDATA%\Caesium\workspace`; click a row to open it. Lowercase pass over context menus, palette rows and buttons. `caesium.exe --render` refreshes all twenty renders at 1920x1080 and 1366x768.
+
 ## 0.6.3 — 2026-12-15
 
 - Add duplicate line: `Ctrl+D`, the editor right-click menu or `Duplicate line` in the palette copies the line under the cursor right below it and keeps the cursor at the same column on the copy. Last line without a trailing newline, empty text and blank lines are handled. Logic in `src/common/editops.cpp` with tests.

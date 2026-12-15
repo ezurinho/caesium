@@ -145,4 +145,123 @@ CommentResult toggle_comment(const std::string& text, size_t sel_start, size_t s
     return out;
 }
 
+namespace {
+
+bool ends_with_word(const std::string& trim, const char* word) {
+    const size_t length = std::char_traits<char>::length(word);
+    if (trim.size() < length) return false;
+    if (trim.compare(trim.size() - length, length, word) != 0) return false;
+    if (trim.size() == length) return true;
+    const unsigned char before = static_cast<unsigned char>(trim[trim.size() - length - 1]);
+    const bool ident = (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') ||
+                       (before >= '0' && before <= '9') || before == '_';
+    return !ident;
+}
+
+std::string trimmed_line(const std::string& line) {
+    size_t start = 0;
+    while (start < line.size() && (line[start] == ' ' || line[start] == '\t' || line[start] == '\r')) ++start;
+    size_t end = line.size();
+    while (end > start && (line[end - 1] == ' ' || line[end - 1] == '\t' || line[end - 1] == '\r')) --end;
+    return line.substr(start, end - start);
+}
+
+bool opens_block_line(const std::string& line) {
+    const std::string trim = trimmed_line(line);
+    if (trim.empty() || trim.rfind("--", 0) == 0) return false;
+    const char last = trim.back();
+    if (last == '{' || last == '(' || last == '[') return true;
+    if (last == ')' && trim.find("function") != std::string::npos) return true;
+    return ends_with_word(trim, "then") || ends_with_word(trim, "do") ||
+           ends_with_word(trim, "function") || ends_with_word(trim, "else") ||
+           ends_with_word(trim, "repeat");
+}
+
+bool is_pair(char open, char close) {
+    return (open == '(' && close == ')') || (open == '[' && close == ']') ||
+           (open == '{' && close == '}') || (open == '\'' && close == '\'') ||
+           (open == '"' && close == '"');
+}
+
+char pair_closer(char open) {
+    switch (open) {
+    case '(': return ')';
+    case '[': return ']';
+    case '{': return '}';
+    case '\'': return '\'';
+    case '"': return '"';
+    default: return 0;
+    }
+}
+
+TypingResult unchanged(const std::string& text, size_t cursor) {
+    TypingResult out;
+    out.ok = true;
+    out.changed = false;
+    out.text = text;
+    out.cursor = cursor;
+    return out;
+}
+
+} // namespace
+
+TypingResult auto_indent(const std::string& text, size_t cursor) {
+    if (cursor > text.size()) return TypingResult{};
+    if (cursor == 0) return unchanged(text, cursor);
+    // The line above the cursor is the code that just got its newline.
+    const size_t newline = cursor - 1;
+    if (text[newline] != '\n') return unchanged(text, cursor);
+    const size_t prev_start = line_start_of(text, newline);
+    const std::string prev = text.substr(prev_start, newline - prev_start);
+    if (!opens_block_line(prev)) return unchanged(text, cursor);
+    TypingResult out;
+    out.ok = true;
+    out.changed = true;
+    out.text = text.substr(0, cursor) + "    " + text.substr(cursor);
+    out.cursor = cursor + 4;
+    return out;
+}
+
+TypingResult auto_pair(const std::string& text, size_t cursor, char typed) {
+    if (cursor == 0 || cursor > text.size()) return TypingResult{};
+    // Skip-over first: a quote is both an opener and a closer, and when the
+    // same quote already sits at the cursor the typed one is a duplicate.
+    if ((typed == ')' || typed == ']' || typed == '}' || typed == '\'' || typed == '"') &&
+        cursor < text.size() && text[cursor] == typed && text[cursor - 1] == typed) {
+        TypingResult out;
+        out.ok = true;
+        out.changed = true;
+        out.text = text;
+        out.text.erase(out.text.begin() + static_cast<std::ptrdiff_t>(cursor - 1));
+        out.cursor = cursor;
+        return out;
+    }
+    const char closer = pair_closer(typed);
+    if (closer != 0) {
+        TypingResult out;
+        out.ok = true;
+        out.changed = true;
+        out.text = text;
+        out.text.insert(out.text.begin() + static_cast<std::ptrdiff_t>(cursor), closer);
+        out.cursor = cursor;
+        return out;
+    }
+    return unchanged(text, cursor);
+}
+
+TypingResult pair_backspace(const std::string& text, size_t cursor, char removed) {
+    if (cursor > text.size()) return TypingResult{};
+    const char closer = pair_closer(removed);
+    if (closer == 0 || cursor >= text.size() || text[cursor] != closer) {
+        return unchanged(text, cursor);
+    }
+    TypingResult out;
+    out.ok = true;
+    out.changed = true;
+    out.text = text;
+    out.text.erase(out.text.begin() + static_cast<std::ptrdiff_t>(cursor));
+    out.cursor = cursor;
+    return out;
+}
+
 } // namespace cae::editops

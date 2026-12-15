@@ -1,7 +1,9 @@
 #include "harness.hpp"
 
+#include "common/autoexec.hpp"
 #include "common/color.hpp"
 #include "common/complete.hpp"
+#include "common/settings_io.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
 #include "common/json.hpp"
@@ -19,6 +21,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 #include <vector>
 
@@ -624,4 +628,136 @@ TEST(editops_toggle_comment) {
     auto blank = toggle_comment("  \n\n", 0, 4);
     CHECK(blank.ok && blank.text == "  \n\n");
     CHECK(!toggle_comment("abc", 0, 4).ok);
+}
+
+TEST(editops_typing_helpers) {
+    using namespace cae::editops;
+    // Enter after a block opener adds one 4-space indent after the newline.
+    auto after_if = auto_indent("if ready then\n", 14);
+    CHECK(after_if.ok && after_if.changed);
+    CHECK(after_if.text == "if ready then\n    ");
+    CHECK(after_if.cursor == 18);
+    auto after_else = auto_indent("    else\n", 9);
+    CHECK(after_else.changed && after_else.text == "    else\n    ");
+    CHECK(after_else.cursor == 13);
+    auto existing = auto_indent("if x then\n  y", 10);
+    CHECK(existing.changed && existing.text == "if x then\n      y" && existing.cursor == 14);
+    auto repeat = auto_indent("repeat\n", 7);
+    CHECK(repeat.changed && repeat.text == "repeat\n    ");
+    for (const char* opener : {"loop do", "local f = function(a)", "local t = {", "call(", "arr["}) {
+        std::string line = std::string(opener) + "\n";
+        auto r = auto_indent(line, line.size());
+        CHECK(r.changed);
+        CHECK(r.text == line + "    ");
+    }
+    // Plain lines, comments and partial words do not indent.
+    CHECK(!auto_indent("local x = 1\n", 12).changed);
+    CHECK(!auto_indent("-- do\n", 6).changed);
+    CHECK(!auto_indent("local todo\n", 11).changed);
+    CHECK(!auto_indent("if a then\n", 5).changed);
+    CHECK(!auto_indent("abc", 3).changed);
+
+    // Typing an opener inserts its closer and keeps the cursor inside.
+    auto paren = auto_pair("print(", 6, '(');
+    CHECK(paren.changed && paren.text == "print()" && paren.cursor == 6);
+    auto brace = auto_pair("local t = {", 11, '{');
+    CHECK(brace.changed && brace.text == "local t = {}" && brace.cursor == 11);
+    auto quote = auto_pair("local s = '", 11, '\'');
+    CHECK(quote.changed && quote.text == "local s = ''" && quote.cursor == 11);
+    auto bracket = auto_pair("a[", 2, '[');
+    CHECK(bracket.changed && bracket.text == "a[]" && bracket.cursor == 2);
+    // Typing a closer that already follows the cursor skips over it.
+    auto skip = auto_pair("print())", 7, ')');
+    CHECK(skip.changed && skip.text == "print()" && skip.cursor == 7);
+    auto skip_quote = auto_pair("'''", 2, '\'');
+    CHECK(skip_quote.changed && skip_quote.text == "''" && skip_quote.cursor == 2);
+    // A closer with nothing after it is left alone.
+    CHECK(!auto_pair("print()", 6, ')').changed);
+    CHECK(!auto_pair("a", 1, 'x').changed);
+    CHECK(!auto_pair("", 0, '(').ok);
+
+    // Backspace inside an empty pair removes the closer too.
+    auto del = pair_backspace("print)", 5, '(');
+    CHECK(del.changed && del.text == "print" && del.cursor == 5);
+    auto del_quote = pair_backspace("'", 0, '\'');
+    CHECK(del_quote.changed && del_quote.text == "" && del_quote.cursor == 0);
+    auto del_not = pair_backspace("print(a)", 5, '(');
+    CHECK(!del_not.changed && del_not.text == "print(a)" && del_not.cursor == 5);
+    auto del_plain = pair_backspace("()", 0, '(');
+    CHECK(!del_plain.changed && del_plain.text == "()");
+    CHECK(!pair_backspace("()", 3, '(').ok);
+}
+
+TEST(settings_io_round_trips_and_validates) {
+    using namespace cae::settings_io;
+    CHECK(valid_theme("carbon") && valid_theme("rgb") && valid_theme("light"));
+    CHECK(!valid_theme("violet") && !valid_theme(""));
+    CHECK(clamp_font_size(5) == 12 && clamp_font_size(40) == 28 && clamp_font_size(18) == 18);
+    CHECK(step_font_size(16, 2) == 18 && step_font_size(16, -2) == 14);
+    CHECK(step_font_size(27, 2) == 28 && step_font_size(13, -2) == 12);
+
+    Snapshot original;
+    original.theme = "midnight";
+    original.follow = false;
+    original.console_height = 300.0;
+    original.font_size = 20;
+    original.autoexec = true;
+    const std::string text = to_json(original);
+    Snapshot parsed;
+    std::string error;
+    CHECK(from_json(text, parsed, error));
+    CHECK(error.empty());
+    CHECK(parsed.theme == "midnight" && !parsed.follow && parsed.console_height == 300.0);
+    CHECK(parsed.font_size == 20 && parsed.autoexec);
+
+    CHECK(!from_json("{not json", parsed, error));
+    CHECK(!error.empty());
+    CHECK(!from_json("[]", parsed, error));
+    CHECK(!from_json(R"({"theme":"violet","follow":true,"console_height":210,"font_size":16,"autoexec":false})", parsed, error));
+    CHECK(error.find("theme") != std::string::npos);
+    CHECK(!from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":99,"autoexec":false})", parsed, error));
+    CHECK(error.find("font_size") != std::string::npos);
+    CHECK(!from_json(R"({"theme":"carbon","follow":true,"console_height":10,"font_size":16,"autoexec":false})", parsed, error));
+    CHECK(!from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":16.5,"autoexec":false})", parsed, error));
+    CHECK(!from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":16})", parsed, error));
+    CHECK(error.find("autoexec") != std::string::npos);
+    // The parsed snapshot is untouched after failed imports.
+    CHECK(parsed.theme == "midnight" && parsed.font_size == 20);
+}
+
+TEST(autoexec_scans_sorted_scripts_with_caps) {
+    using namespace cae::autoexec;
+    const std::filesystem::path root = std::filesystem::path(cae::paths::temp_directory()) / L"autoexec-test";
+    std::error_code code;
+    std::filesystem::remove_all(root, code);
+    std::filesystem::create_directories(root, code);
+    auto put = [&](const wchar_t* name, const std::string& data) {
+        std::ofstream file(root / name, std::ios::binary);
+        file << data;
+    };
+    put(L"b.lua", "print('b')\n");
+    put(L"a.luau", "print('a')\n");
+    put(L"readme.txt", "ignored");
+    put(L"huge.lua", std::string(2048, 'x'));
+    std::filesystem::create_directories(root / L"sub", code);
+    {
+        std::ofstream file(root / L"sub" / L"nested.lua", std::ios::binary);
+        file << "print('nested')\n";
+    }
+    const auto flat = scan_folder(root.wstring(), 512, 8);
+    CHECK(flat.size() == 2);
+    CHECK(flat[0].name == "a.luau" && flat[1].name == "b.lua");
+    CHECK(flat[0].relative == "a.luau");
+    CHECK(scan_folder(root.wstring(), 512, 1).size() == 1);
+    CHECK(scan_folder(root.wstring(), 4, 8).empty());
+    CHECK(scan_folder((root / L"missing").wstring(), 512, 8).empty());
+    const auto all = scan_workspace(root.wstring(), 512, 8);
+    CHECK(all.size() == 3);
+    CHECK(all[0].name == "a.luau");
+    bool nested = false;
+    for (const auto& item : all) {
+        if (item.relative == "sub/nested.lua") nested = true;
+    }
+    CHECK(nested);
+    std::filesystem::remove_all(root, code);
 }

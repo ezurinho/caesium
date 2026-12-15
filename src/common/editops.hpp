@@ -31,4 +31,29 @@ DupResult duplicate_line(const std::string& text, size_t cursor);
 // is mapped onto the new text.
 CommentResult toggle_comment(const std::string& text, size_t sel_start, size_t sel_end);
 
+// Result of a typing helper: text after the edit and where the cursor lands.
+struct TypingResult {
+    bool ok = false;
+    bool changed = false;
+    std::string text;
+    size_t cursor = 0;
+};
+
+// Called after the editor inserted the newline for Enter: when the previous
+// line opens a block (ends with then/do/function/else/repeat or { ( [), adds
+// one indent (4 spaces) on the new line. Existing indentation copied by the
+// editor is kept.
+TypingResult auto_indent(const std::string& text, size_t cursor);
+
+// Called after one character was typed at cursor-1: opens pairs for ( [ { ' "
+// by inserting the closer at the cursor (cursor stays inside the pair), and
+// skips over a closer or quote already at the cursor (removes the duplicate
+// typed character right before it; cursor stays after the existing closer).
+TypingResult auto_pair(const std::string& text, size_t cursor, char typed);
+
+// Called after Backspace removed `removed` just before the cursor: when the
+// removed character opened a pair and its closer sits at the cursor, removes
+// the closer too.
+TypingResult pair_backspace(const std::string& text, size_t cursor, char removed);
+
 } // namespace cae::editops

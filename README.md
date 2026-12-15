@@ -13,7 +13,7 @@ Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with synt
 ![Command palette listing recent files](docs/renders/caesium-1366x768-palette.png)
 
 
-The 0.6.3 line adds duplicate line (Ctrl+D) and toggle comment (Ctrl+/), on top of 0.6.2 recent files, output snapshots and tab cycling, 0.6.1 find and replace and go to line, and 0.6.0 completion popup and RGB theme. Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+The 0.7.0 line adds the auto-execute folder, editor typing helpers, font zoom, settings export/import and a workspace script list, on top of 0.6.3 duplicate line and toggle comment, 0.6.2 recent files, output snapshots and tab cycling, 0.6.1 find and replace and go to line, and 0.6.0 completion popup and RGB theme. Release [0.5.0](https://github.com/ezurinho/caesium/releases/tag/v0.5.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## Quickstart
 
@@ -47,7 +47,7 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 
-Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **Ctrl+H** opens find and replace, **F3**/**Shift+F3** step matches, **Ctrl+G** goes to a line, **Ctrl+D** duplicates the line, **Ctrl+/** toggles a line comment, **Ctrl+P** opens the command palette, **Ctrl+Tab**/**Ctrl+Shift+Tab** cycle tabs, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+F** opens find, **Ctrl+H** opens find and replace, **F3**/**Shift+F3** step matches, **Ctrl+G** goes to a line, **Ctrl+D** duplicates the line, **Ctrl+/** toggles a line comment, **Ctrl+=**/**Ctrl+-**/**Ctrl+0** zoom the editor font, **Ctrl+P** opens the command palette, **Ctrl+Tab**/**Ctrl+Shift+Tab** cycle tabs, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
 
 ## Interface
 
@@ -59,6 +59,10 @@ Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes
 - **Duplicate line**: Ctrl+D (right-click menu or palette) copies the cursor line below itself and keeps the column; the last line without a newline works.
 - **Toggle comment**: Ctrl+/ (right-click menu or palette) adds `-- ` to every selected line or removes it; blank lines are skipped, already-commented lines are not doubled, and the selection follows the edit.
 - **Status bar**: shows the cursor position (`ln 12, col 5`), selection size (`sel N`), session state, shortcut hint and version.
+- **Typing helpers**: Enter after `then`/`do`/`function(...)`/`else`/`repeat` or an opening bracket adds one 4-space indent; `( [ { ' "` auto-close with the cursor inside; typing a closer already at the cursor skips over it; Backspace on an empty pair removes both.
+- **Auto-execute**: `.lua`/`.luau` files in `%APPDATA%\Caesium\autoexec` run in name order when the sandbox attaches (256 KiB per file, 32 files max), each logged as `autoexec · name`. Toggle `autoexec on/off` in the sidebar row or the palette.
+- **Font zoom and settings**: `Ctrl+=` / `Ctrl+-` / `Ctrl+0` set the editor font (12–28 px, saved). Palette rows `export settings` and `import settings` write and read `workspace/caesium-settings.json` with validation errors on bad files.
+- **Workspace scripts**: the sidebar lists the `.lua`/`.luau` files under `%APPDATA%\Caesium\workspace` with a count; click one to open it.
 - **Recent files**: every opened file is remembered (eight newest, deduplicated). The palette lists them under the search as `recent · path`; a moved file is dropped with a clear error. Stored in `settings.json`.
 - **Command palette**: Ctrl+P lists actions (run, save, attach, find, clear console, copy and save output, next/previous tab), recent files, open tabs and every script under `%APPDATA%\Caesium\workspace`; type to filter, arrows to move, Enter to run. Long rows cut the path from the front with `...` and never overlap the label.
 

@@ -1,3 +1,37 @@
+# CAESIUM 0.7.0
+
+Auto-execute folder, editor typing helpers, font zoom, settings export/import and a workspace script list. Player-side execution is still not in this build.
+
+## Auto-execute folder
+
+- `%APPDATA%\Caesium\autoexec` (under the active profile root) runs every `.lua`/`.luau` there, sorted by name, when the sandbox attaches.
+- Files over 256 KiB are skipped with a warning and the list is capped at 32, so a stray folder cannot flood a session.
+- Each script logs `autoexec · name`; errors name the file. An `autoexec on/off` row sits in the sidebar and in the command palette; the setting is saved in `settings.json`.
+
+## Editor typing helpers
+
+- Enter after a block opener (`then`, `do`, `function(...)`, `else`, `repeat`, `{`, `(`, `[`) adds one 4-space indent after the newline.
+- Typing `(`, `[`, `{`, `'` or `"` inserts the closing character and keeps the cursor inside; typing a closer or quote that already sits at the cursor skips over it.
+- Backspace on an empty pair removes both characters. Logic lives in `src/common/editops.cpp` with tests.
+
+## Font zoom
+
+- `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (and the keypad variants, or the palette's `zoom in`, `zoom out`, `reset zoom`) change the editor font from 12 to 28 px; the choice persists in `settings.json`.
+
+## Settings export/import
+
+- Palette actions `export settings` and `import settings` write and read `%APPDATA%\Caesium\workspace\caesium-settings.json` (theme, follow-scroll, console height, font size, autoexec).
+- Import validates every field, clamps numbers and reports a clear error on a corrupt or out-of-range file without touching the live settings. Logic in `src/common/settings_io.cpp` with tests.
+
+## Workspace list and labels
+
+- The sidebar lists scripts found under `%APPDATA%\Caesium\workspace` with a count; click a row to open it as a tab.
+- Context menus, palette rows and buttons now use lowercase labels throughout.
+
+## Renders
+
+- `caesium.exe --render` refreshes the twenty frames at 1920x1080 and 1366x768 with the new sidebar list and lowercase palette.
+
 # CAESIUM 0.6.3
 
 Duplicate line and toggle comment in the editor, plus renders that exercise both. Player-side execution is still not in this build.

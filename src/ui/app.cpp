@@ -31,6 +31,9 @@ namespace cae::ui {
 
 namespace {
 
+TextEditor::Coordinates coordinates_for_offset(const std::string& text, size_t offset);
+size_t offset_for_coordinates(const std::string& text, const TextEditor::Coordinates& coordinates);
+
 // Windows "show animations" setting; when off the RGB hue holds still.
 bool system_animations_enabled() {
     BOOL enabled = TRUE;
@@ -181,6 +184,7 @@ bool App::initialize(HWND window, std::string& error) {
         editors_.push_back(std::move(editor));
     }
     apply_current_theme();
+    refresh_workspace_scripts();
 
     push("app", "workspace ready; F5 runs, Ctrl+T opens a tab");
     poll_targets();
@@ -236,6 +240,12 @@ void App::load_state() {
                 }
                 recent_ = std::move(loaded);
             }
+            if (const auto* font = settings->find("font_size"); font && font->is_number()) {
+                font_size_ = settings_io::clamp_font_size(static_cast<int>(font->as_number()));
+            }
+            if (const auto* autoexec = settings->find("autoexec"); autoexec && autoexec->is_bool()) {
+                autoexec_enabled_ = autoexec->as_bool();
+            }
         }
     }
 
@@ -256,6 +266,8 @@ void App::save_state() {
     json::Value recent = json::Value::array();
     for (const std::string& path : recent_) recent.push_back(path);
     settings.set("recent", std::move(recent));
+    settings.set("font_size", json::Value(static_cast<double>(font_size_)));
+    settings.set("autoexec", json::Value(autoexec_enabled_));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -265,6 +277,11 @@ void App::save_state() {
 void App::touch_state() {
     state_save_pending_ = true;
     state_change_at_ = GetTickCount64();
+}
+
+void App::toast(std::string text, bool error, ULONGLONG ms) {
+    toasts_.push_back(Toast{std::move(text), GetTickCount64() + ms, error});
+    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
 }
 
 void App::preview_theme(const std::string& id) {
@@ -530,6 +547,7 @@ bool App::attach_sandbox() {
         }
     }
     connect_pipe(GetCurrentProcessId());
+    if (connected_.load() && autoexec_enabled_) run_autoexec();
     return true;
 }
 
@@ -960,7 +978,7 @@ void App::draw_sidebar() {
         connected_.load() ? theme.color(ThemeField::Success) : theme.color(ThemeField::TextFaint));
     ImGui::SetCursorScreenPos(ImVec2(card.x + 28, card.y + 8));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
-    ImGui::TextUnformatted(connected_.load() ? "Attached" : "no target");
+    ImGui::TextUnformatted(connected_.load() ? "attached" : "no target");
     ImGui::PopStyleColor();
 
     ImGui::SetCursorScreenPos(ImVec2(card.x + 12, card.y + 30));
@@ -1009,12 +1027,38 @@ void App::draw_sidebar() {
             select_tab(i);
         }
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
-            if (ImGui::MenuItem("Close")) close_tab(i);
+            if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
         ImGui::PopStyleColor();
         ImGui::PopID();
     }
+
+    if (GetTickCount64() - last_scripts_scan_ > 2500) refresh_workspace_scripts();
+    ImGui::Dummy(ImVec2(0, 4));
+    draw_section_label(theme, ("workspace · " + std::to_string(workspace_scripts_.size())).c_str());
+    ImGui::BeginChild("##ws-scripts", ImVec2(0, 74), false);
+    if (workspace_scripts_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextUnformatted("no .lua scripts yet");
+        ImGui::PopStyleColor();
+    }
+    for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
+        const auto& script = workspace_scripts_[i];
+        ImGui::PushID(static_cast<int>(1000 + i));
+        if (ImGui::Selectable(script.relative.c_str(), false,
+                              ImGuiSelectableFlags_AllowOverlap,
+                              ImVec2(ImGui::GetContentRegionAvail().x - 20.0f, 20))) {
+            open_path(script.path);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("open %s", script.relative.c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("autoexec · %s", autoexec_enabled_ ? "on" : "off");
+    ImGui::PopStyleColor();
 
     ImGui::Dummy(ImVec2(0, 6));
     draw_section_label(theme, "output");
@@ -1096,7 +1140,7 @@ void App::draw_tab_strip() {
         }
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
-            if (ImGui::MenuItem("Close")) close_tab(i);
+            if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
 
@@ -1139,7 +1183,7 @@ void App::draw_tab_strip() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
     ImGui::BeginDisabled(executing_.load());
-    if (ImGui::Button(executing_.load() ? "Running" : "run  F5", ImVec2(86, 26))) execute();
+    if (ImGui::Button(executing_.load() ? "running" : "run  F5", ImVec2(86, 26))) execute();
     ImGui::EndDisabled();
     ImGui::PopStyleColor(3);
     ImGui::SameLine(0, 8);
@@ -1164,36 +1208,44 @@ void App::draw_editor() {
     const int index = tabs_.active_index();
     if (index >= 0 && index < static_cast<int>(editors_.size())) {
         TextEditor& editor = editor_at(index);
+        const std::string before_text = editor.GetText();
+        const size_t before_offset =
+            offset_for_coordinates(before_text, editor.GetCursorPosition());
+        if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
         editor.Render("##text");
+        if (mono) ImGui::PopFont();
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+            apply_typing_helpers(editor, before_text, before_offset);
+        }
         const bool over_editor = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
         if (over_editor && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             ImGui::OpenPopup("##editor-menu");
         }
         if (ImGui::BeginPopup("##editor-menu")) {
-            if (ImGui::MenuItem("Cut", "Ctrl+X", false, editor.HasSelection())) editor.Cut();
-            if (ImGui::MenuItem("Copy", "Ctrl+C", false, editor.HasSelection())) editor.Copy();
-            if (ImGui::MenuItem("Paste", "Ctrl+V")) editor.Paste();
-            if (ImGui::MenuItem("Select all", "Ctrl+A")) editor.SelectAll();
-            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, editor.CanUndo())) editor.Undo();
-            if (ImGui::MenuItem("Redo", "Ctrl+Y", false, editor.CanRedo())) editor.Redo();
+            if (ImGui::MenuItem("cut", "Ctrl+X", false, editor.HasSelection())) editor.Cut();
+            if (ImGui::MenuItem("copy", "Ctrl+C", false, editor.HasSelection())) editor.Copy();
+            if (ImGui::MenuItem("paste", "Ctrl+V")) editor.Paste();
+            if (ImGui::MenuItem("select all", "Ctrl+A")) editor.SelectAll();
+            if (ImGui::MenuItem("undo", "Ctrl+Z", false, editor.CanUndo())) editor.Undo();
+            if (ImGui::MenuItem("redo", "Ctrl+Y", false, editor.CanRedo())) editor.Redo();
             ImGui::Separator();
-            if (ImGui::MenuItem("Find...", "Ctrl+F")) {
+            if (ImGui::MenuItem("find...", "Ctrl+F")) {
                 find_open_ = true;
                 find_focus_ = true;
                 replace_focus_ = false;
                 find_status_.clear();
             }
-            if (ImGui::MenuItem("Replace...", "Ctrl+H")) {
+            if (ImGui::MenuItem("replace...", "Ctrl+H")) {
                 find_open_ = true;
                 replace_focus_ = true;
                 find_focus_ = false;
                 find_status_.clear();
             }
-            if (ImGui::MenuItem("Go to line...", "Ctrl+G")) open_goto();
-            if (ImGui::MenuItem("Duplicate line", "Ctrl+D")) duplicate_current_line();
-            if (ImGui::MenuItem("Toggle comment", "Ctrl+/")) toggle_comment_current();
-            if (ImGui::MenuItem("Run script", "F5")) execute();
-            if (ImGui::MenuItem("Whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
+            if (ImGui::MenuItem("go to line...", "Ctrl+G")) open_goto();
+            if (ImGui::MenuItem("duplicate line", "Ctrl+D")) duplicate_current_line();
+            if (ImGui::MenuItem("toggle comment", "Ctrl+/")) toggle_comment_current();
+            if (ImGui::MenuItem("run script", "F5")) execute();
+            if (ImGui::MenuItem("whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
                 editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
             }
             ImGui::EndPopup();
@@ -1346,8 +1398,7 @@ void App::draw_status_bar() {
     }
 
     const char* hint =
-        "F5 run · Ctrl+S save · Ctrl+F find · Ctrl+H replace · Ctrl+G line · Ctrl+P files · "
-        "Ctrl+Space complete";
+        "F5 run · Ctrl+S save · Ctrl+G line · Ctrl+P files · Ctrl+Space complete · Ctrl+= zoom";
     const float hint_width = ImGui::CalcTextSize(hint).x;
     const float version_width = ImGui::CalcTextSize("v0.0.0").x;
     const float x =
@@ -1806,6 +1857,142 @@ void App::preview_comment_toggle() {
     toggle_comment_current();
 }
 
+// ---------------------------------------------------------------------------
+// Font zoom, autoexec, setting files and workspace scripts
+
+void App::zoom_font(int delta) {
+    const int next = settings_io::step_font_size(font_size_, delta);
+    if (next == font_size_) {
+        toast("font " + std::to_string(font_size_) + " px · limit");
+        return;
+    }
+    font_size_ = next;
+    touch_state();
+    toast("font " + std::to_string(font_size_) + " px");
+}
+
+void App::reset_font() {
+    font_size_ = settings_io::kDefaultFontSize;
+    touch_state();
+    toast("font 16 px · default");
+}
+
+void App::refresh_workspace_scripts() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    workspace_scripts_ = autoexec::scan_workspace(paths::join(root, L"workspace"), 1024 * 1024, 64);
+    last_scripts_scan_ = GetTickCount64();
+}
+
+void App::run_autoexec() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const auto scripts = autoexec::scan_folder(autoexec::autoexec_folder(root), 256 * 1024, 32);
+    if (scripts.empty()) return;
+    int ran = 0;
+    for (const auto& script : scripts) {
+        const auto text = paths::read_text(script.path);
+        if (!text || text->empty()) {
+            push("warn", "autoexec · " + script.name + " · empty or unreadable");
+            continue;
+        }
+        if (text->size() > proto::kMaxScriptBytes) {
+            push("warn", "autoexec · " + script.name + " · over the 1 MiB cap");
+            continue;
+        }
+        push("app", "autoexec · " + script.name);
+        if (!write_frame(proto::encode(proto::MessageType::Execute, *text))) {
+            push("error", "autoexec · " + script.name + " · could not send");
+            break;
+        }
+        executing_ = true;
+        set_result("running autoexec...", 0.0);
+        ++ran;
+    }
+    if (ran > 0) push("app", "autoexec ran " + std::to_string(ran) + " script(s)");
+}
+
+void App::export_settings() {
+    settings_io::Snapshot snapshot;
+    snapshot.theme = theme_at(theme_index_).id;
+    snapshot.follow = follow_;
+    snapshot.console_height = static_cast<double>(console_height_);
+    snapshot.font_size = font_size_;
+    snapshot.autoexec = autoexec_enabled_;
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(folder), code);
+    std::string error;
+    if (!paths::write_text(paths::join(folder, L"caesium-settings.json"), settings_io::to_json(snapshot), error)) {
+        push("error", "settings export failed: " + error);
+        toast("settings export failed", true);
+        return;
+    }
+    push("app", "settings exported · workspace/caesium-settings.json");
+    toast("settings exported");
+}
+
+void App::import_settings() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring path = paths::join(paths::join(root, L"workspace"), L"caesium-settings.json");
+    const auto text = paths::read_text(path);
+    if (!text) {
+        push("error", "settings import failed: workspace/caesium-settings.json not found");
+        toast("settings import failed", true, 3000);
+        return;
+    }
+    settings_io::Snapshot snapshot;
+    std::string error;
+    if (!settings_io::from_json(*text, snapshot, error)) {
+        push("error", "settings import failed: " + error);
+        toast("settings import failed: " + error, true, 3500);
+        return;
+    }
+    theme_index_ = theme_index_for(snapshot.theme, theme_index_);
+    follow_ = snapshot.follow;
+    console_height_ = std::clamp(static_cast<float>(snapshot.console_height), 96.0f, 520.0f);
+    font_size_ = snapshot.font_size;
+    autoexec_enabled_ = snapshot.autoexec;
+    apply_current_theme();
+    touch_state();
+    save_state();
+    push("app", "settings imported · workspace/caesium-settings.json");
+    toast("settings imported");
+}
+
+void App::apply_typing_helpers(TextEditor& editor, const std::string& before_text,
+                                size_t before_offset) {
+    const std::string after_text = editor.GetText();
+    const size_t after_offset = offset_for_coordinates(after_text, editor.GetCursorPosition());
+    editops::TypingResult result;
+    if (after_text.size() == before_text.size() + 1) {
+        // One character was typed (or replaced a selection): only auto-pair a
+        // pure single-character insertion at the cursor.
+        size_t at = 0;
+        while (at < before_text.size() && before_text[at] == after_text[at]) ++at;
+        if (at == before_offset && after_offset == at + 1 &&
+            after_text.compare(0, at, before_text, 0, at) == 0 &&
+            after_text.compare(at + 1, std::string::npos, before_text, at, std::string::npos) == 0) {
+            result = editops::auto_pair(after_text, after_offset, after_text[at]);
+        }
+    } else if (before_text.size() == after_text.size() + 1) {
+        size_t at = 0;
+        while (at < after_text.size() && before_text[at] == after_text[at]) ++at;
+        if (before_offset == at + 1 && after_offset == at &&
+            before_text.compare(0, at, after_text, 0, at) == 0 &&
+            before_text.compare(at + 1, std::string::npos, after_text, at, std::string::npos) == 0) {
+            result = editops::pair_backspace(after_text, after_offset, before_text[at]);
+        }
+    }
+    if (!result.changed && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
+        result = editops::auto_indent(after_text, after_offset);
+    }
+    if (!result.ok || !result.changed) return;
+    editor.SetText(result.text);
+    editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
+    sync_active_tab();
+    touch_state();
+}
+
 void App::open_goto() {
     goto_open_ = true;
     goto_focus_ = true;
@@ -1878,25 +2065,34 @@ void App::draw_goto() {
 
 void App::palette_refresh() {
     palette_entries_.clear();
-    palette_entries_.push_back({"New tab", "Ctrl+T", {}, "new"});
-    palette_entries_.push_back({"Open file...", "Ctrl+O", {}, "open"});
-    palette_entries_.push_back({"Save", "Ctrl+S", {}, "save"});
-    palette_entries_.push_back({"Save as...", "Ctrl+Shift+S", {}, "save_as"});
-    palette_entries_.push_back({"Run script", "F5", {}, "run"});
-    palette_entries_.push_back({"Attach sandbox", "Ctrl+Shift+S", {}, "sandbox"});
-    palette_entries_.push_back({"Attach to Roblox", "Ctrl+Shift+R", {}, "roblox"});
-    palette_entries_.push_back({"Disconnect", "", {}, "disconnect"});
-    palette_entries_.push_back({"Find in file", "Ctrl+F", {}, "find"});
-    palette_entries_.push_back({"Replace in file", "Ctrl+H", {}, "replace"});
-    palette_entries_.push_back({"Go to line", "Ctrl+G", {}, "goto"});
-    palette_entries_.push_back({"Duplicate line", "Ctrl+D", {}, "duplicate_line"});
-    palette_entries_.push_back({"Toggle comment", "Ctrl+/", {}, "toggle_comment"});
-    palette_entries_.push_back({"Toggle whitespace glyphs", "", {}, "whitespace"});
-    palette_entries_.push_back({"Clear console", "", {}, "clear_console"});
-    palette_entries_.push_back({"Copy console output", "", {}, "copy_output"});
-    palette_entries_.push_back({"Save console output", "workspace/output-*.txt", {}, "save_output"});
-    palette_entries_.push_back({"Next tab", "Ctrl+Tab", {}, "next_tab"});
-    palette_entries_.push_back({"Previous tab", "Ctrl+Shift+Tab", {}, "prev_tab"});
+    palette_entries_.push_back({"new tab", "Ctrl+T", {}, "new"});
+    palette_entries_.push_back({"open file...", "Ctrl+O", {}, "open"});
+    palette_entries_.push_back({"save", "Ctrl+S", {}, "save"});
+    palette_entries_.push_back({"save as...", "Ctrl+Shift+S", {}, "save_as"});
+    palette_entries_.push_back({"run script", "F5", {}, "run"});
+    palette_entries_.push_back({"attach sandbox", "Ctrl+Shift+S", {}, "sandbox"});
+    palette_entries_.push_back({"attach to roblox", "Ctrl+Shift+R", {}, "roblox"});
+    palette_entries_.push_back({"disconnect", "", {}, "disconnect"});
+    palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
+    palette_entries_.push_back({"replace in file", "Ctrl+H", {}, "replace"});
+    palette_entries_.push_back({"go to line", "Ctrl+G", {}, "goto"});
+    palette_entries_.push_back({"duplicate line", "Ctrl+D", {}, "duplicate_line"});
+    palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
+    palette_entries_.push_back({"toggle whitespace glyphs", "", {}, "whitespace"});
+    palette_entries_.push_back({"clear console", "", {}, "clear_console"});
+    palette_entries_.push_back({"copy console output", "", {}, "copy_output"});
+    palette_entries_.push_back({"save console output", "workspace/output-*.txt", {}, "save_output"});
+    palette_entries_.push_back({"zoom in", "Ctrl+=", {}, "zoom_in"});
+    palette_entries_.push_back({"zoom out", "Ctrl+-", {}, "zoom_out"});
+    palette_entries_.push_back({"reset zoom", "Ctrl+0", {}, "zoom_reset"});
+    palette_entries_.push_back({"autoexec " + std::string(autoexec_enabled_ ? "on" : "off"),
+                                autoexec_enabled_ ? "runs workspace scripts on sandbox attach"
+                                                  : "off; runs autoexec/*.lua on sandbox attach",
+                                {}, "toggle_autoexec"});
+    palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
+    palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
+    palette_entries_.push_back({"next tab", "Ctrl+Tab", {}, "next_tab"});
+    palette_entries_.push_back({"previous tab", "Ctrl+Shift+Tab", {}, "prev_tab"});
 
     for (const std::string& path : recent_) {
         if (!paths::file_exists(wide(path))) continue;
@@ -1905,7 +2101,7 @@ void App::palette_refresh() {
 
     for (size_t i = 0; i < tabs_.count(); ++i) {
         const EditorTab& tab = tabs_.items()[i];
-        palette_entries_.push_back({"Go to tab: " + tab.name + (tab.dirty ? " *" : ""),
+        palette_entries_.push_back({"go to tab: " + tab.name + (tab.dirty ? " *" : ""),
                                     "tab " + std::to_string(i + 1), {}, "tab:" + std::to_string(i)});
     }
 
@@ -2000,6 +2196,21 @@ void App::palette_activate(int match_index) {
         push("app", "output copied");
     } else if (chosen.command == "save_output") {
         save_console_output();
+    } else if (chosen.command == "zoom_in") {
+        zoom_font(2);
+    } else if (chosen.command == "zoom_out") {
+        zoom_font(-2);
+    } else if (chosen.command == "zoom_reset") {
+        reset_font();
+    } else if (chosen.command == "toggle_autoexec") {
+        autoexec_enabled_ = !autoexec_enabled_;
+        touch_state();
+        push("app", std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off"));
+        toast(std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off"));
+    } else if (chosen.command == "export_settings") {
+        export_settings();
+    } else if (chosen.command == "import_settings") {
+        import_settings();
     } else if (chosen.command == "next_tab") {
         cycle_tab(1);
     } else if (chosen.command == "prev_tab") {
@@ -2084,7 +2295,7 @@ void App::draw_palette() {
             ImGui::SetKeyboardFocusHere();
             palette_focus_ = false;
         }
-        const bool submitted = ImGui::InputTextWithHint("##palette-input", "Type a command, file or tab...",
+        const bool submitted = ImGui::InputTextWithHint("##palette-input", "type a command, file or tab...",
                                                         &palette_query_,
                                                         ImGuiInputTextFlags_EnterReturnsTrue);
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -2264,6 +2475,15 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_G)) open_goto();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Equal) ||
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadAdd)) {
+        zoom_font(2);
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Minus) ||
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadSubtract)) {
+        zoom_font(-2);
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0)) reset_font();
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
     if (find_open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) find_open_ = false;
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
