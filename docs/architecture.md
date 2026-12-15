@@ -2,7 +2,7 @@
 
 ```
 caesium.exe
-  ├─ workspace UI (Dear ImGui + D3D11)
+  ├─ workspace UI (Dear ImGui + D3D11, syntax editor, themes, tabs)
   ├─ injector (OpenProcess, VirtualAllocEx, CreateRemoteThread LoadLibraryW)
   └─ pipe client ───────────────┐
                                 │  \\.\pipe\caesium-workspace-<pid>
@@ -11,6 +11,15 @@ caesium-core.dll                │
   ├─ sandbox (Luau 0.750, executor API, task queue)
   └─ Player bridge (signature scan, guarded pointer walk)
 ```
+
+## Workspace
+
+The UI is immediate mode, so state lives in `App`. Each open tab owns a `TextEditor` (ImGuiColorTextEdit) and a `EditorTab` with name, path, text and dirty flag; switching tabs syncs the editor into the model first, and the model is written to `%APPDATA%\Caesium\tabs.json` after a short debounce. Text is normalised to one trailing newline so a restart does not grow blank lines.
+
+`Theme` is one table of semantic colours plus an editor palette. Four themes ship (Caesium, Carbon, Midnight, Daylight); `apply_theme` writes the ImGui style and DWM title-bar hint, `apply_editor_palette` writes the editor, and the chosen id is stored in `settings.json` with the console height and follow flag.
+
+The chrome lays its right cluster out from the right edge inward, so the session pill can grow with the pid without colliding with the theme and update controls. The attach pill is the detach button.
+
 
 ## Protocol
 

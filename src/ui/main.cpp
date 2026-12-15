@@ -89,50 +89,6 @@ void destroy_device() {
     }
 }
 
-void apply_style(float scale) {
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowPadding = ImVec2(16, 14);
-    style.FramePadding = ImVec2(10, 6);
-    style.ItemSpacing = ImVec2(10, 8);
-    style.ScrollbarSize = 12;
-    style.WindowRounding = 10;
-    style.ChildRounding = 8;
-    style.FrameRounding = 6;
-    style.PopupRounding = 8;
-    style.GrabRounding = 6;
-    style.WindowBorderSize = 0;
-    style.FrameBorderSize = 0;
-    style.TabRounding = 6;
-    style.ScaleAllSizes(scale);
-
-    ImVec4* colors = style.Colors;
-    colors[ImGuiCol_Text] = ImVec4(0.90f, 0.91f, 0.97f, 1.00f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.48f, 0.50f, 0.62f, 1.00f);
-    colors[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.058f, 0.080f, 1.00f);
-    colors[ImGuiCol_ChildBg] = ImVec4(0.070f, 0.073f, 0.100f, 1.00f);
-    colors[ImGuiCol_PopupBg] = ImVec4(0.085f, 0.088f, 0.120f, 0.98f);
-    colors[ImGuiCol_Border] = ImVec4(0.16f, 0.17f, 0.24f, 1.00f);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.115f, 0.120f, 0.165f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.16f, 0.17f, 0.23f, 1.00f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.20f, 0.21f, 0.29f, 1.00f);
-    colors[ImGuiCol_TitleBg] = ImVec4(0.06f, 0.06f, 0.09f, 1.00f);
-    colors[ImGuiCol_TitleBgActive] = ImVec4(0.09f, 0.09f, 0.13f, 1.00f);
-    colors[ImGuiCol_MenuBarBg] = ImVec4(0.08f, 0.08f, 0.11f, 1.00f);
-    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.05f, 0.05f, 0.08f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.24f, 0.25f, 0.34f, 1.00f);
-    colors[ImGuiCol_CheckMark] = ImVec4(0.49f, 0.80f, 1.00f, 1.00f);
-    colors[ImGuiCol_SliderGrab] = ImVec4(0.49f, 0.80f, 1.00f, 1.00f);
-    colors[ImGuiCol_Button] = ImVec4(0.30f, 0.24f, 0.62f, 1.00f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.38f, 0.30f, 0.76f, 1.00f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.44f, 0.35f, 0.86f, 1.00f);
-    colors[ImGuiCol_Header] = ImVec4(0.20f, 0.19f, 0.30f, 1.00f);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.26f, 0.24f, 0.39f, 1.00f);
-    colors[ImGuiCol_HeaderActive] = ImVec4(0.32f, 0.29f, 0.48f, 1.00f);
-    colors[ImGuiCol_Separator] = ImVec4(0.16f, 0.17f, 0.24f, 1.00f);
-    colors[ImGuiCol_ResizeGrip] = ImVec4(0.30f, 0.24f, 0.62f, 0.50f);
-    colors[ImGuiCol_Tab] = ImVec4(0.10f, 0.10f, 0.15f, 1.00f);
-    colors[ImGuiCol_TabHovered] = ImVec4(0.30f, 0.24f, 0.62f, 1.00f);
-}
 
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     if (ImGui_ImplWin32_WndProcHandler(window, message, wparam, lparam)) return true;
@@ -166,6 +122,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 
 namespace cae::ui {
 ImFont* mono = nullptr;
+float scale = 1.0f;
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
@@ -225,13 +182,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
     if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
     cae::ui::mono = g_mono;
+    cae::ui::scale = scale;
 
     // A light title bar over a dark workspace looks like two products. The
     // attribute is best-effort: older Windows builds reject it and fall back.
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-
-    apply_style(scale);
 
     ImGui_ImplWin32_Init(window);
     ImGui_ImplDX11_Init(g_device, g_context);

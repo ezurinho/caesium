@@ -1,12 +1,14 @@
-# CAESIUM 0.1.0
+# CAESIUM 0.2.0
 
-First public build of the workspace.
+The interface pass. Same sandbox, injector and updater underneath.
 
-- Dark editor, live console, Run on F5, open and save Luau scripts.
-- Real Luau 0.750 sandbox with `print`, `warn`, tasks, `loadstring`, identities, `HttpGet` and a small game/Instance stub.
-- `caesium-sandbox.exe` runs the same core from a terminal, with `--diagnose`, and four example scripts ship in `scripts/`.
-- Injector that starts the core in a target process and speaks a framed pipe protocol.
-- Player diagnostics: pattern scanning and guarded pointer chains from `caesium-signatures.json`.
-- Updates window with installed/latest versions, six-hour cache, release notes, verified download and an installer that waits for exit.
+- Tabbed editor with per-tab undo, Luau syntax colours and error markers on the reported line.
+- Four themes (Caesium, Carbon, Midnight, Daylight) that recolor the workspace and the editor.
+- Filterable console with timestamps, warn/error counts and follow-scroll.
+- Top bar rebuilt around a process picker, Attach/Sandbox, a session pill that detaches on click, the update chip and the theme picker.
+- Draggable console splitter, sidebar session card, copy output.
+- Tabs, active tab, theme, console height and follow setting persist in `%APPDATA%\Caesium`.
+- Pipe reads are peek-then-read under a shared handle lock, so Run no longer stalls the workspace behind a pending read.
+- `caesium-sandbox.exe` still runs the same core from a terminal, with `--diagnose`.
 
 Player execution inside Roblox is not implemented in this build; the bridge resolves and reports signatures only. Read `docs/limitations.md`.

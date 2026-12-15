@@ -105,6 +105,15 @@ bool read_exact(HANDLE pipe, void* buffer, size_t bytes) {
 
 bool valid(HANDLE pipe) { return pipe != INVALID_HANDLE_VALUE && pipe != nullptr; }
 
+// Synchronous pipe handles serialize their I/O, so the workspace must never
+// keep a blocking ReadFile pending while another thread writes. Peeking first
+// turns the read into an operation that cannot block.
+bool available(HANDLE pipe, DWORD& bytes) {
+    bytes = 0;
+    if (!valid(pipe)) return false;
+    return PeekNamedPipe(pipe, nullptr, 0, nullptr, &bytes, nullptr) != FALSE;
+}
+
 void close(HANDLE& pipe) {
     if (valid(pipe)) CloseHandle(pipe);
     pipe = INVALID_HANDLE_VALUE;

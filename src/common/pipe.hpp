@@ -22,6 +22,10 @@ HANDLE connect(const std::wstring& pipe_name, int timeout_ms, DWORD* last_error 
 bool write_all(HANDLE pipe, std::string_view bytes);
 bool read_exact(HANDLE pipe, void* buffer, size_t bytes);
 
+// Bytes waiting in the pipe without blocking. False when the handle is closed
+// or the peer went away, which is how the workspace notices a dead session.
+bool available(HANDLE pipe, DWORD& bytes);
+
 bool valid(HANDLE pipe);
 void close(HANDLE& pipe);
 

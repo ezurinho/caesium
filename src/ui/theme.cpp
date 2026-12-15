@@ -1,0 +1,256 @@
+#include "ui/theme.hpp"
+
+#include <dwmapi.h>
+
+#include <cstdint>
+
+namespace cae::ui {
+
+namespace {
+
+constexpr ImU32 rgb(uint32_t value, uint32_t alpha = 255) {
+    return IM_COL32((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF, alpha);
+}
+
+Theme make_theme(std::string id, std::string name, bool dark, uint32_t background,
+                 uint32_t surface, uint32_t raised, uint32_t hover, uint32_t border,
+                 uint32_t border_strong, uint32_t text, uint32_t text_dim, uint32_t text_faint,
+                 uint32_t accent, uint32_t accent_hover, uint32_t accent_text, uint32_t button,
+                 uint32_t button_hover, uint32_t button_active, uint32_t selection,
+                 uint32_t success, uint32_t warning, uint32_t danger, const TextEditor::Palette& syntax) {
+    Theme theme;
+    theme.id = std::move(id);
+    theme.name = std::move(name);
+    theme.dark = dark;
+    theme.colors = {rgb(background), rgb(surface),    rgb(raised),        rgb(hover),
+                    rgb(border),     rgb(border_strong), rgb(text),      rgb(text_dim),
+                    rgb(text_faint), rgb(accent),     rgb(accent_hover),  rgb(accent_text),
+                    rgb(button),     rgb(button_hover), rgb(button_active), rgb(selection),
+                    rgb(success),    rgb(warning),    rgb(danger)};
+    theme.syntax = syntax;
+    return theme;
+}
+
+TextEditor::Palette base_palette(ImU32 keyword, ImU32 number,
+                                 ImU32 string, ImU32 punct,
+                                 ImU32 comment, ImU32 cursor,
+                                 ImU32 selection, ImU32 line,
+                                 ImU32 edge) {
+    auto palette = TextEditor::GetDarkPalette();
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::Keyword)] = keyword;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::Number)] = number;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::String)] = string;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::CharLiteral)] = string;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::Punctuation)] = punct;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::Comment)] = comment;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::MultiLineComment)] = comment;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::Cursor)] = cursor;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::Selection)] = selection;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::LineNumber)] = line;
+    palette[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineEdge)] = edge;
+    return palette;
+}
+
+std::vector<Theme> build_themes() {
+    std::vector<Theme> list;
+
+    {
+        auto syntax = base_palette(rgb(0xC792EA), rgb(0xF5C06A), rgb(0x9ECE6A), rgb(0x9AA0B5),
+                                   rgb(0x5C5C7E), rgb(0x8B7BFF), rgb(0x35306A), rgb(0x454560),
+                                   rgb(0x2A2A40));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xE6E6F0);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xE6E6F0);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x82AAFF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x82AAFF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x0B0B12);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x161624, 90);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFF6B7D);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xFF6B7D);
+        list.push_back(make_theme("caesium", "Caesium", true, 0x0B0B12, 0x10101A, 0x161624,
+                                  0x1C1C2C, 0x232338, 0x2F2F47, 0xE6E6F0, 0x9A9AB0, 0x5F5F78,
+                                  0x8B7BFF, 0xA393FF, 0x0B0B12, 0x7F6DF2, 0x9282FF, 0x6A58D8,
+                                  0x3B3670, 0x5DD39E, 0xF0C060, 0xFF6B7D, syntax));
+    }
+    {
+        auto syntax = base_palette(rgb(0xFF7B72), rgb(0xB5CEA8), rgb(0xCE9178), rgb(0xA8A8B3),
+                                   rgb(0x6A9955), rgb(0xE8E8EC), rgb(0x3A3A44), rgb(0x5A5A62),
+                                   rgb(0x34343C));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xD8D8DC);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xD8D8DC);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x9CDCFE);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x9CDCFE);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x17171A);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x202026, 90);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF07178);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xF07178);
+        list.push_back(make_theme("carbon", "Carbon", true, 0x17171A, 0x1C1C20, 0x222227,
+                                  0x2A2A30, 0x2A2A30, 0x3A3A42, 0xD8D8DC, 0x909098, 0x5A5A62,
+                                  0xE8E8EC, 0xFFFFFF, 0x141416, 0x2C2C33, 0x35353D, 0x3F3F49,
+                                  0x3A3A44, 0x89D185, 0xE2C08D, 0xF07178, syntax));
+    }
+    {
+        auto syntax = base_palette(rgb(0x7CB7FF), rgb(0xFFD479), rgb(0x9ECE6A), rgb(0x7F93B5),
+                                   rgb(0x4E6288), rgb(0x4DA3FF), rgb(0x1D3A5C), rgb(0x4D6485),
+                                   rgb(0x22344E));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xDBE7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xDBE7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7CB7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7CB7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x080C14);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x111A2C, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFF6B7D);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xFF6B7D);
+        list.push_back(make_theme("midnight", "Midnight", true, 0x080C14, 0x0C1220, 0x111A2C,
+                                  0x162238, 0x1B2940, 0x273A58, 0xDBE7FF, 0x8AA0C4, 0x4D6485,
+                                  0x4DA3FF, 0x72B7FF, 0x06101C, 0x173A5E, 0x1E4A76, 0x10293F,
+                                  0x1D3A5C, 0x5DD39E, 0xFFD479, 0xFF6B7D, syntax));
+    }
+    {
+        auto syntax = base_palette(rgb(0x7A3EC4), rgb(0xA35A00), rgb(0x2E7D32), rgb(0x6E6E80),
+                                   rgb(0x8A8A9A), rgb(0x6B57E0), rgb(0xCFC8FF), rgb(0xA0A0B0),
+                                   rgb(0xD0D0DC));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0x1C1C26);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0x1C1C26);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x1F6FBF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x1F6FBF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0xFFFFFF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0xECECF4);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xD64550);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xD64550);
+        list.push_back(make_theme("light", "Daylight", false, 0xF4F4F7, 0xFFFFFF, 0xECECF2,
+                                  0xE2E2EA, 0xD8D8E2, 0xC2C2D0, 0x1C1C26, 0x5C5C70, 0x9A9AAC,
+                                  0x6B57E0, 0x7D6BF0, 0xFFFFFF, 0xE4E0FF, 0xD8D2FF, 0xCDC5FF,
+                                  0xCFC8FF, 0x1F9D63, 0xB07A10, 0xD64550, syntax));
+    }
+
+    return list;
+}
+
+} // namespace
+
+const std::vector<Theme>& themes() {
+    static const std::vector<Theme> list = build_themes();
+    return list;
+}
+
+int theme_find(const std::string& id) {
+    const auto& list = themes();
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].id == id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int theme_index_for(const std::string& id, int fallback) {
+    const int found = theme_find(id);
+    if (found >= 0) return found;
+    const int count = static_cast<int>(themes().size());
+    if (fallback < 0 || fallback >= count) return 0;
+    return fallback;
+}
+
+const Theme& theme_at(int index) {
+    const auto& list = themes();
+    if (index < 0 || index >= static_cast<int>(list.size())) return list[0];
+    return list[static_cast<size_t>(index)];
+}
+
+TextEditor::Palette editor_palette(const Theme& theme) { return theme.syntax; }
+
+void apply_editor_palette(TextEditor& editor, const Theme& theme) {
+    editor.SetPalette(editor_palette(theme));
+    editor.SetLanguageDefinition(TextEditor::LanguageDefinition::Lua());
+}
+
+void apply_theme(const Theme& theme, HWND window) {
+    const float s = scale > 0.0f ? scale : 1.0f;
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowPadding = ImVec2(0.0f, 0.0f);
+    style.FramePadding = ImVec2(9.0f * s, 5.0f * s);
+    style.CellPadding = ImVec2(8.0f * s, 4.0f * s);
+    style.ItemSpacing = ImVec2(8.0f * s, 7.0f * s);
+    style.ItemInnerSpacing = ImVec2(6.0f * s, 5.0f * s);
+    style.WindowRounding = 0.0f;
+    style.ChildRounding = 8.0f * s;
+    style.FrameRounding = 6.0f * s;
+    style.PopupRounding = 8.0f * s;
+    style.ScrollbarRounding = 10.0f * s;
+    style.GrabRounding = 6.0f * s;
+    style.TabRounding = 6.0f * s;
+    style.WindowBorderSize = 0.0f;
+    style.ChildBorderSize = 1.0f;
+    style.PopupBorderSize = 1.0f;
+    style.FrameBorderSize = 0.0f;
+    style.ScrollbarSize = 11.0f * s;
+    style.GrabMinSize = 9.0f * s;
+
+    auto color = [&](ThemeField field, float alpha = 1.0f) {
+        const ImU32 value = theme.color(field);
+        return ImVec4(((value >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f,
+                      ((value >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
+                      ((value >> IM_COL32_B_SHIFT) & 0xFF) / 255.0f, alpha);
+    };
+
+    ImGui::StyleColorsDark();
+    ImVec4* colors = style.Colors;
+    colors[ImGuiCol_Text] = color(ThemeField::Text);
+    colors[ImGuiCol_TextDisabled] = color(ThemeField::TextFaint);
+    colors[ImGuiCol_WindowBg] = color(ThemeField::Background);
+    colors[ImGuiCol_ChildBg] = color(ThemeField::Background);
+    colors[ImGuiCol_PopupBg] = color(ThemeField::Surface);
+    colors[ImGuiCol_Border] = color(ThemeField::Border);
+    colors[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
+    colors[ImGuiCol_FrameBg] = color(ThemeField::Surface);
+    colors[ImGuiCol_FrameBgHovered] = color(ThemeField::SurfaceRaised);
+    colors[ImGuiCol_FrameBgActive] = color(ThemeField::SurfaceHover);
+    colors[ImGuiCol_TitleBg] = color(ThemeField::Background);
+    colors[ImGuiCol_TitleBgActive] = color(ThemeField::Surface);
+    colors[ImGuiCol_MenuBarBg] = color(ThemeField::Surface);
+    colors[ImGuiCol_ScrollbarBg] = color(ThemeField::Background);
+    colors[ImGuiCol_ScrollbarGrab] = color(ThemeField::BorderStrong);
+    colors[ImGuiCol_ScrollbarGrabHovered] = color(ThemeField::TextFaint);
+    colors[ImGuiCol_ScrollbarGrabActive] = color(ThemeField::Accent);
+    colors[ImGuiCol_CheckMark] = color(ThemeField::Accent);
+    colors[ImGuiCol_SliderGrab] = color(ThemeField::Accent);
+    colors[ImGuiCol_SliderGrabActive] = color(ThemeField::AccentHover);
+    colors[ImGuiCol_Button] = color(ThemeField::Button);
+    colors[ImGuiCol_ButtonHovered] = color(ThemeField::ButtonHover);
+    colors[ImGuiCol_ButtonActive] = color(ThemeField::ButtonActive);
+    colors[ImGuiCol_Header] = color(ThemeField::SurfaceRaised);
+    colors[ImGuiCol_HeaderHovered] = color(ThemeField::SurfaceHover);
+    colors[ImGuiCol_HeaderActive] = color(ThemeField::SurfaceHover);
+    colors[ImGuiCol_Separator] = color(ThemeField::Border);
+    colors[ImGuiCol_SeparatorHovered] = color(ThemeField::Accent);
+    colors[ImGuiCol_SeparatorActive] = color(ThemeField::Accent);
+    colors[ImGuiCol_ResizeGrip] = color(ThemeField::Accent, 0.25f);
+    colors[ImGuiCol_ResizeGripHovered] = color(ThemeField::Accent, 0.55f);
+    colors[ImGuiCol_ResizeGripActive] = color(ThemeField::Accent, 0.8f);
+    colors[ImGuiCol_Tab] = color(ThemeField::Surface);
+    colors[ImGuiCol_TabHovered] = color(ThemeField::SurfaceHover);
+    colors[ImGuiCol_TabSelected] = color(ThemeField::SurfaceRaised);
+    colors[ImGuiCol_TabDimmed] = color(ThemeField::Surface);
+    colors[ImGuiCol_TabDimmedSelected] = color(ThemeField::SurfaceRaised);
+    colors[ImGuiCol_PlotLines] = color(ThemeField::Accent);
+    colors[ImGuiCol_PlotLinesHovered] = color(ThemeField::AccentHover);
+    colors[ImGuiCol_PlotHistogram] = color(ThemeField::Accent);
+    colors[ImGuiCol_PlotHistogramHovered] = color(ThemeField::AccentHover);
+    colors[ImGuiCol_TableHeaderBg] = color(ThemeField::SurfaceRaised);
+    colors[ImGuiCol_TableBorderStrong] = color(ThemeField::BorderStrong);
+    colors[ImGuiCol_TableBorderLight] = color(ThemeField::Border);
+    colors[ImGuiCol_TableRowBg] = ImVec4(0, 0, 0, 0);
+    colors[ImGuiCol_TableRowBgAlt] = color(ThemeField::Surface, 0.35f);
+    colors[ImGuiCol_TextSelectedBg] = color(ThemeField::Selection);
+    colors[ImGuiCol_DragDropTarget] = color(ThemeField::Accent);
+    colors[ImGuiCol_NavCursor] = color(ThemeField::Accent);
+    colors[ImGuiCol_NavWindowingHighlight] = color(ThemeField::Accent);
+    colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
+
+    if (window) {
+        const BOOL dark = theme.dark ? TRUE : FALSE;
+        if (FAILED(DwmSetWindowAttribute(window, 20, &dark, sizeof(dark)))) {
+            DwmSetWindowAttribute(window, 19, &dark, sizeof(dark));
+        }
+    }
+}
+
+} // namespace cae::ui

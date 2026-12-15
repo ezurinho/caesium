@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(caesium VERSION 0.1.0 LANGUAGES CXX)
+project(caesium VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,6 +73,34 @@ target_include_directories(imgui PUBLIC
     ${IMGUI_SOURCE_DIR}/misc/cpp)
 target_compile_features(imgui PUBLIC cxx_std_17)
 target_link_libraries(imgui PUBLIC d3d11 dxgi dwmapi)
+
+# Syntax-highlighted editor widget. Pinned to the commit that works with
+# ImGui 1.93; it has no CMake project so its two files are compiled here.
+set(CAESIUM_EDITOR_REV ca2f9f1462e3b60e56351bc466acda448c5ea50d)
+set(EDITOR_SOURCE_DIR ${CAESIUM_DEPS}/ImGuiColorTextEdit-${CAESIUM_EDITOR_REV})
+if(NOT EXISTS ${EDITOR_SOURCE_DIR}/TextEditor.cpp)
+    file(MAKE_DIRECTORY ${CAESIUM_DEPS})
+    set(EDITOR_ARCHIVE ${CAESIUM_DEPS}/imgui-colortextedit-${CAESIUM_EDITOR_REV}.tar.gz)
+    file(DOWNLOAD
+        https://github.com/BalazsJako/ImGuiColorTextEdit/archive/${CAESIUM_EDITOR_REV}.tar.gz
+        ${EDITOR_ARCHIVE}
+        STATUS EDITOR_DOWNLOAD
+        TLS_VERIFY ON)
+    list(GET EDITOR_DOWNLOAD 0 EDITOR_STATUS)
+    if(NOT EDITOR_STATUS EQUAL 0)
+        message(FATAL_ERROR "ImGuiColorTextEdit download failed: ${EDITOR_DOWNLOAD}")
+    endif()
+    file(ARCHIVE_EXTRACT INPUT ${EDITOR_ARCHIVE} DESTINATION ${CAESIUM_DEPS})
+endif()
+if(NOT EXISTS ${EDITOR_SOURCE_DIR}/TextEditor.cpp)
+    message(FATAL_ERROR "TextEditor sources not found in ${EDITOR_SOURCE_DIR}")
+endif()
+
+add_library(imgui_texteditor STATIC
+    ${EDITOR_SOURCE_DIR}/TextEditor.cpp)
+target_include_directories(imgui_texteditor PUBLIC ${EDITOR_SOURCE_DIR})
+target_link_libraries(imgui_texteditor PUBLIC imgui)
+target_compile_features(imgui_texteditor PUBLIC cxx_std_17)
 
 add_subdirectory(src/common)
 

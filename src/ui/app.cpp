@@ -6,6 +6,7 @@
 #include "common/pipe.hpp"
 #include "common/version.hpp"
 
+#include <TextEditor.h>
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
@@ -13,8 +14,11 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <string_view>
 
 namespace cae::ui {
 
@@ -55,35 +59,75 @@ std::wstring current_executable() {
     return std::wstring(buffer, size);
 }
 
-ImVec4 level_color(const std::string& level) {
-    if (level == "error") return ImVec4(1.00f, 0.42f, 0.46f, 1.0f);
-    if (level == "warn") return ImVec4(1.00f, 0.78f, 0.35f, 1.0f);
-    if (level == "print") return ImVec4(0.86f, 0.89f, 0.98f, 1.0f);
-    return ImVec4(0.55f, 0.86f, 0.90f, 1.0f);
+ImVec4 v4(ImU32 value, float alpha = 1.0f) {
+    return ImVec4(((value >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f,
+                  ((value >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
+                  ((value >> IM_COL32_B_SHIFT) & 0xFF) / 255.0f, alpha);
+}
+
+ImVec4 color_of(const Theme& theme, ThemeField field, float alpha = 1.0f) {
+    return v4(theme.color(field), alpha);
+}
+
+ImU32 level_color(const Theme& theme, const std::string& level) {
+    if (level == "error") return theme.color(ThemeField::Danger);
+    if (level == "warn") return theme.color(ThemeField::Warning);
+    if (level == "print") return theme.color(ThemeField::Text);
+    return theme.color(ThemeField::Accent);
 }
 
 const char* phase_label(UpdateSnapshot::Phase phase) {
     switch (phase) {
-    case UpdateSnapshot::Phase::Idle: return "not checked";
-    case UpdateSnapshot::Phase::Checking: return "checking...";
+    case UpdateSnapshot::Phase::Idle: return "updates";
+    case UpdateSnapshot::Phase::Checking: return "checking";
     case UpdateSnapshot::Phase::Current: return "up to date";
-    case UpdateSnapshot::Phase::Available: return "update available";
-    case UpdateSnapshot::Phase::Downloading: return "downloading...";
-    case UpdateSnapshot::Phase::Ready: return "ready to install";
-    case UpdateSnapshot::Phase::Error: return "check failed";
+    case UpdateSnapshot::Phase::Available: return "update";
+    case UpdateSnapshot::Phase::Downloading: return "downloading";
+    case UpdateSnapshot::Phase::Ready: return "install";
+    case UpdateSnapshot::Phase::Error: return "update error";
     }
-    return "unknown";
+    return "updates";
 }
 
-ImVec4 phase_color(UpdateSnapshot::Phase phase) {
+ImU32 phase_color(const Theme& theme, UpdateSnapshot::Phase phase) {
     switch (phase) {
-    case UpdateSnapshot::Phase::Current: return ImVec4(0.47f, 0.90f, 0.62f, 1.0f);
-    case UpdateSnapshot::Phase::Available: return ImVec4(0.49f, 0.80f, 1.00f, 1.0f);
-    case UpdateSnapshot::Phase::Ready: return ImVec4(0.47f, 0.90f, 0.62f, 1.0f);
-    case UpdateSnapshot::Phase::Error: return ImVec4(1.00f, 0.42f, 0.46f, 1.0f);
-    case UpdateSnapshot::Phase::Downloading: return ImVec4(1.00f, 0.78f, 0.35f, 1.0f);
-    default: return ImVec4(0.70f, 0.73f, 0.82f, 1.0f);
+    case UpdateSnapshot::Phase::Current:
+    case UpdateSnapshot::Phase::Ready: return theme.color(ThemeField::Success);
+    case UpdateSnapshot::Phase::Available: return theme.color(ThemeField::Accent);
+    case UpdateSnapshot::Phase::Error: return theme.color(ThemeField::Danger);
+    case UpdateSnapshot::Phase::Downloading: return theme.color(ThemeField::Warning);
+    default: return theme.color(ThemeField::TextFaint);
     }
+}
+
+std::string now_text() {
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "%02u:%02u:%02u", time.wHour, time.wMinute,
+                  time.wSecond);
+    return buffer;
+}
+
+std::string file_name_utf8(const std::wstring& path) { return utf8(paths::file_name(path)); }
+
+// The editor represents a trailing newline as an extra empty line, so a naive
+// GetText round trip grows one blank line per launch. Normalise to a single
+// trailing newline so saved files stay stable; whitespace-only documents stay
+// empty so a fresh tab is not marked dirty.
+std::string normalize_text(std::string text) {
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+    if (text.empty()) return text;
+    text.push_back('\n');
+    return text;
+}
+
+void draw_section_label(const Theme& theme, const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
 }
 
 } // namespace
@@ -91,14 +135,29 @@ ImVec4 phase_color(UpdateSnapshot::Phase phase) {
 bool App::initialize(HWND window, std::string& error) {
     window_ = window;
     updates_.start();
-    editor_ =
-        "-- Caesium sandbox demo\n"
-        "print(\"Caesium\", identifyexecutor())\n"
-        "for i = 1, 3 do\n"
-        "    task.spawn(function() print(\"task\", i) end)\n"
-        "end\n"
-        "print(\"identity\", getidentity())\n";
-    push("app", "workspace ready; attach a target to run a script");
+
+    load_state();
+
+    if (tabs_.empty()) {
+        tabs_.add("demo.lua", {}, 
+                  "-- Caesium sandbox demo\n"
+                  "print(\"Caesium\", identifyexecutor())\n"
+                  "for i = 1, 3 do\n"
+                  "    task.spawn(function() print(\"task\", i) end)\n"
+                  "end\n"
+                  "print(\"identity\", getidentity())\n");
+    }
+    for (auto& tab : tabs_.items()) {
+        tab.text = normalize_text(tab.text);
+        auto editor = std::make_unique<TextEditor>();
+        apply_editor_palette(*editor, theme_at(theme_index_));
+        editor->SetText(tab.text);
+        tab.dirty = false;
+        editors_.push_back(std::move(editor));
+    }
+    apply_current_theme();
+
+    push("app", "workspace ready; F5 runs, Ctrl+T opens a tab");
     poll_targets();
     if (std::wstring_view(GetCommandLineW()).find(L"--sandbox") != std::wstring_view::npos) {
         attach_sandbox();
@@ -108,6 +167,7 @@ bool App::initialize(HWND window, std::string& error) {
 }
 
 void App::shutdown() {
+    save_state();
     disconnect();
     updates_.stop();
 }
@@ -122,6 +182,64 @@ std::wstring App::core_path() const {
 
 std::string App::core_utf8() const { return utf8(core_path()); }
 
+// ---------------------------------------------------------------------------
+// State
+
+void App::load_state() {
+    state_load_attempted_ = true;
+    const std::wstring root = paths::app_data_directory();
+
+    const std::wstring settings_path = paths::join(root, L"settings.json");
+    if (const auto text = paths::read_text(settings_path)) {
+        std::string parse_error;
+        if (const auto settings = json::parse(*text, parse_error); settings && settings->is_object()) {
+            if (const auto* id = settings->find("theme"); id && id->is_string()) {
+                theme_index_ = theme_index_for(id->as_string(), 0);
+            }
+            if (const auto* follow = settings->find("follow"); follow && follow->is_bool()) {
+                follow_ = follow->as_bool();
+            }
+            if (const auto* height = settings->find("console_height");
+                height && height->is_number()) {
+                console_height_ = std::clamp(static_cast<float>(height->as_number()), 96.0f, 520.0f);
+            }
+        }
+    }
+
+    TabsState state;
+    if (load_tabs(paths::join(root, L"tabs.json"), state)) {
+        tabs_.restore(state);
+    }
+}
+
+void App::save_state() {
+    const std::wstring root = paths::app_data_directory();
+    std::string error;
+
+    json::Value settings = json::Value::object();
+    settings.set("theme", json::Value(theme_at(theme_index_).id));
+    settings.set("follow", json::Value(follow_));
+    settings.set("console_height", json::Value(static_cast<double>(console_height_)));
+    paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
+
+    save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
+    state_save_pending_ = false;
+}
+
+void App::touch_state() {
+    state_save_pending_ = true;
+    state_change_at_ = GetTickCount64();
+}
+
+void App::apply_current_theme() {
+    const Theme& theme = theme_at(theme_index_);
+    apply_theme(theme, window_);
+    for (auto& editor : editors_) apply_editor_palette(*editor, theme);
+}
+
+// ---------------------------------------------------------------------------
+// Targets and session
+
 void App::poll_targets() {
     const ULONGLONG now = GetTickCount64();
     if (now - last_target_poll_ < 2000) return;
@@ -134,28 +252,84 @@ void App::poll_targets() {
 }
 
 void App::push(std::string level, std::string text) {
-    Toast toast;
-    toast.text = text;
-    toast.error = level == "error";
-    toast.until = GetTickCount64() + 4000;
+    // Prints belong in the log; only warnings, errors and app events pop a
+    // toast, otherwise a chatty script buries the editor in notifications.
+    const bool toast = level != "print" && level != "info";
+    const ULONGLONG until = GetTickCount64() + 4000;
     {
         std::lock_guard lock(console_mutex_);
-        console_.push_back({std::move(level), std::move(text)});
+        console_.push_back({std::move(level), std::move(text), now_text()});
         while (console_.size() > 500) console_.pop_front();
+        if (toast) {
+            Toast entry;
+            entry.text = console_.back().text;
+            entry.error = console_.back().level == "error";
+            entry.until = until;
+            pending_toasts_.push_back(std::move(entry));
+            while (pending_toasts_.size() > 4) pending_toasts_.pop_front();
+        }
     }
-    toasts_.push_back(std::move(toast));
-    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+}
+
+void App::set_result(std::string text, double ms) {
+    std::lock_guard lock(session_mutex_);
+    last_result_ = std::move(text);
+    last_result_ms_ = ms;
+}
+
+void App::queue_error_marker(std::string message) {
+    std::lock_guard lock(console_mutex_);
+    pending_error_marker_ = std::move(message);
+    pending_error_set_ = true;
+}
+
+void App::drain_actions() {
+    std::deque<Toast> toasts;
+    std::string marker;
+    bool marker_set = false;
+    {
+        std::lock_guard lock(console_mutex_);
+        toasts.swap(pending_toasts_);
+        marker_set = pending_error_set_;
+        if (marker_set) marker = std::move(pending_error_marker_);
+        pending_error_set_ = false;
+        pending_error_marker_.clear();
+    }
+    for (auto& toast : toasts) {
+        toasts_.push_back(std::move(toast));
+        while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+    }
+    if (marker_set) mark_error_line(marker);
 }
 
 void App::reader_loop() {
     proto::Reader reader;
     std::vector<char> buffer(64 * 1024);
     while (!reader_stop_) {
+        DWORD pending = 0;
         DWORD read = 0;
-        if (!ReadFile(pipe_, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) ||
-            read == 0) {
-            break;
+        bool have = false;
+        bool gone = false;
+        {
+            std::lock_guard lock(io_mutex_);
+            if (!pipe::available(pipe_, pending)) {
+                gone = true;
+            } else if (pending > 0) {
+                const DWORD want =
+                    static_cast<DWORD>(std::min<size_t>(pending, buffer.size()));
+                if (ReadFile(pipe_, buffer.data(), want, &read, nullptr) && read > 0) {
+                    have = true;
+                } else {
+                    gone = true;
+                }
+            }
         }
+        if (!have) {
+            if (gone) break;
+            Sleep(4);
+            continue;
+        }
+
         std::string error;
         if (!reader.feed(buffer.data(), read, error)) break;
         while (const auto frame = reader.next()) {
@@ -183,24 +357,29 @@ void App::reader_loop() {
                 const auto body = json::parse(frame->body, parse_error);
                 executing_ = false;
                 if (body) {
-                    last_result_ms_ = body->find("ms") ? body->find("ms")->as_number() : 0.0;
+                    const double ms =
+                        body->find("ms") ? body->find("ms")->as_number() : 0.0;
                     const bool ok = body->find("ok") && body->find("ok")->as_bool();
                     if (ok) {
                         char text[64];
-                        std::snprintf(text, sizeof(text), "finished in %.1f ms", last_result_ms_);
-                        last_result_ = text;
+                        std::snprintf(text, sizeof(text), "finished in %.1f ms", ms);
+                        set_result(text, ms);
                     } else {
-                        last_result_ = body->find("error") ? body->find("error")->as_string()
-                                                           : "execution failed";
-                        push("error", last_result_);
+                        std::string message = body->find("error")
+                                                  ? body->find("error")->as_string()
+                                                  : "execution failed";
+                        push("error", message);
+                        set_result(message, ms);
+                        queue_error_marker(std::move(message));
                     }
                 }
             } else if (frame->type == proto::MessageType::Error) {
                 executing_ = false;
-                last_result_ = frame->body;
                 push("error", frame->body);
+                set_result(frame->body, 0.0);
+                queue_error_marker(frame->body);
             } else if (frame->type == proto::MessageType::Diagnostics) {
-                last_result_ = frame->body;
+                set_result(frame->body, 0.0);
             }
         }
     }
@@ -244,10 +423,20 @@ void App::connect_pipe(uint32_t pid) {
 
 void App::stop_reader() {
     reader_stop_ = true;
-    if (pipe::valid(pipe_)) CancelIoEx(pipe_, nullptr);
+    // The reader polls, so it leaves within one Sleep tick; join before the
+    // handle closes so it never touches a dead pipe.
     if (reader_.joinable()) reader_.join();
-    pipe::close(pipe_);
+    {
+        std::lock_guard lock(io_mutex_);
+        pipe::close(pipe_);
+    }
     connected_ = false;
+}
+
+bool App::write_frame(std::string frame) {
+    std::lock_guard lock(io_mutex_);
+    if (!pipe::valid(pipe_)) return false;
+    return pipe::write_all(pipe_, frame);
 }
 
 void App::disconnect() {
@@ -257,6 +446,7 @@ void App::disconnect() {
 }
 
 bool App::attach_roblox() {
+    poll_targets();
     if (targets_.empty()) {
         push("warn", "no RobloxPlayerBeta.exe found; start the game first");
         return false;
@@ -278,7 +468,7 @@ bool App::attach_sandbox() {
             const HMODULE module = LoadLibraryW(core_path().c_str());
             if (!module) {
                 push("error", "could not load caesium-core.dll (GetLastError=" +
-                                 std::to_string(GetLastError()) + ")");
+                                  std::to_string(GetLastError()) + ")");
                 return false;
             }
             session_.sandbox_loaded = true;
@@ -288,29 +478,63 @@ bool App::attach_sandbox() {
     return true;
 }
 
-void App::execute() {
-    if (!connected_) {
-        push("warn", "attach a target before running a script");
+// ---------------------------------------------------------------------------
+// Tabs
+
+TextEditor& App::editor_at(int index) {
+    return *editors_[static_cast<size_t>(index)];
+}
+
+EditorTab* App::active_tab() { return tabs_.active(); }
+
+void App::sync_active_tab() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    std::string text = normalize_text(editor_at(index).GetText());
+    if (text != tab.text) {
+        tab.text = std::move(text);
+        tab.dirty = true;
+        touch_state();
+    }
+}
+
+void App::new_tab() {
+    if (static_cast<int>(tabs_.count()) >= static_cast<int>(Tabs::kMaxTabs)) {
+        push("warn", "tab limit reached");
         return;
     }
-    if (executing_) {
-        push("warn", "a script is already running");
-        return;
+    const int index = tabs_.add_scratch();
+    if (index < 0) return;
+    auto editor = std::make_unique<TextEditor>();
+    apply_editor_palette(*editor, theme_at(theme_index_));
+    editors_.insert(editors_.begin() + index, std::move(editor));
+    select_tab(index);
+}
+
+void App::select_tab(int index) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
+    sync_active_tab();
+    tabs_.set_active(index);
+    touch_state();
+}
+
+void App::close_tab(int index) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
+    if (index == tabs_.active_index()) sync_active_tab();
+    tabs_.close(index);
+    if (index < static_cast<int>(editors_.size())) {
+        editors_.erase(editors_.begin() + index);
     }
-    if (editor_.empty()) {
-        push("warn", "the editor is empty");
-        return;
+    if (tabs_.empty()) {
+        new_tab();
     }
-    if (editor_.size() > proto::kMaxScriptBytes) {
-        push("error", "script exceeds the 1 MiB cap");
-        return;
-    }
-    if (!pipe::write_all(pipe_, proto::encode(proto::MessageType::Execute, editor_))) {
-        push("error", "could not send the script");
-        return;
-    }
-    executing_ = true;
-    last_result_ = "running...";
+    touch_state();
+}
+
+void App::update_tab_name(EditorTab& tab, const std::wstring& path) {
+    tab.path = utf8(path);
+    tab.name = file_name_utf8(path);
 }
 
 void App::open_script() {
@@ -323,42 +547,712 @@ void App::open_script() {
     dialog.nMaxFile = static_cast<DWORD>(std::size(file));
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&dialog)) return;
+
+    const std::string path_utf8 = utf8(file);
+    if (const int existing = tabs_.find_path(path_utf8); existing >= 0) {
+        select_tab(existing);
+        return;
+    }
     const auto text = paths::read_text(file);
     if (!text) {
         push("error", "could not read the selected file");
         return;
     }
-    editor_ = *text;
-    script_path_ = utf8(file);
-    push("app", "opened " + script_path_);
+    if (static_cast<int>(tabs_.count()) >= static_cast<int>(Tabs::kMaxTabs)) {
+        push("warn", "tab limit reached");
+        return;
+    }
+    const int index = tabs_.add(file_name_utf8(file), path_utf8, *text);
+    auto editor = std::make_unique<TextEditor>();
+    apply_editor_palette(*editor, theme_at(theme_index_));
+    editor->SetText(*text);
+    editors_.insert(editors_.begin() + index, std::move(editor));
+    select_tab(index);
+    touch_state();
+    push("app", "opened " + path_utf8);
 }
 
-void App::save_script() {
-    wchar_t file[MAX_PATH * 2] = {};
-    if (!script_path_.empty()) {
-        const std::wstring existing = wide(script_path_);
-        wcsncpy_s(file, existing.c_str(), std::size(file) - 1);
+void App::save_script(bool save_as) {
+    EditorTab* tab = active_tab();
+    if (!tab) return;
+
+    std::wstring target;
+    if (!save_as && !tab->path.empty()) {
+        target = wide(tab->path);
     } else {
-        wcscpy_s(file, L"script.lua");
+        wchar_t file[MAX_PATH * 2] = {};
+        if (!tab->path.empty()) {
+            const std::wstring existing = wide(tab->path);
+            wcsncpy_s(file, existing.c_str(), std::size(file) - 1);
+        } else {
+            const std::wstring name = wide(tab->name);
+            wcsncpy_s(file, name.c_str(), std::size(file) - 1);
+        }
+
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = window_;
+        dialog.lpstrFilter = L"Luau scripts (*.lua)\0*.lua\0All files (*.*)\0*.*\0";
+        dialog.lpstrFile = file;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(file));
+        dialog.lpstrDefExt = L"lua";
+        dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+        if (!GetSaveFileNameW(&dialog)) return;
+        target = file;
     }
 
-    OPENFILENAMEW dialog{};
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = window_;
-    dialog.lpstrFilter = L"Luau scripts (*.lua)\0*.lua\0All files (*.*)\0*.*\0";
-    dialog.lpstrFile = file;
-    dialog.nMaxFile = static_cast<DWORD>(std::size(file));
-    dialog.lpstrDefExt = L"lua";
-    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
-    if (!GetSaveFileNameW(&dialog)) return;
-
+    sync_active_tab();
     std::string error;
-    if (!paths::write_text(file, editor_, error)) {
+    if (!paths::write_text(target, tab->text, error)) {
         push("error", "save failed: " + error);
         return;
     }
-    script_path_ = utf8(file);
-    push("app", "saved " + script_path_);
+    update_tab_name(*tab, target);
+    tab->dirty = false;
+    touch_state();
+    push("app", "saved " + tab->path);
+}
+
+void App::mark_error_line(const std::string& error) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    size_t first = error.find(':');
+    if (first == std::string::npos) return;
+    size_t second = error.find(':', first + 1);
+    if (second == std::string::npos) return;
+    int line = 0;
+    for (size_t i = first + 1; i < second; ++i) {
+        if (error[i] < '0' || error[i] > '9') return;
+        line = line * 10 + (error[i] - '0');
+        if (line > 100000) return;
+    }
+    if (line <= 0) return;
+    TextEditor::ErrorMarkers markers;
+    markers[line] = error;
+    editor_at(index).SetErrorMarkers(markers);
+}
+
+void App::execute() {
+    sync_active_tab();
+    const EditorTab* tab = active_tab();
+    if (!connected_) {
+        push("warn", "attach a target before running a script");
+        return;
+    }
+    if (executing_) {
+        push("warn", "a script is already running");
+        return;
+    }
+    if (!tab || tab->text.empty()) {
+        push("warn", "the editor is empty");
+        return;
+    }
+    if (tab->text.size() > proto::kMaxScriptBytes) {
+        push("error", "script exceeds the 1 MiB cap");
+        return;
+    }
+    const int index = tabs_.active_index();
+    TextEditor::ErrorMarkers empty;
+    editor_at(index).SetErrorMarkers(empty);
+    if (!write_frame(proto::encode(proto::MessageType::Execute, tab->text))) {
+        push("error", "could not send the script");
+        return;
+    }
+    executing_ = true;
+    set_result("running...", 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// Chrome
+
+void App::draw_chrome() {
+    const Theme& theme = theme_at(theme_index_);
+    const UpdateSnapshot update = updates_.snapshot();
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##chrome", ImVec2(0, 56), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetWindowPos();
+
+    draw->AddRectFilled(ImVec2(origin.x + 20, origin.y + 18), ImVec2(origin.x + 36, origin.y + 34),
+                        theme.color(ThemeField::Accent), 4.0f);
+    draw->AddRectFilled(ImVec2(origin.x + 24, origin.y + 22), ImVec2(origin.x + 32, origin.y + 30),
+                        theme.color(ThemeField::Background), 2.0f);
+
+    ImGui::SetCursorPos(ImVec2(46, 19));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+    ImGui::TextUnformatted("CAESIUM");
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(22);
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::Text("workspace %s", version());
+    ImGui::PopStyleColor();
+
+    // Everything right of the wordmark is laid out from the right edge in, so
+    // the cluster never overlaps when the session pill grows or shrinks.
+    const float width = ImGui::GetWindowWidth();
+    const float top = 14.0f;
+    float right = width - 16.0f;
+
+    ImGui::SetCursorPos(ImVec2(right - 28.0f, top));
+    if (ImGui::Button("-", ImVec2(28, 28))) ShowWindow(window_, SW_MINIMIZE);
+    right -= 28.0f + 8.0f;
+
+    ImGui::SetCursorPos(ImVec2(right - 70.0f, top));
+    if (ImGui::Button("Theme", ImVec2(70, 28))) ImGui::OpenPopup("##themes");
+    draw_theme_popup();
+    right -= 70.0f + 8.0f;
+
+    const std::string update_label =
+        std::string(phase_label(update.phase)) + (update.phase == UpdateSnapshot::Phase::Available ||
+                                                          update.phase == UpdateSnapshot::Phase::Ready
+                                                      ? " " + update.latest
+                                                      : "");
+    ImGui::SetCursorPos(ImVec2(right - 124.0f, top));
+    ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::SurfaceRaised));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceHover));
+    if (ImGui::Button(update_label.c_str(), ImVec2(124, 28))) updates_open_ = true;
+    ImGui::PopStyleColor(2);
+    draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
+                                 ImGui::GetItemRectMin().y + 14),
+                          3.0f, phase_color(theme, update.phase));
+    right -= 124.0f + 10.0f;
+
+    Session copy;
+    {
+        std::lock_guard lock(session_mutex_);
+        copy = session_;
+    }
+
+    if (connected_.load()) {
+        char pill[96];
+        std::snprintf(pill, sizeof(pill), "pid %u · %s", copy.pid,
+                      copy.mode.empty() ? "core" : copy.mode.c_str());
+        const float pill_width = ImGui::CalcTextSize(pill).x + 34.0f;
+        right -= pill_width;
+        ImGui::SetCursorPos(ImVec2(right, top + 1));
+        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::SurfaceRaised));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceHover));
+        if (ImGui::Button(pill, ImVec2(pill_width, 28))) disconnect();
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Detach from pid %u", copy.pid);
+        draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 12,
+                                     ImGui::GetItemRectMin().y + 14),
+                              4.0f, theme.color(ThemeField::Success));
+        right -= 12.0f;
+    }
+
+    const float attach_width = 206.0f + 8.0f + 74.0f + 8.0f + 86.0f;
+    float left = right - attach_width;
+    left = std::max(left, 430.0f);
+    ImGui::SetCursorPos(ImVec2(left, top + 1.0f));
+    ImGui::SetNextItemWidth(206);
+    if (targets_.empty()) {
+        ImGui::BeginDisabled();
+        int none = 0;
+        const char* placeholder = "No Roblox process";
+        ImGui::Combo("##target", &none, &placeholder, 1);
+        ImGui::EndDisabled();
+    } else {
+        std::vector<std::string> labels;
+        labels.reserve(targets_.size());
+        for (const auto& target : targets_) {
+            labels.push_back("pid " + std::to_string(target.pid) + " · " +
+                             inject::wide_to_utf8(target.name));
+        }
+        std::vector<const char*> pointers;
+        pointers.reserve(labels.size());
+        for (const auto& label : labels) pointers.push_back(label.c_str());
+        ImGui::Combo("##target", &selected_target_, pointers.data(),
+                     static_cast<int>(pointers.size()));
+    }
+    ImGui::SameLine(0, 8);
+    ImGui::BeginDisabled(connected_.load());
+    if (ImGui::Button("Attach", ImVec2(74, 28))) attach_roblox();
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, 8);
+    ImGui::BeginDisabled(connected_.load());
+    if (ImGui::Button("Sandbox", ImVec2(86, 28))) attach_sandbox();
+    ImGui::EndDisabled();
+
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void App::draw_theme_popup() {
+    const Theme& theme = theme_at(theme_index_);
+    ImGui::SetNextWindowSize(ImVec2(230, 0));
+    if (ImGui::BeginPopup("##themes")) {
+        ImGui::TextUnformatted("Appearance");
+        ImGui::Separator();
+        const auto& list = themes();
+        for (size_t i = 0; i < list.size(); ++i) {
+            const Theme& item = list[i];
+            ImGui::PushID(static_cast<int>(i));
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const bool selected = static_cast<int>(i) == theme_index_;
+            if (ImGui::Selectable("##theme", selected, 0, ImVec2(0, 30))) {
+                theme_index_ = static_cast<int>(i);
+                apply_current_theme();
+                touch_state();
+                ImGui::CloseCurrentPopup();
+            }
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(ImVec2(pos.x + 6, pos.y + 7), ImVec2(pos.x + 22, pos.y + 23),
+                                item.color(ThemeField::Accent), 4.0f);
+            draw->AddRectFilled(ImVec2(pos.x + 10, pos.y + 11),
+                                ImVec2(pos.x + 18, pos.y + 19),
+                                item.color(ThemeField::Background), 2.0f);
+            ImGui::SetCursorScreenPos(ImVec2(pos.x + 34, pos.y + 7));
+            ImGui::TextUnformatted(item.name.c_str());
+            if (selected) {
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Success));
+                ImGui::TextUnformatted("active");
+                ImGui::PopStyleColor();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar
+
+void App::draw_sidebar() {
+    const Theme& theme = theme_at(theme_index_);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##sidebar", ImVec2(238, 0), false, ImGuiWindowFlags_NoScrollbar);
+
+    ImGui::Dummy(ImVec2(0, 10));
+    ImGui::Indent(14);
+
+    draw_section_label(theme, "SESSION");
+
+    Session copy;
+    {
+        std::lock_guard lock(session_mutex_);
+        copy = session_;
+    }
+
+    const ImVec2 card = ImGui::GetCursorScreenPos();
+    const float card_width = ImGui::GetContentRegionAvail().x - 20.0f;
+    ImGui::GetWindowDrawList()->AddRectFilled(
+        card, ImVec2(card.x + card_width, card.y + 96), theme.color(ThemeField::SurfaceRaised), 8.0f);
+    ImGui::SetCursorScreenPos(ImVec2(card.x + 12, card.y + 10));
+    ImGui::GetWindowDrawList()->AddCircleFilled(
+        ImVec2(card.x + 16, card.y + 16), 4.0f,
+        connected_.load() ? theme.color(ThemeField::Success) : theme.color(ThemeField::TextFaint));
+    ImGui::SetCursorScreenPos(ImVec2(card.x + 28, card.y + 8));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+    ImGui::TextUnformatted(connected_.load() ? "Attached" : "No target");
+    ImGui::PopStyleColor();
+
+    ImGui::SetCursorScreenPos(ImVec2(card.x + 12, card.y + 30));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    if (connected_.load()) {
+        ImGui::Text("pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
+    } else {
+        ImGui::TextUnformatted("Pick a process above.");
+    }
+    ImGui::PopStyleColor();
+
+    ImGui::SetCursorScreenPos(ImVec2(card.x + 12, card.y + 47));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    if (connected_.load()) {
+        ImGui::Text("core %s · luau 0.750",
+                    copy.core_version.empty() ? "?" : copy.core_version.c_str());
+    } else {
+        ImGui::TextUnformatted("Attach to start a session.");
+    }
+    ImGui::PopStyleColor();
+
+    ImGui::SetCursorScreenPos(ImVec2(card.x + 8, card.y + 68));
+    if (connected_.load()) {
+        if (ImGui::Button("Disconnect", ImVec2(card_width - 16, 22))) disconnect();
+    } else if (ImGui::Button("Start the sandbox", ImVec2(card_width - 16, 22))) {
+        attach_sandbox();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(card.x, card.y + 106));
+
+    draw_section_label(theme, "SCRIPTS");
+    if (ImGui::Button("New tab", ImVec2(ImGui::GetContentRegionAvail().x - 20.0f, 28))) {
+        new_tab();
+    }
+    ImGui::Dummy(ImVec2(0, 2));
+    for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
+        EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        ImGui::PushID(i);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(
+                                                 theme, i == tabs_.active_index()
+                                                            ? ThemeField::Text
+                                                            : ThemeField::TextDim));
+        const bool selected = i == tabs_.active_index();
+        if (ImGui::Selectable((tab.name + (tab.dirty ? " *" : "")).c_str(), selected,
+                              ImGuiSelectableFlags_AllowOverlap,
+                              ImVec2(ImGui::GetContentRegionAvail().x - 20.0f, 22))) {
+            select_tab(i);
+        }
+        if (ImGui::BeginPopupContextItem("##tab-menu")) {
+            if (ImGui::MenuItem("Close")) close_tab(i);
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+    }
+
+    ImGui::Dummy(ImVec2(0, 6));
+    draw_section_label(theme, "OUTPUT");
+
+    auto toggle = [&](const char* label, bool& value, ImU32 color) {
+        ImGui::PushStyleColor(ImGuiCol_Text, v4(color));
+        ImGui::Checkbox(label, &value);
+        ImGui::PopStyleColor();
+    };
+    toggle("print", filter_print_, theme.color(ThemeField::Text));
+    ImGui::SameLine();
+    toggle("warn", filter_warn_, theme.color(ThemeField::Warning));
+    ImGui::SameLine();
+    toggle("error", filter_error_, theme.color(ThemeField::Danger));
+    toggle("app", filter_app_, theme.color(ThemeField::Accent));
+
+    const float available = ImGui::GetContentRegionAvail().y - 54.0f;
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(0.0f, available - 30.0f));
+
+    if (ImGui::Button("Copy output", ImVec2((ImGui::GetContentRegionAvail().x - 28.0f) / 2, 26))) {
+        std::string text;
+        {
+            std::lock_guard lock(console_mutex_);
+            for (const auto& line : console_) {
+                text += "[" + line.level + "] " + line.text + "\n";
+            }
+        }
+        ImGui::SetClipboardText(text.c_str());
+        push("app", "output copied");
+    }
+    ImGui::SameLine(0, 8);
+    if (ImGui::Button("Clear", ImVec2(ImGui::GetContentRegionAvail().x - 14.0f, 26))) {
+        std::lock_guard lock(console_mutex_);
+        console_.clear();
+    }
+
+    ImGui::Unindent(14);
+    ImGui::Dummy(ImVec2(0, 8));
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Workspace
+
+void App::draw_workspace() {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme_at(theme_index_), ThemeField::Background));
+    ImGui::BeginChild("##editor-console", ImVec2(0, 0), false);
+    draw_editor();
+    draw_console();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void App::draw_tab_strip() {
+    const Theme& theme = theme_at(theme_index_);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##tabs", ImVec2(0, 42), false, ImGuiWindowFlags_NoScrollbar);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+
+    ImGui::SetCursorPos(ImVec2(8, 8));
+    for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
+        const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        const bool active = i == tabs_.active_index();
+        ImGui::PushID(i);
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const float tab_width =
+            std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 62.0f, 120.0f, 230.0f);
+        ImGui::InvisibleButton("##tab", ImVec2(tab_width, 30));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            const float mouse = ImGui::GetIO().MousePos.x;
+            if (mouse > pos.x + tab_width - 24.0f) {
+                close_tab(i);
+                ImGui::PopID();
+                break;
+            }
+            select_tab(i);
+        }
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
+        if (ImGui::BeginPopupContextItem("##tab-menu")) {
+            if (ImGui::MenuItem("Close")) close_tab(i);
+            ImGui::EndPopup();
+        }
+
+        const ImU32 bg = active ? theme.color(ThemeField::SurfaceRaised)
+                                : hovered ? theme.color(ThemeField::SurfaceHover)
+                                          : theme.color(ThemeField::Background);
+        draw->AddRectFilled(pos, ImVec2(pos.x + tab_width, pos.y + 30), bg, 6.0f);
+        if (active) {
+            draw->AddRectFilled(ImVec2(pos.x + 10, pos.y + 27),
+                                ImVec2(pos.x + tab_width - 10, pos.y + 30),
+                                theme.color(ThemeField::Accent), 2.0f);
+        }
+        draw->PushClipRect(pos, ImVec2(pos.x + tab_width - 34.0f, pos.y + 30), true);
+        draw->AddText(ImVec2(pos.x + 12, pos.y + 7),
+                      active ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim),
+                      tab.name.c_str());
+        draw->PopClipRect();
+        if (tab.dirty) {
+            draw->AddCircleFilled(ImVec2(pos.x + tab_width - 32, pos.y + 15), 3.0f,
+                                  theme.color(ThemeField::Accent));
+        }
+        if (hovered || active) {
+            draw->AddText(ImVec2(pos.x + tab_width - 16, pos.y + 6),
+                          hovered ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextFaint),
+                          "x");
+        }
+        ImGui::PopID();
+        ImGui::SameLine(0, 4);
+    }
+
+    if (ImGui::Button("+", ImVec2(30, 30))) new_tab();
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::SetCursorPosY(15);
+    if (ImGui::GetWindowWidth() > 900) ImGui::TextUnformatted("ctrl+t new · ctrl+w close");
+    ImGui::PopStyleColor();
+
+    ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 236, 8));
+    ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
+    ImGui::BeginDisabled(executing_.load());
+    if (ImGui::Button(executing_.load() ? "Running" : "Run  F5", ImVec2(86, 26))) execute();
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine(0, 8);
+    if (ImGui::Button("Open", ImVec2(66, 26))) open_script();
+    ImGui::SameLine(0, 8);
+    if (ImGui::Button("Save", ImVec2(66, 26))) save_script(false);
+
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void App::draw_editor() {
+    const Theme& theme = theme_at(theme_index_);
+    sync_active_tab();
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Background));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
+    const float height =
+        std::max(120.0f, ImGui::GetContentRegionAvail().y - console_height_ - 8.0f);
+    ImGui::BeginChild("##editor", ImVec2(0, height), false);
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        editor_at(index).Render("##text");
+    } else {
+        ImGui::TextUnformatted("No tab open.");
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    // Splitter between editor and console.
+    const ImVec2 split_pos = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::InvisibleButton("##splitter", ImVec2(width, 7));
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    }
+    if (ImGui::IsItemActive()) {
+        console_height_ -= ImGui::GetIO().MouseDelta.y;
+        console_height_ = std::clamp(console_height_, 96.0f, 520.0f);
+        touch_state();
+    }
+    const ImU32 grip = ImGui::IsItemHovered() ? theme.color(ThemeField::Accent)
+                                             : theme.color(ThemeField::Border);
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(split_pos.x + 10, split_pos.y + 3),
+                                              ImVec2(split_pos.x + width - 10, split_pos.y + 5),
+                                              grip, 1.0f);
+}
+
+void App::draw_console() {
+    const Theme& theme = theme_at(theme_index_);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##console", ImVec2(0, console_height_), false, ImGuiWindowFlags_NoScrollbar);
+
+    ImGui::Indent(12);
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::TextUnformatted("OUTPUT");
+    ImGui::PopStyleColor();
+
+    size_t warn_count = 0;
+    size_t error_count = 0;
+    {
+        std::lock_guard lock(console_mutex_);
+        for (const auto& line : console_) {
+            if (line.level == "warn") ++warn_count;
+            if (line.level == "error") ++error_count;
+        }
+    }
+    if (warn_count) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+        ImGui::Text("%zu warn", warn_count);
+        ImGui::PopStyleColor();
+    }
+    if (error_count) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+        ImGui::Text("%zu error", error_count);
+        ImGui::PopStyleColor();
+    }
+
+    ImGui::SameLine(ImGui::GetWindowWidth() - 220);
+    ImGui::Checkbox("Follow", &follow_);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear")) {
+        std::lock_guard lock(console_mutex_);
+        console_.clear();
+    }
+
+    ImGui::Unindent(12);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Background));
+    ImGui::BeginChild("##log", ImVec2(0, 0), false);
+    if (mono) ImGui::PushFont(mono, 0.0f);
+    {
+        std::lock_guard lock(console_mutex_);
+        for (const auto& line : console_) {
+            const bool visible = (line.level == "print" && filter_print_) ||
+                                 (line.level == "warn" && filter_warn_) ||
+                                 (line.level == "error" && filter_error_) ||
+                                 (line.level != "print" && line.level != "warn" &&
+                                  line.level != "error" && filter_app_);
+            if (!visible) continue;
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted(line.time.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, v4(level_color(theme, line.level)));
+            ImGui::TextUnformatted(line.text.c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+    if (follow_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f) {
+        ImGui::SetScrollHereY(1.0f);
+    }
+    ImGui::Dummy(ImVec2(0, 4));
+    if (mono) ImGui::PopFont();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void App::draw_status_bar() {
+    const Theme& theme = theme_at(theme_index_);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##status", ImVec2(0, 30), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::SetCursorPos(ImVec2(14, 7));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+
+    Session copy;
+    std::string result;
+    {
+        std::lock_guard lock(session_mutex_);
+        copy = session_;
+        result = last_result_;
+    }
+    if (connected_.load()) {
+        ImGui::Text("attached · pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
+    } else {
+        ImGui::TextUnformatted("disconnected · run a script in the sandbox with F5");
+    }
+    if (!result.empty()) {
+        ImGui::SameLine();
+        ImGui::Text(" · %s", result.c_str());
+    }
+
+    ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 360, 7));
+    ImGui::TextUnformatted("F5 run · Ctrl+S save · Ctrl+Shift+S sandbox");
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
+    ImGui::Text("v%s", version());
+    ImGui::PopStyleColor();
+    ImGui::PopStyleColor();
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+
+void App::draw_updates_modal() {
+    if (!updates_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    const auto snapshot = updates_.snapshot();
+
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(520, 360));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20, 16));
+    if (ImGui::Begin("Caesium updates", &updates_open_,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::Text("installed %s · latest %s", version(),
+                    snapshot.latest.empty() ? "?" : snapshot.latest.c_str());
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, v4(phase_color(theme, snapshot.phase)));
+        ImGui::Text("· %s", phase_label(snapshot.phase));
+        ImGui::PopStyleColor();
+
+        if (snapshot.phase == UpdateSnapshot::Phase::Downloading) {
+            const float pulse = 0.35f + 0.15f * std::sin(static_cast<float>(ImGui::GetTime()) * 3.0f);
+            ImGui::ProgressBar(pulse, ImVec2(-1, 6), "");
+        }
+        ImGui::Separator();
+
+        ImGui::BeginChild("##notes", ImVec2(0, 196), false);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::TextWrapped("%s", snapshot.notes.empty() ? "No release notes loaded yet." : snapshot.notes.c_str());
+        ImGui::PopStyleColor();
+        ImGui::EndChild();
+
+        if (snapshot.phase == UpdateSnapshot::Phase::Error && !snapshot.error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+            ImGui::TextWrapped("%s", snapshot.error.c_str());
+            ImGui::PopStyleColor();
+        }
+
+        if (ImGui::Button("Check now", ImVec2(110, 30))) updates_.check_now();
+        ImGui::SameLine();
+        if (snapshot.phase == UpdateSnapshot::Phase::Available) {
+            if (ImGui::Button("Download", ImVec2(110, 30))) updates_.download();
+        } else if (snapshot.phase == UpdateSnapshot::Phase::Ready) {
+            if (ImGui::Button("Install and restart", ImVec2(160, 30))) apply_update();
+        } else {
+            ImGui::BeginDisabled();
+            ImGui::Button("Download", ImVec2(110, 30));
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Releases", ImVec2(110, 30))) open_release_page();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 }
 
 void App::open_release_page() {
@@ -419,357 +1313,52 @@ void App::apply_update() {
     quit_ = true;
 }
 
-void App::draw_top_bar() {
-    const auto snapshot = updates_.snapshot();
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14, 8));
-    ImGui::BeginChild("##topbar", ImVec2(0, 64), false, ImGuiWindowFlags_NoScrollbar);
-
-    ImGui::SetCursorPos(ImVec2(20, 14));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.94f, 1.00f, 1.0f));
-    ImGui::TextUnformatted("CAESIUM");
-    ImGui::PopStyleColor();
-    ImGui::SameLine();
-    ImGui::SetCursorPosY(22);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::Text("workspace %s", version());
-    ImGui::PopStyleColor();
-
-    const float width = ImGui::GetWindowWidth();
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(width - 470);
-    ImGui::SetCursorPosY(16);
-
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.19f, 0.30f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.24f, 0.39f, 1.0f));
-    if (ImGui::Button("Updates", ImVec2(110, 32))) updates_open_ = true;
-    ImGui::PopStyleColor(2);
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Text, phase_color(snapshot.phase));
-    ImGui::SetCursorPosY(24);
-    ImGui::TextUnformatted(phase_label(snapshot.phase));
-    ImGui::PopStyleColor();
-
-    const Session session = [this] {
-        std::lock_guard lock(session_mutex_);
-        return session_;
-    }();
-
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(width - 250);
-    ImGui::SetCursorPosY(16);
-    if (!targets_.empty()) {
-        std::string preview = utf8(targets_[static_cast<size_t>(selected_target_)].name) + "  (" +
-                              std::to_string(targets_[static_cast<size_t>(selected_target_)].pid) +
-                              ")";
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::BeginCombo("##target", preview.c_str())) {
-            for (int index = 0; index < static_cast<int>(targets_.size()); ++index) {
-                const std::string label =
-                    utf8(targets_[static_cast<size_t>(index)].name) + " (" +
-                    std::to_string(targets_[static_cast<size_t>(index)].pid) + ")";
-                if (ImGui::Selectable(label.c_str(), index == selected_target_)) {
-                    selected_target_ = index;
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-    } else {
-        ImGui::SetCursorPosX(width - 190);
-        ImGui::SetCursorPosY(24);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-        ImGui::TextUnformatted("no Roblox process");
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-    }
-
-    if (session.connected) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.17f, 0.21f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.52f, 0.21f, 0.26f, 1.0f));
-        if (ImGui::Button("Detach", ImVec2(78, 32))) disconnect();
-        ImGui::PopStyleColor(2);
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.24f, 0.62f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.38f, 0.30f, 0.76f, 1.0f));
-        if (ImGui::Button("Attach", ImVec2(78, 32))) {
-            if (!attach_roblox()) attach_sandbox();
-        }
-        ImGui::PopStyleColor(2);
-    }
-
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::Separator();
-}
-
-void App::draw_sidebar() {
-    ImGui::BeginChild("##sidebar", ImVec2(300, 0), false);
-    ImGui::Dummy(ImVec2(0, 6));
-
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::TextUnformatted("SESSION");
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-
-    const Session session = [this] {
-        std::lock_guard lock(session_mutex_);
-        return session_;
-    }();
-
-    ImGui::PushStyleColor(ImGuiCol_Text,
-                          session.connected ? ImVec4(0.47f, 0.90f, 0.62f, 1.0f)
-                                            : ImVec4(0.62f, 0.65f, 0.76f, 1.0f));
-    ImGui::TextUnformatted(session.connected ? "attached" : "detached");
-    ImGui::PopStyleColor();
-    ImGui::Text("mode      %s", session.mode.empty() ? "-" : session.mode.c_str());
-    ImGui::Text("core      %s", session.core_version.empty() ? "-" : session.core_version.c_str());
-    ImGui::Text("target    %s",
-                session.pid ? std::to_string(session.pid).c_str() : "-");
-    ImGui::Spacing();
-
-    if (ImGui::Button("Attach Roblox", ImVec2(-1, 34))) attach_roblox();
-    if (ImGui::Button("Open sandbox", ImVec2(-1, 34))) attach_sandbox();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.50f, 0.62f, 1.0f));
-    ImGui::TextUnformatted("Ctrl+Shift+R attach, Ctrl+Shift+S sandbox");
-    ImGui::PopStyleColor();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.22f, 0.33f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.31f, 0.28f, 0.44f, 1.0f));
-    if (ImGui::Button("Detach", ImVec2(-1, 30))) disconnect();
-    ImGui::PopStyleColor(2);
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::TextUnformatted("CORE");
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    ImGui::TextWrapped("%s", core_utf8().c_str());
-    ImGui::Spacing();
-    if (ImGui::Button("Diagnose", ImVec2(-1, 30))) {
-        if (connected_) {
-            pipe::write_all(pipe_, proto::encode(proto::MessageType::Diagnose, ""));
-            push("app", "diagnostics requested");
-        } else {
-            push("warn", "attach before asking for diagnostics");
-        }
-    }
-    if (ImGui::Button("Open log folder", ImVec2(-1, 30))) {
-        ShellExecuteW(nullptr, L"open", paths::temp_directory().c_str(), nullptr, nullptr,
-                      SW_SHOWNORMAL);
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::TextUnformatted("TARGETS");
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    if (targets_.empty()) {
-        ImGui::TextWrapped("RobloxPlayerBeta.exe not running.");
-    } else {
-        for (const auto& target : targets_) {
-            ImGui::BulletText("%s (%lu)", target.name.c_str(), target.pid);
-        }
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    if (ImGui::Button("Updates", ImVec2(-1, 32))) updates_open_ = true;
-    if (ImGui::Button("GitHub releases", ImVec2(-1, 30))) open_release_page();
-
-    ImGui::EndChild();
-}
-
-void App::draw_editor() {
-    ImGui::BeginChild("##editor", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.62f), false);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 6));
-
-    if (ImGui::Button("Run  F5", ImVec2(100, 32))) execute();
-    ImGui::SameLine();
-    if (ImGui::Button("Open", ImVec2(80, 32))) open_script();
-    ImGui::SameLine();
-    if (ImGui::Button("Save", ImVec2(80, 32))) save_script();
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 120);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::Text("%zu bytes", editor_.size());
-    ImGui::PopStyleColor();
-
-    ImGui::PopStyleVar();
-    ImGui::Spacing();
-
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.075f, 0.080f, 0.115f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14, 12));
-    if (mono) ImGui::PushFont(mono);
-    ImGui::InputTextMultiline("##script", &editor_,
-                              ImVec2(-1, ImGui::GetContentRegionAvail().y - 8),
-                              ImGuiInputTextFlags_AllowTabInput);
-    if (mono) ImGui::PopFont();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::EndChild();
-}
-
-void App::draw_console() {
-    ImGui::BeginChild("##console", ImVec2(0, 0), false);
-    if (ImGui::Button("Clear", ImVec2(70, 26))) {
-        std::lock_guard lock(console_mutex_);
-        console_.clear();
-    }
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::TextUnformatted("OUTPUT");
-    ImGui::PopStyleColor();
-    ImGui::SameLine();
-    if (executing_) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 0.78f, 0.35f, 1.0f));
-        ImGui::TextUnformatted("running...");
-        ImGui::PopStyleColor();
-    } else if (!last_result_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.86f, 0.90f, 1.0f));
-        ImGui::TextUnformatted(last_result_.c_str());
-        ImGui::PopStyleColor();
-    }
-
-    ImGui::Separator();
-    ImGui::BeginChild("##console-scroll", ImVec2(0, 0), false,
-                      ImGuiWindowFlags_HorizontalScrollbar);
-    {
-        std::lock_guard lock(console_mutex_);
-        if (mono) ImGui::PushFont(mono);
-        for (const auto& line : console_) {
-            ImGui::PushStyleColor(ImGuiCol_Text, level_color(line.level));
-            ImGui::TextUnformatted(line.text.c_str());
-            ImGui::PopStyleColor();
-        }
-        if (mono) ImGui::PopFont();
-    }
-    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f) ImGui::SetScrollHereY(1.0f);
-    ImGui::EndChild();
-    ImGui::EndChild();
-}
-
-void App::draw_status_bar() {
-    ImGui::Separator();
-    const Session session = [this] {
-        std::lock_guard lock(session_mutex_);
-        return session_;
-    }();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.70f, 1.0f));
-    ImGui::Text("v%s", version());
-    ImGui::SameLine();
-    ImGui::TextUnformatted("|");
-    ImGui::SameLine();
-    ImGui::Text("%s", session.connected ? (session.mode + " attached").c_str() : "no session");
-    if (!status_.empty()) {
-        ImGui::SameLine();
-        ImGui::TextUnformatted("|");
-        ImGui::SameLine();
-        ImGui::TextUnformatted(status_.c_str());
-    }
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 220);
-    ImGui::TextUnformatted("Insert toggles the menu; F5 runs");
-    ImGui::PopStyleColor();
-}
-
-void App::draw_updates_modal() {
-    if (!updates_open_) return;
-    ImGui::OpenPopup("Updates");
-    ImGui::SetNextWindowSize(ImVec2(620, 480), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Updates", &updates_open_, ImGuiWindowFlags_NoResize)) {
-        const auto snapshot = updates_.snapshot();
-        ImGui::Text("Installed  %s", snapshot.installed.empty() ? version() : snapshot.installed.c_str());
-        ImGui::Text("Latest     %s", snapshot.latest.empty() ? "-" : snapshot.latest.c_str());
-        ImGui::Text("Checked    %s%s", snapshot.checked_at.empty() ? "-" : snapshot.checked_at.c_str(),
-                    snapshot.from_cache ? "  (cache)" : "");
-        ImGui::PushStyleColor(ImGuiCol_Text, phase_color(snapshot.phase));
-        ImGui::Text("Status     %s", phase_label(snapshot.phase));
-        ImGui::PopStyleColor();
-        if (!snapshot.error.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 0.42f, 0.46f, 1.0f));
-            ImGui::TextWrapped("%s", snapshot.error.c_str());
-            ImGui::PopStyleColor();
-        }
-
-        ImGui::Spacing();
-        ImGui::BeginDisabled(snapshot.phase == UpdateSnapshot::Phase::Checking ||
-                             snapshot.phase == UpdateSnapshot::Phase::Downloading);
-        if (ImGui::Button("Check now", ImVec2(120, 32))) updates_.check_now();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(snapshot.phase != UpdateSnapshot::Phase::Available);
-        if (ImGui::Button("Download update", ImVec2(150, 32))) updates_.download();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(snapshot.phase != UpdateSnapshot::Phase::Ready);
-        if (ImGui::Button("Install and restart", ImVec2(160, 32))) apply_update();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Release page", ImVec2(120, 32))) open_release_page();
-
-        if (snapshot.phase == UpdateSnapshot::Phase::Ready && !snapshot.staged_path.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.47f, 0.90f, 0.62f, 1.0f));
-            ImGui::TextWrapped("Verified download: %s", snapshot.staged_path.c_str());
-            ImGui::PopStyleColor();
-        }
-
-        ImGui::Separator();
-        ImGui::TextUnformatted("Release notes");
-        ImGui::BeginChild("##notes", ImVec2(0, 0), true);
-        ImGui::TextWrapped("%s", snapshot.notes.empty() ? "No notes cached yet." : snapshot.notes.c_str());
-        ImGui::EndChild();
-        ImGui::EndPopup();
-    }
-}
-
 void App::draw_toasts() {
+    if (toasts_.empty()) return;
+    const Theme& theme = theme_at(theme_index_);
     const ULONGLONG now = GetTickCount64();
     toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(),
-                                 [now](const Toast& toast) { return toast.until < now; }),
+                                 [now](const Toast& toast) { return toast.until <= now; }),
                   toasts_.end());
     if (toasts_.empty()) return;
 
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 20,
-                                   ImGui::GetIO().DisplaySize.y - 70),
-                            ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-    ImGui::SetNextWindowBgAlpha(0.94f);
-    ImGui::Begin("##toasts", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
-                     ImGuiWindowFlags_NoSavedSettings);
-    for (const auto& toast : toasts_) {
-        ImGui::PushStyleColor(ImGuiCol_Text, toast.error ? ImVec4(1.00f, 0.42f, 0.46f, 1.0f)
-                                                         : ImVec4(0.55f, 0.86f, 0.90f, 1.0f));
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImVec2 base(viewport->WorkPos.x + viewport->WorkSize.x - 24.0f,
+                      viewport->WorkPos.y + viewport->WorkSize.y - 24.0f);
+    for (size_t i = 0; i < toasts_.size(); ++i) {
+        const Toast& toast = toasts_[toasts_.size() - 1 - i];
+        ImGui::SetNextWindowPos(
+            ImVec2(base.x, base.y - static_cast<float>(i) * 44.0f), ImGuiCond_Always,
+            ImVec2(1.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::SurfaceRaised, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border,
+                              toast.error ? color_of(theme, ThemeField::Danger)
+                                          : color_of(theme, ThemeField::BorderStrong));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 8));
+        ImGui::Begin("##toast", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::TextUnformatted(toast.text.c_str());
-        ImGui::PopStyleColor();
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
     }
-    ImGui::End();
 }
 
-void App::frame() {
-    poll_targets();
+// ---------------------------------------------------------------------------
+// Frame
 
-    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
-    if (ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyShift) {
-        if (ImGui::IsKeyPressed(ImGuiKey_S, false)) attach_sandbox();
-        if (ImGui::IsKeyPressed(ImGuiKey_R, false)) attach_roblox();
-    }
+void App::frame() {
+    if (!state_load_attempted_) load_state();
+    drain_actions();
 
     if (!update_started_) {
         update_started_ = true;
         updates_.check_background();
     }
-    {
-        const auto update = updates_.snapshot();
-        if (!update.error.empty() && update.error != last_update_error_) {
-            last_update_error_ = update.error;
-            push("warn", "update check: " + update.error);
-        }
-    }
+
+    if (state_save_pending_ && GetTickCount64() - state_change_at_ > 800) save_state();
 
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -777,27 +1366,37 @@ void App::frame() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleVar();
 
-    draw_top_bar();
-    draw_updates_modal();
+    draw_chrome();
 
-    const float middle = ImGui::GetContentRegionAvail().y - 30;
-    ImGui::BeginChild("##middle", ImVec2(0, middle), false);
+    const ImVec2 content = ImGui::GetContentRegionAvail();
+    const float bar = 30.0f;
+    ImGui::BeginChild("##body", ImVec2(0, content.y - bar), false);
     draw_sidebar();
-    ImGui::SameLine();
-    ImGui::BeginChild("##right", ImVec2(0, 0), false);
-    draw_editor();
-    ImGui::Separator();
-    draw_console();
+    ImGui::SameLine(0, 0);
+    ImGui::BeginChild("##workspace", ImVec2(0, 0), false);
+    draw_tab_strip();
+    draw_workspace();
     ImGui::EndChild();
     ImGui::EndChild();
 
     draw_status_bar();
     ImGui::End();
-    ImGui::PopStyleVar();
 
+    draw_updates_modal();
     draw_toasts();
+
+    // Shortcuts are raw key state so the editor cannot swallow them. The
+    // shifted chords are tested first so Ctrl+Shift+S never also saves.
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) attach_sandbox();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) attach_roblox();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) new_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
 }
 
 } // namespace cae::ui

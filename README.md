@@ -1,14 +1,14 @@
 # CAESIUM
 
-Caesium is a Roblox script workspace for Windows: a dark editor, a live console, a real Luau sandbox and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
+Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with syntax highlighting and themes, a live console, a real Luau sandbox and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
 
 ![The Caesium workspace attached to the sandbox](docs/workspace.png)
 
-Release [0.1.0](https://github.com/ezurinho/caesium/releases/tag/v0.1.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+Release [0.2.0](https://github.com/ezurinho/caesium/releases/tag/v0.2.0) carries `caesium.exe`, `caesium-core.dll`, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
 
 ## What works today
 
-- **Workspace**: dark UI, Luau editor with tab input, output console with levels, Run (F5), open/save scripts, Insert minimizes to the taskbar.
+- **Workspace**: tabbed editor with Luau syntax highlighting, swappable themes, a filterable timestamped console, an attach pill that detaches on click, running/finished status, open/save and a draggable console split. Tabs, the active tab, the theme and the console height persist in `%APPDATA%\Caesium`, so a restart comes back where it left off.
 - **Sandbox**: the core links Luau 0.750 and runs scripts in this process. `print`, `warn`, `task.wait/spawn/defer/delay`, `getgenv`, `getrenv`, `getidentity`, `setidentity`, `identifyexecutor`, `loadstring`, `HttpGet` and a small `game`/`workspace`/`Players` stub are implemented and covered by an end-to-end test. `Instance.new` creates objects that track `Parent`, `GetChildren`, `GetDescendants`, `FindFirstChild`, `GetFullName`, `IsA` and `Destroy`.
 - **Attach**: the workspace injects `caesium-core.dll` with `OpenProcess` + `VirtualAllocEx` + `CreateRemoteThread(LoadLibraryW)`, then speaks a length-prefixed pipe protocol. A test injects into a real helper process, runs Luau and reads the result.
 - **Player diagnostics**: when `RobloxPlayerBeta.dll` is present, the core loads `caesium-signatures.json`, scans the module for every pattern and resolves its pointer chain with guarded reads. The resolved table is returned by **Diagnose**.
@@ -24,7 +24,15 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 
-Shortcuts: **F5** runs the editor, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+Shortcuts: **F5** runs the active tab, **Ctrl+T** opens a tab, **Ctrl+W** closes it, **Ctrl+S** saves, **Ctrl+Shift+S** attaches the sandbox, **Ctrl+Shift+R** attaches Roblox, **Insert** minimizes the window.
+
+## Interface
+
+- **Chrome**: process picker, Attach and Sandbox, a session pill with the pid that doubles as detach, the update chip and the theme picker.
+- **Sidebar**: session card with the core version, the tab list, console filters (print / warn / error / app), copy and clear.
+- **Editor**: per-tab undo, Lua syntax colours, error markers on the line the compiler reports, a draggable splitter above the console.
+- **Themes**: Caesium, Carbon, Midnight and Daylight. The whole workspace follows, including the editor palette, and the choice survives a restart.
+- **Console**: timestamps, level colours, follow-scroll, counts for warnings and errors.
 
 ## Scripts
 
@@ -42,7 +50,7 @@ It loads `caesium-core.dll`, starts the pipe, prints every `print`/`warn` line a
 
 ## Build
 
-Requirements: Visual Studio 2022 or newer with the C++ desktop workload, CMake 3.24+, and a network connection on the first configure (Luau and Dear ImGui are fetched and pinned).
+Requirements: Visual Studio 2022 or newer with the C++ desktop workload, CMake 3.24+, and a network connection on the first configure (Luau, Dear ImGui and the syntax editor are fetched and pinned).
 
 ```bat
 cmake -S . -B build -DCAESIUM_BUILD_TESTS=ON
@@ -74,7 +82,7 @@ src/common   JSON, frames, pipe, HTTP, SHA-256, signatures, paths
 src/core     injected DLL: engine, Luau sandbox, Player signature resolver
 src/inject   process discovery and LoadLibrary injection
 src/sandbox  caesium-sandbox.exe, the headless script runner
-src/ui       workspace: editor, console, updates, installer
+src/ui       workspace: chrome, sidebar, tabs, themes, console, updates
 scripts      runnable Luau examples for the sandbox
 tests        unit, core end-to-end, injector end-to-end
 ```

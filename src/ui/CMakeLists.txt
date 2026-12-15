@@ -1,6 +1,8 @@
 add_executable(caesium WIN32
     main.cpp
     app.cpp
+    theme.cpp
+    tabs.cpp
     updates.cpp)
 
 target_include_directories(caesium PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -8,6 +10,7 @@ target_link_libraries(caesium PRIVATE
     caesium-common
     caesium-inject
     imgui
+    imgui_texteditor
     d3d11
     dxgi
     dwmapi
