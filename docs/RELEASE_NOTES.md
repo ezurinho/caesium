@@ -1,3 +1,23 @@
+# CAESIUM 0.6.3
+
+Duplicate line and toggle comment in the editor, plus renders that exercise both. Player-side execution is still not in this build.
+
+## Duplicate line
+
+- `Ctrl+D`, the right-click menu or `Duplicate line` in the palette copies the cursor line right below it.
+- The cursor lands at the same column on the copy; the last line without a trailing newline and empty text are handled.
+- Helper in `src/common/editops.cpp` with tests.
+
+## Toggle comment
+
+- `Ctrl+/` (or the right-click menu / `Toggle comment` in the palette) comments every line touched by the selection with `-- ` after its indentation, or removes the marker when all non-blank lines already have it.
+- Blank lines are skipped and already-commented lines are not doubled; the selection follows the edit.
+- Helper in `src/common/editops.cpp` with tests.
+
+## Renders
+
+- `caesium.exe --render` adds `-duplicate` and `-comment` at 1920x1080 and 1366x768.
+
 # CAESIUM 0.6.2
 
 Recent files in the palette, output snapshots, tab cycling and a cleaner palette. Player-side execution is still not in this build.

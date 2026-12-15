@@ -13,7 +13,8 @@ add_library(caesium-common STATIC
     replace.cpp
     nav.cpp
     recent.cpp
-    outfmt.cpp)
+    outfmt.cpp
+    editops.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

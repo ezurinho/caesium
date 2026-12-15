@@ -85,6 +85,8 @@ public:
         palette_is_open_ = false;
         save_console_output();
     }
+    void preview_duplicate_line();
+    void preview_comment_toggle();
 
 private:
     void draw_chrome();
@@ -223,6 +225,8 @@ private:
     void replace_all_matches();
     void draw_goto();
     void open_goto();
+    void duplicate_current_line();
+    void toggle_comment_current();
     bool find_open_ = false;
     bool find_focus_ = false;
     bool replace_focus_ = false;

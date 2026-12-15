@@ -335,6 +335,13 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_save_output();
             draw(3);
             if (!capture(L"-saved")) ++failures;
+            // Real editor operations: duplicate the cursor line, then comment a 3-line selection.
+            app.preview_duplicate_line();
+            draw(3);
+            if (!capture(L"-duplicate")) ++failures;
+            app.preview_comment_toggle();
+            draw(3);
+            if (!capture(L"-comment")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

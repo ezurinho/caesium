@@ -2,6 +2,7 @@
 #include "ui/fonts.hpp"
 
 #include "common/complete.hpp"
+#include "common/editops.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/paths.hpp"
@@ -1189,6 +1190,8 @@ void App::draw_editor() {
                 find_status_.clear();
             }
             if (ImGui::MenuItem("Go to line...", "Ctrl+G")) open_goto();
+            if (ImGui::MenuItem("Duplicate line", "Ctrl+D")) duplicate_current_line();
+            if (ImGui::MenuItem("Toggle comment", "Ctrl+/")) toggle_comment_current();
             if (ImGui::MenuItem("Run script", "F5")) execute();
             if (ImGui::MenuItem("Whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
                 editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
@@ -1740,6 +1743,69 @@ void App::replace_all_matches() {
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
 }
 
+void App::duplicate_current_line() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    const editops::DupResult result = editops::duplicate_line(text, cursor);
+    if (!result.ok) return;
+    editor.SetText(result.text);
+    editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
+    sync_active_tab();
+    touch_state();
+}
+
+void App::toggle_comment_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t start = cursor;
+    size_t end = cursor;
+    if (editor.HasSelection()) {
+        const std::string selected = editor.GetSelectedText();
+        if (cursor + selected.size() <= text.size() &&
+            text.compare(cursor, selected.size(), selected) == 0) {
+            start = cursor;
+            end = cursor + selected.size();
+        } else if (cursor >= selected.size() &&
+                   text.compare(cursor - selected.size(), selected.size(), selected) == 0) {
+            start = cursor - selected.size();
+            end = cursor;
+        }
+    }
+    const editops::CommentResult result = editops::toggle_comment(text, start, end);
+    if (!result.ok) return;
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toasts_.push_back(Toast{result.commented ? "commented" : "uncommented", GetTickCount64() + 1600, false});
+    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+}
+
+void App::preview_duplicate_line() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetCursorPosition(TextEditor::Coordinates(1, 4));
+    duplicate_current_line();
+}
+
+void App::preview_comment_toggle() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetSelection(TextEditor::Coordinates(0, 0), TextEditor::Coordinates(2, 0));
+    toggle_comment_current();
+}
+
 void App::open_goto() {
     goto_open_ = true;
     goto_focus_ = true;
@@ -1823,6 +1889,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"Find in file", "Ctrl+F", {}, "find"});
     palette_entries_.push_back({"Replace in file", "Ctrl+H", {}, "replace"});
     palette_entries_.push_back({"Go to line", "Ctrl+G", {}, "goto"});
+    palette_entries_.push_back({"Duplicate line", "Ctrl+D", {}, "duplicate_line"});
+    palette_entries_.push_back({"Toggle comment", "Ctrl+/", {}, "toggle_comment"});
     palette_entries_.push_back({"Toggle whitespace glyphs", "", {}, "whitespace"});
     palette_entries_.push_back({"Clear console", "", {}, "clear_console"});
     palette_entries_.push_back({"Copy console output", "", {}, "copy_output"});
@@ -1909,6 +1977,10 @@ void App::palette_activate(int match_index) {
         find_status_.clear();
     } else if (chosen.command == "goto") {
         open_goto();
+    } else if (chosen.command == "duplicate_line") {
+        duplicate_current_line();
+    } else if (chosen.command == "toggle_comment") {
+        toggle_comment_current();
     } else if (chosen.command == "whitespace") {
         const int active = tabs_.active_index();
         if (active >= 0 && active < static_cast<int>(editors_.size())) {
@@ -2190,6 +2262,8 @@ void App::frame() {
         find_status_.clear();
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_G)) open_goto();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
     if (find_open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) find_open_ = false;
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();

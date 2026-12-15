@@ -67,4 +67,4 @@ Steps for a release:
 
 ## Headless renders
 
-`caesium.exe --render docs\renders` draws twelve real workspace frames into PNG files (1920x1080 and 1366x768: default carbon, `-rgb`, `-complete`, `-replace`, `-replaced`, `-goto`) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window. It uses its own temporary data folder, so `%APPDATA%\Caesium` is not read or written.
+`caesium.exe --render docs\renders` draws twenty real workspace frames into PNG files (1920x1080 and 1366x768: default carbon, `-rgb`, `-complete`, `-replace`, `-replaced`, `-goto`, `-palette`, `-saved`, `-duplicate`, `-comment`) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window. It uses its own temporary data folder, so `%APPDATA%\Caesium` is not read or written.

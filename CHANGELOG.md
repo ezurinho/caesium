@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3 — 2026-12-15
+
+- Add duplicate line: `Ctrl+D`, the editor right-click menu or `Duplicate line` in the palette copies the line under the cursor right below it and keeps the cursor at the same column on the copy. Last line without a trailing newline, empty text and blank lines are handled. Logic in `src/common/editops.cpp` with tests.
+- Add toggle comment: `Ctrl+/` (and the right-click menu / `Toggle comment` in the palette) adds `-- ` after the indentation of every line touched by the selection, or removes it when every non-blank line is already commented. Blank lines are skipped, already-commented lines are not doubled, and the selection is mapped onto the new text. Logic in `src/common/editops.cpp` with tests.
+- `caesium.exe --render` adds `-duplicate` and `-comment` captures at 1920x1080 and 1366x768, produced by the same functions the hotkeys call.
+
 ## 0.6.2 — 2026-12-15
 
 - Add recent files: every file opened as a tab (open dialog, drag and drop, recent row) goes to a front-inserted list of eight, deduplicated by lower-case path with either slash. `Ctrl+P` shows the rows under the search (`recent · path`); Enter opens the file, and a file that has moved away is dropped with a clear error instead of leaving a dead row. Stored in `settings.json` under `recent`; helpers in `src/common/recent.cpp` with tests.

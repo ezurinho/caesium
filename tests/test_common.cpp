@@ -2,6 +2,7 @@
 
 #include "common/color.hpp"
 #include "common/complete.hpp"
+#include "common/editops.hpp"
 #include "common/frame.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
@@ -571,4 +572,56 @@ TEST(outfmt_formats_lines_and_snapshot_names) {
     CHECK(cae::outfmt::format_lines({}).empty());
     CHECK(cae::outfmt::snapshot_name(2026, 12, 15, 9, 5, 7) == "output-20261215-090507.txt");
     CHECK(cae::outfmt::snapshot_name(2026, 1, 2, 0, 0, 0) == "output-20260102-000000.txt");
+}
+
+TEST(editops_duplicate_line) {
+    using namespace cae::editops;
+    auto r = duplicate_line("alpha\nbeta\ngamma", 7); // inside "beta"
+    CHECK(r.ok);
+    CHECK(r.text == "alpha\nbeta\nbeta\ngamma");
+    CHECK(r.cursor == 12);
+    auto first = duplicate_line("alpha\nbeta", 2);
+    CHECK(first.text == "alpha\nalpha\nbeta");
+    CHECK(first.cursor == 8);
+    auto last = duplicate_line("one\ntwo", 5);
+    CHECK(last.text == "one\ntwo\ntwo");
+    CHECK(last.cursor == 9);
+    auto empty = duplicate_line("", 0);
+    CHECK(empty.ok && empty.text == "\n" && empty.cursor == 1);
+    auto tail = duplicate_line("a\n", 2);
+    CHECK(tail.text == "a\n\n");
+    CHECK(!duplicate_line("abc", 4).ok);
+}
+
+TEST(editops_toggle_comment) {
+    using namespace cae::editops;
+    const std::string code = "local a = 1\n  local b = 2\n\nreturn a + b";
+    // Comment the first two lines via a selection ending at the start of line 3.
+    size_t start = 0;
+    size_t end = code.find("return");
+    auto added = toggle_comment(code, start, end);
+    CHECK(added.ok && added.commented);
+    CHECK(added.text == "-- local a = 1\n  -- local b = 2\n\nreturn a + b");
+    CHECK(added.sel_start == 0);
+    CHECK(added.sel_end == end + 6);
+    // Toggling the same range removes the marker and restores the text.
+    auto removed = toggle_comment(added.text, added.sel_start, added.sel_end);
+    CHECK(removed.ok && !removed.commented);
+    CHECK(removed.text == code);
+    // Empty selection comments just the cursor line, keeping indentation.
+    auto one = toggle_comment(code, 15, 15);
+    CHECK(one.text == "local a = 1\n  -- local b = 2\n\nreturn a + b");
+    auto back = toggle_comment(one.text, one.sel_start, one.sel_end);
+    CHECK(back.text == code);
+    // No dash after the optional space means the space is kept on uncomment.
+    auto tight = toggle_comment("--x = 1\ny = 2", 0, 0);
+    CHECK(tight.text == "x = 1\ny = 2");
+    // Mixed lines: only the uncommented line gets a marker.
+    auto mixed = toggle_comment("-- a\nb", 0, 6);
+    CHECK(mixed.commented);
+    CHECK(mixed.text == "-- a\n-- b");
+    // Blank text stays as is.
+    auto blank = toggle_comment("  \n\n", 0, 4);
+    CHECK(blank.ok && blank.text == "  \n\n");
+    CHECK(!toggle_comment("abc", 0, 4).ok);
 }
