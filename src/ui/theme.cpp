@@ -1,5 +1,7 @@
 #include "ui/theme.hpp"
 
+#include "common/color.hpp"
+
 #include <dwmapi.h>
 
 #include <cstdint>
@@ -66,7 +68,7 @@ std::vector<Theme> build_themes() {
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x161624, 90);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFF6B7D);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xFF6B7D);
-        list.push_back(make_theme("caesium", "Caesium", true, 0x0B0B12, 0x10101A, 0x161624,
+        list.push_back(make_theme("caesium", "caesium", true, 0x0B0B12, 0x10101A, 0x161624,
                                   0x1C1C2C, 0x232338, 0x2F2F47, 0xE6E6F0, 0x9A9AB0, 0x5F5F78,
                                   0x8B7BFF, 0xA393FF, 0x0B0B12, 0x7F6DF2, 0x9282FF, 0x6A58D8,
                                   0x3B3670, 0x5DD39E, 0xF0C060, 0xFF6B7D, syntax));
@@ -83,7 +85,7 @@ std::vector<Theme> build_themes() {
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x202026, 90);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF07178);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xF07178);
-        list.push_back(make_theme("carbon", "Carbon", true, 0x17171A, 0x1C1C20, 0x222227,
+        list.push_back(make_theme("carbon", "carbon", true, 0x17171A, 0x1C1C20, 0x222227,
                                   0x2A2A30, 0x2A2A30, 0x3A3A42, 0xD8D8DC, 0x909098, 0x5A5A62,
                                   0xE8E8EC, 0xFFFFFF, 0x141416, 0x2C2C33, 0x35353D, 0x3F3F49,
                                   0x3A3A44, 0x89D185, 0xE2C08D, 0xF07178, syntax));
@@ -100,9 +102,27 @@ std::vector<Theme> build_themes() {
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x111A2C, 110);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFF6B7D);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xFF6B7D);
-        list.push_back(make_theme("midnight", "Midnight", true, 0x080C14, 0x0C1220, 0x111A2C,
+        list.push_back(make_theme("midnight", "midnight", true, 0x080C14, 0x0C1220, 0x111A2C,
                                   0x162238, 0x1B2940, 0x273A58, 0xDBE7FF, 0x8AA0C4, 0x4D6485,
                                   0x4DA3FF, 0x72B7FF, 0x06101C, 0x173A5E, 0x1E4A76, 0x10293F,
+                                  0x1D3A5C, 0x5DD39E, 0xFFD479, 0xFF6B7D, syntax));
+    }
+    {
+        // Animated accent theme: hue is applied per frame by theme_with_hue.
+        auto syntax = base_palette(rgb(0x7CB7FF), rgb(0xFFD479), rgb(0x9ECE6A), rgb(0x7F93B5),
+                                   rgb(0x4E6288), rgb(0x4DA3FF), rgb(0x1D3A5C), rgb(0x4D6485),
+                                   rgb(0x22344E));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xDBE7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xDBE7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7CB7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7CB7FF);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x080C14);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x111A2C, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFF6B7D);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xFF6B7D);
+        list.push_back(make_theme("rgb", "rgb", true, 0x0A0C12, 0x0E121B, 0x141926,
+                                  0x1A2131, 0x1F2940, 0x2A3752, 0xE4ECFF, 0x8FA0C0, 0x4D5F80,
+                                  0x4DB8FF, 0x72C8FF, 0x06101C, 0x16324E, 0x1B3E60, 0x10263C,
                                   0x1D3A5C, 0x5DD39E, 0xFFD479, 0xFF6B7D, syntax));
     }
     {
@@ -117,7 +137,7 @@ std::vector<Theme> build_themes() {
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0xECECF4);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xD64550);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xD64550);
-        list.push_back(make_theme("light", "Daylight", false, 0xF4F4F7, 0xFFFFFF, 0xECECF2,
+        list.push_back(make_theme("light", "daylight", false, 0xF4F4F7, 0xFFFFFF, 0xECECF2,
                                   0xE2E2EA, 0xD8D8E2, 0xC2C2D0, 0x1C1C26, 0x5C5C70, 0x9A9AAC,
                                   0x6B57E0, 0x7D6BF0, 0xFFFFFF, 0xE4E0FF, 0xD8D2FF, 0xCDC5FF,
                                   0xCFC8FF, 0x1F9D63, 0xB07A10, 0xD64550, syntax));
@@ -153,6 +173,26 @@ const Theme& theme_at(int index) {
     const auto& list = themes();
     if (index < 0 || index >= static_cast<int>(list.size())) return list[0];
     return list[static_cast<size_t>(index)];
+}
+
+namespace {
+ImU32 packed_hsl(float hue, float saturation, float lightness, uint32_t alpha = 255) {
+    const uint32_t value = cae::hsl_to_rgb(hue, saturation, lightness);
+    return IM_COL32((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF, alpha);
+}
+} // namespace
+
+Theme theme_with_hue(const Theme& base, float hue) {
+    Theme theme = base;
+    if (base.id != "rgb") return theme;
+    theme.colors[static_cast<size_t>(ThemeField::Accent)] = packed_hsl(hue, 0.82f, 0.64f);
+    theme.colors[static_cast<size_t>(ThemeField::AccentHover)] = packed_hsl(hue + 18.0f, 0.9f, 0.72f);
+    theme.colors[static_cast<size_t>(ThemeField::Button)] = packed_hsl(hue, 0.38f, 0.22f);
+    theme.colors[static_cast<size_t>(ThemeField::ButtonHover)] = packed_hsl(hue + 10.0f, 0.48f, 0.28f);
+    theme.colors[static_cast<size_t>(ThemeField::ButtonActive)] = packed_hsl(hue - 12.0f, 0.42f, 0.18f);
+    theme.colors[static_cast<size_t>(ThemeField::Selection)] = packed_hsl(hue, 0.45f, 0.34f);
+    theme.colors[static_cast<size_t>(ThemeField::BorderStrong)] = packed_hsl(hue, 0.35f, 0.36f);
+    return theme;
 }
 
 TextEditor::Palette editor_palette(const Theme& theme) { return theme.syntax; }

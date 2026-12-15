@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased — 2026-12-15
+## 0.6.0 — 2026-12-15
 
-- Add `caesium.exe --render <folder>`: draws the real workspace into `caesium-1920x1080.png` and `caesium-1366x768.png` with a hidden window (no ShowWindow call, off-screen render target), so docs and CI can check the UI without opening a window. Screenshots saved in `docs/renders/`.
+- Add a completion popup: `Ctrl+Space` opens a filterable list at the cursor with snippets (`for loop`, `if block`, `task.spawn`, `pcall`), Luau keywords, globals, executor helpers (`writefile`, `readfile`, `loadstring`, `request`, ...) and member suggestions after `game:`, `task.`, `Instance.`, `string.`, `table.`, `math.` and `os.`. Enter or a double click inserts the text, replacing the typed prefix; Esc closes. The engine lives in `src/common/complete.cpp` and is covered by tests.
+- Add the `rgb` theme: a dark skin whose accent, buttons, selection and borders follow a hue that cycles the full circle every 9 seconds. The hue holds still when Windows animations are turned off (`prefers-reduced-motion` equivalent), and the choice persists in settings.
+- Dark default is now `carbon` (no violet accent on a fresh install). The theme picker lists lowercase names: caesium, carbon, midnight, rgb, daylight.
+- Lowercase labels across the workspace: buttons, section labels (`session`, `scripts`, `output`), the follow toggle and the status hints. The status bar now names `Ctrl+Space complete`.
+- `caesium.exe --render <folder>` writes `caesium-1920x1080.png` and `caesium-1366x768.png` (default dark workspace), `-rgb.png` and `-complete.png` for the rgb accent and the completion popup. Capture runs with its own temporary data folder, so it never reads or writes `%APPDATA%\Caesium`.
+- Add `.github/workflows/ci.yml`: configure, Release build and `ctest` on every push and pull request.
 
 ## 0.5.0 — 2026-12-15
 

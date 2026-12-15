@@ -1,5 +1,7 @@
 #include "harness.hpp"
 
+#include "common/color.hpp"
+#include "common/complete.hpp"
 #include "common/frame.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
@@ -327,4 +329,108 @@ TEST(profile_directory_is_its_own_folder) {
     CHECK(named.find(L"profiles") != std::wstring::npos);
     CHECK(paths::app_data_directory(L"") == base);
     CHECK(paths::app_data_directory(L"../..") == base);
+}
+
+TEST(hsl_to_rgb_primary_hues_and_clamps) {
+    CHECK(cae::hsl_to_rgb(0.0f, 1.0f, 0.5f) == 0xFF0000u);
+    CHECK(cae::hsl_to_rgb(60.0f, 1.0f, 0.5f) == 0xFFFF00u);
+    CHECK(cae::hsl_to_rgb(120.0f, 1.0f, 0.5f) == 0x00FF00u);
+    CHECK(cae::hsl_to_rgb(180.0f, 1.0f, 0.5f) == 0x00FFFFu);
+    CHECK(cae::hsl_to_rgb(240.0f, 1.0f, 0.5f) == 0x0000FFu);
+    CHECK(cae::hsl_to_rgb(300.0f, 1.0f, 0.5f) == 0xFF00FFu);
+    // Hue wraps around the circle.
+    CHECK(cae::hsl_to_rgb(360.0f, 1.0f, 0.5f) == 0xFF0000u);
+    CHECK(cae::hsl_to_rgb(-60.0f, 1.0f, 0.5f) == 0xFF00FFu);
+    CHECK(cae::hsl_to_rgb(480.0f, 1.0f, 0.5f) == 0x00FF00u);
+    // Zero saturation is grey at any hue; lightness 0 and 1 are black and white.
+    CHECK(cae::hsl_to_rgb(37.0f, 0.0f, 0.5f) == 0x808080u);
+    CHECK(cae::hsl_to_rgb(37.0f, 1.0f, 0.0f) == 0x000000u);
+    CHECK(cae::hsl_to_rgb(37.0f, 1.0f, 1.0f) == 0xFFFFFFu);
+    // Out-of-range saturation and lightness are clamped, not wrapped.
+    CHECK(cae::hsl_to_rgb(0.0f, 5.0f, 0.5f) == 0xFF0000u);
+    CHECK(cae::hsl_to_rgb(0.0f, -2.0f, 0.25f) == 0x404040u);
+    // Animated hues around the circle never repeat neighbours.
+    CHECK(cae::hsl_to_rgb(0.0f, 0.82f, 0.64f) != cae::hsl_to_rgb(90.0f, 0.82f, 0.64f));
+}
+
+TEST(completion_parses_prefix_and_member_trigger) {
+    auto query = cae::complete::parse_query("  pri");
+    CHECK(query.prefix == "pri");
+    CHECK(query.trigger == 0);
+    CHECK(query.receiver.empty());
+
+    query = cae::complete::parse_query("game:");
+    CHECK(query.prefix.empty());
+    CHECK(query.trigger == ':');
+    CHECK(query.receiver == "game");
+
+    query = cae::complete::parse_query("task.sp");
+    CHECK(query.prefix == "sp");
+    CHECK(query.trigger == '.');
+    CHECK(query.receiver == "task");
+
+    query = cae::complete::parse_query("local x = game:Get");
+    CHECK(query.prefix == "Get");
+    CHECK(query.trigger == ':');
+    CHECK(query.receiver == "game");
+
+    query = cae::complete::parse_query("a.b.c");
+    CHECK(query.receiver == "b");
+    CHECK(query.prefix == "c");
+}
+
+TEST(completion_suggests_ranked_items_and_members) {
+    const auto print_items = cae::complete::suggest("pri");
+    CHECK(!print_items.empty());
+    CHECK(print_items.front()->label == "print");
+
+    const auto game_members = cae::complete::suggest("game:Get");
+    CHECK(!game_members.empty());
+    CHECK(game_members.front()->label == "GetService");
+    CHECK(game_members.front()->insert == "GetService(\"Players\")");
+
+    const auto task_members = cae::complete::suggest("task.");
+    CHECK(task_members.size() == 5);
+    bool has_wait = false;
+    for (const auto* item : task_members) has_wait = has_wait || item->label == "wait";
+    CHECK(has_wait);
+
+    // Unknown receivers and ':' on non-services offer nothing instead of noise.
+    CHECK(cae::complete::suggest("foo.bar").empty());
+    CHECK(cae::complete::suggest("task:").empty());
+
+    // Snippets are in the catalog and match by name.
+    const auto snippets = cae::complete::suggest("for ");
+    CHECK(!snippets.empty());
+    CHECK(snippets.front()->kind == "snippet");
+    CHECK(snippets.front()->insert.find("for i = 1, 10 do") != std::string::npos);
+
+    // Limit is respected.
+    CHECK(cae::complete::suggest("", 3).size() == 3);
+}
+
+TEST(completion_apply_replaces_only_the_prefix) {
+    const auto items = cae::complete::suggest("pri");
+    CHECK(!items.empty());
+    if (items.empty()) return;
+    const std::string text = "local s = 1\npri";
+    const auto result = cae::complete::apply(text, text.size(), 3, *items.front());
+    CHECK(result.ok);
+    CHECK(result.replaced == 3);
+    CHECK(result.text == "local s = 1\nprint()");
+    CHECK(result.cursor == result.text.size());
+
+    const std::string mid = "game:Get then";
+    const auto member = cae::complete::suggest("game:Get");
+    const auto mid_result = cae::complete::apply(mid, 8, 3, *member.front());
+    CHECK(mid_result.ok);
+    CHECK(mid_result.text == "game:GetService(\"Players\") then");
+    CHECK(mid_result.cursor == 8 - 3 + std::string("GetService(\"Players\")").size());
+
+    // Cursor past the end or erasing more than exists is refused/clamped safely.
+    CHECK(!cae::complete::apply("abc", 99, 1, *items.front()).ok);
+    const auto clamped = cae::complete::apply("ab", 1, 5, *items.front());
+    CHECK(clamped.ok);
+    CHECK(clamped.replaced == 1);
+    CHECK(clamped.text == "print()b");
 }

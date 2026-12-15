@@ -250,12 +250,15 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             continue;
         }
         cae::ui::App app;
+        wchar_t temp_root[MAX_PATH] = {};
+        if (GetTempPathW(MAX_PATH, temp_root) > 0) {
+            std::wstring root = std::wstring(temp_root) + L"caesium-render";
+            CreateDirectoryW(root.c_str(), nullptr);
+            app.set_data_root(root);
+        }
         std::string error;
-        if (!app.initialize(window, error)) {
-            ++failures;
-        } else {
-            g_app = &app;
-            for (int i = 0; i < 4; ++i) {
+        auto draw = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
                 ImGui_ImplDX11_NewFrame();
                 ImGui_ImplWin32_NewFrame();
                 ImGui::NewFrame();
@@ -266,44 +269,53 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
                 g_context->ClearRenderTargetView(g_target, clear);
                 ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
             }
-            g_app = nullptr;
+        };
+        auto capture = [&](const wchar_t* suffix) {
             ID3D11Texture2D* back = nullptr;
-            if (SUCCEEDED(g_swap->GetBuffer(0, IID_PPV_ARGS(&back))) && back) {
-                D3D11_TEXTURE2D_DESC description{};
-                back->GetDesc(&description);
-                description.Usage = D3D11_USAGE_STAGING;
-                description.BindFlags = 0;
-                description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-                description.MiscFlags = 0;
-                description.ArraySize = 1;
-                description.MipLevels = 1;
-                description.SampleDesc.Count = 1;
-                description.SampleDesc.Quality = 0;
-                ID3D11Texture2D* staging = nullptr;
-                if (SUCCEEDED(g_device->CreateTexture2D(&description, nullptr, &staging)) &&
-                    staging) {
-                    g_context->CopyResource(staging, back);
-                    D3D11_MAPPED_SUBRESOURCE mapped{};
-                    if (SUCCEEDED(g_context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
-                        wchar_t name[64] = {};
-                        swprintf_s(name, L"\\caesium-%dx%d.png", size[0], size[1]);
-                        if (!save_png_rgba(directory + name, description.Width, description.Height,
-                                           mapped.RowPitch,
-                                           static_cast<const BYTE*>(mapped.pData))) {
-                            ++failures;
-                        }
-                        g_context->Unmap(staging, 0);
-                    } else {
-                        ++failures;
-                    }
-                    staging->Release();
-                } else {
-                    ++failures;
+            if (FAILED(g_swap->GetBuffer(0, IID_PPV_ARGS(&back))) || !back) return false;
+            bool ok = false;
+            D3D11_TEXTURE2D_DESC description{};
+            back->GetDesc(&description);
+            description.Usage = D3D11_USAGE_STAGING;
+            description.BindFlags = 0;
+            description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            description.MiscFlags = 0;
+            description.ArraySize = 1;
+            description.MipLevels = 1;
+            description.SampleDesc.Count = 1;
+            description.SampleDesc.Quality = 0;
+            ID3D11Texture2D* staging = nullptr;
+            if (SUCCEEDED(g_device->CreateTexture2D(&description, nullptr, &staging)) && staging) {
+                g_context->CopyResource(staging, back);
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(g_context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+                    wchar_t name[64] = {};
+                    swprintf_s(name, L"\\caesium-%dx%d%s.png", size[0], size[1], suffix);
+                    ok = save_png_rgba(directory + name, description.Width, description.Height,
+                                       mapped.RowPitch, static_cast<const BYTE*>(mapped.pData));
+                    g_context->Unmap(staging, 0);
                 }
-                back->Release();
-            } else {
-                ++failures;
+                staging->Release();
             }
+            back->Release();
+            return ok;
+        };
+        if (!app.initialize(window, error)) {
+            ++failures;
+        } else {
+            g_app = &app;
+            // First the default dark workspace, then the animated rgb accent.
+            draw(4);
+            if (!capture(L"")) ++failures;
+            app.preview_theme("rgb");
+            draw(3);
+            if (!capture(L"-rgb")) ++failures;
+            app.preview_theme("carbon");
+            // And the Ctrl+Space completion popup, opened the same way the key does.
+            app.preview_completion();
+            draw(3);
+            if (!capture(L"-complete")) ++failures;
+            g_app = nullptr;
             app.shutdown();
         }
         ImGui_ImplDX11_Shutdown();

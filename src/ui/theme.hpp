@@ -48,6 +48,10 @@ struct Theme {
 const std::vector<Theme>& themes();
 int theme_index_for(const std::string& id, int fallback);
 const Theme& theme_at(int index);
+
+// For the animated "rgb" theme: copies base with accent colours derived from
+// the hue in degrees (0..360). Other themes are returned unchanged.
+Theme theme_with_hue(const Theme& base, float hue);
 int theme_find(const std::string& id);
 
 // Applies the ImGui colours and metrics. The window is only used for the

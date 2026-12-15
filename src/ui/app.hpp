@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/complete.hpp"
 #include "common/frame.hpp"
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
@@ -48,6 +49,12 @@ public:
 
     bool wants_quit() const { return quit_; }
 
+    // Used by --render so image capture never reads or writes the user's
+    // %APPDATA%\Caesium state, and can show the rgb theme without saving it.
+    void set_data_root(std::wstring root) { data_root_ = std::move(root); }
+    void preview_theme(const std::string& id);
+    void preview_completion() { complete_open_at_cursor(); }
+
 private:
     void draw_chrome();
     void draw_sidebar();
@@ -59,6 +66,19 @@ private:
     void draw_updates_modal();
     void draw_toasts();
     void draw_theme_popup();
+
+    // Completion popup (Ctrl+Space).
+    void draw_complete();
+    void complete_open_at_cursor();
+    void complete_insert();
+    bool complete_open_ = false;
+    bool complete_focus_ = false;
+    int complete_selected_ = 0;
+    char complete_trigger_ = 0;
+    size_t complete_prefix_len_ = 0;
+    std::string complete_receiver_;
+    std::string complete_query_;
+    std::vector<const complete::Item*> complete_items_;
 
     // Tabs and editor state.
     TextEditor& editor_at(int index);
@@ -134,7 +154,8 @@ private:
 
     Tabs tabs_;
     std::vector<std::unique_ptr<TextEditor>> editors_;
-    int theme_index_ = 0;
+    int theme_index_ = theme_index_for("carbon", 0);
+    float last_rgb_hue_ = -1.0f;
     float console_height_ = 210.0f;
     bool follow_ = true;
     bool filter_print_ = true;
