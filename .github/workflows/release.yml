@@ -52,7 +52,8 @@ jobs:
             $name = Split-Path $file -Leaf
             "$hash  $name"
           }
-          $lines | Out-File -FilePath "package/SHA256SUMS.txt" -Encoding ascii
+          # LF only: sha256sum -c on Linux and macOS fails on CRLF file names.
+          [System.IO.File]::WriteAllText((Join-Path $PWD "package/SHA256SUMS.txt"), (($lines -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
           Get-Content "package/SHA256SUMS.txt"
 
       - name: Upload assets
