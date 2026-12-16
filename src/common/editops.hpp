@@ -45,6 +45,27 @@ LinesResult sort_lines(const std::string& text, size_t sel_start, size_t sel_end
 // selection is mapped onto the trimmed text.
 LinesResult trim_trailing_whitespace(const std::string& text, size_t sel_start, size_t sel_end);
 
+// Moves the block of lines touched by [sel_start, sel_end) by one line: up when
+// `direction` is negative, down when it is positive. With an empty selection
+// the line holding the offset moves and the cursor keeps its column. Nothing
+// moves at the first line (up) or the last line (down): changed is false and
+// the text and selection come back untouched. The trailing newline stays put
+// and the selection follows the block.
+LinesResult move_lines(const std::string& text, size_t sel_start, size_t sel_end, int direction);
+
+// Adds one 4-space indent to every non-blank line touched by [sel_start,
+// sel_end), or to the line holding the offset when the selection is empty.
+// Changed is false when the block holds no text to indent. The selection is
+// mapped onto the indented block and a cursor keeps its column, shifted by the
+// indent its own line gained.
+LinesResult indent_lines(const std::string& text, size_t sel_start, size_t sel_end);
+
+// Removes one indent step (up to 4 leading spaces, or a single tab) from every
+// line touched by [sel_start, sel_end), or from the line holding the offset
+// when the selection is empty. Lines with nothing to remove are left alone;
+// changed is false when no line moved left.
+LinesResult outdent_lines(const std::string& text, size_t sel_start, size_t sel_end);
+
 // Toggles Lua line comments ("-- ") on every line touched by the selection, or
 // on the cursor line when the selection is empty. Blank lines are left alone;
 // when all non-blank lines are already commented the marker is removed,

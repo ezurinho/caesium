@@ -1247,6 +1247,10 @@ void App::draw_editor() {
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
             if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
             if (ImGui::MenuItem("trim trailing whitespace")) trim_whitespace_current();
+            if (ImGui::MenuItem("move lines up", "Alt+Up")) move_lines_current(-1);
+            if (ImGui::MenuItem("move lines down", "Alt+Down")) move_lines_current(1);
+            if (ImGui::MenuItem("indent lines", "Ctrl+]")) indent_current(false);
+            if (ImGui::MenuItem("outdent lines", "Ctrl+[")) indent_current(true);
             if (ImGui::MenuItem("run script", "F5")) execute();
             if (ImGui::MenuItem("whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
                 editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
@@ -1897,6 +1901,57 @@ void App::trim_whitespace_current() {
     toast("trimmed trailing whitespace");
 }
 
+void App::move_lines_current(int direction) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::move_lines(text, start, end, direction);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(direction < 0 ? "already at the top" : "already at the bottom");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    const bool has_range = result.sel_start != result.sel_end;
+    if (has_range) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(has_range ? end_pos : start_pos);
+    sync_active_tab();
+    touch_state();
+    toast(direction < 0 ? "moved lines up" : "moved lines down");
+}
+
+void App::indent_current(bool outdent) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result =
+        outdent ? editops::outdent_lines(text, start, end) : editops::indent_lines(text, start, end);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(outdent ? "no indent to remove" : "nothing to indent");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    const bool has_range = result.sel_start != result.sel_end;
+    if (has_range) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(has_range ? end_pos : start_pos);
+    sync_active_tab();
+    touch_state();
+    toast(outdent ? "outdented" : "indented");
+}
+
 void App::preview_duplicate_line() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
@@ -2137,6 +2192,10 @@ void App::palette_refresh() {
     palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
     palette_entries_.push_back({"sort lines z-a", "selection or whole file", {}, "sort_lines_desc"});
     palette_entries_.push_back({"trim trailing whitespace", "selection or whole file", {}, "trim_whitespace"});
+    palette_entries_.push_back({"move lines up", "Alt+Up", {}, "move_lines_up"});
+    palette_entries_.push_back({"move lines down", "Alt+Down", {}, "move_lines_down"});
+    palette_entries_.push_back({"indent lines", "Ctrl+]", {}, "indent_lines"});
+    palette_entries_.push_back({"outdent lines", "Ctrl+[", {}, "outdent_lines"});
     palette_entries_.push_back({"toggle whitespace glyphs", "", {}, "whitespace"});
     palette_entries_.push_back({"clear console", "", {}, "clear_console"});
     palette_entries_.push_back({"copy console output", "", {}, "copy_output"});
@@ -2242,6 +2301,14 @@ void App::palette_activate(int match_index) {
         sort_lines_current(true);
     } else if (chosen.command == "trim_whitespace") {
         trim_whitespace_current();
+    } else if (chosen.command == "move_lines_up") {
+        move_lines_current(-1);
+    } else if (chosen.command == "move_lines_down") {
+        move_lines_current(1);
+    } else if (chosen.command == "indent_lines") {
+        indent_current(false);
+    } else if (chosen.command == "outdent_lines") {
+        indent_current(true);
     } else if (chosen.command == "whitespace") {
         const int active = tabs_.active_index();
         if (active >= 0 && active < static_cast<int>(editors_.size())) {
@@ -2540,6 +2607,10 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_G)) open_goto();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_UpArrow)) move_lines_current(-1);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_DownArrow)) move_lines_current(1);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_RightBracket)) indent_current(false);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_LeftBracket)) indent_current(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Equal) ||
         ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadAdd)) {
         zoom_font(2);

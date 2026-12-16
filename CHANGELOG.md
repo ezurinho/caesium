@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 — 2026-12-15
+
+- Add line block tools to the editor: `move lines up` (`Alt+Up`), `move lines down` (`Alt+Down`), `indent lines` (`Ctrl+]`) and `outdent lines` (`Ctrl+[`) in the editor right-click menu and the command palette. They act on the lines the selection touches, or on the cursor line when nothing is selected; the move swaps with the neighbouring line, the indent adds or removes one 4-space step (a tab counts as one step on outdent), blank lines are skipped while indenting, the trailing newline and CRLF line endings stay put, and the selection and cursor column follow the edited text. Logic lives in `src/common/editops.cpp` with tests.
+- Add sandbox ancestry helpers: `IsAncestorOf(descendant)`, `FindFirstAncestor(name)`, `FindFirstAncestorOfClass(className)` and `FindFirstAncestorWhichIsA(className)`. The core end-to-end test covers all four.
+
 ## 0.8.0 — 2026-12-15
 
 - Add line tools to the editor: `sort lines a-z`, `sort lines z-a` and `trim trailing whitespace` in the editor right-click menu and the command palette. They act on the lines the selection touches, or on the whole file when nothing is selected; nothing outside the block moves, the trailing newline stays put, the sort is stable and the selection is mapped onto the new text. Logic lives in `src/common/editops.cpp` with tests.

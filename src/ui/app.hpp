@@ -231,6 +231,8 @@ private:
     void toggle_comment_current();
     void sort_lines_current(bool descending);
     void trim_whitespace_current();
+    void move_lines_current(int direction);
+    void indent_current(bool outdent);
     // Byte range of the editor selection, or the cursor position when nothing
     // is selected; the cursor is returned as the end of the range.
     void selection_range(TextEditor& editor, const std::string& text, size_t& start, size_t& end);

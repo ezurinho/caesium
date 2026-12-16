@@ -1,3 +1,22 @@
+# CAESIUM 0.9.0
+
+Line block tools in the editor and ancestry helpers in the sandbox. Player-side execution is still not in this build.
+
+## Line block tools
+
+- `move lines up` (`Alt+Up`), `move lines down` (`Alt+Down`), `indent lines` (`Ctrl+]`) and `outdent lines` (`Ctrl+[`) sit in the editor right-click menu and the command palette.
+- Each one acts on the lines the selection touches, or on the cursor line when nothing is selected.
+- A move swaps the block with the neighbouring line and reports `already at the top` / `already at the bottom` instead of doing nothing silently.
+- Indent adds one 4-space step to every non-blank line in the block; outdent removes up to 4 leading spaces or one tab. Blank lines stay blank.
+- The trailing newline and CRLF line endings are preserved, the selection follows the block and a cursor keeps its column.
+- Helpers (`editops::move_lines`, `indent_lines`, `outdent_lines`) in `src/common/editops.cpp` with tests.
+
+## Sandbox ancestry helpers
+
+- `IsAncestorOf(descendant)` is the mirror of `IsDescendantOf`: true when the argument sits anywhere below this instance.
+- `FindFirstAncestor(name)`, `FindFirstAncestorOfClass(className)` and `FindFirstAncestorWhichIsA(className)` walk the parent chain and return the nearest match, or `nil`.
+- Covered by the core end-to-end test.
+
 # CAESIUM 0.8.0
 
 Line tools in the editor and instance helpers in the sandbox. Player-side execution is still not in this build.

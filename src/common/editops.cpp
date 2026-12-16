@@ -372,4 +372,242 @@ TypingResult pair_backspace(const std::string& text, size_t cursor, char removed
     return out;
 }
 
+namespace {
+
+constexpr size_t kIndentStep = 4;
+
+// Byte bounds of one line of the document: `start` is its first byte and `end`
+// sits on its newline (or the end of the text). The carriage return of a CRLF
+// line stays inside the span so a rewrite keeps the file's line endings.
+struct LineSpan {
+    size_t start = 0;
+    size_t end = 0;
+};
+
+// Every line of the text. A trailing newline does not open an extra empty
+// line, so "a\nb\n" is two lines and "" is one empty line.
+std::vector<LineSpan> document_lines(const std::string& text) {
+    std::vector<LineSpan> lines;
+    size_t pos = 0;
+    while (true) {
+        const size_t end = line_end_of(text, pos);
+        lines.push_back({pos, end});
+        if (end >= text.size()) break;
+        pos = end + 1;
+    }
+    if (!text.empty() && text.back() == '\n' && !lines.empty() &&
+        lines.back().start == lines.back().end) {
+        lines.pop_back();
+    }
+    return lines;
+}
+
+int line_index_at(const std::vector<LineSpan>& lines, size_t offset) {
+    for (size_t index = 0; index < lines.size(); ++index) {
+        if (offset <= lines[index].end) return static_cast<int>(index);
+    }
+    return static_cast<int>(lines.size()) - 1;
+}
+
+// The lines an indent, outdent or move acts on: the lines the selection
+// touches, or the single line holding the offset when nothing is selected.
+struct BlockRange {
+    bool ok = false;
+    bool cursor_only = false;
+    int first = 0;
+    int last = 0;
+};
+
+BlockRange block_for(const std::string& text, const std::vector<LineSpan>& spans, size_t sel_start,
+                     size_t sel_end) {
+    BlockRange block;
+    if (spans.empty()) return block;
+    block.ok = true;
+    block.cursor_only = sel_start == sel_end;
+    if (block.cursor_only) {
+        block.first = line_index_at(spans, sel_start);
+        block.last = block.first;
+        return block;
+    }
+    block.first = line_index_at(spans, sel_start);
+    size_t probe = sel_end;
+    if (probe > 0 && text[probe - 1] == '\n') --probe;
+    block.last = line_index_at(spans, probe);
+    if (block.last < block.first) block.last = block.first;
+    return block;
+}
+
+std::string assemble_lines(const std::vector<std::string>& contents, bool trailing_newline) {
+    std::string out;
+    for (size_t index = 0; index < contents.size(); ++index) {
+        if (index > 0) out.push_back('\n');
+        out.append(contents[index]);
+    }
+    if (trailing_newline) out.push_back('\n');
+    return out;
+}
+
+size_t line_start_in(const std::vector<std::string>& contents, size_t index) {
+    size_t offset = 0;
+    for (size_t i = 0; i < index && i < contents.size(); ++i) offset += contents[i].size() + 1;
+    return offset;
+}
+
+// One rewrite of the text: remove `removed` bytes at `pos`, write `inserted`
+// spaces there. Only indenting inserts, and only spaces are inserted, so the
+// edit carries no payload string.
+struct LineEdit {
+    size_t pos = 0;
+    size_t removed = 0;
+    size_t inserted = 0;
+};
+
+std::string splice_edits(const std::string& text, const std::vector<LineEdit>& edits) {
+    std::string out;
+    out.reserve(text.size() + edits.size() * kIndentStep);
+    size_t copied = 0;
+    for (const LineEdit& edit : edits) {
+        out.append(text, copied, edit.pos - copied);
+        out.append(edit.inserted, ' ');
+        copied = edit.pos + edit.removed;
+    }
+    out.append(text, copied, std::string::npos);
+    return out;
+}
+
+// Maps an offset through the edits in order: an insertion at or before the
+// offset pushes it right, a removal swallows the offsets inside its run.
+size_t shift_offset(const std::vector<LineEdit>& edits, size_t offset) {
+    for (const LineEdit& edit : edits) {
+        if (edit.removed == 0) {
+            if (offset >= edit.pos) offset += edit.inserted;
+        } else if (offset >= edit.pos + edit.removed) {
+            offset = offset + edit.inserted - edit.removed;
+        } else if (offset > edit.pos) {
+            offset = edit.pos + edit.inserted;
+        }
+    }
+    return offset;
+}
+
+} // namespace
+
+LinesResult move_lines(const std::string& text, size_t sel_start, size_t sel_end, int direction) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    if (sel_start > sel_end) std::swap(sel_start, sel_end);
+    out.ok = true;
+    out.text = text;
+    out.sel_start = sel_start;
+    out.sel_end = sel_end;
+    if (direction == 0) return out;
+
+    const std::vector<LineSpan> spans = document_lines(text);
+    const BlockRange block = block_for(text, spans, sel_start, sel_end);
+    if (!block.ok) return out;
+    const int count = static_cast<int>(spans.size());
+    if (direction < 0 && block.first == 0) return out;
+    if (direction > 0 && block.last >= count - 1) return out;
+
+    std::vector<std::string> contents;
+    contents.reserve(spans.size());
+    for (const LineSpan& span : spans) {
+        contents.push_back(text.substr(span.start, span.end - span.start));
+    }
+    const bool trailing_newline = !text.empty() && text.back() == '\n';
+    const size_t column =
+        block.cursor_only ? sel_start - spans[static_cast<size_t>(block.first)].start : 0;
+
+    int new_first = block.first;
+    int new_last = block.last;
+    if (direction < 0) {
+        // Rotating the range left by one carries the line above the block to
+        // the bottom of it: the block itself rises a line.
+        std::rotate(contents.begin() + (block.first - 1), contents.begin() + block.first,
+                    contents.begin() + (block.last + 1));
+        new_first = block.first - 1;
+        new_last = block.last - 1;
+    } else {
+        std::rotate(contents.begin() + block.first, contents.begin() + (block.last + 1),
+                    contents.begin() + (block.last + 2));
+        new_first = block.first + 1;
+        new_last = block.last + 1;
+    }
+    out.text = assemble_lines(contents, trailing_newline);
+    out.changed = true;
+    const size_t first_new = static_cast<size_t>(new_first);
+    if (block.cursor_only) {
+        const std::string& line = contents[first_new];
+        out.sel_start =
+            line_start_in(contents, first_new) + (column <= line.size() ? column : line.size());
+        out.sel_end = out.sel_start;
+    } else {
+        const size_t last_new = static_cast<size_t>(new_last);
+        out.sel_start = line_start_in(contents, first_new);
+        out.sel_end = line_start_in(contents, last_new) + contents[last_new].size();
+    }
+    return out;
+}
+
+LinesResult indent_lines(const std::string& text, size_t sel_start, size_t sel_end) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    if (sel_start > sel_end) std::swap(sel_start, sel_end);
+    out.ok = true;
+    out.text = text;
+    out.sel_start = sel_start;
+    out.sel_end = sel_end;
+
+    const std::vector<LineSpan> spans = document_lines(text);
+    const BlockRange block = block_for(text, spans, sel_start, sel_end);
+    if (!block.ok) return out;
+    std::vector<LineEdit> edits;
+    for (int index = block.first; index <= block.last; ++index) {
+        const LineSpan& span = spans[static_cast<size_t>(index)];
+        const std::string line = text.substr(span.start, span.end - span.start);
+        if (is_blank(line)) continue;
+        edits.push_back({span.start, 0, kIndentStep});
+    }
+    if (edits.empty()) return out;
+    out.text = splice_edits(text, edits);
+    out.changed = true;
+    out.sel_start = shift_offset(edits, sel_start);
+    out.sel_end = shift_offset(edits, sel_end);
+    return out;
+}
+
+LinesResult outdent_lines(const std::string& text, size_t sel_start, size_t sel_end) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    if (sel_start > sel_end) std::swap(sel_start, sel_end);
+    out.ok = true;
+    out.text = text;
+    out.sel_start = sel_start;
+    out.sel_end = sel_end;
+
+    const std::vector<LineSpan> spans = document_lines(text);
+    const BlockRange block = block_for(text, spans, sel_start, sel_end);
+    if (!block.ok) return out;
+    std::vector<LineEdit> edits;
+    for (int index = block.first; index <= block.last; ++index) {
+        const LineSpan& span = spans[static_cast<size_t>(index)];
+        size_t remove = 0;
+        if (span.start < span.end && text[span.start] == '\t') {
+            remove = 1;
+        } else {
+            while (remove < kIndentStep && span.start + remove < span.end &&
+                   text[span.start + remove] == ' ') {
+                ++remove;
+            }
+        }
+        if (remove > 0) edits.push_back({span.start, remove, 0});
+    }
+    if (edits.empty()) return out;
+    out.text = splice_edits(text, edits);
+    out.changed = true;
+    out.sel_start = shift_offset(edits, sel_start);
+    out.sel_end = shift_offset(edits, sel_end);
+    return out;
+}
+
 } // namespace cae::editops

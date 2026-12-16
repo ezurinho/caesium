@@ -208,6 +208,39 @@ local function makeInstance(className)
         end
         return false
     end
+    function object:IsAncestorOf(descendant)
+        if descendant == nil then return false end
+        local parent = descendant.Parent
+        while parent do
+            if parent == self then return true end
+            parent = parent.Parent
+        end
+        return false
+    end
+    function object:FindFirstAncestor(name)
+        local parent = self.Parent
+        while parent do
+            if parent.Name == name then return parent end
+            parent = parent.Parent
+        end
+        return nil
+    end
+    function object:FindFirstAncestorOfClass(className)
+        local parent = self.Parent
+        while parent do
+            if parent.ClassName == className then return parent end
+            parent = parent.Parent
+        end
+        return nil
+    end
+    function object:FindFirstAncestorWhichIsA(className)
+        local parent = self.Parent
+        while parent do
+            if parent:IsA(className) then return parent end
+            parent = parent.Parent
+        end
+        return nil
+    end
     function object:ClearAllChildren()
         local copy = {}
         for index, child in ipairs(children) do copy[index] = child end

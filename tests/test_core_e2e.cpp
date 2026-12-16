@@ -278,6 +278,13 @@ print("whichisa", nested:FindFirstChildWhichIsA("BasePart").Name,
       nested:FindFirstChildWhichIsA("Model") == nil)
 print("descendant", part:IsDescendantOf(holder), part:IsDescendantOf(nested),
       nested:IsDescendantOf(part))
+print("ancestors", part:IsAncestorOf(holder), holder:IsAncestorOf(part),
+      part:FindFirstAncestor("Nested") == nested,
+      part:FindFirstAncestorOfClass("Folder") == nested,
+      part:FindFirstAncestorWhichIsA("Folder") == nested,
+      part:FindFirstAncestorWhichIsA("BasePart") == nil,
+      holder:FindFirstAncestor("Folder") == nil,
+      part:FindFirstAncestorOfClass("Model") == nil)
 local attributeHits = 0
 local attributeLink = part:GetAttributeChangedSignal("Health"):Connect(function()
     attributeHits += 1
@@ -289,6 +296,7 @@ local attributes = part:GetAttributes()
 print("attrs", attributeHits, part:GetAttribute("Health"), attributes.Health)
 holder:ClearAllChildren()
 print("cleared", #holder:GetChildren(), nested.Parent == nil, part.Parent == nested)
+print("detached", nested:IsAncestorOf(part), holder:IsAncestorOf(part))
 part:Destroy()
 nested:Destroy()
 )LUA",
@@ -298,8 +306,11 @@ nested:Destroy()
     CHECK(contains(instance_helpers.logs, "byclass true true"));
     CHECK(contains(instance_helpers.logs, "whichisa Child true"));
     CHECK(contains(instance_helpers.logs, "descendant true true false"));
+    CHECK(contains(instance_helpers.logs,
+                   "ancestors false true true true true true true true"));
     CHECK(contains(instance_helpers.logs, "attrs 1 50 50"));
     CHECK(contains(instance_helpers.logs, "cleared 0 true true"));
+    CHECK(contains(instance_helpers.logs, "detached true false"));
 
 
     const auto broken = run_script(pipe, reader, "local x = ", 5000);

@@ -732,6 +732,79 @@ TEST(editops_sort_lines_and_trim_trailing_whitespace) {
     CHECK(!trim_trailing_whitespace("abc", 0, 9).ok);
 }
 
+TEST(editops_move_indent_and_outdent_lines) {
+    using namespace cae::editops;
+    const std::string code = "local a = 1\nlocal b = 2\nlocal c = 3";
+    // Cursor on line 2 moves up: the lines swap and the cursor keeps its
+    // column on the line it was on.
+    const size_t on_b = code.find("b = 2");
+    auto up = move_lines(code, on_b, on_b, -1);
+    CHECK(up.ok && up.changed);
+    CHECK(up.text == "local b = 2\nlocal a = 1\nlocal c = 3");
+    CHECK(up.sel_start == 6 && up.sel_end == 6);
+    auto down_again = move_lines(up.text, up.sel_start, up.sel_start, 1);
+    CHECK(down_again.changed && down_again.text == code);
+    CHECK(down_again.sel_start == 18 && down_again.sel_end == 18);
+    // The first line cannot rise and the last line cannot fall: nothing moves.
+    auto stuck_top = move_lines(code, 0, 0, -1);
+    CHECK(stuck_top.ok && !stuck_top.changed && stuck_top.text == code);
+    CHECK(stuck_top.sel_start == 0 && stuck_top.sel_end == 0);
+    const size_t on_c = code.find("c = 3");
+    auto stuck_bottom = move_lines(code, on_c, on_c, 1);
+    CHECK(stuck_bottom.ok && !stuck_bottom.changed && stuck_bottom.text == code);
+    CHECK(move_lines(code, 0, 0, 0).changed == false);
+    CHECK(!move_lines(code, 0, 99, -1).ok);
+
+    // A selection moves as a block and the selection follows it.
+    const std::string blocks = "1\n2\n3\n4\n";
+    auto block_up = move_lines(blocks, 2, 5, -1);
+    CHECK(block_up.ok && block_up.changed);
+    CHECK(block_up.text == "2\n3\n1\n4\n");
+    CHECK(block_up.sel_start == 0 && block_up.sel_end == 3);
+    CHECK(block_up.text.substr(block_up.sel_start, block_up.sel_end - block_up.sel_start) == "2\n3");
+    auto block_down = move_lines(blocks, 2, 5, 1);
+    CHECK(block_down.changed && block_down.text == "1\n4\n2\n3\n");
+    CHECK(block_down.sel_start == 4 && block_down.sel_end == 7);
+    CHECK(block_down.text.substr(block_down.sel_start, block_down.sel_end - block_down.sel_start) == "2\n3");
+    // Line endings of a CRLF file and the final newline survive the move.
+    auto crlf = move_lines("a\r\nb\r\n", 3, 3, -1);
+    CHECK(crlf.changed && crlf.text == "b\r\na\r\n");
+
+    // Indent adds one 4-space step to every non-blank touched line.
+    const std::string body = "if x then\nlocal y = 1\nlocal z = 2\nend";
+    const size_t first = body.find("local y");
+    const size_t tail = body.find("\nend");
+    auto indented = indent_lines(body, first, tail);
+    CHECK(indented.ok && indented.changed);
+    CHECK(indented.text == "if x then\n    local y = 1\n    local z = 2\nend");
+    CHECK(indented.sel_start == first + 4 && indented.sel_end == tail + 8);
+    auto outdented = outdent_lines(indented.text, indented.sel_start, indented.sel_end);
+    CHECK(outdented.ok && outdented.changed && outdented.text == body);
+    CHECK(outdented.sel_start == first && outdented.sel_end == tail);
+    // Empty selection: the cursor line only, blank lines stay blank and a
+    // cursor keeps its column, shifted by the indent its line gained.
+    auto line_only = indent_lines(body, first + 3, first + 3);
+    CHECK(line_only.changed && line_only.text == "if x then\n    local y = 1\nlocal z = 2\nend");
+    CHECK(line_only.sel_start == first + 7 && line_only.sel_start == line_only.sel_end);
+    auto blanks = indent_lines("a\n\n  \nb", 0, 7);
+    CHECK(blanks.changed && blanks.text == "    a\n\n  \n    b");
+    CHECK(indent_lines("\n", 0, 0).changed == false);
+    CHECK(!indent_lines(body, 0, 999).ok);
+
+    // Outdent removes up to 4 leading spaces, or one tab, and leaves lines
+    // without indentation alone.
+    auto steps = outdent_lines("    a\n\tb\n  c\nd", 0, 14);
+    CHECK(steps.ok && steps.changed && steps.text == "a\nb\nc\nd");
+    auto flat = outdent_lines("a\nb", 0, 3);
+    CHECK(flat.ok && !flat.changed && flat.text == "a\nb");
+    CHECK(flat.sel_start == 0 && flat.sel_end == 3);
+    // A selection over an indented line shrinks as the indent goes away.
+    auto shrink = outdent_lines("    abc\ndef", 0, 7);
+    CHECK(shrink.changed && shrink.text == "abc\ndef");
+    CHECK(shrink.sel_start == 0 && shrink.sel_end == 3);
+    CHECK(!outdent_lines("a", 0, 4).ok);
+}
+
 TEST(settings_io_round_trips_and_validates) {
     using namespace cae::settings_io;
     CHECK(valid_theme("carbon") && valid_theme("rgb") && valid_theme("light"));
