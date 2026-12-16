@@ -9,6 +9,7 @@
 #include "common/settings_io.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
+#include "common/transform_history.hpp"
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
@@ -97,6 +98,7 @@ public:
     void preview_search();
     void preview_presets();
     void preview_queue();
+    bool preview_history();
     void preview_line_tools();
     void preview_bookmarks();
     void preview_outline();
@@ -336,6 +338,13 @@ private:
     void queue_start_next();
     void queue_finish_notice();
     void queue_clear();
+    void open_history();
+    void draw_history_modal();
+    void save_history_file();
+    void record_transform(const std::string& op, const std::string& label,
+                          const std::string& param, size_t bytes_before, double ms);
+    bool repeat_transform(const cae::txn::Entry& entry);
+    void clear_history();
     void apply_typing_helpers(TextEditor& editor, const std::string& before_text, size_t before_offset);
     void toast(std::string text, bool error = false, ULONGLONG ms = 2200);
     int font_size_ = settings_io::kDefaultFontSize;
@@ -349,6 +358,11 @@ private:
     bool presets_focus_ = false;
     std::string preset_name_;
     std::string preset_status_;
+
+    // Completed editor conversions: size before/after, duration and repeat.
+    std::vector<cae::txn::Entry> history_;
+    bool history_open_ = false;
+    std::string history_status_;
 
     // Workspace run queue: pending/running/done scripts with progress.
     cae::runqueue::Queue run_queue_;

@@ -373,6 +373,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_line_tools();
             draw(3);
             if (!capture(L"-linetools")) ++failures;
+            // Edit history: conversions with size before/after, time and repeat.
+            if (!app.preview_history()) ++failures;
+            draw(3);
+            if (!capture(L"-history")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

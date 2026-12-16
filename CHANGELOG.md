@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0 — 2026-12-16
+
+- Add an **edit history** of conversions: every sort, dedupe, trim, line-ending change, final-newline change, comment toggle and replace-all records its label, bytes before and after, delta, duration and local time. The sidebar `history · N` button or `edit history...` in the palette opens the list; each row has `repeat`, which applies the same conversion to the active tab (replace-all keeps its find, replacement and case flag) and records a fresh entry. `clear edit history` empties the list. The last 40 entries persist in `history.json`. Logic in `src/common/transform_history.cpp` with portable tests.
+- `caesium.exe --render` adds `-history` captures at all four render sizes (1920x1080, 1366x768, 1280x720, 1024x768); the render pass also exercises `repeat` for real and fails when no fresh entry is recorded.
+
 ## 0.14.0 — 2026-12-16
 
 - Add **sort lines by length** in the editor right-click menu and command palette: the lines touched by the selection (or the whole file when nothing is selected) are ordered shortest to longest, stable so equal lengths keep their order. CRLF line endings are measured without the carriage return, the trailing newline stays put and the selection maps onto the sorted block; an already sorted block reports `already sorted by length`. Logic in `src/common/editops.cpp` with portable tests.

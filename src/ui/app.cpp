@@ -17,6 +17,7 @@
 #include "common/version.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
+#include "common/transform_history.hpp"
 
 #include <TextEditor.h>
 #include <imgui.h>
@@ -51,6 +52,17 @@ float rgb_hue_now() {
     if (!system_animations_enabled()) return 205.0f;
     constexpr ULONGLONG period = 9000;
     return static_cast<float>((GetTickCount64() % period) * 360.0 / static_cast<double>(period));
+}
+
+double now_ms() {
+    LARGE_INTEGER frequency{};
+    LARGE_INTEGER counter{};
+    if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&counter) ||
+        frequency.QuadPart <= 0) {
+        return 0.0;
+    }
+    return static_cast<double>(counter.QuadPart) * 1000.0 /
+           static_cast<double>(frequency.QuadPart);
 }
 
 std::string utf8(const std::wstring& text) {
@@ -264,6 +276,11 @@ void App::load_state() {
         std::vector<cae::presets::Preset> loaded;
         if (cae::presets::from_json(*text, loaded, preset_error)) presets_ = std::move(loaded);
     }
+    if (const auto text = paths::read_text(paths::join(root, L"history.json"))) {
+        std::string history_error;
+        std::vector<cae::txn::Entry> loaded;
+        if (cae::txn::from_json(*text, loaded, history_error)) history_ = std::move(loaded);
+    }
 }
 
 void App::save_state() {
@@ -283,6 +300,7 @@ void App::save_state() {
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
     save_presets_file();
+    save_history_file();
     state_save_pending_ = false;
 }
 
@@ -1086,6 +1104,8 @@ void App::draw_sidebar() {
     ImGui::SameLine();
     if (ImGui::SmallButton(("presets · " + std::to_string(presets_.size())).c_str())) open_presets();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("save or apply workspace presets");
+    if (ImGui::SmallButton(("history · " + std::to_string(history_.size())).c_str())) open_history();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("edit history · size before and after · repeat");
 
     ImGui::Dummy(ImVec2(0, 6));
     draw_section_label(theme, "output");
@@ -1849,6 +1869,8 @@ void App::replace_all_matches() {
     }
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     const replace::Result result =
         replace::replace_all(text, find_buffer_, replace_buffer_, find_match_case_);
     if (!result.ok || result.count == 0) {
@@ -1866,6 +1888,9 @@ void App::replace_all_matches() {
     find_status_ = std::to_string(result.count) + " replaced";
     toasts_.push_back(Toast{find_status_, GetTickCount64() + 2200, false});
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+    const std::string param = find_buffer_ + '\x1f' + replace_buffer_ + '\x1f' +
+                              (find_match_case_ ? "1" : "0");
+    record_transform("replace_all", "replace all", param, before, now_ms() - t0);
 }
 
 void App::duplicate_current_line() {
@@ -1980,6 +2005,8 @@ void App::toggle_comment_current() {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -1994,6 +2021,7 @@ void App::toggle_comment_current() {
     touch_state();
     toasts_.push_back(Toast{result.commented ? "commented" : "uncommented", GetTickCount64() + 1600, false});
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+    record_transform("comment", "toggle comment", {}, before, now_ms() - t0);
 }
 
 void App::sort_lines_current(bool descending) {
@@ -2001,6 +2029,8 @@ void App::sort_lines_current(bool descending) {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -2018,6 +2048,9 @@ void App::sort_lines_current(bool descending) {
     sync_active_tab();
     touch_state();
     toast(descending ? "sorted z-a" : "sorted a-z");
+    record_transform(descending ? "sort_za" : "sort_az",
+                     descending ? "sort lines z-a" : "sort lines a-z", {}, before,
+                     now_ms() - t0);
 }
 
 void App::sort_lines_by_length_current() {
@@ -2025,6 +2058,8 @@ void App::sort_lines_by_length_current() {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -2042,6 +2077,7 @@ void App::sort_lines_by_length_current() {
     sync_active_tab();
     touch_state();
     toast("sorted by length");
+    record_transform("sort_length", "sort lines by length", {}, before, now_ms() - t0);
 }
 
 void App::dedupe_lines_current() {
@@ -2049,6 +2085,8 @@ void App::dedupe_lines_current() {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -2067,6 +2105,7 @@ void App::dedupe_lines_current() {
     touch_state();
     toast("removed " + std::to_string(result.removed) +
           (result.removed == 1 ? " duplicate line" : " duplicate lines"));
+    record_transform("dedupe", "remove duplicate lines", {}, before, now_ms() - t0);
 }
 
 void App::trim_whitespace_current() {
@@ -2074,6 +2113,8 @@ void App::trim_whitespace_current() {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -2091,6 +2132,7 @@ void App::trim_whitespace_current() {
     sync_active_tab();
     touch_state();
     toast("trimmed trailing whitespace");
+    record_transform("trim", "trim trailing whitespace", {}, before, now_ms() - t0);
 }
 
 void App::move_lines_current(int direction) {
@@ -2149,6 +2191,8 @@ void App::line_endings_current(bool crlf) {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -2166,6 +2210,9 @@ void App::line_endings_current(bool crlf) {
     sync_active_tab();
     touch_state();
     toast(crlf ? "line endings: crlf" : "line endings: lf");
+    record_transform(crlf ? "line_crlf" : "line_lf",
+                     crlf ? "line endings: crlf" : "line endings: lf", {}, before,
+                     now_ms() - t0);
 }
 
 void App::final_newline_current(bool present) {
@@ -2173,6 +2220,8 @@ void App::final_newline_current(bool present) {
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
     size_t start = 0;
     size_t end = 0;
     selection_range(editor, text, start, end);
@@ -2190,6 +2239,9 @@ void App::final_newline_current(bool present) {
     sync_active_tab();
     touch_state();
     toast(present ? "final newline added" : "final newline removed");
+    record_transform(present ? "final_newline" : "final_no_newline",
+                     present ? "ensure final newline" : "remove final newline", {}, before,
+                     now_ms() - t0);
 }
 
 void App::preview_duplicate_line() {
@@ -2637,6 +2689,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"import presets", "workspace/caesium-presets.json", {}, "import_presets"});
     palette_entries_.push_back({"queue workspace scripts", "run every workspace script in order", {}, "queue_workspace"});
     palette_entries_.push_back({"clear run queue", "", {}, "queue_clear"});
+    palette_entries_.push_back({"edit history...", "size before/after, time and repeat", {}, "history"});
+    palette_entries_.push_back({"clear edit history", "", {}, "history_clear"});
     palette_entries_.push_back({"next tab", "Ctrl+Tab", {}, "next_tab"});
     palette_entries_.push_back({"previous tab", "Ctrl+Shift+Tab", {}, "prev_tab"});
 
@@ -2828,6 +2882,10 @@ void App::palette_activate(int match_index) {
         queue_workspace_scripts();
     } else if (chosen.command == "queue_clear") {
         queue_clear();
+    } else if (chosen.command == "history") {
+        open_history();
+    } else if (chosen.command == "history_clear") {
+        clear_history();
     } else if (chosen.command.rfind("preset_apply:", 0) == 0) {
         const std::string name = chosen.command.substr(13);
         if (const auto* preset = cae::presets::find(presets_, name)) apply_preset(*preset);
@@ -3206,6 +3264,229 @@ void App::queue_clear() {
     }
 }
 
+void App::save_history_file() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    std::string error;
+    paths::write_text(paths::join(root, L"history.json"), cae::txn::to_json(history_), error);
+}
+
+void App::record_transform(const std::string& op, const std::string& label,
+                           const std::string& param, size_t bytes_before, double ms) {
+    cae::txn::Entry entry;
+    entry.op = op;
+    entry.label = label;
+    entry.param = param;
+    entry.bytes_before = bytes_before;
+    const int active = tabs_.active_index();
+    if (active >= 0 && active < static_cast<int>(editors_.size())) {
+        entry.bytes_after = editor_at(active).GetText().size();
+    } else {
+        entry.bytes_after = bytes_before;
+    }
+    entry.ms = ms;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    char clock[16] = {};
+    std::snprintf(clock, sizeof(clock), "%02u:%02u:%02u", now.wHour, now.wMinute, now.wSecond);
+    entry.at = clock;
+    if (!cae::txn::add(history_, std::move(entry))) return;
+    save_history_file();
+    history_status_ = "saved · " + label;
+}
+
+void App::open_history() {
+    history_open_ = true;
+    presets_open_ = false;
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    tab_search_open_ = false;
+    history_status_ = history_.empty()
+                          ? "no conversions yet · run a line tool, line endings or replace all"
+                          : std::to_string(history_.size()) + " conversions · repeat applies to the active tab";
+}
+
+void App::clear_history() {
+    const bool had = !history_.empty();
+    cae::txn::clear(history_);
+    save_history_file();
+    history_status_ = "history cleared";
+    if (had) {
+        push("app", "edit history cleared");
+        toast("history cleared");
+    } else {
+        toast("history is empty");
+    }
+}
+
+bool App::repeat_transform(const cae::txn::Entry& entry) {
+    if (!cae::txn::repeatable(entry.op)) return false;
+    if (tabs_.active_index() < 0 || tabs_.active_index() >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return false;
+    }
+    history_status_ = "repeated · " + entry.label;
+    if (entry.op == "replace_all") {
+        const size_t p1 = entry.param.find('\x1f');
+        const size_t p2 = p1 == std::string::npos ? std::string::npos : entry.param.find('\x1f', p1 + 1);
+        if (p1 == std::string::npos || p2 == std::string::npos) return false;
+        find_buffer_ = entry.param.substr(0, p1);
+        replace_buffer_ = entry.param.substr(p1 + 1, p2 - p1 - 1);
+        find_match_case_ = entry.param.substr(p2 + 1) == "1";
+        replace_all_matches();
+        return true;
+    }
+    if (entry.op == "sort_az") sort_lines_current(false);
+    else if (entry.op == "sort_za") sort_lines_current(true);
+    else if (entry.op == "sort_length") sort_lines_by_length_current();
+    else if (entry.op == "dedupe") dedupe_lines_current();
+    else if (entry.op == "trim") trim_whitespace_current();
+    else if (entry.op == "line_lf") line_endings_current(false);
+    else if (entry.op == "line_crlf") line_endings_current(true);
+    else if (entry.op == "final_newline") final_newline_current(true);
+    else if (entry.op == "final_no_newline") final_newline_current(false);
+    else if (entry.op == "comment") toggle_comment_current();
+    else return false;
+    return true;
+}
+
+void App::draw_history_modal() {
+    if (!history_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(560.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    if (ImGui::Begin("##history", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("edit history");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", history_status_.empty()
+                                    ? "conversions with size before and after, time and repeat"
+                                    : history_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        if (history_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextWrapped("no conversions yet · run a line tool, line endings or replace all");
+            ImGui::PopStyleColor();
+        }
+        int repeat_index = -1;
+        const float list_height = height - 132.0f;
+        ImGui::BeginChild("##history-list", ImVec2(0, list_height), false);
+        for (size_t i = 0; i < history_.size(); ++i) {
+            const auto& entry = history_[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(entry.label.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 66.0f);
+            if (ImGui::SmallButton("repeat")) repeat_index = static_cast<int>(i);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            const std::string detail = cae::txn::size_text(entry.bytes_before) + " -> " +
+                                       cae::txn::size_text(entry.bytes_after) + " (" +
+                                       cae::txn::delta_text(entry) + ") · " +
+                                       cae::txn::duration_text(entry.ms) +
+                                       (entry.at.empty() ? "" : " · " + entry.at);
+            ImGui::TextWrapped("%s", detail.c_str());
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0, 3));
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::BeginDisabled(history_.empty());
+        if (ImGui::Button("clear", ImVec2(90, 26))) clear_history();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("close", ImVec2(90, 26))) history_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) history_open_ = false;
+        ImGui::End();
+        if (repeat_index >= 0 && repeat_index < static_cast<int>(history_.size())) {
+            const cae::txn::Entry chosen = history_[static_cast<size_t>(repeat_index)];
+            repeat_transform(chosen);
+        }
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+bool App::preview_history() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    history_.clear();
+    cae::txn::Entry a;
+    a.op = "trim";
+    a.label = "trim trailing whitespace";
+    a.bytes_before = 4240;
+    a.bytes_after = 4188;
+    a.ms = 0.3;
+    a.at = "12:04:02";
+    cae::txn::add(history_, a);
+    cae::txn::Entry b;
+    b.op = "dedupe";
+    b.label = "remove duplicate lines";
+    b.bytes_before = 4188;
+    b.bytes_after = 3901;
+    b.ms = 0.6;
+    b.at = "12:04:19";
+    cae::txn::add(history_, b);
+    cae::txn::Entry c;
+    c.op = "sort_length";
+    c.label = "sort lines by length";
+    c.bytes_before = 3901;
+    c.bytes_after = 3901;
+    c.ms = 0.4;
+    c.at = "12:04:27";
+    cae::txn::add(history_, c);
+    cae::txn::Entry d;
+    d.op = "replace_all";
+    d.label = "replace all";
+    d.param = std::string("print") + '\x1f' + "warn" + '\x1f' + "0";
+    d.bytes_before = 3901;
+    d.bytes_after = 3928;
+    d.ms = 1.1;
+    d.at = "12:05:03";
+    cae::txn::add(history_, d);
+    cae::txn::Entry e;
+    e.op = "line_crlf";
+    e.label = "line endings: crlf";
+    e.bytes_before = 3928;
+    e.bytes_after = 3952;
+    e.ms = 0.5;
+    e.at = "12:05:20";
+    cae::txn::add(history_, e);
+    history_open_ = true;
+    // Exercise the repeat action for real on the active tab: it must convert
+    // the document and record a fresh entry with the measured size and time.
+    const bool repeated = repeat_transform(history_.front());
+    history_status_ = repeated && history_.size() == 6
+                          ? "repeated · line endings: crlf · 6 conversions"
+                          : "repeat failed";
+    toasts_.clear();
+    return repeated && history_.size() == 6;
+}
+
 void App::draw_presets_modal() {
     if (!presets_open_) return;
     const Theme& theme = theme_at(theme_index_);
@@ -3487,6 +3768,7 @@ void App::frame() {
     draw_goto();
     draw_tab_search();
     draw_presets_modal();
+    draw_history_modal();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The

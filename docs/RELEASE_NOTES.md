@@ -1,3 +1,17 @@
+# CAESIUM 0.15.0
+
+Edit history for the editor: every conversion records size before and after, time and a repeat action. Player-side execution is still not in this build.
+
+## Edit history
+
+- The sidebar `history · N` button or `edit history...` in the palette lists the last 40 conversions: sort lines a-z/z-a/by length, remove duplicate lines, trim trailing whitespace, line endings lf/crlf, ensure/remove final newline, toggle comment and replace all.
+- Each row shows bytes before -> after, the delta, duration and local time, plus a `repeat` button that applies the same conversion to the active tab and records a new entry. Replace-all keeps its find, replacement and case flag.
+- `clear edit history` empties the list; history persists in `history.json` (40 entries max).
+
+## Render pass
+
+- New `-history` captures at 1920x1080, 1366x768, 1280x720 and 1024x768; the pass exercises `repeat` and fails when no fresh entry is recorded.
+
 # CAESIUM 0.14.0
 
 Line tools for the editor: sort lines by length and remove duplicate lines. Player-side execution is still not in this build.

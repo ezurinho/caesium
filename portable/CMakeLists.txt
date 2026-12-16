@@ -17,7 +17,8 @@ add_library(caesium-portable STATIC
     ../src/common/settings_io.cpp
     ../src/common/signature.cpp
     ../src/common/update_feed.cpp
-    ../src/common/workspace_presets.cpp
+    ../src/common/workspace_presets.cpp
+    ../src/common/transform_history.cpp
     ../src/common/runqueue.cpp
     ../src/common/bookmarks.cpp
     ../src/common/outline.cpp)

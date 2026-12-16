@@ -19,7 +19,8 @@ add_library(caesium-common STATIC
     autoexec.cpp
     settings_io.cpp
     update_feed.cpp
-    workspace_presets.cpp
+    workspace_presets.cpp
+    transform_history.cpp
     runqueue.cpp
     bookmarks.cpp
     outline.cpp)

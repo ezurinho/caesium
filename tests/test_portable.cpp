@@ -20,6 +20,7 @@
 #include "common/workspace_presets.hpp"
 
 #include "common/runqueue.hpp"
+#include "common/transform_history.hpp"
 #include "common/version.hpp"
 
 #include <string>
@@ -337,6 +338,70 @@ TEST(outline_finds_function_definitions) {
     const std::string long_line = "x = " + std::string(90, 'a');
     const std::string preview = line_preview(long_line, 0, 20);
     CHECK(preview.size() == 23 && preview.substr(preview.size() - 3) == "...");
+}
+
+TEST(transform_history_add_roundtrip_and_format) {
+    using namespace cae::txn;
+    std::vector<Entry> list;
+    CHECK(repeatable("sort_az") && repeatable("replace_all") && repeatable("dedupe"));
+    CHECK(!repeatable("") && !repeatable("bogus"));
+    Entry first;
+    first.op = "dedupe";
+    first.label = "remove duplicate lines";
+    first.bytes_before = 2048;
+    first.bytes_after = 1024;
+    first.ms = 0.4;
+    first.at = "12:04:10";
+    CHECK(add(list, first));
+    Entry second;
+    second.op = "sort_az";
+    second.label = "sort lines a-z";
+    second.bytes_before = 120;
+    second.bytes_after = 125;
+    second.ms = 1250.0;
+    second.at = "12:05:00";
+    CHECK(add(list, second));
+    CHECK(list.size() == 2 && list[0].op == "sort_az" && list[1].op == "dedupe");
+    CHECK(size_text(820) == "820 B" && size_text(2048) == "2.0 KB");
+    CHECK(delta_text(first) == "-1.0 KB");
+    CHECK(delta_text(second) == "+5 B");
+    Entry same = first;
+    same.bytes_after = same.bytes_before;
+    CHECK(delta_text(same) == "same size");
+    CHECK(duration_text(0.4) == "0.4 ms" && duration_text(12.4) == "12 ms" &&
+          duration_text(1250.0) == "1.25 s");
+    CHECK(describe(first) == "remove duplicate lines · 2.0 KB -> 1.0 KB (-1.0 KB) · 0.4 ms · 12:04:10");
+    Entry bad;
+    bad.op = "nope";
+    bad.label = "x";
+    CHECK(!add(list, bad));
+    const std::string text = to_json(list);
+    std::vector<Entry> loaded;
+    std::string error;
+    CHECK(from_json(text, loaded, error) && error.empty());
+    CHECK(loaded.size() == 2 && loaded[0].op == "sort_az" && loaded[1].op == "dedupe");
+    CHECK(loaded[1].bytes_before == 2048 && loaded[1].bytes_after == 1024 && loaded[1].ms == 0.4);
+    Entry replace;
+    replace.op = "replace_all";
+    replace.label = "replace all";
+    replace.param = std::string("print") + '\x1f' + "warn" + '\x1f' + "0";
+    replace.bytes_before = 10;
+    replace.bytes_after = 9;
+    replace.ms = 2.0;
+    CHECK(add(loaded, replace));
+    std::vector<Entry> again;
+    CHECK(from_json(to_json(loaded), again, error));
+    CHECK(again.size() == 3 && again[0].op == "replace_all" && again[0].param == replace.param);
+    CHECK(!from_json("not json", again, error) && !error.empty());
+    CHECK(!from_json("{\"entries\":[{\"op\":\"bogus\"}]}", again, error) && !error.empty());
+    for (int i = 0; i < 60; ++i) {
+        Entry e = second;
+        e.at = std::to_string(i);
+        CHECK(add(loaded, e));
+    }
+    CHECK(loaded.size() == kMaxEntries);
+    clear(loaded);
+    CHECK(loaded.empty() && from_json(to_json(loaded), again, error) && again.empty());
 }
 
 TEST(line_tools_dedupe_and_length_sort) {
