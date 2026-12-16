@@ -46,19 +46,29 @@ jobs:
           Copy-Item docs/limitations.md $out
           $zip = "caesium-$version.zip"
           Compress-Archive -Path "$out/*" -DestinationPath "package/$zip"
-          $files = @("$out/caesium.exe", "$out/caesium-core.dll", "package/$zip")
-          $lines = foreach ($file in $files) {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLower()
-            $name = Split-Path $file -Leaf
-            "$hash  $name"
-          }
-          # LF only: sha256sum -c on Linux and macOS fails on CRLF file names.
-          [System.IO.File]::WriteAllText((Join-Path $PWD "package/SHA256SUMS.txt"), (($lines -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
-          Get-Content "package/SHA256SUMS.txt"
 
       - name: Build installer
         shell: pwsh
         run: pwsh -File scripts/make-installer.ps1 -Version "$env:CAESIUM_VERSION"
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $version = $env:CAESIUM_VERSION
+          $files = @(
+            "package/caesium-$version/caesium.exe",
+            "package/caesium-$version/caesium-core.dll",
+            "dist/caesium-$version-setup.exe",
+            "package/caesium-$version.zip"
+          )
+          $lines = foreach ($file in $files) {
+            if (-not (Test-Path $file)) { throw "Missing release asset: $file" }
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLower()
+            "$hash  $(Split-Path $file -Leaf)"
+          }
+          # LF only: sha256sum -c on Linux and macOS fails on CRLF file names.
+          [System.IO.File]::WriteAllText((Join-Path $PWD "package/SHA256SUMS.txt"), (($lines -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
+          Get-Content "package/SHA256SUMS.txt"
 
       - name: Upload assets
         shell: pwsh
