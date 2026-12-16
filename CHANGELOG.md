@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0 — 2026-12-16
+
+- Add **sort lines by length** in the editor right-click menu and command palette: the lines touched by the selection (or the whole file when nothing is selected) are ordered shortest to longest, stable so equal lengths keep their order. CRLF line endings are measured without the carriage return, the trailing newline stays put and the selection maps onto the sorted block; an already sorted block reports `already sorted by length`. Logic in `src/common/editops.cpp` with portable tests.
+- Add **remove duplicate lines** in the editor right-click menu and command palette: the block loses repeated lines while keeping the first occurrence of each line and its order. The toast reports `removed N duplicate line(s)`, a block without duplicates reports `no duplicate lines`, and nothing outside the block or the trailing newline moves. Logic in `src/common/editops.cpp` with portable tests.
+- `caesium.exe --render` adds `-linetools` captures at all four render sizes (1920x1080, 1366x768, 1280x720, 1024x768), showing the result of dedupe plus length sort.
+
 ## 0.13.0 — 2026-12-16
 
 - Add line bookmarks in the editor: `Ctrl+F2` (also the editor right-click menu and the palette) marks or unmarks the cursor line, `F2` / `Shift+F2` jump to the next and previous bookmark with wrap-around, and `clear bookmarks` drops them. Bookmarked lines are tinted with the theme accent (the RGB skin cycles the tint with its hue), the status bar shows `bm N`, bookmarks persist per tab in `tabs.json` (64 per tab, sorted and deduplicated), and every bookmark of every open tab appears in the palette as `bm tab:line` with a preview of its line. Logic in `src/common/bookmarks.cpp` with portable and Windows tests.

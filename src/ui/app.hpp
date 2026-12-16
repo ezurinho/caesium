@@ -97,6 +97,7 @@ public:
     void preview_search();
     void preview_presets();
     void preview_queue();
+    void preview_line_tools();
     void preview_bookmarks();
     void preview_outline();
 
@@ -254,6 +255,8 @@ private:
     void jump_to_line_in_tab(int tab_index, int line);
     void apply_bookmark_markers(int tab_index);
     void sort_lines_current(bool descending);
+    void sort_lines_by_length_current();
+    void dedupe_lines_current();
     void trim_whitespace_current();
     void move_lines_current(int direction);
     void indent_current(bool outdent);

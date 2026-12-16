@@ -1,6 +1,7 @@
 #include "common/editops.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <vector>
 
 namespace cae::editops {
@@ -202,12 +203,64 @@ LinesResult sort_lines(const std::string& text, size_t sel_start, size_t sel_end
     std::stable_sort(lines.begin(), lines.end(), [descending](const std::string& a, const std::string& b) {
         return descending ? a > b : a < b;
     });
-    const std::string sorted = join_lines(lines);
+    std::string sorted = join_lines(lines);
     out.ok = true;
     out.changed = sorted != joined;
     out.text = text.substr(0, block.start) + sorted + text.substr(block.end);
     out.sel_start = block.start;
     out.sel_end = block.start + sorted.size();
+    return out;
+}
+
+LinesResult sort_lines_by_length(const std::string& text, size_t sel_start, size_t sel_end,
+                                 bool descending) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    const LineBlock block = touched_lines(text, sel_start, sel_end);
+    std::vector<std::string> lines = split_lines(text, block);
+    const std::string joined = join_lines(lines);
+    // The trailing newline arrives as a final empty entry; keep it out of the
+    // sort so the last line does not become a blank line at the top.
+    const bool trailing_newline = !lines.empty() && lines.back().empty();
+    if (trailing_newline) lines.pop_back();
+    std::stable_sort(lines.begin(), lines.end(),
+                     [descending](const std::string& a, const std::string& b) {
+                         const size_t la = a.size() > 0 && a.back() == '\r' ? a.size() - 1 : a.size();
+                         const size_t lb = b.size() > 0 && b.back() == '\r' ? b.size() - 1 : b.size();
+                         return descending ? la > lb : la < lb;
+                     });
+    std::string sorted = join_lines(lines);
+    if (trailing_newline) sorted.push_back('\n');
+    out.ok = true;
+    out.changed = sorted != joined;
+    out.text = text.substr(0, block.start) + sorted + text.substr(block.end);
+    out.sel_start = block.start;
+    out.sel_end = block.start + sorted.size();
+    return out;
+}
+
+LinesResult dedupe_lines(const std::string& text, size_t sel_start, size_t sel_end) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    const LineBlock block = touched_lines(text, sel_start, sel_end);
+    std::vector<std::string> lines = split_lines(text, block);
+    const bool trailing_newline = !lines.empty() && lines.back().empty();
+    if (trailing_newline) lines.pop_back();
+    std::vector<std::string> unique;
+    std::unordered_set<std::string> seen;
+    unique.reserve(lines.size());
+    for (const std::string& line : lines) {
+        if (seen.insert(line).second) unique.push_back(line);
+    }
+    const size_t dropped = lines.size() - unique.size();
+    std::string deduped = join_lines(unique);
+    if (trailing_newline) deduped.push_back('\n');
+    out.ok = true;
+    out.removed = dropped;
+    out.changed = dropped > 0;
+    out.text = text.substr(0, block.start) + deduped + text.substr(block.end);
+    out.sel_start = block.start;
+    out.sel_end = block.start + deduped.size();
     return out;
 }
 

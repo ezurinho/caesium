@@ -369,6 +369,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_outline();
             draw(3);
             if (!capture(L"-outline")) ++failures;
+            // Line tools: dedupe repeated lines, then sort shortest to longest.
+            app.preview_line_tools();
+            draw(3);
+            if (!capture(L"-linetools")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

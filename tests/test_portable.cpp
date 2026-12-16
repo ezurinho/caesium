@@ -15,8 +15,10 @@
 #include "common/search.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
-#include "common/update_feed.hpp"
-#include "common/workspace_presets.hpp"
+#include "common/update_feed.hpp"
+
+#include "common/workspace_presets.hpp"
+
 #include "common/runqueue.hpp"
 #include "common/version.hpp"
 
@@ -336,3 +338,35 @@ TEST(outline_finds_function_definitions) {
     const std::string preview = line_preview(long_line, 0, 20);
     CHECK(preview.size() == 23 && preview.substr(preview.size() - 3) == "...");
 }
+
+TEST(line_tools_dedupe_and_length_sort) {
+    const std::string dup = "a\nb\na\nc\nb\n";
+    const auto clean = editops::dedupe_lines(dup, 0, 0);
+    CHECK(clean.ok && clean.changed && clean.removed == 2);
+    CHECK(clean.text == "a\nb\nc\n");
+    CHECK(clean.sel_start == 0 && clean.sel_end == 6);
+    const auto clean_again = editops::dedupe_lines(clean.text, 0, 0);
+    CHECK(clean_again.ok && !clean_again.changed && clean_again.removed == 0);
+    CHECK(clean_again.text == clean.text);
+    const std::string block = "keep\nx\ny\nx\nkeep\n";
+    const auto part = editops::dedupe_lines(block, 5, 11);
+    CHECK(part.ok && part.changed && part.removed == 1);
+    CHECK(part.text == "keep\nx\ny\nkeep\n");
+    const auto blank = editops::dedupe_lines("x\n\n\nx\n", 0, 0);
+    CHECK(blank.removed == 2 && blank.text == "x\n\n");
+
+    const std::string mixed = "longer\nx\nmid\nab\n";
+    const auto asc = editops::sort_lines_by_length(mixed, 0, 0, false);
+    CHECK(asc.ok && asc.changed && asc.text == "x\nab\nmid\nlonger\n");
+    const auto desc = editops::sort_lines_by_length(mixed, 0, 0, true);
+    CHECK(desc.ok && desc.changed && desc.text == "longer\nmid\nab\nx\n");
+    const auto stable = editops::sort_lines_by_length("bbb\naaa\ncc\n", 0, 0, false);
+    CHECK(stable.text == "cc\nbbb\naaa\n");
+    const std::string crlf = "ccc\r\nzzzz\r\nb\r\naa\r\n";
+    const auto selected = editops::sort_lines_by_length(crlf, 5, 13, false);
+    CHECK(selected.ok && selected.changed && selected.text == "ccc\r\nb\r\nzzzz\r\naa\r\n");
+    CHECK(selected.sel_start == 5 && selected.sel_end == 13);
+    const auto same = editops::sort_lines_by_length("a\nbb\nccc\n", 0, 0, false);
+    CHECK(same.ok && !same.changed && same.text == "a\nbb\nccc\n");
+}
+

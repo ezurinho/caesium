@@ -1279,6 +1279,8 @@ void App::draw_editor() {
             if (ImGui::MenuItem("toggle comment", "Ctrl+/")) toggle_comment_current();
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
             if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
+            if (ImGui::MenuItem("sort lines by length")) sort_lines_by_length_current();
+            if (ImGui::MenuItem("remove duplicate lines")) dedupe_lines_current();
             if (ImGui::MenuItem("trim trailing whitespace")) trim_whitespace_current();
             if (ImGui::MenuItem("move lines up", "Alt+Up")) move_lines_current(-1);
             if (ImGui::MenuItem("move lines down", "Alt+Down")) move_lines_current(1);
@@ -2018,6 +2020,55 @@ void App::sort_lines_current(bool descending) {
     toast(descending ? "sorted z-a" : "sorted a-z");
 }
 
+void App::sort_lines_by_length_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::sort_lines_by_length(text, start, end, false);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("already sorted by length");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(start_pos);
+    sync_active_tab();
+    touch_state();
+    toast("sorted by length");
+}
+
+void App::dedupe_lines_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::dedupe_lines(text, start, end);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("no duplicate lines");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(start_pos);
+    sync_active_tab();
+    touch_state();
+    toast("removed " + std::to_string(result.removed) +
+          (result.removed == 1 ? " duplicate line" : " duplicate lines"));
+}
+
 void App::trim_whitespace_current() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
@@ -2552,6 +2603,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
     palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
     palette_entries_.push_back({"sort lines z-a", "selection or whole file", {}, "sort_lines_desc"});
+    palette_entries_.push_back({"sort lines by length", "selection or whole file", {}, "sort_lines_len"});
+    palette_entries_.push_back({"remove duplicate lines", "selection or whole file", {}, "dedupe_lines"});
     palette_entries_.push_back({"trim trailing whitespace", "selection or whole file", {}, "trim_whitespace"});
     palette_entries_.push_back({"move lines up", "Alt+Up", {}, "move_lines_up"});
     palette_entries_.push_back({"move lines down", "Alt+Down", {}, "move_lines_down"});
@@ -2709,6 +2762,10 @@ void App::palette_activate(int match_index) {
         sort_lines_current(false);
     } else if (chosen.command == "sort_lines_desc") {
         sort_lines_current(true);
+    } else if (chosen.command == "sort_lines_len") {
+        sort_lines_by_length_current();
+    } else if (chosen.command == "dedupe_lines") {
+        dedupe_lines_current();
     } else if (chosen.command == "trim_whitespace") {
         trim_whitespace_current();
     } else if (chosen.command == "move_lines_up") {
@@ -3249,6 +3306,30 @@ void App::preview_presets() {
     presets_focus_ = false;
     preset_name_ = "weekend";
     preset_status_ = "2 saved presets · click one to apply · delete removes it";
+}
+
+void App::preview_line_tools() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(R"lua(local longerName = 1
+local x = 2
+local longerName = 1
+local mid = 3
+local x = 2
+local a = 4
+)lua");
+    editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
+    editor.SetSelection(TextEditor::Coordinates(0, 0), TextEditor::Coordinates(0, 0));
+    dedupe_lines_current();
+    sort_lines_by_length_current();
+    toast("removed 2 duplicate lines · sorted by length");
 }
 
 void App::preview_queue() {

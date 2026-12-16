@@ -1,3 +1,21 @@
+# CAESIUM 0.14.0
+
+Line tools for the editor: sort lines by length and remove duplicate lines. Player-side execution is still not in this build.
+
+## Sort lines by length
+
+- `sort lines by length` in the editor right-click menu or the command palette orders the lines touched by the selection (or the whole file) shortest first, stable for equal lengths.
+- CRLF lines are measured without the carriage return, the trailing newline is preserved and the selection maps onto the sorted block. An already sorted block reports `already sorted by length`.
+
+## Remove duplicate lines
+
+- `remove duplicate lines` keeps the first occurrence of each line in the selected block (or the whole file) and drops the rest, reporting `removed N duplicate line(s)`.
+- A block without duplicates reports `no duplicate lines`; lines outside the block and the trailing newline stay untouched.
+
+## Render pass
+
+- New `-linetools` captures at 1920x1080, 1366x768, 1280x720 and 1024x768.
+
 # CAESIUM 0.13.0
 
 Line bookmarks and a function outline for the editor. Player-side execution is still not in this build.
