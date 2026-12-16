@@ -35,6 +35,7 @@ ctest --test-dir build -C Release --output-on-failure
 - `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`) and tab cycling (`nav::cycle_index`), recent files (`recent::push`/`drop`/`label`, capped at eight and deduplicated by key), output snapshot formatting (`outfmt::format_lines`, `outfmt::snapshot_name`), the edit operations (`editops`: duplicate line, toggle comment, line sorting, trailing-whitespace trimming, line moving, indent and outdent, typing helpers), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
 - `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`) and the instance helpers (`FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `IsAncestorOf`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA`, `GetAttributeChangedSignal`, `GetAttributes`, `ClearAllChildren`).
 - `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
+- `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, and `update_feed` (GitHub release JSON and SHA256SUMS parsing).
 
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
@@ -57,6 +58,50 @@ Steps for a release:
 2. Create the release as the owner: `gh release create vx.y.z --repo ezurinho/caesium --target main --title "CAESIUM x.y.z" --notes-file docs/RELEASE_NOTES.md`.
 3. Push the tag `vx.y.z` (or run the release workflow with the version). The workflow uploads the assets; verify with `gh release view vx.y.z`.
 4. `sha256sum -c SHA256SUMS.txt` on the downloaded files.
+
+
+## Linux and macOS: portable core and tests
+
+The pure C++ modules (JSON, protocol frames, lint, completion, find/replace,
+line and typing edits, settings files, signature patterns, version compare and
+the GitHub release-feed parser) build outside Windows with any C++20 compiler.
+The desktop window (DirectX 11 + Win32), the Luau core DLL, the injector, the
+named-pipe transport and the WinHTTP updater are Windows-only because they
+load into Roblox on Windows.
+
+```bash
+cmake -S . -B build-portable -DCAESIUM_BUILD_TESTS=ON
+cmake --build build-portable --parallel
+ctest --test-dir build-portable --output-on-failure
+```
+
+CI job `portable` in `.github/workflows/ci.yml` runs those three commands on
+`ubuntu-latest` with `-Wall -Wextra -Wpedantic`. On Windows the same tests are
+also part of `build/bin/Release/test-portable.exe` and the `portable` ctest
+entry. Anything in `src/ui`, `src/core`, `src/inject`, `src/sandbox` and the
+Win32 files in `src/common` (`http`, `pipe`, `paths`, `sha256`, `log.hpp`)
+needs MSVC and stays out of the Linux build.
+
+## Update check and verification
+
+The **updates** modal asks
+`https://api.github.com/repos/ezurinho/caesium/releases/latest`, compares the
+`tag_name` with the built version, reads `caesium.exe` and `SHA256SUMS.txt`
+from the release assets, downloads the executable and refuses it when its
+SHA-256 does not match `SHA256SUMS.txt`. The parsing and checksum lookup live
+in `src/common/update_feed.cpp` and are covered by `test-portable`; the fetch
+and staging path is Windows-only.
+
+`scripts/verify-update.py` runs the same contract end to end against the real
+published release (feed tag, asset URLs, downloaded `caesium.exe`, checksum
+match and comparison with the installed version). Run it after publishing a
+release:
+
+```bash
+python scripts/verify-update.py --installed 0.9.0
+```
+
+It accepts `--api-url` for a local fixture server and `--expected-version`.
 
 ## Troubleshooting
 

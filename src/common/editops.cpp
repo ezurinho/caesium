@@ -610,4 +610,96 @@ LinesResult outdent_lines(const std::string& text, size_t sel_start, size_t sel_
     return out;
 }
 
+LinesResult normalize_line_endings(const std::string& text, size_t sel_start,
+                                   size_t sel_end, bool crlf) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    if (sel_start > sel_end) std::swap(sel_start, sel_end);
+    out.ok = true;
+    out.text = text;
+    out.sel_start = sel_start;
+    out.sel_end = sel_end;
+    const std::string ending = crlf ? "\r\n" : "\n";
+    std::string next;
+    next.reserve(text.size() + text.size() / 16);
+    size_t mapped_start = 0;
+    size_t mapped_end = 0;
+    bool has_start = false;
+    bool has_end = false;
+    auto note = [&](size_t at, size_t produced) {
+        if (at == sel_start) {
+            mapped_start = produced;
+            has_start = true;
+        }
+        if (at == sel_end) {
+            mapped_end = produced;
+            has_end = true;
+        }
+    };
+    note(0, 0);
+    for (size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\r' || c == '\n') {
+            const size_t width = (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ? 2 : 1;
+            if (i + width <= sel_start && i + width > 0) {
+                // Selection boundaries that fall between CR and LF snap to
+                // the start of the new ending below.
+            }
+            if (i < sel_end && i + width > sel_start && !has_start) {
+                mapped_start = next.size();
+                has_start = true;
+            }
+            next += ending;
+            i += width;
+            note(i, next.size());
+            if (i > sel_start && !has_start) {
+                mapped_start = next.size();
+                has_start = true;
+            }
+            if (i > sel_end && !has_end) {
+                mapped_end = next.size();
+                has_end = true;
+            }
+            continue;
+        }
+        next.push_back(c);
+        ++i;
+        note(i, next.size());
+    }
+    if (!has_start) mapped_start = next.size();
+    if (!has_end) mapped_end = next.size();
+    if (mapped_start > mapped_end) std::swap(mapped_start, mapped_end);
+    out.sel_start = mapped_start;
+    out.sel_end = mapped_end;
+    if (next == text) return out;
+    out.text = std::move(next);
+    out.changed = true;
+    return out;
+}
+
+LinesResult final_newline(const std::string& text, size_t sel_start, size_t sel_end,
+                          bool present) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    if (sel_start > sel_end) std::swap(sel_start, sel_end);
+    out.ok = true;
+    out.text = text;
+    out.sel_start = sel_start;
+    out.sel_end = sel_end;
+    if (text.empty()) return out;
+    size_t end = text.size();
+    if (present) {
+        if (text.back() == '\n') return out;
+        out.text = text + "\n";
+    } else {
+        while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r')) --end;
+        if (end == text.size()) return out;
+        out.text = text.substr(0, end);
+    }
+    out.changed = true;
+    out.sel_start = std::min(sel_start, out.text.size());
+    out.sel_end = std::min(sel_end, out.text.size());
+    return out;
+}
+
 } // namespace cae::editops

@@ -73,6 +73,18 @@ LinesResult outdent_lines(const std::string& text, size_t sel_start, size_t sel_
 // is mapped onto the new text.
 CommentResult toggle_comment(const std::string& text, size_t sel_start, size_t sel_end);
 
+// Rewrites every line break in the document to LF (crlf=false) or CRLF
+// (crlf=true). Lone CR, LF and CRLF all count as one break, so running it
+// twice never doubles characters. The selection is mapped onto the new text
+// and changed is false when the document already uses the requested ending.
+LinesResult normalize_line_endings(const std::string& text, size_t sel_start,
+                                   size_t sel_end, bool crlf);
+
+// Makes sure the document ends with exactly one line break (present=true) or
+// no trailing line break at all (present=false). Empty documents stay empty.
+LinesResult final_newline(const std::string& text, size_t sel_start, size_t sel_end,
+                          bool present);
+
 // Result of a typing helper: text after the edit and where the cursor lands.
 struct TypingResult {
     bool ok = false;

@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(caesium VERSION 0.9.0 LANGUAGES CXX)
+project(caesium VERSION 0.10.0 LANGUAGES CXX)
+
+option(CAESIUM_BUILD_TESTS "Build the test suites" OFF)
+
+if(NOT WIN32)
+    enable_testing()
+    add_subdirectory(portable)
+    return()
+endif()
+
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

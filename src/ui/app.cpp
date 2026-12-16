@@ -1251,6 +1251,11 @@ void App::draw_editor() {
             if (ImGui::MenuItem("move lines down", "Alt+Down")) move_lines_current(1);
             if (ImGui::MenuItem("indent lines", "Ctrl+]")) indent_current(false);
             if (ImGui::MenuItem("outdent lines", "Ctrl+[")) indent_current(true);
+            ImGui::Separator();
+            if (ImGui::MenuItem("line endings: lf")) line_endings_current(false);
+            if (ImGui::MenuItem("line endings: crlf")) line_endings_current(true);
+            if (ImGui::MenuItem("ensure final newline")) final_newline_current(true);
+            if (ImGui::MenuItem("remove final newline")) final_newline_current(false);
             if (ImGui::MenuItem("run script", "F5")) execute();
             if (ImGui::MenuItem("whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
                 editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
@@ -1402,6 +1407,11 @@ void App::draw_status_bar() {
             ImGui::Text(" · sel %zu", editor.GetSelectedText().size());
             mark_left_end();
         }
+        const std::string document = editor.GetText();
+        const bool uses_crlf = document.find("\r\n") != std::string::npos;
+        ImGui::SameLine();
+        ImGui::Text(" · %s", uses_crlf ? "crlf" : "lf");
+        mark_left_end();
     }
 
     const char* hint =
@@ -1952,6 +1962,54 @@ void App::indent_current(bool outdent) {
     toast(outdent ? "outdented" : "indented");
 }
 
+void App::line_endings_current(bool crlf) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::normalize_line_endings(text, start, end, crlf);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(crlf ? "already crlf" : "already lf");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast(crlf ? "line endings: crlf" : "line endings: lf");
+}
+
+void App::final_newline_current(bool present) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::final_newline(text, start, end, present);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(present ? "final newline is already there" : "no final newline to remove");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast(present ? "final newline added" : "final newline removed");
+}
+
 void App::preview_duplicate_line() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
@@ -2196,6 +2254,10 @@ void App::palette_refresh() {
     palette_entries_.push_back({"move lines down", "Alt+Down", {}, "move_lines_down"});
     palette_entries_.push_back({"indent lines", "Ctrl+]", {}, "indent_lines"});
     palette_entries_.push_back({"outdent lines", "Ctrl+[", {}, "outdent_lines"});
+    palette_entries_.push_back({"line endings: lf", "whole file", {}, "endings_lf"});
+    palette_entries_.push_back({"line endings: crlf", "whole file", {}, "endings_crlf"});
+    palette_entries_.push_back({"ensure final newline", "whole file", {}, "newline_add"});
+    palette_entries_.push_back({"remove final newline", "whole file", {}, "newline_remove"});
     palette_entries_.push_back({"toggle whitespace glyphs", "", {}, "whitespace"});
     palette_entries_.push_back({"clear console", "", {}, "clear_console"});
     palette_entries_.push_back({"copy console output", "", {}, "copy_output"});
@@ -2309,6 +2371,14 @@ void App::palette_activate(int match_index) {
         indent_current(false);
     } else if (chosen.command == "outdent_lines") {
         indent_current(true);
+    } else if (chosen.command == "endings_lf") {
+        line_endings_current(false);
+    } else if (chosen.command == "endings_crlf") {
+        line_endings_current(true);
+    } else if (chosen.command == "newline_add") {
+        final_newline_current(true);
+    } else if (chosen.command == "newline_remove") {
+        final_newline_current(false);
     } else if (chosen.command == "whitespace") {
         const int active = tabs_.active_index();
         if (active >= 0 && active < static_cast<int>(editors_.size())) {

@@ -4,6 +4,7 @@
 #include "common/json.hpp"
 #include "common/paths.hpp"
 #include "common/sha256.hpp"
+#include "common/update_feed.hpp"
 #include "common/version.hpp"
 
 #include <windows.h>
@@ -188,53 +189,30 @@ void UpdateService::check_worker(bool force) {
         return;
     }
 
-    std::string parse_error;
-    const auto release = json::parse(response.body, parse_error);
-    if (!release || !release->is_object()) {
+    const update_feed::Release release = update_feed::parse_release(response.body, version());
+    if (!release.ok) {
         UpdateSnapshot failed = snapshot();
+        failed.installed = version();
         failed.phase = UpdateSnapshot::Phase::Error;
-        failed.error = "release feed is not valid JSON: " + parse_error;
-        set(failed);
-        return;
-    }
-
-    const std::string tag = release->find("tag_name") ? release->find("tag_name")->as_string() : "";
-    const std::string version_text = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V')
-                                         ? tag.substr(1)
-                                         : tag;
-    if (!is_plain_semver(version_text)) {
-        UpdateSnapshot failed = snapshot();
-        failed.phase = UpdateSnapshot::Phase::Error;
-        failed.error = "latest release tag is not a version: " + tag;
+        failed.error = release.error;
         set(failed);
         return;
     }
 
     UpdateSnapshot checked = snapshot();
     checked.installed = version();
-    checked.latest = version_text;
-    checked.release_url =
-        release->find("html_url") ? release->find("html_url")->as_string() : "";
+    checked.latest = release.version;
+    checked.release_url = release.release_url;
     checked.notes_url = checked.release_url;
-    checked.notes = release->find("body") ? release->find("body")->as_string() : "";
-    if (const auto* assets = release->find("assets"); assets && assets->is_array()) {
-        for (const auto& asset : assets->items()) {
-            const std::string name =
-                asset.find("name") ? asset.find("name")->as_string() : "";
-            const std::string url =
-                asset.find("browser_download_url")
-                    ? asset.find("browser_download_url")->as_string()
-                    : "";
-            if (name == "caesium.exe") checked.exe_url = url;
-            if (name == "SHA256SUMS.txt") checked.sums_url = url;
-        }
-    }
+    checked.notes = release.notes;
+    checked.exe_url = release.exe_url;
+    checked.sums_url = release.sums_url;
+    const std::string version_text = release.version;
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     checked.checked_at = time_text(now);
     checked.from_cache = false;
-    checked.phase =
-        is_newer(version_text, version()) ? UpdateSnapshot::Phase::Available
-                                          : UpdateSnapshot::Phase::Current;
+    checked.phase = release.newer ? UpdateSnapshot::Phase::Available
+                                  : UpdateSnapshot::Phase::Current;
     set(checked);
 
     json::Value cache_value = json::Value::object();
@@ -299,30 +277,7 @@ void UpdateService::download_worker() {
         return;
     }
 
-    std::string expected;
-    size_t position = 0;
-    while (position < sums.body.size()) {
-        const size_t end = sums.body.find('\n', position);
-        const std::string line = sums.body.substr(
-            position, end == std::string::npos ? std::string::npos : end - position);
-        position = end == std::string::npos ? sums.body.size() : end + 1;
-        if (line.find("caesium.exe") == std::string::npos) continue;
-        if (line.size() >= 64) {
-            const std::string candidate = line.substr(0, 64);
-            bool hex = true;
-            for (const char c : candidate) {
-                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-                    hex = false;
-                    break;
-                }
-            }
-            if (hex) {
-                expected = candidate;
-                break;
-            }
-        }
-    }
-
+    const std::string expected = update_feed::checksum_for(sums.body, "caesium.exe");
     if (expected.empty()) {
         std::filesystem::remove(target);
         next.phase = UpdateSnapshot::Phase::Error;

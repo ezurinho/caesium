@@ -22,3 +22,17 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure portable core
+        run: cmake -S . -B build-portable -DCAESIUM_BUILD_TESTS=ON
+
+      - name: Build portable core
+        run: cmake --build build-portable --parallel
+
+      - name: Test portable core
+        run: ctest --test-dir build-portable --output-on-failure

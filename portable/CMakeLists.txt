@@ -1,0 +1,35 @@
+# Portable core: pure standard C++ modules shared with the Windows app.
+# Linux/macOS CI builds and tests these; the UI, Luau sandbox DLL, injector and
+# WinHTTP updater are Windows-only (see docs/BUILD.md).
+add_library(caesium-portable STATIC
+    ../src/common/json.cpp
+    ../src/common/frame.cpp
+    ../src/common/version.cpp
+    ../src/common/lint.cpp
+    ../src/common/color.cpp
+    ../src/common/complete.cpp
+    ../src/common/replace.cpp
+    ../src/common/nav.cpp
+    ../src/common/recent.cpp
+    ../src/common/outfmt.cpp
+    ../src/common/editops.cpp
+    ../src/common/settings_io.cpp
+    ../src/common/signature.cpp
+    ../src/common/update_feed.cpp)
+
+target_include_directories(caesium-portable PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_definitions(caesium-portable PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")
+target_compile_features(caesium-portable PUBLIC cxx_std_20)
+
+if(NOT MSVC)
+    target_compile_options(caesium-portable PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(CAESIUM_BUILD_TESTS)
+    add_executable(test-portable ../tests/main.cpp ../tests/test_portable.cpp)
+    target_link_libraries(test-portable PRIVATE caesium-portable)
+    if(NOT MSVC)
+        target_compile_options(test-portable PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME portable COMMAND test-portable)
+endif()

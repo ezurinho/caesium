@@ -233,6 +233,8 @@ private:
     void trim_whitespace_current();
     void move_lines_current(int direction);
     void indent_current(bool outdent);
+    void line_endings_current(bool crlf);
+    void final_newline_current(bool present);
     // Byte range of the editor selection, or the cursor position when nothing
     // is selected; the cursor is returned as the end of the range.
     void selection_range(TextEditor& editor, const std::string& text, size_t& start, size_t& end);

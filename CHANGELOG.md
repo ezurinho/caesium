@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 — 2026-12-16
+
+- Add line-ending tools in the editor right-click menu and command palette: `line endings: lf`, `line endings: crlf`, `ensure final newline` and `remove final newline`. Mixed CR/LF/CRLF documents become uniform without doubling characters, idle calls report `already lf` / `already crlf`, and the status bar now shows `lf` or `crlf` for the active tab. Logic in `src/common/editops.cpp` with tests.
+- Add a portable core build for Linux and macOS: the pure C++ modules compile with any C++20 compiler (`portable/CMakeLists.txt`), `test-portable` covers them, and the new `portable` CI job runs build + ctest on `ubuntu-latest`. The Win32/DirectX window, Luau core DLL, injector and WinHTTP update client remain Windows-only; see `docs/BUILD.md`.
+- Move GitHub release parsing and SHA256SUMS lookup into `src/common/update_feed.cpp`, shared by the updater and tested on every platform. `scripts/verify-update.py` checks the update contract end to end against the published release.
+
 ## 0.9.0 — 2026-12-15
 
 - Add line block tools to the editor: `move lines up` (`Alt+Up`), `move lines down` (`Alt+Down`), `indent lines` (`Ctrl+]`) and `outdent lines` (`Ctrl+[`) in the editor right-click menu and the command palette. They act on the lines the selection touches, or on the cursor line when nothing is selected; the move swaps with the neighbouring line, the indent adds or removes one 4-space step (a tab counts as one step on outdent), blank lines are skipped while indenting, the trailing newline and CRLF line endings stay put, and the selection and cursor column follow the edited text. Logic lives in `src/common/editops.cpp` with tests.

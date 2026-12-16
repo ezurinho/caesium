@@ -16,7 +16,8 @@ add_library(caesium-common STATIC
     outfmt.cpp
     editops.cpp
     autoexec.cpp
-    settings_io.cpp)
+    settings_io.cpp
+    update_feed.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

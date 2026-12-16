@@ -1,3 +1,23 @@
+# CAESIUM 0.10.0
+
+Line-ending tools, a portable core that builds on Linux/macOS, and an update feed shared by the app and its tests. Player-side execution is still not in this build.
+
+## Line-ending tools
+
+- `line endings: lf`, `line endings: crlf`, `ensure final newline` and `remove final newline` sit in the editor right-click menu and the command palette.
+- Mixed CR/LF/CRLF documents become uniform, running the same conversion twice changes nothing, and empty documents stay empty.
+- The status bar shows `lf` or `crlf` for the active tab; the current-line and selection readouts stay put.
+
+## Portable core outside Windows
+
+- Pure C++ modules (JSON, frames, lint, completion, find/replace, line edits, settings, signatures, version and update-feed parsing) build with CMake on Linux/macOS; the new `portable` CI job builds and runs the tests on Ubuntu.
+- The desktop window, Luau core DLL, injector, named-pipe transport and WinHTTP updater stay Windows-only; `docs/BUILD.md` lists both build paths.
+
+## Update check
+
+- The updater now uses `update_feed::parse_release` and `checksum_for` from common, so release JSON, asset URLs and `SHA256SUMS.txt` parsing are covered by tests on Windows and Linux.
+- `scripts/verify-update.py` checks the live release feed, downloads `caesium.exe`, verifies its SHA-256 against `SHA256SUMS.txt` and compares the published version with the installed one.
+
 # CAESIUM 0.9.0
 
 Line block tools in the editor and ancestry helpers in the sandbox. Player-side execution is still not in this build.
