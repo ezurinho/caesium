@@ -1244,6 +1244,9 @@ void App::draw_editor() {
             if (ImGui::MenuItem("go to line...", "Ctrl+G")) open_goto();
             if (ImGui::MenuItem("duplicate line", "Ctrl+D")) duplicate_current_line();
             if (ImGui::MenuItem("toggle comment", "Ctrl+/")) toggle_comment_current();
+            if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
+            if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
+            if (ImGui::MenuItem("trim trailing whitespace")) trim_whitespace_current();
             if (ImGui::MenuItem("run script", "F5")) execute();
             if (ImGui::MenuItem("whitespace glyphs", nullptr, editor.IsShowingWhitespaces())) {
                 editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
@@ -1808,26 +1811,31 @@ void App::duplicate_current_line() {
     touch_state();
 }
 
+void App::selection_range(TextEditor& editor, const std::string& text, size_t& start, size_t& end) {
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    start = cursor;
+    end = cursor;
+    if (!editor.HasSelection()) return;
+    const std::string selected = editor.GetSelectedText();
+    if (cursor + selected.size() <= text.size() &&
+        text.compare(cursor, selected.size(), selected) == 0) {
+        start = cursor;
+        end = cursor + selected.size();
+    } else if (cursor >= selected.size() &&
+               text.compare(cursor - selected.size(), selected.size(), selected) == 0) {
+        start = cursor - selected.size();
+        end = cursor;
+    }
+}
+
 void App::toggle_comment_current() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
-    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
-    size_t start = cursor;
-    size_t end = cursor;
-    if (editor.HasSelection()) {
-        const std::string selected = editor.GetSelectedText();
-        if (cursor + selected.size() <= text.size() &&
-            text.compare(cursor, selected.size(), selected) == 0) {
-            start = cursor;
-            end = cursor + selected.size();
-        } else if (cursor >= selected.size() &&
-                   text.compare(cursor - selected.size(), selected.size(), selected) == 0) {
-            start = cursor - selected.size();
-            end = cursor;
-        }
-    }
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
     const editops::CommentResult result = editops::toggle_comment(text, start, end);
     if (!result.ok) return;
     editor.SetText(result.text);
@@ -1839,6 +1847,54 @@ void App::toggle_comment_current() {
     touch_state();
     toasts_.push_back(Toast{result.commented ? "commented" : "uncommented", GetTickCount64() + 1600, false});
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+}
+
+void App::sort_lines_current(bool descending) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::sort_lines(text, start, end, descending);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("already in order");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(start_pos);
+    sync_active_tab();
+    touch_state();
+    toast(descending ? "sorted z-a" : "sorted a-z");
+}
+
+void App::trim_whitespace_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::trim_trailing_whitespace(text, start, end);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("no trailing whitespace");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast("trimmed trailing whitespace");
 }
 
 void App::preview_duplicate_line() {
@@ -2078,6 +2134,9 @@ void App::palette_refresh() {
     palette_entries_.push_back({"go to line", "Ctrl+G", {}, "goto"});
     palette_entries_.push_back({"duplicate line", "Ctrl+D", {}, "duplicate_line"});
     palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
+    palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
+    palette_entries_.push_back({"sort lines z-a", "selection or whole file", {}, "sort_lines_desc"});
+    palette_entries_.push_back({"trim trailing whitespace", "selection or whole file", {}, "trim_whitespace"});
     palette_entries_.push_back({"toggle whitespace glyphs", "", {}, "whitespace"});
     palette_entries_.push_back({"clear console", "", {}, "clear_console"});
     palette_entries_.push_back({"copy console output", "", {}, "copy_output"});
@@ -2177,6 +2236,12 @@ void App::palette_activate(int match_index) {
         duplicate_current_line();
     } else if (chosen.command == "toggle_comment") {
         toggle_comment_current();
+    } else if (chosen.command == "sort_lines_asc") {
+        sort_lines_current(false);
+    } else if (chosen.command == "sort_lines_desc") {
+        sort_lines_current(true);
+    } else if (chosen.command == "trim_whitespace") {
+        trim_whitespace_current();
     } else if (chosen.command == "whitespace") {
         const int active = tabs_.active_index();
         if (active >= 0 && active < static_cast<int>(editors_.size())) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0 — 2026-12-15
+
+- Add line tools to the editor: `sort lines a-z`, `sort lines z-a` and `trim trailing whitespace` in the editor right-click menu and the command palette. They act on the lines the selection touches, or on the whole file when nothing is selected; nothing outside the block moves, the trailing newline stays put, the sort is stable and the selection is mapped onto the new text. Logic lives in `src/common/editops.cpp` with tests.
+- Add sandbox instance helpers: `FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `ClearAllChildren`, `GetAttributes` and `GetAttributeChangedSignal(name)` (fired on every `SetAttribute`). The core end-to-end test covers all six.
+
 ## 0.7.0 — 2026-12-15
 
 - Add auto-execute folder: `%APPDATA%\Caesium\autoexec` runs its `.lua`/`.luau` files in name order when the sandbox attaches, each logged (`autoexec · name`), with a 256 KiB per-file cap, a 32-file cap, a sidebar `autoexec on/off` row and a palette toggle persisted in `settings.json`. Scanning lives in `src/common/autoexec.cpp` with tests.

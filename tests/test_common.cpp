@@ -688,6 +688,50 @@ TEST(editops_typing_helpers) {
     CHECK(!pair_backspace("()", 3, '(').ok);
 }
 
+TEST(editops_sort_lines_and_trim_trailing_whitespace) {
+    using namespace cae::editops;
+    const std::string code = "local c = 3\nlocal a = 1\nlocal b = 2";
+    auto asc = sort_lines(code, 0, code.size(), false);
+    CHECK(asc.ok && asc.changed);
+    CHECK(asc.text == "local a = 1\nlocal b = 2\nlocal c = 3");
+    CHECK(asc.sel_start == 0 && asc.sel_end == asc.text.size());
+    // An empty selection sorts the whole document as well.
+    auto whole = sort_lines(code, 5, 5, false);
+    CHECK(whole.ok && whole.changed && whole.text == asc.text);
+    auto desc = sort_lines(code, 0, code.size(), true);
+    CHECK(desc.text == "local c = 3\nlocal b = 2\nlocal a = 1");
+    // Only the touched lines move; the trailing newline stays where it was.
+    const std::string partial = "z\nb\na\ntail\n";
+    auto some = sort_lines(partial, 0, partial.find("\ntail"), false);
+    CHECK(some.text == "a\nb\nz\ntail\n");
+    CHECK(some.sel_start == 0 && some.sel_end == 5);
+    // Already ordered: ok, nothing changed.
+    auto ordered = sort_lines("a\nb", 0, 3, false);
+    CHECK(ordered.ok && !ordered.changed && ordered.text == "a\nb");
+    // Equal lines keep their original order.
+    auto stable = sort_lines("b\nb\na", 0, 5, false);
+    CHECK(stable.text == "a\nb\nb");
+    CHECK(!sort_lines("a", 0, 5, false).ok);
+
+    const std::string messy = "local a = 1   \t\nlocal b = 2  \r\n  \nreturn a";
+    auto tidy = trim_trailing_whitespace(messy, 0, messy.size());
+    CHECK(tidy.ok && tidy.changed);
+    CHECK(tidy.text == "local a = 1\nlocal b = 2\n\nreturn a");
+    // Empty selection trims the whole document too.
+    auto tidy_all = trim_trailing_whitespace(messy, 4, 4);
+    CHECK(tidy_all.ok && tidy_all.text == tidy.text);
+    // Selection offsets past a trimmed line shift left by what was removed.
+    const std::string inside = "abc  \ndef";
+    auto shift = trim_trailing_whitespace(inside, 0, inside.find("def"));
+    CHECK(shift.ok && shift.changed && shift.text == "abc\ndef");
+    CHECK(shift.sel_end == 4);
+    // Nothing to trim: ok, unchanged, selection untouched.
+    auto clean = trim_trailing_whitespace("abc\ndef", 0, 3);
+    CHECK(clean.ok && !clean.changed && clean.text == "abc\ndef");
+    CHECK(clean.sel_start == 0 && clean.sel_end == 3);
+    CHECK(!trim_trailing_whitespace("abc", 0, 9).ok);
+}
+
 TEST(settings_io_round_trips_and_validates) {
     using namespace cae::settings_io;
     CHECK(valid_theme("carbon") && valid_theme("rgb") && valid_theme("light"));

@@ -229,6 +229,11 @@ private:
     void open_goto();
     void duplicate_current_line();
     void toggle_comment_current();
+    void sort_lines_current(bool descending);
+    void trim_whitespace_current();
+    // Byte range of the editor selection, or the cursor position when nothing
+    // is selected; the cursor is returned as the end of the range.
+    void selection_range(TextEditor& editor, const std::string& text, size_t& start, size_t& end);
     bool find_open_ = false;
     bool find_focus_ = false;
     bool replace_focus_ = false;

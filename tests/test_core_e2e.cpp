@@ -260,6 +260,48 @@ print("detached", folder:GetFullName())
     CHECK(contains(unc.logs, "event third 1"));
     CHECK(contains(unc.logs, "detached Silent"));
 
+    // Instance helpers: class lookups, ancestry, attribute signals and
+    // ClearAllChildren work on the sandbox instance tables.
+    const auto instance_helpers = run_script(
+        pipe, reader,
+        R"LUA(
+local holder = Instance.new("Folder")
+local nested = Instance.new("Folder")
+nested.Name = "Nested"
+nested.Parent = holder
+local part = Instance.new("Part")
+part.Name = "Child"
+part.Parent = nested
+print("byclass", holder:FindFirstChildOfClass("Folder") == nested,
+      holder:FindFirstChildOfClass("Part") == nil)
+print("whichisa", nested:FindFirstChildWhichIsA("BasePart").Name,
+      nested:FindFirstChildWhichIsA("Model") == nil)
+print("descendant", part:IsDescendantOf(holder), part:IsDescendantOf(nested),
+      nested:IsDescendantOf(part))
+local attributeHits = 0
+local attributeLink = part:GetAttributeChangedSignal("Health"):Connect(function()
+    attributeHits += 1
+end)
+part:SetAttribute("Health", 100)
+attributeLink:Disconnect()
+part:SetAttribute("Health", 50)
+local attributes = part:GetAttributes()
+print("attrs", attributeHits, part:GetAttribute("Health"), attributes.Health)
+holder:ClearAllChildren()
+print("cleared", #holder:GetChildren(), nested.Parent == nil, part.Parent == nested)
+part:Destroy()
+nested:Destroy()
+)LUA",
+        8000);
+    CHECK(instance_helpers.got_result);
+    CHECK(instance_helpers.result.find("ok") && instance_helpers.result.find("ok")->as_bool());
+    CHECK(contains(instance_helpers.logs, "byclass true true"));
+    CHECK(contains(instance_helpers.logs, "whichisa Child true"));
+    CHECK(contains(instance_helpers.logs, "descendant true true false"));
+    CHECK(contains(instance_helpers.logs, "attrs 1 50 50"));
+    CHECK(contains(instance_helpers.logs, "cleared 0 true true"));
+
+
     const auto broken = run_script(pipe, reader, "local x = ", 5000);
     CHECK(broken.got_result);
     CHECK(broken.result.find("ok") && !broken.result.find("ok")->as_bool());

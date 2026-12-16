@@ -1,3 +1,22 @@
+# CAESIUM 0.8.0
+
+Line tools in the editor and instance helpers in the sandbox. Player-side execution is still not in this build.
+
+## Line tools
+
+- `sort lines a-z`, `sort lines z-a` and `trim trailing whitespace` sit in the editor right-click menu and the command palette.
+- Each one acts on the lines the selection touches, or on the whole file when nothing is selected.
+- Text outside the block is untouched, the final newline is preserved and the sort is stable, so equal lines keep their order. The selection follows the edited text.
+- Helpers in `src/common/editops.cpp` with tests.
+
+## Sandbox instance helpers
+
+- `FindFirstChildOfClass(className)` and `FindFirstChildWhichIsA(className)` look up a direct child by class or by `IsA`.
+- `IsDescendantOf(ancestor)` walks the parent chain.
+- `ClearAllChildren()` detaches every direct child.
+- `GetAttributes()` returns a copy of the instance's attributes and `GetAttributeChangedSignal(name)` fires whenever `SetAttribute` writes that attribute.
+- Covered by the core end-to-end test.
+
 # CAESIUM 0.7.0
 
 Auto-execute folder, editor typing helpers, font zoom, settings export/import and a workspace script list. Player-side execution is still not in this build.

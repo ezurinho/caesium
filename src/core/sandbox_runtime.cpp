@@ -149,6 +149,19 @@ local function makeInstance(className)
     function object:SetAttribute(name, value)
         data["attr:" .. tostring(name)] = value
         signalFor(self, "Changed"):Fire("attr:" .. tostring(name))
+        signalFor(self, "attr:" .. tostring(name)):Fire()
+    end
+    function object:GetAttributeChangedSignal(name)
+        return signalFor(self, "attr:" .. tostring(name))
+    end
+    function object:GetAttributes()
+        local copy = {}
+        for key, value in pairs(data) do
+            if type(key) == "string" and key:sub(1, 5) == "attr:" then
+                copy[key:sub(6)] = value
+            end
+        end
+        return copy
     end
 
     object._children = children
@@ -173,6 +186,32 @@ local function makeInstance(className)
         for _, child in ipairs(children) do
             if child.Name == name then return child end
         end
+        return nil
+    end
+    function object:FindFirstChildOfClass(className)
+        for _, child in ipairs(children) do
+            if child.ClassName == className then return child end
+        end
+        return nil
+    end
+    function object:FindFirstChildWhichIsA(className)
+        for _, child in ipairs(children) do
+            if child:IsA(className) then return child end
+        end
+        return nil
+    end
+    function object:IsDescendantOf(ancestor)
+        local parent = self.Parent
+        while parent do
+            if parent == ancestor then return true end
+            parent = parent.Parent
+        end
+        return false
+    end
+    function object:ClearAllChildren()
+        local copy = {}
+        for index, child in ipairs(children) do copy[index] = child end
+        for _, child in ipairs(copy) do child.Parent = nil end
         return nil
     end
     function object:WaitForChild(name) return self:FindFirstChild(name) end

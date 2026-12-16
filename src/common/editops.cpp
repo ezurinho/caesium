@@ -36,6 +36,54 @@ bool is_commented(const std::string& line) {
     return line.size() >= indent + 2 && line[indent] == '-' && line[indent + 1] == '-';
 }
 
+// Byte range of the lines a selection touches: `start` is the first byte of
+// the first line, `end` sits on the last line's newline (or end of text). An
+// empty selection covers the whole document. A selection that ends at the very
+// start of a line does not touch that line.
+struct LineBlock {
+    size_t start = 0;
+    size_t end = 0;
+};
+
+LineBlock touched_lines(const std::string& text, size_t sel_start, size_t sel_end) {
+    LineBlock block;
+    if (sel_start > text.size()) sel_start = text.size();
+    if (sel_end > text.size()) sel_end = text.size();
+    if (sel_start > sel_end) std::swap(sel_start, sel_end);
+    if (sel_start == sel_end) {
+        block.start = 0;
+        block.end = text.size();
+        return block;
+    }
+    block.start = line_start_of(text, sel_start);
+    size_t last_probe = sel_end;
+    if (sel_end > sel_start && sel_end > 0 && text[sel_end - 1] == '\n') --last_probe;
+    block.end = line_end_of(text, last_probe);
+    return block;
+}
+
+std::vector<std::string> split_lines(const std::string& text, const LineBlock& block) {
+    std::vector<std::string> lines;
+    size_t pos = block.start;
+    while (true) {
+        const size_t end = line_end_of(text, pos);
+        if (end > block.end) break;
+        lines.push_back(text.substr(pos, end - pos));
+        if (end >= block.end || end >= text.size()) break;
+        pos = end + 1;
+    }
+    return lines;
+}
+
+std::string join_lines(const std::vector<std::string>& lines) {
+    std::string joined;
+    for (size_t index = 0; index < lines.size(); ++index) {
+        if (index > 0) joined.push_back('\n');
+        joined.append(lines[index]);
+    }
+    return joined;
+}
+
 } // namespace
 
 DupResult duplicate_line(const std::string& text, size_t cursor) {
@@ -142,6 +190,66 @@ CommentResult toggle_comment(const std::string& text, size_t sel_start, size_t s
     out.sel_start = map_offset(sel_start);
     out.sel_end = map_offset(sel_end);
     out.text = std::move(result);
+    return out;
+}
+
+LinesResult sort_lines(const std::string& text, size_t sel_start, size_t sel_end, bool descending) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    const LineBlock block = touched_lines(text, sel_start, sel_end);
+    std::vector<std::string> lines = split_lines(text, block);
+    std::string joined = join_lines(lines);
+    std::stable_sort(lines.begin(), lines.end(), [descending](const std::string& a, const std::string& b) {
+        return descending ? a > b : a < b;
+    });
+    const std::string sorted = join_lines(lines);
+    out.ok = true;
+    out.changed = sorted != joined;
+    out.text = text.substr(0, block.start) + sorted + text.substr(block.end);
+    out.sel_start = block.start;
+    out.sel_end = block.start + sorted.size();
+    return out;
+}
+
+LinesResult trim_trailing_whitespace(const std::string& text, size_t sel_start, size_t sel_end) {
+    LinesResult out;
+    if (sel_start > text.size() || sel_end > text.size()) return out;
+    const LineBlock block = touched_lines(text, sel_start, sel_end);
+    std::vector<std::string> lines = split_lines(text, block);
+
+    // Each removal is a run of trailing whitespace ending where the line ends;
+    // offsets past it shift left by that count when the selection is mapped.
+    std::vector<std::pair<size_t, size_t>> removals;
+    size_t pos = block.start;
+    bool changed = false;
+    for (std::string& line : lines) {
+        size_t keep = line.size();
+        while (keep > 0 && (line[keep - 1] == ' ' || line[keep - 1] == '\t' ||
+                            line[keep - 1] == '\r')) {
+            --keep;
+        }
+        const size_t original = line.size();
+        if (keep < original) {
+            removals.emplace_back(pos + keep, original - keep);
+            line.resize(keep);
+            changed = true;
+        }
+        pos += original + 1;  // the line plus the newline that follows it
+    }
+
+    const std::string trimmed = join_lines(lines);
+    out.ok = true;
+    out.changed = changed;
+    out.text = text.substr(0, block.start) + trimmed + text.substr(block.end);
+    auto map_offset = [&removals](size_t offset) {
+        for (const auto& [at, removed] : removals) {
+            if (offset > at + removed) offset -= removed;
+            else if (offset > at) offset = at;
+        }
+        return offset;
+    };
+    out.sel_start = map_offset(sel_start);
+    out.sel_end = map_offset(sel_end);
     return out;
 }
 

@@ -24,6 +24,27 @@ struct CommentResult {
 // the cursor cannot be clamped into the text.
 DupResult duplicate_line(const std::string& text, size_t cursor);
 
+struct LinesResult {
+    bool ok = false;
+    bool changed = false;
+    std::string text;
+    size_t sel_start = 0;
+    size_t sel_end = 0;
+};
+
+// Sorts the lines touched by [sel_start, sel_end) in byte order. An empty
+// selection sorts every line of the document. Lines keep their own text
+// (a trailing '\r' stays with its line); nothing outside the block moves and
+// the final newline is preserved. The sort is stable, so equal lines stay in
+// their original order. The selection is mapped onto the sorted block.
+LinesResult sort_lines(const std::string& text, size_t sel_start, size_t sel_end,
+                       bool descending);
+
+// Strips trailing spaces, tabs and carriage returns from the lines touched by
+// [sel_start, sel_end), or from every line when the selection is empty. The
+// selection is mapped onto the trimmed text.
+LinesResult trim_trailing_whitespace(const std::string& text, size_t sel_start, size_t sel_end);
+
 // Toggles Lua line comments ("-- ") on every line touched by the selection, or
 // on the cursor line when the selection is empty. Blank lines are left alone;
 // when all non-blank lines are already commented the marker is removed,
