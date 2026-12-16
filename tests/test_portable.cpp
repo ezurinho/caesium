@@ -1,8 +1,10 @@
 #include "harness.hpp"
 
 #include "common/bookmarks.hpp"
+#include "common/caseops.hpp"
 #include "common/color.hpp"
 #include "common/complete.hpp"
+#include "common/docstats.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
 #include "common/json.hpp"
@@ -435,3 +437,79 @@ TEST(line_tools_dedupe_and_length_sort) {
     CHECK(same.ok && !same.changed && same.text == "a\nbb\nccc\n");
 }
 
+
+TEST(caseops_convert_selection_and_document) {
+    const std::string doc = "hello World\nbye now";
+    const auto up = caseops::convert(doc, 0, 0, caseops::Mode::Upper);
+    CHECK(up.ok && up.changed && up.text == "HELLO WORLD\nBYE NOW");
+    CHECK(up.sel_start == 0 && up.sel_end == doc.size());
+    const auto up_again = caseops::convert(up.text, 0, 0, caseops::Mode::Upper);
+    CHECK(up_again.ok && !up_again.changed && up_again.text == up.text);
+
+    const std::string block = "one two\nthree four";
+    const auto sel = caseops::convert(block, 0, 7, caseops::Mode::Upper);
+    CHECK(sel.ok && sel.changed && sel.text == "ONE TWO\nthree four");
+    CHECK(sel.sel_start == 0 && sel.sel_end == 7);
+    const auto sel_lower = caseops::convert(sel.text, 0, 7, caseops::Mode::Lower);
+    CHECK(sel_lower.text == "one two\nthree four");
+
+    const auto title = caseops::convert("hello world\nfoo-bar_baz", 0, 0, caseops::Mode::Title);
+    CHECK(title.ok && title.text == "Hello World\nFoo-Bar_Baz");
+    const auto sentence = caseops::convert("tHis Is A Sentence. iS tHis Second?", 0, 0,
+                                          caseops::Mode::Sentence);
+    CHECK(sentence.ok && sentence.text == "This is a sentence. Is this second?");
+    const auto invert = caseops::convert("StArT mIxEd", 0, 0, caseops::Mode::Invert);
+    CHECK(invert.ok && invert.text == "sTaRt MiXeD");
+    const auto back = caseops::convert(invert.text, 0, 0, caseops::Mode::Invert);
+    CHECK(back.text == "StArT mIxEd");
+
+    // UTF-8 bytes and line endings are preserved, only ASCII letters change.
+    const auto utf8 = caseops::convert("h\xC3\xA9llo\r\nw\xC3\xB6rld", 0, 0, caseops::Mode::Upper);
+    CHECK(utf8.ok && utf8.changed && utf8.text == "H\xC3\xA9LLO\r\nW\xC3\xB6RLD");
+    CHECK(utf8.text.size() == std::string("h\xC3\xA9llo\r\nw\xC3\xB6rld").size());
+    const auto empty = caseops::convert("", 0, 0, caseops::Mode::Upper);
+    CHECK(empty.ok && !empty.changed && empty.text.empty());
+    // Out-of-range selections clamp to the document instead of overrunning it.
+    const auto clamped = caseops::convert("abc", 1, 99, caseops::Mode::Upper);
+    CHECK(clamped.ok && clamped.text == "aBC" && clamped.sel_start == 1 && clamped.sel_end == 3);
+    const auto past = caseops::convert("abc", 99, 150, caseops::Mode::Upper);
+    CHECK(past.ok && past.text == "ABC" && past.sel_start == 0 && past.sel_end == 3);
+    CHECK(std::string(caseops::op_name(caseops::Mode::Title)) == "case_title");
+    CHECK(std::string(caseops::label(caseops::Mode::Invert)) == "invert case");
+}
+
+TEST(docstats_counts_and_rows) {
+    const std::string text = "hello world\nsecond line here\n";
+    const auto stats = docstats::analyze(text);
+    CHECK(stats.lines == 2);
+    CHECK(stats.words == 5);
+    CHECK(stats.chars == 29);
+    CHECK(stats.bytes == 29);
+    CHECK(stats.chars_no_spaces == 24);
+    CHECK(stats.blank_lines == 0);
+    CHECK(stats.longest_line == 16 && stats.longest_line_number == 2);
+    CHECK(stats.average_line > 14.4 && stats.average_line < 14.6);
+    CHECK(stats.non_ascii == 0);
+    CHECK(docstats::summary(stats) == "2 lines · 5 words · 29 chars");
+
+    const auto blanks = docstats::analyze("a\n\nb");
+    CHECK(blanks.lines == 3 && blanks.blank_lines == 1 && blanks.words == 2);
+    CHECK(blanks.longest_line == 1 && blanks.longest_line_number == 1);
+
+    const auto crlf = docstats::analyze("ab\r\ncdef\r\n");
+    CHECK(crlf.lines == 2 && crlf.longest_line == 4 && crlf.longest_line_number == 2);
+    CHECK(crlf.bytes == 10 && crlf.chars == 10 && crlf.chars_no_spaces == 6);
+
+    const auto utf8 = docstats::analyze("h\xC3\xA9");
+    CHECK(utf8.bytes == 3 && utf8.chars == 2 && utf8.non_ascii == 1 && utf8.words == 1);
+
+    const auto empty = docstats::analyze("");
+    CHECK(empty.lines == 0 && empty.words == 0 && empty.chars == 0);
+    CHECK(docstats::summary(empty) == "0 lines · 0 words · 0 chars");
+    const auto rows = docstats::rows(empty);
+    CHECK(rows.size() == 9);
+    CHECK(rows[0].first == "lines" && rows[0].second == "0");
+    CHECK(rows[6].first == "longest line" && rows[6].second == "0 chars");
+    const auto full_rows = docstats::rows(stats);
+    CHECK(full_rows[6].second == "16 chars · line 2");
+}

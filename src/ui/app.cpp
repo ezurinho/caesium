@@ -2,7 +2,9 @@
 #include "ui/fonts.hpp"
 
 #include "common/bookmarks.hpp"
+#include "common/caseops.hpp"
 #include "common/complete.hpp"
+#include "common/docstats.hpp"
 #include "common/editops.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
@@ -881,6 +883,13 @@ void App::draw_chrome() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceHover));
     if (ImGui::Button(update_label.c_str(), ImVec2(124, 28))) updates_open_ = true;
     ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+        // Short changelog on the chip: the first line of the release notes.
+        std::string headline = update.notes;
+        const size_t newline = headline.find('\n');
+        if (newline != std::string::npos) headline.resize(newline);
+        if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+    }
     draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
                                  ImGui::GetItemRectMin().y + 14),
                           3.0f, phase_color(theme, update.phase));
@@ -1297,6 +1306,15 @@ void App::draw_editor() {
             if (ImGui::MenuItem("functions in file...", "Ctrl+Shift+O")) open_outline();
             if (ImGui::MenuItem("duplicate line", "Ctrl+D")) duplicate_current_line();
             if (ImGui::MenuItem("toggle comment", "Ctrl+/")) toggle_comment_current();
+            ImGui::Separator();
+            if (ImGui::MenuItem("uppercase", "Ctrl+Shift+U")) caseops_current(caseops::Mode::Upper);
+            if (ImGui::MenuItem("lowercase", "Ctrl+Shift+L")) caseops_current(caseops::Mode::Lower);
+            if (ImGui::MenuItem("title case")) caseops_current(caseops::Mode::Title);
+            if (ImGui::MenuItem("sentence case")) caseops_current(caseops::Mode::Sentence);
+            if (ImGui::MenuItem("invert case", "Ctrl+Shift+I")) caseops_current(caseops::Mode::Invert);
+            ImGui::Separator();
+            if (ImGui::MenuItem("document statistics...")) open_stats();
+            ImGui::Separator();
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
             if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
             if (ImGui::MenuItem("sort lines by length")) sort_lines_by_length_current();
@@ -1541,7 +1559,14 @@ void App::draw_updates_modal() {
             ImGui::ProgressBar(pulse, ImVec2(-1, 6), "");
         }
         ImGui::Separator();
-
+        if (!snapshot.notes.empty()) {
+            std::string headline = snapshot.notes;
+            const size_t newline = headline.find('\n');
+            if (newline != std::string::npos) headline.resize(newline);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextWrapped("%s", headline.c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::BeginChild("##notes", ImVec2(0, 196), false);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
         ImGui::TextWrapped("%s", snapshot.notes.empty() ? "No release notes loaded yet." : snapshot.notes.c_str());
@@ -2658,6 +2683,12 @@ void App::palette_refresh() {
     palette_entries_.push_back({"sort lines by length", "selection or whole file", {}, "sort_lines_len"});
     palette_entries_.push_back({"remove duplicate lines", "selection or whole file", {}, "dedupe_lines"});
     palette_entries_.push_back({"trim trailing whitespace", "selection or whole file", {}, "trim_whitespace"});
+    palette_entries_.push_back({"uppercase", "Ctrl+Shift+U · selection or whole file", {}, "case_upper"});
+    palette_entries_.push_back({"lowercase", "Ctrl+Shift+L · selection or whole file", {}, "case_lower"});
+    palette_entries_.push_back({"title case", "selection or whole file", {}, "case_title"});
+    palette_entries_.push_back({"sentence case", "selection or whole file", {}, "case_sentence"});
+    palette_entries_.push_back({"invert case", "Ctrl+Shift+I · selection or whole file", {}, "case_invert"});
+    palette_entries_.push_back({"document statistics...", "lines, words, chars, bytes, longest line", {}, "stats"});
     palette_entries_.push_back({"move lines up", "Alt+Up", {}, "move_lines_up"});
     palette_entries_.push_back({"move lines down", "Alt+Down", {}, "move_lines_down"});
     palette_entries_.push_back({"indent lines", "Ctrl+]", {}, "indent_lines"});
@@ -2822,6 +2853,18 @@ void App::palette_activate(int match_index) {
         dedupe_lines_current();
     } else if (chosen.command == "trim_whitespace") {
         trim_whitespace_current();
+    } else if (chosen.command == "case_upper") {
+        caseops_current(caseops::Mode::Upper);
+    } else if (chosen.command == "case_lower") {
+        caseops_current(caseops::Mode::Lower);
+    } else if (chosen.command == "case_title") {
+        caseops_current(caseops::Mode::Title);
+    } else if (chosen.command == "case_sentence") {
+        caseops_current(caseops::Mode::Sentence);
+    } else if (chosen.command == "case_invert") {
+        caseops_current(caseops::Mode::Invert);
+    } else if (chosen.command == "stats") {
+        open_stats();
     } else if (chosen.command == "move_lines_up") {
         move_lines_current(-1);
     } else if (chosen.command == "move_lines_down") {
@@ -3346,6 +3389,11 @@ bool App::repeat_transform(const cae::txn::Entry& entry) {
     else if (entry.op == "final_newline") final_newline_current(true);
     else if (entry.op == "final_no_newline") final_newline_current(false);
     else if (entry.op == "comment") toggle_comment_current();
+    else if (entry.op == "case_upper") caseops_current(caseops::Mode::Upper);
+    else if (entry.op == "case_lower") caseops_current(caseops::Mode::Lower);
+    else if (entry.op == "case_title") caseops_current(caseops::Mode::Title);
+    else if (entry.op == "case_sentence") caseops_current(caseops::Mode::Sentence);
+    else if (entry.op == "case_invert") caseops_current(caseops::Mode::Invert);
     else return false;
     return true;
 }
@@ -3425,6 +3473,138 @@ void App::draw_history_modal() {
     }
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
+}
+
+void App::caseops_current(caseops::Mode mode) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const size_t cursor_offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    // An empty selection converts the whole document, like the line tools.
+    const bool whole_document = start == end;
+    const caseops::Result result = caseops::convert(text, start, end, mode);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(caseops::unchanged_text(mode));
+        return;
+    }
+    editor.SetText(result.text);
+    if (whole_document) {
+        editor.SetCursorPosition(coordinates_for_offset(result.text, cursor_offset));
+    } else {
+        const TextEditor::Coordinates start_pos =
+            coordinates_for_offset(result.text, result.sel_start);
+        const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+        editor.SetSelection(start_pos, end_pos);
+        editor.SetCursorPosition(end_pos);
+    }
+    sync_active_tab();
+    touch_state();
+    toast(std::string("converted to ") + caseops::label(mode));
+    record_transform(caseops::op_name(mode), caseops::label(mode), {}, before, now_ms() - t0);
+}
+
+void App::open_stats() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return;
+    }
+    stats_ = docstats::analyze(editor_at(index).GetText());
+    stats_open_ = true;
+    presets_open_ = false;
+    history_open_ = false;
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    tab_search_open_ = false;
+    goto_open_ = false;
+    const EditorTab* tab = tabs_.active();
+    stats_status_ = (tab ? tab->name : std::string("untitled")) + " · " + docstats::summary(stats_);
+}
+
+void App::draw_stats_modal() {
+    if (!stats_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(430.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(400.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
+    if (ImGui::Begin("##stats", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("document statistics");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", stats_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        ImGui::BeginChild("##stats-rows", ImVec2(0, height - 120.0f), false);
+        for (const auto& row : docstats::rows(stats_)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextUnformatted(row.first.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 150.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(row.second.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+        if (ImGui::Button("close", ImVec2(90, 26))) stats_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) stats_open_ = false;
+        ImGui::End();
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void App::preview_caseops() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText("local PlayerName = getname()\nlocal TargetPart = findpart()\nprint(PlayerName, TargetPart)\n");
+    editor.SetSelection(TextEditor::Coordinates(0, 0), TextEditor::Coordinates(2, 0));
+    caseops_current(caseops::Mode::Upper);
+    toasts_.clear();
+}
+
+void App::preview_stats() {
+    presets_open_ = false;
+    history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    open_stats();
+    toasts_.clear();
 }
 
 bool App::preview_history() {
@@ -3769,6 +3949,7 @@ void App::frame() {
     draw_tab_search();
     draw_presets_modal();
     draw_history_modal();
+    draw_stats_modal();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
@@ -3824,6 +4005,9 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F2)) toggle_bookmark();
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) bookmark_step(ImGui::GetIO().KeyShift ? -1 : 1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O)) open_outline();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_U)) caseops_current(caseops::Mode::Upper);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_L)) caseops_current(caseops::Mode::Lower);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_I)) caseops_current(caseops::Mode::Invert);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_UpArrow)) move_lines_current(-1);

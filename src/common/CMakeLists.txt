@@ -18,12 +18,15 @@ add_library(caesium-common STATIC
     editops.cpp
     autoexec.cpp
     settings_io.cpp
-    update_feed.cpp
+    update_feed.cpp
+
     workspace_presets.cpp
     transform_history.cpp
     runqueue.cpp
     bookmarks.cpp
-    outline.cpp)
+    outline.cpp
+    caseops.cpp
+    docstats.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

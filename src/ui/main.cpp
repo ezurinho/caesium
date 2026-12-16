@@ -377,6 +377,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             if (!app.preview_history()) ++failures;
             draw(3);
             if (!capture(L"-history")) ++failures;
+            // Case conversion tools: uppercase applied to a two-line selection.
+            app.preview_caseops();
+            draw(3);
+            if (!capture(L"-case")) ++failures;
+            // Document statistics: lines, words, chars, bytes and longest line.
+            app.preview_stats();
+            draw(3);
+            if (!capture(L"-stats")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

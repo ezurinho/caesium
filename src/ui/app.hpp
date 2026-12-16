@@ -2,7 +2,9 @@
 
 #include "common/autoexec.hpp"
 #include "common/bookmarks.hpp"
+#include "common/caseops.hpp"
 #include "common/complete.hpp"
+#include "common/docstats.hpp"
 #include "common/frame.hpp"
 #include "common/outline.hpp"
 #include "common/search.hpp"
@@ -100,6 +102,8 @@ public:
     void preview_queue();
     bool preview_history();
     void preview_line_tools();
+    void preview_caseops();
+    void preview_stats();
     void preview_bookmarks();
     void preview_outline();
 
@@ -340,6 +344,9 @@ private:
     void queue_clear();
     void open_history();
     void draw_history_modal();
+    void caseops_current(caseops::Mode mode);
+    void open_stats();
+    void draw_stats_modal();
     void save_history_file();
     void record_transform(const std::string& op, const std::string& label,
                           const std::string& param, size_t bytes_before, double ms);
@@ -363,6 +370,11 @@ private:
     std::vector<cae::txn::Entry> history_;
     bool history_open_ = false;
     std::string history_status_;
+
+    // Document statistics: lines, words, chars, bytes and longest line.
+    bool stats_open_ = false;
+    docstats::Stats stats_;
+    std::string stats_status_;
 
     // Workspace run queue: pending/running/done scripts with progress.
     cae::runqueue::Queue run_queue_;

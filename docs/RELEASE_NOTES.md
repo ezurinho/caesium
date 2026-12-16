@@ -1,3 +1,26 @@
+# CAESIUM 0.16.0
+
+Case conversion tools and a document statistics panel for the editor. Player-side execution is still not in this build.
+
+## Case conversion
+
+- `uppercase` (`Ctrl+Shift+U`), `lowercase` (`Ctrl+Shift+L`), `title case`, `sentence case` and `invert case` (`Ctrl+Shift+I`) in the editor right-click menu and the command palette.
+- They act on the selection, or on the whole document when nothing is selected. Only ASCII letters are rewritten, so UTF-8 bytes and CR/LF line endings keep their exact length and the selection maps back onto the converted range.
+- An unchanged block reports `already uppercase` / `already lowercase` and every conversion records an edit-history entry whose `repeat` applies it again.
+
+## Document statistics
+
+- `document statistics...` in the palette or the editor right-click menu opens a read-only panel for the active tab: lines, words, characters, characters without spaces, bytes, blank lines, longest line with its line number, average line length and non-ASCII character count.
+- Characters are UTF-8 code points; the CR of a CRLF line does not count as a column and a trailing newline does not open an extra line.
+
+## Updates chip
+
+- The update chip shows the first line of the release notes on hover and the updates modal leads with the same one-line changelog above the full notes.
+
+## Render pass
+
+- New `-case` and `-stats` captures at 1920x1080, 1366x768, 1280x720 and 1024x768 (76 frames).
+
 # CAESIUM 0.15.0
 
 Edit history for the editor: every conversion records size before and after, time and a repeat action. Player-side execution is still not in this build.

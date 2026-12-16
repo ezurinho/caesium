@@ -11,7 +11,8 @@ bool repeatable(const std::string& op) {
     return op == "sort_az" || op == "sort_za" || op == "sort_length" ||
            op == "dedupe" || op == "trim" || op == "line_lf" || op == "line_crlf" ||
            op == "final_newline" || op == "final_no_newline" || op == "comment" ||
-           op == "replace_all";
+           op == "replace_all" || op == "case_upper" || op == "case_lower" ||
+           op == "case_title" || op == "case_sentence" || op == "case_invert";
 }
 
 bool add(std::vector<Entry>& list, Entry entry) {
