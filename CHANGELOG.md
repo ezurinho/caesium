@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.0 — 2026-12-16
+
+- Add **replace preview**: the find bar gains a `preview` button (and the palette `replace preview...`) that opens a modal with the exact match count, affected lines, up to four `line N · "before" -> "after"` rows and an honest `no matches · nothing would change` state; `apply all` runs the real replace-all path, records the history entry and closes the modal. Pure logic `replace::preview` in `src/common/replace.cpp` with portable tests.
+- Add **run queue history**: every finished workspace queue job is appended newest first with name, ok/failed, wall duration and local clock time, persisted in `queue_history.json` (capped at 30, junk-safe JSON). The sidebar `runs · N` button or palette `run queue history...` opens a modal listing jobs; `retry` re-queues one and starts it when idle, `clear` empties the list. Pure module `src/common/queue_history.cpp` with portable tests.
+- `caesium.exe --render` adds `-replacepreview` and `-qhistory` captures at all four sizes (88 frames).
+
 ## 0.17.0 — 2026-12-16
 
 - Add **encoding & bom** in the palette and editor scroll menu: a modal shows the detected encoding (`utf-8`, `utf-8 bom`, `utf-16 le/be`, `invalid utf-8`), BOM size, UTF-8 validity, NUL bytes, character count, non-ASCII bytes and line endings (`lf`, `crlf`, `mixed`). Actions `strip bom`, `add utf-8 bom` and `decode utf-16` rewrite the active tab only when eligible, report a lowercase status, refuse invalid UTF-8 or UTF-16 with a reason, and record repeatable `enc_*` history entries. The status bar shows a small badge for BOM/UTF-16/invalid files. Logic in `src/common/encoding.cpp` with portable tests.

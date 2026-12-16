@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace cae::replace {
 
@@ -29,5 +30,23 @@ Result replace_all(const std::string& text, const std::string& needle,
 // input text untouched.
 Result replace_next(const std::string& text, size_t cursor, const std::string& needle,
                     const std::string& replacement, bool match_case);
+
+// Dry-run summary of replace all: how many matches, on how many distinct
+// lines, and up to `max_rows` examples (1-based line number, matched text and
+// replacement). Nothing is modified. Empty needle gives an empty preview.
+struct PreviewRow {
+    size_t line = 0;
+    std::string before;
+    std::string after;
+};
+
+struct Preview {
+    size_t count = 0;
+    size_t lines = 0;
+    std::vector<PreviewRow> rows;
+};
+
+Preview preview(const std::string& text, const std::string& needle,
+                const std::string& replacement, bool match_case, size_t max_rows = 4);
 
 } // namespace cae::replace

@@ -6,6 +6,8 @@
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
 #include "common/encoding.hpp"
+#include "common/queue_history.hpp"
+#include "common/replace.hpp"
 #include "common/frame.hpp"
 #include "common/outline.hpp"
 #include "common/search.hpp"
@@ -106,6 +108,8 @@ public:
     void preview_caseops();
     void preview_stats();
     void preview_encoding();
+    void preview_replace_preview();
+    void preview_queue_history();
     void preview_bookmarks();
     void preview_outline();
 
@@ -121,6 +125,13 @@ private:
     void draw_toasts();
     void draw_theme_popup();
     void draw_encoding_modal();
+    void draw_replace_preview_modal();
+    void draw_queue_history_modal();
+    void open_replace_preview();
+    void open_queue_history();
+    void save_queue_history_file();
+    void record_queue_finish(const std::string& name, const std::string& path, bool ok);
+    void retry_queue_entry(const cae::qh::Entry& entry);
     void maybe_autosave();
 
     // Completion popup (Ctrl+Space).
@@ -282,6 +293,9 @@ private:
     std::string find_buffer_;
     std::string replace_buffer_;
     std::string find_status_;
+    bool replace_preview_open_ = false;
+    cae::replace::Preview replace_preview_;
+    std::string replace_preview_query_;
     bool goto_open_ = false;
     bool goto_focus_ = false;
     std::string goto_query_;
@@ -396,6 +410,10 @@ private:
     cae::runqueue::Queue run_queue_;
     std::atomic<bool> queue_advance_pending_{false};
     std::atomic<bool> last_exec_ok_{true};
+    std::vector<cae::qh::Entry> queue_history_;
+    bool queue_history_open_ = false;
+    std::string queue_history_status_;
+    double queue_job_started_ms_ = 0.0;
 };
 
 } // namespace cae::ui

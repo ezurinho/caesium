@@ -15,6 +15,7 @@
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
+#include "common/queue_history.hpp"
 #include "common/search.hpp"
 #include "common/version.hpp"
 #include "common/workspace_presets.hpp"
@@ -286,6 +287,11 @@ void App::load_state() {
         std::vector<cae::txn::Entry> loaded;
         if (cae::txn::from_json(*text, loaded, history_error)) history_ = std::move(loaded);
     }
+    if (const auto text = paths::read_text(paths::join(root, L"queue_history.json"))) {
+        std::string queue_error;
+        std::vector<cae::qh::Entry> loaded;
+        if (cae::qh::from_json(*text, loaded, queue_error)) queue_history_ = std::move(loaded);
+    }
 }
 
 void App::save_state() {
@@ -307,6 +313,7 @@ void App::save_state() {
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
     save_presets_file();
     save_history_file();
+    save_queue_history_file();
     state_save_pending_ = false;
 }
 
@@ -1120,6 +1127,9 @@ void App::draw_sidebar() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("save or apply workspace presets");
     if (ImGui::SmallButton(("history · " + std::to_string(history_.size())).c_str())) open_history();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("edit history · size before and after · repeat");
+    ImGui::SameLine();
+    if (ImGui::SmallButton(("runs · " + std::to_string(queue_history_.size())).c_str())) open_queue_history();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("run queue history · duration and retry");
 
     ImGui::Dummy(ImVec2(0, 6));
     draw_section_label(theme, "output");
@@ -1863,6 +1873,9 @@ void App::draw_find_bar() {
         ImGui::TextUnformatted(find_status_.c_str());
     }
     ImGui::PopStyleColor();
+    ImGui::SetCursorPos(ImVec2(width - 88.0f, 62.0f));
+    if (ImGui::SmallButton("preview")) open_replace_preview();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("replace preview · matches, lines and rows");
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -2743,6 +2756,9 @@ void App::palette_refresh() {
     palette_entries_.push_back({"import presets", "workspace/caesium-presets.json", {}, "import_presets"});
     palette_entries_.push_back({"queue workspace scripts", "run every workspace script in order", {}, "queue_workspace"});
     palette_entries_.push_back({"clear run queue", "", {}, "queue_clear"});
+    palette_entries_.push_back({"run queue history...", "finished jobs with duration and retry", {}, "queue_history"});
+    palette_entries_.push_back({"clear run queue history", "", {}, "queue_history_clear"});
+    palette_entries_.push_back({"replace preview...", "matches, lines and before/after rows", {}, "replace_preview"});
     palette_entries_.push_back({"edit history...", "size before/after, time and repeat", {}, "history"});
     palette_entries_.push_back({"clear edit history", "", {}, "history_clear"});
     palette_entries_.push_back({"next tab", "Ctrl+Tab", {}, "next_tab"});
@@ -2961,6 +2977,15 @@ void App::palette_activate(int match_index) {
         queue_workspace_scripts();
     } else if (chosen.command == "queue_clear") {
         queue_clear();
+    } else if (chosen.command == "queue_history") {
+        open_queue_history();
+    } else if (chosen.command == "queue_history_clear") {
+        const bool had = !queue_history_.empty();
+        cae::qh::clear(queue_history_);
+        save_queue_history_file();
+        toast(had ? "queue history cleared" : "queue history is empty");
+    } else if (chosen.command == "replace_preview") {
+        open_replace_preview();
     } else if (chosen.command == "history") {
         open_history();
     } else if (chosen.command == "history_clear") {
@@ -3296,6 +3321,7 @@ void App::queue_start_next() {
         const auto text = paths::read_text(wide(job->path));
         if (!text || text->empty() || text->size() > proto::kMaxScriptBytes) {
             push("error", "queue: cannot read " + job->name + " (missing, empty or over 1 MiB)");
+            record_queue_finish(job->name, job->path, false);
             cae::runqueue::finish_current(run_queue_, false);
             if (!cae::runqueue::start_next(run_queue_)) {
                 queue_finish_notice();
@@ -3307,6 +3333,7 @@ void App::queue_start_next() {
         sync_active_tab();
         if (!write_frame(proto::encode(proto::MessageType::Execute, *text))) {
             push("error", "queue: could not send " + job->name);
+            record_queue_finish(job->name, job->path, false);
             cae::runqueue::finish_current(run_queue_, false);
             if (!cae::runqueue::start_next(run_queue_)) {
                 queue_finish_notice();
@@ -3320,6 +3347,7 @@ void App::queue_start_next() {
         }
         executing_ = true;
         last_exec_ok_ = true;
+        queue_job_started_ms_ = now_ms();
         set_result("queue · " + job->name + "...", 0.0);
         return;
     }
@@ -3793,6 +3821,312 @@ void App::maybe_autosave() {
     toast("autosaved " + tab->name);
 }
 
+void App::open_replace_preview() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return;
+    }
+    if (find_buffer_.empty()) {
+        find_status_ = "enter text to find";
+        toast("enter text to find", true);
+        return;
+    }
+    const std::string text = editor_at(index).GetText();
+    replace_preview_ = replace::preview(text, find_buffer_, replace_buffer_, find_match_case_, 4);
+    replace_preview_query_ = "\"" + find_buffer_ + "\" -> \"" + replace_buffer_ + "\" · " +
+                             (find_match_case_ ? "case on" : "case off");
+    replace_preview_open_ = true;
+    queue_history_open_ = false;
+    encoding_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+}
+
+void App::draw_replace_preview_modal() {
+    if (!replace_preview_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(540.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    if (ImGui::Begin("##replace-preview", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("replace preview");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", replace_preview_query_.c_str());
+        const std::string summary =
+            replace_preview_.count == 0
+                ? "no matches · nothing would change"
+                : std::to_string(replace_preview_.count) +
+                      (replace_preview_.count == 1 ? " match on " : " matches on ") +
+                      std::to_string(replace_preview_.lines) +
+                      (replace_preview_.lines == 1 ? " line" : " lines") +
+                      " · apply all replaces every match";
+        ImGui::TextWrapped("%s", summary.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        ImGui::BeginChild("##replace-preview-rows", ImVec2(0, height - 150.0f), false);
+        if (replace_preview_.rows.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextWrapped("no rows to show");
+            ImGui::PopStyleColor();
+        }
+        for (const auto& row : replace_preview_.rows) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::Text("line %zu", row.line);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(78.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            const std::string text = "\"" + row.before + "\" -> \"" + row.after + "\"";
+            ImGui::TextWrapped("%s", text.c_str());
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::Separator();
+        }
+        if (replace_preview_.count > replace_preview_.rows.size()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextWrapped("showing first %zu of %zu", replace_preview_.rows.size(),
+                               replace_preview_.count);
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+        ImGui::BeginDisabled(replace_preview_.count == 0);
+        if (ImGui::Button("apply all", ImVec2(92, 26))) {
+            replace_all_matches();
+            replace_preview_open_ = false;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("close", ImVec2(78, 26))) replace_preview_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) replace_preview_open_ = false;
+        ImGui::End();
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void App::save_queue_history_file() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    std::string error;
+    paths::write_text(paths::join(root, L"queue_history.json"), cae::qh::to_json(queue_history_), error);
+}
+
+void App::record_queue_finish(const std::string& name, const std::string& path, bool ok) {
+    if (name.empty() || path.empty()) return;
+    cae::qh::Entry entry;
+    entry.name = name;
+    entry.path = path;
+    entry.ok = ok;
+    entry.ms = queue_job_started_ms_ > 0.0 ? std::max(0.0, now_ms() - queue_job_started_ms_) : 0.0;
+    queue_job_started_ms_ = 0.0;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    char clock[16] = {};
+    std::snprintf(clock, sizeof(clock), "%02u:%02u:%02u", now.wHour, now.wMinute, now.wSecond);
+    entry.at = clock;
+    if (!cae::qh::add(queue_history_, std::move(entry))) return;
+    save_queue_history_file();
+    if (queue_history_open_) {
+        queue_history_status_ = std::to_string(queue_history_.size()) + " finished jobs · retry re-queues one";
+    }
+}
+
+void App::open_queue_history() {
+    queue_history_open_ = true;
+    replace_preview_open_ = false;
+    encoding_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    queue_history_status_ = queue_history_.empty()
+                                ? "no finished jobs yet · run a script from the workspace queue"
+                                : std::to_string(queue_history_.size()) +
+                                      " finished jobs · retry re-queues one";
+}
+
+void App::retry_queue_entry(const cae::qh::Entry& entry) {
+    if (entry.path.empty()) return;
+    if (!cae::runqueue::enqueue(run_queue_, entry.name, entry.path)) {
+        push("warn", "queue: already listed · " + entry.name);
+        toast("already in the run queue", true);
+        return;
+    }
+    push("app", "queued · " + entry.name);
+    toast("queued · " + entry.name);
+    queue_history_open_ = false;
+    if (!run_queue_.active) {
+        if (!cae::runqueue::start_next(run_queue_)) return;
+        queue_start_next();
+    }
+}
+
+void App::draw_queue_history_modal() {
+    if (!queue_history_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(540.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    int retry_index = -1;
+    if (ImGui::Begin("##queue-history", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("run queue history");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", queue_history_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        if (queue_history_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextWrapped("no finished jobs yet · run a script from the workspace queue");
+            ImGui::PopStyleColor();
+        }
+        const float list_height = height - 132.0f;
+        ImGui::BeginChild("##queue-history-list", ImVec2(0, list_height), false);
+        for (size_t i = 0; i < queue_history_.size(); ++i) {
+            const auto& entry = queue_history_[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(entry.name.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 66.0f);
+            if (ImGui::SmallButton("retry")) retry_index = static_cast<int>(i);
+            ImGui::PushStyleColor(ImGuiCol_Text, entry.ok ? color_of(theme, ThemeField::TextFaint)
+                                                          : color_of(theme, ThemeField::Danger));
+            const std::string detail = std::string(entry.ok ? "ok" : "failed") + " · " +
+                                       cae::qh::duration_text(entry.ms) +
+                                       (entry.at.empty() ? "" : " · " + entry.at) + " · " +
+                                       entry.path;
+            ImGui::TextWrapped("%s", detail.c_str());
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0, 3));
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::BeginDisabled(queue_history_.empty());
+        if (ImGui::Button("clear", ImVec2(90, 26))) {
+            cae::qh::clear(queue_history_);
+            save_queue_history_file();
+            queue_history_status_ = "queue history cleared";
+            toast("queue history cleared");
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("close", ImVec2(80, 26))) queue_history_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) queue_history_open_ = false;
+        ImGui::End();
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    if (retry_index >= 0 && retry_index < static_cast<int>(queue_history_.size())) {
+        const cae::qh::Entry entry = queue_history_[static_cast<size_t>(retry_index)];
+        retry_queue_entry(entry);
+    }
+}
+
+void App::preview_replace_preview() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    encoding_open_ = false;
+    queue_history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText("local function greet(name)\n  print(\"hello\", name)\n  print(\"ready\")\nend\n");
+    sync_active_tab();
+    find_open_ = true;
+    find_focus_ = false;
+    replace_focus_ = false;
+    find_buffer_ = "print";
+    replace_buffer_ = "warn";
+    find_match_case_ = true;
+    open_replace_preview();
+    toasts_.clear();
+}
+
+void App::preview_queue_history() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    encoding_open_ = false;
+    replace_preview_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    queue_history_.clear();
+    cae::qh::Entry a;
+    a.name = "hello.lua";
+    a.path = "workspace/hello.lua";
+    a.ok = true;
+    a.ms = 42.0;
+    a.at = "12:04:10";
+    cae::qh::add(queue_history_, a);
+    cae::qh::Entry b;
+    b.name = "tasks.lua";
+    b.path = "workspace/tasks.lua";
+    b.ok = false;
+    b.ms = 310.0;
+    b.at = "12:04:11";
+    cae::qh::add(queue_history_, b);
+    cae::qh::Entry c;
+    c.name = "instance.lua";
+    c.path = "workspace/instance.lua";
+    c.ok = true;
+    c.ms = 1200.0;
+    c.at = "12:04:14";
+    cae::qh::add(queue_history_, c);
+    open_queue_history();
+    toasts_.clear();
+}
+
 void App::preview_encoding() {
     presets_open_ = false;
     history_open_ = false;
@@ -4093,7 +4427,12 @@ void App::frame() {
     if (!state_load_attempted_) load_state();
     drain_actions();
     if (queue_advance_pending_.exchange(false) && run_queue_.active) {
-        cae::runqueue::finish_current(run_queue_, last_exec_ok_.load());
+        const cae::runqueue::Job* done = cae::runqueue::current_job(run_queue_);
+        const std::string done_name = done ? done->name : std::string();
+        const std::string done_path = done ? done->path : std::string();
+        const bool done_ok = last_exec_ok_.load();
+        cae::runqueue::finish_current(run_queue_, done_ok);
+        record_queue_finish(done_name, done_path, done_ok);
         if (cae::runqueue::start_next(run_queue_)) {
             queue_start_next();
         } else {
@@ -4156,6 +4495,8 @@ void App::frame() {
     draw_history_modal();
     draw_stats_modal();
     draw_encoding_modal();
+    draw_replace_preview_modal();
+    draw_queue_history_modal();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The

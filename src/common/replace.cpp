@@ -80,4 +80,38 @@ Result replace_next(const std::string& text, size_t cursor, const std::string& n
     return result;
 }
 
+Preview preview(const std::string& text, const std::string& needle,
+                const std::string& replacement, bool match_case, size_t max_rows) {
+    Preview out;
+    if (needle.empty()) return out;
+    const std::string haystack = match_case ? text : lower_ascii(text);
+    const std::string target = match_case ? needle : lower_ascii(needle);
+    size_t position = 0;
+    size_t last_line = 0;
+    bool has_line = false;
+    while (position < haystack.size()) {
+        const size_t found = haystack.find(target, position);
+        if (found == std::string::npos) break;
+        ++out.count;
+        size_t line = 1;
+        for (size_t i = 0; i < found; ++i) {
+            if (text[i] == '\n') ++line;
+        }
+        if (!has_line || line != last_line) {
+            ++out.lines;
+            last_line = line;
+            has_line = true;
+        }
+        if (out.rows.size() < max_rows) {
+            PreviewRow row;
+            row.line = line;
+            row.before = text.substr(found, target.size());
+            row.after = replacement;
+            out.rows.push_back(std::move(row));
+        }
+        position = found + target.size();
+    }
+    return out;
+}
+
 } // namespace cae::replace

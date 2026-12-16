@@ -389,6 +389,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_encoding();
             draw(3);
             if (!capture(L"-encoding")) ++failures;
+            // Replace preview: matches, affected lines and before/after rows.
+            app.preview_replace_preview();
+            draw(3);
+            if (!capture(L"-replacepreview")) ++failures;
+            // Run queue history: finished jobs with duration and retry.
+            app.preview_queue_history();
+            draw(3);
+            if (!capture(L"-qhistory")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

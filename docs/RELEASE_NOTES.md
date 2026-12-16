@@ -1,3 +1,23 @@
+# CAESIUM 0.18.0
+
+Replace preview and run queue history for the editor. Player-side execution is still not in this build.
+
+## Replace preview
+
+- The find bar has a `preview` button beside the match count; `replace preview...` in the command palette opens the same modal.
+- The modal shows the query (`"find" -> "replace" · case on/off`), `N matches on M lines`, and up to four `line N · "before" -> "after"` rows. No match reads `no matches · nothing would change` and disables `apply all`.
+- `apply all` runs the normal replace-all path (history entry included) and closes the modal; `close` or Escape leaves the document untouched.
+
+## Run queue history
+
+- Every finished workspace queue job is saved to `queue_history.json`: name, ok/failed, wall duration (ms or s) and local clock time, newest first, capped at 30. Bad JSON or out-of-range rows read as an empty list.
+- The sidebar `runs · N` button, or `run queue history...` in the palette, opens the list. `retry` re-queues that script and starts it when the queue is idle; `clear` empties the history.
+- The status bar still shows the live queue progress; nothing changes the run order or the sandbox API.
+
+## Render pass
+
+- New `-replacepreview` and `-qhistory` captures at 1920x1080, 1366x768, 1280x720 and 1024x768 (88 frames).
+
 # CAESIUM 0.17.0
 
 Encoding and BOM tools plus idle autosave for the editor. Player-side execution is still not in this build.

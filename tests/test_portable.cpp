@@ -15,6 +15,7 @@
 #include "common/outfmt.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
+#include "common/queue_history.hpp"
 #include "common/search.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
@@ -592,4 +593,69 @@ TEST(encoding_detect_apply_and_rows) {
     CHECK(txn::repeatable("enc_add_bom"));
     CHECK(txn::repeatable("enc_utf16_utf8"));
     CHECK(!txn::repeatable("enc_nope"));
+}
+
+TEST(replace_preview_counts_lines_and_rows) {
+    const std::string text = "print a\nprint b\nprint\nother\n";
+    const auto preview = replace::preview(text, "print", "warn", true, 2);
+    CHECK(preview.count == 3 && preview.lines == 3);
+    CHECK(preview.rows.size() == 2);
+    CHECK(preview.rows[0].line == 1 && preview.rows[0].before == "print" && preview.rows[0].after == "warn");
+    CHECK(preview.rows[1].line == 2);
+    const auto same_line = replace::preview("a a\nb a\n", "a", "x", true, 5);
+    CHECK(same_line.count == 3 && same_line.lines == 2);
+    CHECK(same_line.rows.size() == 3 && same_line.rows[1].line == 1);
+    const auto loose = replace::preview("Print print\n", "print", "warn", false, 4);
+    CHECK(loose.count == 2 && loose.rows[0].before == "Print");
+    const auto empty = replace::preview(text, "", "x", true, 4);
+    CHECK(empty.count == 0 && empty.lines == 0 && empty.rows.empty());
+    const auto none = replace::preview(text, "zzz", "x", true, 4);
+    CHECK(none.count == 0 && none.lines == 0 && none.rows.empty());
+}
+
+TEST(queue_history_add_roundtrip_and_format) {
+    std::vector<qh::Entry> list;
+    qh::Entry a;
+    a.name = "hello.lua";
+    a.path = "workspace/hello.lua";
+    a.ok = true;
+    a.ms = 42.0;
+    a.at = "12:04:10";
+    CHECK(qh::add(list, a));
+    qh::Entry b;
+    b.name = "";
+    b.path = "workspace/x.lua";
+    CHECK(!qh::add(list, b));
+    b.name = "tasks.lua";
+    b.path = "";
+    CHECK(!qh::add(list, b));
+    b.name = "tasks.lua";
+    b.path = "workspace/tasks.lua";
+    b.ok = false;
+    b.ms = 1200.0;
+    b.at = "12:04:11";
+    CHECK(qh::add(list, b));
+    CHECK(list.size() == 2 && list[0].name == "tasks.lua");
+    CHECK(qh::describe(list[1]) == "hello.lua · ok · 42 ms · 12:04:10");
+    CHECK(qh::describe(list[0]) == "tasks.lua · failed · 1.20 s · 12:04:11");
+    CHECK(qh::duration_text(0.0) == "0.0 ms");
+    CHECK(qh::duration_text(310.0) == "310 ms");
+    const std::string json = qh::to_json(list);
+    std::vector<qh::Entry> loaded;
+    std::string error;
+    CHECK(qh::from_json(json, loaded, error));
+    CHECK(loaded.size() == 2 && loaded[0].name == "tasks.lua" && !loaded[0].ok);
+    CHECK(loaded[1].path == "workspace/hello.lua" && loaded[1].ok);
+    CHECK(!qh::from_json("not json", loaded, error));
+    CHECK(!qh::from_json("{\"entries\": [{\"name\":\"a\"}]}", loaded, error));
+    for (size_t i = 0; i < 35; ++i) {
+        qh::Entry item;
+        item.name = "s" + std::to_string(i) + ".lua";
+        item.path = "workspace/s" + std::to_string(i) + ".lua";
+        item.ok = true;
+        qh::add(list, item);
+    }
+    CHECK(list.size() == qh::kMaxEntries && list.front().name == "s34.lua");
+    qh::clear(list);
+    CHECK(list.empty());
 }
