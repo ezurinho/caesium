@@ -11,6 +11,7 @@ add_library(caesium-common STATIC
     color.cpp
     complete.cpp
     replace.cpp
+    search.cpp
     nav.cpp
     recent.cpp
     outfmt.cpp

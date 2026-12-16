@@ -35,7 +35,7 @@ ctest --test-dir build -C Release --output-on-failure
 - `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`) and tab cycling (`nav::cycle_index`), recent files (`recent::push`/`drop`/`label`, capped at eight and deduplicated by key), output snapshot formatting (`outfmt::format_lines`, `outfmt::snapshot_name`), the edit operations (`editops`: duplicate line, toggle comment, line sorting, trailing-whitespace trimming, line moving, indent and outdent, typing helpers), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
 - `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`) and the instance helpers (`FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `IsAncestorOf`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA`, `GetAttributeChangedSignal`, `GetAttributes`, `ClearAllChildren`).
 - `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
-- `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, and `update_feed` (GitHub release JSON and SHA256SUMS parsing).
+- `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, the find-in-all-tabs scan (`search::find_all`, `search::summarize`), and `update_feed` (GitHub release JSON and SHA256SUMS parsing).
 
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
@@ -59,6 +59,32 @@ Steps for a release:
 3. Push the tag `vx.y.z` (or run the release workflow with the version). The workflow uploads the assets; verify with `gh release view vx.y.z`.
 4. `sha256sum -c SHA256SUMS.txt` on the downloaded files.
 
+
+
+## Windows installer
+
+`scripts/make-installer.ps1` turns the Release build into one
+`dist/caesium-<version>-setup.exe` using the IExpress packer that ships with
+Windows (`%SystemRoot%\System32\iexpress.exe`, driven with `/N /Q` so it asks
+nothing). It stages `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`,
+the example scripts, the signatures file, the docs and `scripts/installer/`
+(`install.cmd`, `run.vbs`, `uninstall.cmd`).
+
+```powershell
+pwsh -File scripts/make-installer.ps1            # build dist\caesium-<version>-setup.exe
+pwsh -File scripts/make-installer.ps1 -Verify    # also run a silent install + uninstall check
+```
+
+What the setup does when launched: copies the payload to
+`%LOCALAPPDATA%\Caesium`, creates `Caesium.lnk` in the Start Menu, writes the
+per-user uninstall entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Caesium`),
+then opens `caesium.exe`. `caesium-<version>-setup.exe /Q` installs silently
+with no window and does not launch the app; `uninstall.cmd` in the install
+folder removes the files, the shortcut and the registry key. `CAESIUM_INSTALL_DIR`
+overrides the destination and the verify pass uses it with a throwaway `APPDATA`.
+
+CI job `build` runs `make-installer.ps1 -Verify` on `windows-latest`, and the
+release workflow uploads `caesium-<version>-setup.exe` next to the zip.
 
 ## Linux and macOS: portable core and tests
 

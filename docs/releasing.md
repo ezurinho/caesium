@@ -17,7 +17,7 @@ git push origin vx.y.z
 gh release create vx.y.z --title "CAESIUM x.y.z" --notes-file docs/RELEASE_NOTES.md
 ```
 
-4. Let `.github/workflows/release.yml` build and upload `caesium.exe`, `caesium-core.dll`, `SHA256SUMS.txt` and the license to the existing release. The workflow fails when the release is missing rather than creating one.
+4. Let `.github/workflows/release.yml` build and upload `caesium.exe`, `caesium-core.dll`, `caesium-<version>-setup.exe` (built by `scripts/make-installer.ps1`), `SHA256SUMS.txt` and the license to the existing release. The workflow fails when the release is missing rather than creating one.
 5. Verify:
 
 ```bat

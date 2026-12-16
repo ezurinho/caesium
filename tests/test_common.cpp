@@ -14,6 +14,7 @@
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
+#include "common/search.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
 #include "common/version.hpp"
@@ -877,4 +878,20 @@ TEST(autoexec_scans_sorted_scripts_with_caps) {
     }
     CHECK(nested);
     std::filesystem::remove_all(root, code);
+}
+
+TEST(search_across_tabs) {
+    using namespace cae::search;
+    const std::vector<Source> sources = {
+        {"demo.lua", "print('a')\nprint('b')\n"},
+        {"other.lua", "local t = {}\nPRINT('c')\n"},
+    };
+    const Result folded = find_all(sources, "print", false, 100);
+    CHECK(folded.matches.size() == 3 && folded.sources_matched == 2);
+    const Result exact = find_all(sources, "print", true, 100);
+    CHECK(exact.matches.size() == 2 && exact.sources_matched == 1);
+    const Result limited = find_all(sources, "print", false, 1);
+    CHECK(limited.truncated && limited.matches.size() == 1);
+    CHECK(summarize(folded) == "3 matches in 2 tabs");
+    CHECK(summarize(find_all(sources, "zzz", false, 100)) == "no matches");
 }

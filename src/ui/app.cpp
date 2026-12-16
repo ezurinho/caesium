@@ -11,6 +11,7 @@
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
+#include "common/search.hpp"
 #include "common/version.hpp"
 
 #include <TextEditor.h>
@@ -29,11 +30,12 @@
 
 namespace cae::ui {
 
+std::string ellipsize_text(const std::string& text, float max_width, bool keep_tail);
+
 namespace {
 
 TextEditor::Coordinates coordinates_for_offset(const std::string& text, size_t offset);
 size_t offset_for_coordinates(const std::string& text, const TextEditor::Coordinates& coordinates);
-
 // Windows "show animations" setting; when off the RGB hue holds still.
 bool system_animations_enabled() {
     BOOL enabled = TRUE;
@@ -2230,6 +2232,172 @@ void App::draw_goto() {
 }
 
 // ---------------------------------------------------------------------------
+// Find in all tabs (Ctrl+Shift+F)
+
+std::vector<cae::search::Source> App::tab_search_sources() {
+    std::vector<cae::search::Source> sources;
+    const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
+                                    static_cast<int>(editors_.size()));
+    tab_search_names_.clear();
+    sources.reserve(static_cast<size_t>(std::max(0, count)));
+    for (int i = 0; i < count; ++i) {
+        const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        tab_search_names_.push_back(tab.name + (tab.dirty ? " *" : ""));
+        sources.push_back({tab.name, editor_at(i).GetText()});
+    }
+    return sources;
+}
+
+void App::refresh_tab_search() {
+    tab_search_result_ = search::find_all(tab_search_sources(), tab_search_query_,
+                                          tab_search_match_case_);
+    tab_search_status_ = tab_search_query_.empty() ? "type to search every open tab"
+                                                   : search::summarize(tab_search_result_);
+    const int shown = static_cast<int>(tab_search_result_.matches.size());
+    if (tab_search_selected_ >= shown) tab_search_selected_ = std::max(0, shown - 1);
+}
+
+void App::open_tab_search() {
+    tab_search_open_ = true;
+    tab_search_focus_ = true;
+    refresh_tab_search();
+}
+
+void App::jump_to_tab_match(int match_index) {
+    if (match_index < 0 || match_index >= static_cast<int>(tab_search_result_.matches.size())) return;
+    const search::Match match = tab_search_result_.matches[static_cast<size_t>(match_index)];
+    if (match.source >= tabs_.count() || match.source >= editors_.size()) return;
+    select_tab(static_cast<int>(match.source));
+    TextEditor& editor = editor_at(static_cast<int>(match.source));
+    editor.SetCursorPosition(TextEditor::Coordinates(match.line, match.column));
+    tab_search_open_ = false;
+    const std::string where =
+        (match.source < tab_search_names_.size() ? tab_search_names_[match.source]
+                                                 : std::string("tab")) +
+        ":" + std::to_string(match.line + 1);
+    toast(where);
+}
+
+void App::draw_tab_search() {
+    if (!tab_search_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(640.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(380.0f, viewport->WorkSize.y - 120.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + 96.0f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 12));
+    if (ImGui::Begin("##tab-search", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
+        if (tab_search_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            tab_search_focus_ = false;
+        }
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool edited = ImGui::InputTextWithHint(
+            "##tab-search-input", "find in all tabs \xc2\xb7 enter jumps \xc2\xb7 esc closes",
+            &tab_search_query_);
+        if (edited) refresh_tab_search();
+        ImGui::Dummy(ImVec2(0, 2));
+        if (ImGui::Checkbox("Aa", &tab_search_match_case_)) refresh_tab_search();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextUnformatted(tab_search_status_.c_str());
+        ImGui::PopStyleColor();
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            tab_search_open_ = false;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) &&
+                   !tab_search_result_.matches.empty()) {
+            tab_search_selected_ =
+                (tab_search_selected_ + 1) % static_cast<int>(tab_search_result_.matches.size());
+        } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true) &&
+                   !tab_search_result_.matches.empty()) {
+            tab_search_selected_ =
+                (tab_search_selected_ + static_cast<int>(tab_search_result_.matches.size()) - 1) %
+                static_cast<int>(tab_search_result_.matches.size());
+        } else if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                    ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) &&
+                   !tab_search_result_.matches.empty()) {
+            jump_to_tab_match(tab_search_selected_);
+        }
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ImGui::BeginChild("##tab-search-list", ImVec2(0, 0), false)) {
+            const int total = static_cast<int>(tab_search_result_.matches.size());
+            for (int row = 0; row < total; ++row) {
+                const search::Match& match =
+                    tab_search_result_.matches[static_cast<size_t>(row)];
+                const std::string name = match.source < tab_search_names_.size()
+                                             ? tab_search_names_[match.source]
+                                             : std::string("tab");
+                const std::string where = name + ":" + std::to_string(match.line + 1) + ":" +
+                                          std::to_string(match.column + 1);
+                const bool selected = row == tab_search_selected_;
+                ImGui::PushID(row);
+                const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+                ImGui::PushStyleColor(ImGuiCol_Header, color_of(theme, ThemeField::Accent));
+                if (ImGui::Selectable("##tab-search-row", selected,
+                                      ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0, 28))) {
+                    tab_search_selected_ = row;
+                    if (ImGui::IsMouseDoubleClicked(0)) jump_to_tab_match(row);
+                }
+                ImGui::PopStyleColor();
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                if (selected) {
+                    draw->AddRectFilled(ImVec2(row_pos.x, row_pos.y),
+                                        ImVec2(row_pos.x + 3, row_pos.y + 28),
+                                        ImGui::GetColorU32(color_of(theme, ThemeField::Accent)), 1.0f);
+                }
+                const float row_width = ImGui::GetWindowWidth() - 24.0f;
+                const std::string where_shown = ellipsize_text(where, row_width * 0.42f, true);
+                const float where_width = ImGui::CalcTextSize(where_shown.c_str()).x;
+                const std::string preview = ellipsize_text(
+                    match.preview, std::max(40.0f, row_width - where_width - 28.0f), false);
+                const ImVec2 text_pos(row_pos.x + 12, row_pos.y + 6);
+                draw->AddText(text_pos,
+                              ImGui::GetColorU32(color_of(
+                                  theme, selected ? ThemeField::AccentText : ThemeField::TextFaint)),
+                              where_shown.c_str());
+                draw->AddText(ImVec2(text_pos.x + where_width + 16, text_pos.y),
+                              ImGui::GetColorU32(color_of(
+                                  theme, selected ? ThemeField::AccentText : ThemeField::Text)),
+                              preview.c_str());
+                ImGui::PopID();
+            }
+            if (tab_search_query_.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                ImGui::TextUnformatted("the active tab and every other open tab are scanned");
+                ImGui::PopStyleColor();
+            }
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void App::preview_search() {
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    goto_open_ = false;
+    tab_search_open_ = true;
+    tab_search_focus_ = false;
+    tab_search_match_case_ = false;
+    // The earlier previews have already run replace-all on the demo, so the
+    // query is a word the demo still holds after that pass.
+    tab_search_query_ = "warn";
+    tab_search_selected_ = 0;
+    refresh_tab_search();
+}
+
+// ---------------------------------------------------------------------------
 // Quick open palette
 
 void App::palette_refresh() {
@@ -2237,12 +2405,13 @@ void App::palette_refresh() {
     palette_entries_.push_back({"new tab", "Ctrl+T", {}, "new"});
     palette_entries_.push_back({"open file...", "Ctrl+O", {}, "open"});
     palette_entries_.push_back({"save", "Ctrl+S", {}, "save"});
-    palette_entries_.push_back({"save as...", "Ctrl+Shift+S", {}, "save_as"});
+    palette_entries_.push_back({"save as...", "Ctrl+Alt+S", {}, "save_as"});
     palette_entries_.push_back({"run script", "F5", {}, "run"});
     palette_entries_.push_back({"attach sandbox", "Ctrl+Shift+S", {}, "sandbox"});
     palette_entries_.push_back({"attach to roblox", "Ctrl+Shift+R", {}, "roblox"});
     palette_entries_.push_back({"disconnect", "", {}, "disconnect"});
     palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
+    palette_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", {}, "find_tabs"});
     palette_entries_.push_back({"replace in file", "Ctrl+H", {}, "replace"});
     palette_entries_.push_back({"go to line", "Ctrl+G", {}, "goto"});
     palette_entries_.push_back({"duplicate line", "Ctrl+D", {}, "duplicate_line"});
@@ -2346,6 +2515,8 @@ void App::palette_activate(int match_index) {
         find_focus_ = true;
         replace_focus_ = false;
         find_status_.clear();
+    } else if (chosen.command == "find_tabs") {
+        open_tab_search();
     } else if (chosen.command == "replace") {
         find_open_ = true;
         replace_focus_ = true;
@@ -2634,6 +2805,7 @@ void App::frame() {
     draw_palette();
     draw_complete();
     draw_goto();
+    draw_tab_search();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
@@ -2653,6 +2825,11 @@ void App::frame() {
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
+    if (tab_search_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) tab_search_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space)) complete_open_at_cursor();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) attach_sandbox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) attach_roblox();
@@ -2661,7 +2838,9 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Tab)) cycle_tab(-1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_S)) save_script(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F)) open_tab_search();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
         find_open_ = true;
         find_focus_ = true;

@@ -56,6 +56,10 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path $PWD "package/SHA256SUMS.txt"), (($lines -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
           Get-Content "package/SHA256SUMS.txt"
 
+      - name: Build installer
+        shell: pwsh
+        run: pwsh -File scripts/make-installer.ps1 -Version "$env:CAESIUM_VERSION"
+
       - name: Upload assets
         shell: pwsh
         env:
@@ -70,6 +74,7 @@ jobs:
           gh release upload $tag `
             "package/caesium-$env:CAESIUM_VERSION/caesium.exe" `
             "package/caesium-$env:CAESIUM_VERSION/caesium-core.dll" `
+            "dist/caesium-$env:CAESIUM_VERSION-setup.exe" `
             "package/caesium-$env:CAESIUM_VERSION.zip" `
             "package/SHA256SUMS.txt" `
             --clobber --repo "${{ github.repository }}"

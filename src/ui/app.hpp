@@ -3,6 +3,7 @@
 #include "common/autoexec.hpp"
 #include "common/complete.hpp"
 #include "common/frame.hpp"
+#include "common/search.hpp"
 #include "common/settings_io.hpp"
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
@@ -89,6 +90,7 @@ public:
     }
     void preview_duplicate_line();
     void preview_comment_toggle();
+    void preview_search();
 
 private:
     void draw_chrome();
@@ -227,6 +229,12 @@ private:
     void replace_all_matches();
     void draw_goto();
     void open_goto();
+    // Search across every open tab (Ctrl+Shift+F).
+    void draw_tab_search();
+    void open_tab_search();
+    void refresh_tab_search();
+    void jump_to_tab_match(int match_index);
+    std::vector<cae::search::Source> tab_search_sources();
     void duplicate_current_line();
     void toggle_comment_current();
     void sort_lines_current(bool descending);
@@ -249,6 +257,15 @@ private:
     bool goto_focus_ = false;
     std::string goto_query_;
     std::string goto_status_;
+
+    bool tab_search_open_ = false;
+    bool tab_search_focus_ = false;
+    bool tab_search_match_case_ = false;
+    std::string tab_search_query_;
+    std::string tab_search_status_;
+    cae::search::Result tab_search_result_;
+    std::vector<std::string> tab_search_names_;
+    int tab_search_selected_ = 0;
 
     // Quick open palette.
     void draw_palette();

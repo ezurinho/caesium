@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -253,6 +254,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
         wchar_t temp_root[MAX_PATH] = {};
         if (GetTempPathW(MAX_PATH, temp_root) > 0) {
             std::wstring root = std::wstring(temp_root) + L"caesium-render";
+            // Start every capture from empty state: earlier captures in this
+            // run mutate tabs (replace all, duplicate line) and a leftover
+            // folder from a previous run would change what the first frame shows.
+            std::error_code cleanup;
+            std::filesystem::remove_all(root, cleanup);
             CreateDirectoryW(root.c_str(), nullptr);
             app.set_data_root(root);
         }
@@ -342,6 +348,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_comment_toggle();
             draw(3);
             if (!capture(L"-comment")) ++failures;
+            // Find across every open tab, opened the same way Ctrl+Shift+F does.
+            app.preview_search();
+            draw(3);
+            if (!capture(L"-search")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

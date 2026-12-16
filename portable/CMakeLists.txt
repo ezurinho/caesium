@@ -9,6 +9,7 @@ add_library(caesium-portable STATIC
     ../src/common/color.cpp
     ../src/common/complete.cpp
     ../src/common/replace.cpp
+    ../src/common/search.cpp
     ../src/common/nav.cpp
     ../src/common/recent.cpp
     ../src/common/outfmt.cpp

@@ -10,6 +10,7 @@
 #include "common/outfmt.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
+#include "common/search.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
 #include "common/update_feed.hpp"
@@ -138,4 +139,52 @@ TEST(update_feed_checksum_lookup) {
     CHECK(update_feed::checksum_for(starred, "caesium.exe") == std::string(64, 'c'));
     CHECK(update_feed::checksum_for(sums, "missing.exe").empty());
     CHECK(update_feed::checksum_for("not a checksum list", "caesium.exe").empty());
+}
+
+TEST(search_finds_every_match_across_tabs) {
+    using namespace cae::search;
+    const std::vector<Source> sources = {
+        {"a.lua", "print(\"one\")\nlocal Print = print\n"},
+        {"b.lua", "print(\"two\")\nprint(\"three\")\n"},
+        {"c.lua", "local x = 1\n"},
+    };
+    const Result folded = find_all(sources, "print", false, 50);
+    CHECK(folded.sources_scanned == 3);
+    CHECK(folded.sources_matched == 2);
+    CHECK(!folded.truncated);
+    CHECK(folded.matches.size() == 5);
+    CHECK(folded.matches[0].source == 0 && folded.matches[0].line == 0);
+    CHECK(folded.matches[0].column == 0 && folded.matches[0].preview == "print(\"one\")");
+    CHECK(folded.matches[1].source == 0 && folded.matches[1].line == 1);
+    CHECK(folded.matches[1].column == 6);
+    CHECK(folded.matches[2].source == 0 && folded.matches[2].column == 14);
+    CHECK(folded.matches[3].source == 1 && folded.matches[3].line == 0);
+    CHECK(folded.matches[4].source == 1 && folded.matches[4].line == 1);
+    CHECK(summarize(folded) == "5 matches in 2 tabs");
+
+    const Result exact = find_all(sources, "print", true, 50);
+    CHECK(exact.matches.size() == 4 && exact.sources_matched == 2);
+    CHECK(exact.matches[1].source == 0 && exact.matches[1].line == 1 && exact.matches[1].column == 14);
+    CHECK(exact.matches[2].source == 1);
+
+    const Result none = find_all(sources, "missing", false, 50);
+    CHECK(none.matches.empty() && none.sources_scanned == 3 && none.sources_matched == 0);
+    CHECK(summarize(none) == "no matches");
+
+    const Result empty_query = find_all(sources, "", false, 50);
+    CHECK(empty_query.matches.empty() && summarize(empty_query) == "no matches");
+
+    const Result capped = find_all(sources, "print", false, 2);
+    CHECK(capped.truncated && capped.matches.size() == 2);
+    CHECK(summarize(capped).find("first 2 shown") != std::string::npos);
+
+    const Result one = find_all({{"a.lua", "wait()\n"}}, "wait", false, 50);
+    CHECK(summarize(one) == "1 match in 1 tab");
+
+    // Long lines keep the hit inside the preview window.
+    const std::string long_line = std::string(120, 'x') + "needle" + std::string(120, 'y');
+    const Result long_hit = find_all({{"long.lua", long_line + "\n"}}, "needle", false, 50);
+    CHECK(long_hit.matches.size() == 1);
+    CHECK(long_hit.matches[0].preview.find("needle") != std::string::npos);
+    CHECK(long_hit.matches[0].preview.size() < 110);
 }

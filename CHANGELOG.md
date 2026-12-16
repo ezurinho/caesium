@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0 — 2026-12-16
+
+- Add find in all tabs: `Ctrl+Shift+F`, the `find in all tabs` command palette row and a dedicated search panel scan every open tab for the query, show `tab:line:column` with a centred preview of the matching line, and jump to the match on Enter or double click. `Aa` toggles case folding, arrows move the selection, the panel caps at 300 matches and reports `N matches in M tabs`; long lines keep the hit inside the preview. The scan lives in `src/common/search.cpp` with tests on Windows and Linux.
+- Add the automated Windows installer: `scripts/make-installer.ps1` stages the built binaries, the runner, the scripts and the installer payload and packs `dist/caesium-<version>-setup.exe` with the IExpress tool bundled in Windows, headless (`/N /Q`). The installer copies the app to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut, registers a per-user uninstall entry and opens the app; `/Q` installs silently with no window or launch, `uninstall.cmd` removes everything, and `-Verify` runs the whole silent install/uninstall against a throwaway folder in CI. `scripts/installer/` holds `install.cmd`, `run.vbs` and `uninstall.cmd`.
+- Fix the save-as shortcut collision: `save as...` is now `Ctrl+Alt+S` in the palette and the shortcut map instead of sharing `Ctrl+Shift+S` with attach sandbox.
+- `caesium.exe --render` starts each capture from an empty temporary data folder (a leftover `tabs.json` from the previous run changed what the first frame showed) and adds `-search` captures at 1920x1080 and 1366x768.
+
+# Changelog
+
 ## 0.10.0 — 2026-12-16
 
 - Add line-ending tools in the editor right-click menu and command palette: `line endings: lf`, `line endings: crlf`, `ensure final newline` and `remove final newline`. Mixed CR/LF/CRLF documents become uniform without doubling characters, idle calls report `already lf` / `already crlf`, and the status bar now shows `lf` or `crlf` for the active tab. Logic in `src/common/editops.cpp` with tests.

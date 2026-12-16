@@ -1,3 +1,30 @@
+# CAESIUM 0.11.0
+
+Find in all tabs, a one-command Windows installer, and a deterministic render pass. Player-side execution is still not in this build.
+
+## Find in all tabs
+
+- `Ctrl+Shift+F`, the `find in all tabs` palette row or the search panel scans every open tab for the query.
+- Every hit shows `tab:line:column` with a preview of the matching line; Enter or a double click opens the tab and puts the cursor on the match.
+- `Aa` toggles case folding, the result stops at 300 matches and the status reads `N matches in M tabs`.
+- Logic in `src/common/search.cpp` with tests on Windows and Linux.
+
+## Windows installer
+
+- `scripts/make-installer.ps1` packs `dist/caesium-<version>-setup.exe` with the IExpress tool included in Windows, headless.
+- The setup copies the app into `%LOCALAPPDATA%\Caesium`, creates a Start Menu shortcut and a per-user uninstall entry, then opens the app.
+- `setup.exe /Q` installs silently; `uninstall.cmd` removes the files, shortcut and registry key.
+- `-Verify` runs a silent install and uninstall into a throwaway folder and checks the result; the `ci` and `release` workflows run it.
+
+## Save as
+
+- `save as...` now uses `Ctrl+Alt+S` instead of colliding with `Ctrl+Shift+S` (attach sandbox).
+
+## Render pass
+
+- `caesium.exe --render` clears its temporary data folder before each capture, so leftovers from earlier runs no longer change the first frame.
+- New `-search` captures at 1920x1080 and 1366x768.
+
 # CAESIUM 0.10.0
 
 Line-ending tools, a portable core that builds on Linux/macOS, and an update feed shared by the app and its tests. Player-side execution is still not in this build.

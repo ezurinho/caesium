@@ -23,6 +23,10 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Installer check
+        shell: pwsh
+        run: pwsh -File scripts/make-installer.ps1 -Verify
+
   portable:
     runs-on: ubuntu-latest
     steps:
