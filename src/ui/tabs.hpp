@@ -10,6 +10,7 @@ struct EditorTab {
     std::string path; // empty for a scratch tab
     std::string text;
     bool dirty = false;
+    std::vector<int> bookmarks; // 0-based lines, sorted, capped
 };
 
 struct TabsState {

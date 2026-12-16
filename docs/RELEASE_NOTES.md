@@ -1,3 +1,25 @@
+# CAESIUM 0.13.0
+
+Line bookmarks and a function outline for the editor. Player-side execution is still not in this build.
+
+## Line bookmarks
+
+- `Ctrl+F2`, the editor right-click menu or the palette toggles a bookmark on the cursor line. Bookmarked lines are tinted with the theme accent; the RGB skin cycles the tint with its hue.
+- `F2` and `Shift+F2` jump to the next and previous bookmark, wrapping around; `clear bookmarks` removes them. The status bar shows `bm N`.
+- Bookmarks persist per tab in `tabs.json` (64 per tab, sorted, deduplicated). Every bookmark of every open tab is listed in the palette as `bm tab:line` with a preview of its line.
+- Logic in `src/common/bookmarks.cpp` with portable and Windows tests.
+
+## Function outline
+
+- `Ctrl+Shift+O` opens the command palette on the `fn ` rows, listing every function definition in the active tab: `local function name(`, `function name(`, dotted paths, `obj:method(`, `local f = function(` and `M.f = function(`.
+- Enter jumps to the definition; line and long comments are skipped and anonymous functions are ignored.
+- Logic in `src/common/outline.cpp` with portable and Windows tests.
+
+## Layout and render pass
+
+- `caesium.exe --render` now covers four sizes (1920x1080, 1366x768, 1280x720, 1024x768) and adds `-bookmarks` and `-outline` captures.
+- The chrome row and the status bar shortcut hint scale to the window width, so nothing overlaps at 1024 wide.
+
 # CAESIUM 0.12.0
 
 Workspace presets and a script run queue for the editor. Player-side execution is still not in this build.

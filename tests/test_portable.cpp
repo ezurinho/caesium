@@ -1,5 +1,6 @@
 #include "harness.hpp"
 
+#include "common/bookmarks.hpp"
 #include "common/color.hpp"
 #include "common/complete.hpp"
 #include "common/editops.hpp"
@@ -7,6 +8,7 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/nav.hpp"
+#include "common/outline.hpp"
 #include "common/outfmt.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
@@ -258,4 +260,79 @@ TEST(runqueue_sequence_progress_and_cancel) {
     cancel(q);
     CHECK(empty(q) && !q.active && current_job(q) == nullptr);
     CHECK(!start_next(q));
+}
+
+TEST(bookmarks_toggle_order_and_wrap) {
+    using namespace cae::bookmarks;
+    std::vector<int> lines;
+    CHECK(summary(lines) == "no bookmarks");
+    CHECK(next(lines, 0) == -1 && previous(lines, 0) == -1);
+    CHECK(toggle(lines, 12));
+    CHECK(toggle(lines, 3));
+    CHECK(toggle(lines, 7));
+    CHECK(lines.size() == 3 && lines[0] == 3 && lines[1] == 7 && lines[2] == 12);
+    CHECK(summary(lines) == "3 bookmarks");
+    CHECK(!toggle(lines, 7));
+    CHECK(lines.size() == 2 && lines[0] == 3 && lines[1] == 12);
+    CHECK(!toggle(lines, -1));
+    CHECK(!remove(lines, 99));
+    CHECK(next(lines, 0) == 3);
+    CHECK(next(lines, 3) == 12);
+    CHECK(next(lines, 12) == 3); // wraps to the first entry
+    CHECK(previous(lines, 12) == 3);
+    CHECK(previous(lines, 3) == 12); // wraps to the last entry
+    const auto visible = inside(lines, 10);
+    CHECK(visible.size() == 1 && visible[0] == 3);
+    CHECK(inside(lines, 0).empty());
+    for (int i = 0; i < 80; ++i) add(lines, 100 + i);
+    CHECK(lines.size() == kMaxBookmarks);
+    CHECK(!add(lines, 500)); // at the cap, nothing more is added
+    clear(lines);
+    CHECK(lines.empty() && summary(lines) == "no bookmarks");
+}
+
+TEST(outline_finds_function_definitions) {
+    using namespace cae::outline;
+    const std::string script =
+        "-- local function commented()\n"
+        "local function clampHealth(value, limit)\n"
+        "    return math.min(value, limit)\n"
+        "end\n"
+        "function aimbot:enable(range)\n"
+        "    self.range = range\n"
+        "end\n"
+        "function M.helpers.spawn(x)\n"
+        "end\n"
+        "local f = function() return 1 end\n"
+        "M.other = function(a, b)\n"
+        "end\n"
+        "task.spawn(function() print(\"tick\") end)\n"
+        "local function notAFunction = 12\n"
+        "foo = function_call(1)\n"
+        "--[[\n"
+        "function hidden()\n"
+        "]]\n"
+        "function afterComment()\n"
+        "end\n";
+    const auto symbols = scan(script);
+    CHECK(symbols.size() == 6);
+    if (symbols.size() == 6) {
+        CHECK(symbols[0].name == "clampHealth" && symbols[0].kind == "local function");
+        CHECK(symbols[0].line == 1 && symbols[0].column == 15);
+        CHECK(symbols[1].name == "aimbot:enable" && symbols[1].kind == "method" && symbols[1].line == 4);
+        CHECK(symbols[2].name == "M.helpers.spawn" && symbols[2].kind == "function" && symbols[2].line == 7);
+        CHECK(symbols[3].name == "f" && symbols[3].kind == "local function" && symbols[3].line == 9);
+        CHECK(symbols[4].name == "M.other" && symbols[4].kind == "function" && symbols[4].line == 10);
+        CHECK(symbols[5].name == "afterComment" && symbols[5].line == 18);
+    }
+    const auto capped = scan(script, 2);
+    CHECK(capped.size() == 2 && capped[1].name == "aimbot:enable");
+    CHECK(scan("").empty());
+    CHECK(scan("print('no functions here')\n").empty());
+    CHECK(line_preview("   print(\"hello\")   \r\nnext()", 0) == "print(\"hello\")");
+    CHECK(line_preview("first\nsecond line\n", 1) == "second line");
+    CHECK(line_preview("only", 4).empty());
+    const std::string long_line = "x = " + std::string(90, 'a');
+    const std::string preview = line_preview(long_line, 0, 20);
+    CHECK(preview.size() == 23 && preview.substr(preview.size() - 3) == "...");
 }

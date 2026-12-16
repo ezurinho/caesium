@@ -1,8 +1,10 @@
 #pragma once
 
 #include "common/autoexec.hpp"
+#include "common/bookmarks.hpp"
 #include "common/complete.hpp"
 #include "common/frame.hpp"
+#include "common/outline.hpp"
 #include "common/search.hpp"
 #include "common/settings_io.hpp"
 #include "common/workspace_presets.hpp"
@@ -95,6 +97,8 @@ public:
     void preview_search();
     void preview_presets();
     void preview_queue();
+    void preview_bookmarks();
+    void preview_outline();
 
 private:
     void draw_chrome();
@@ -241,6 +245,14 @@ private:
     std::vector<cae::search::Source> tab_search_sources();
     void duplicate_current_line();
     void toggle_comment_current();
+    // Line bookmarks (Ctrl+F2 toggle, F2 / Shift+F2 step, palette jump) and the
+    // function outline (Ctrl+Shift+O opens the palette on the fn rows).
+    void toggle_bookmark();
+    void bookmark_step(int direction);
+    void clear_bookmarks();
+    void open_outline();
+    void jump_to_line_in_tab(int tab_index, int line);
+    void apply_bookmark_markers(int tab_index);
     void sort_lines_current(bool descending);
     void trim_whitespace_current();
     void move_lines_current(int direction);

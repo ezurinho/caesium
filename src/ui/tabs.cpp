@@ -1,5 +1,6 @@
 #include "ui/tabs.hpp"
 
+#include "common/bookmarks.hpp"
 #include "common/json.hpp"
 #include "common/paths.hpp"
 
@@ -118,6 +119,14 @@ bool load_tabs(const std::wstring& file, TabsState& state) {
         tab.name = name->as_string();
         tab.path = path && path->is_string() ? path->as_string() : std::string();
         tab.text = std::move(tab_text);
+        if (const json::Value* marks = item.find("bookmarks"); marks && marks->is_array()) {
+            for (const auto& mark : marks->items()) {
+                if (!mark.is_number()) continue;
+                const double raw = mark.as_number();
+                if (raw < 0.0 || raw > 1000000.0) continue;
+                cae::bookmarks::add(tab.bookmarks, static_cast<int>(raw));
+            }
+        }
         loaded.tabs.push_back(std::move(tab));
     }
     if (loaded.tabs.empty()) return false;
@@ -137,6 +146,9 @@ bool save_tabs(const std::wstring& file, const TabsState& state, std::string& er
         item.set("name", json::Value(tab.name));
         item.set("path", json::Value(tab.path));
         item.set("text", json::Value(tab.text));
+        json::Value marks = json::Value::array();
+        for (int line : tab.bookmarks) marks.push_back(json::Value(static_cast<double>(line)));
+        item.set("bookmarks", std::move(marks));
         tabs.push_back(std::move(item));
     }
     root.set("tabs", std::move(tabs));

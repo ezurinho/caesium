@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0 — 2026-12-16
+
+- Add line bookmarks in the editor: `Ctrl+F2` (also the editor right-click menu and the palette) marks or unmarks the cursor line, `F2` / `Shift+F2` jump to the next and previous bookmark with wrap-around, and `clear bookmarks` drops them. Bookmarked lines are tinted with the theme accent (the RGB skin cycles the tint with its hue), the status bar shows `bm N`, bookmarks persist per tab in `tabs.json` (64 per tab, sorted and deduplicated), and every bookmark of every open tab appears in the palette as `bm tab:line` with a preview of its line. Logic in `src/common/bookmarks.cpp` with portable and Windows tests.
+- Add a function outline: `Ctrl+Shift+O` opens the palette on the `fn ` rows listing every function definition in the active tab (`local function`, `function`, dotted paths and `obj:method`, `local f = function`, `M.f = function`; comments and long comments are skipped). Enter jumps to the definition. Logic in `src/common/outline.cpp` with portable and Windows tests.
+- Widen the headless render pass to four sizes (1920x1080, 1366x768, 1280x720, 1024x768) and add `-bookmarks` and `-outline` captures. The chrome row and the status bar hint now scale to the window width so nothing overlaps at 1024 wide.
+
 ## 0.12.0 — 2026-12-16
 
 - Add saveable workspace presets: the sidebar `presets · N` button and the `workspace presets...` palette row open a dialog that saves the current theme, follow-scroll, console height, font size, autoexec flag and open tab paths under a lowercase name (up to 16 presets), applies one with a click and deletes it. Presets persist in `presets.json`, appear in the palette as `apply preset: <name>`, and `export presets` / `import presets` read and write `workspace/caesium-presets.json` with the same validation as settings. Logic in `src/common/workspace_presets.cpp` with portable and Windows tests.

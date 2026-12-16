@@ -1,12 +1,14 @@
 #include "ui/app.hpp"
 #include "ui/fonts.hpp"
 
+#include "common/bookmarks.hpp"
 #include "common/complete.hpp"
 #include "common/editops.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
+#include "common/outline.hpp"
 #include "common/outfmt.hpp"
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
@@ -892,7 +894,7 @@ void App::draw_chrome() {
 
     const float attach_width = 206.0f + 8.0f + 74.0f + 8.0f + 86.0f;
     float left = right - attach_width;
-    left = std::max(left, 430.0f);
+    left = std::max(left, 330.0f);
     ImGui::SetCursorPos(ImVec2(left, top + 1.0f));
     ImGui::SetNextItemWidth(206);
     if (targets_.empty()) {
@@ -1233,6 +1235,7 @@ void App::draw_editor() {
     const int index = tabs_.active_index();
     if (index >= 0 && index < static_cast<int>(editors_.size())) {
         TextEditor& editor = editor_at(index);
+        apply_bookmark_markers(index);
         const std::string before_text = editor.GetText();
         const size_t before_offset =
             offset_for_coordinates(before_text, editor.GetCursorPosition());
@@ -1267,6 +1270,11 @@ void App::draw_editor() {
                 find_status_.clear();
             }
             if (ImGui::MenuItem("go to line...", "Ctrl+G")) open_goto();
+            if (ImGui::MenuItem("toggle bookmark", "Ctrl+F2")) toggle_bookmark();
+            if (ImGui::MenuItem("next bookmark", "F2")) bookmark_step(1);
+            if (ImGui::MenuItem("previous bookmark", "Shift+F2")) bookmark_step(-1);
+            if (ImGui::MenuItem("clear bookmarks")) clear_bookmarks();
+            if (ImGui::MenuItem("functions in file...", "Ctrl+Shift+O")) open_outline();
             if (ImGui::MenuItem("duplicate line", "Ctrl+D")) duplicate_current_line();
             if (ImGui::MenuItem("toggle comment", "Ctrl+/")) toggle_comment_current();
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
@@ -1437,6 +1445,15 @@ void App::draw_status_bar() {
         ImGui::SameLine();
         ImGui::Text(" · %s", uses_crlf ? "crlf" : "lf");
         mark_left_end();
+        const EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
+        const size_t marks = cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines()).size();
+        if (marks > 0) {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
+            ImGui::Text(" · bm %zu", marks);
+            ImGui::PopStyleColor();
+            mark_left_end();
+        }
     }
     const std::string queue_text = cae::runqueue::progress_text(run_queue_);
     if (!queue_text.empty()) {
@@ -1447,12 +1464,17 @@ void App::draw_status_bar() {
         mark_left_end();
     }
 
+    const float bar_width = ImGui::GetWindowWidth();
     const char* hint =
-        "F5 run · Ctrl+S save · Ctrl+G line · Ctrl+P files · Ctrl+Space complete · Ctrl+= zoom";
+        bar_width >= 1340.0f
+            ? "F5 run · Ctrl+S save · Ctrl+G line · Ctrl+P files · Ctrl+Space complete · Ctrl+= zoom"
+            : bar_width >= 1160.0f ? "F5 run · Ctrl+P files · Ctrl+Space complete"
+                                   : "F5 run · Ctrl+P files";
     const float hint_width = ImGui::CalcTextSize(hint).x;
     const float version_width = ImGui::CalcTextSize("v0.0.0").x;
     const float x =
-        std::max(left_end, ImGui::GetWindowWidth() - hint_width - version_width - 46.0f);
+        std::max(left_end, bar_width - hint_width - version_width - 46.0f);
+
     ImGui::SetCursorPos(ImVec2(x, 7));
     ImGui::TextUnformatted(hint);
     ImGui::SameLine();
@@ -1856,6 +1878,82 @@ void App::duplicate_current_line() {
     editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
     sync_active_tab();
     touch_state();
+}
+
+void App::apply_bookmark_markers(int tab_index) {
+    if (tab_index < 0 || tab_index >= static_cast<int>(editors_.size())) return;
+    if (tab_index >= static_cast<int>(tabs_.count())) return;
+    TextEditor& editor = editor_at(tab_index);
+    const EditorTab& tab = tabs_.items()[static_cast<size_t>(tab_index)];
+    TextEditor::Breakpoints marks;
+    for (int line : cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines())) {
+        marks.insert(line + 1); // the widget keys its markers by 1-based line
+    }
+    editor.SetBreakpoints(marks);
+}
+
+void App::toggle_bookmark() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    const int line = editor_at(index).GetCursorPosition().mLine;
+    const bool was_marked = std::find(tab.bookmarks.begin(), tab.bookmarks.end(), line) != tab.bookmarks.end();
+    const bool marked = cae::bookmarks::toggle(tab.bookmarks, line);
+    if (!marked && !was_marked) {
+        toast("bookmark list full (64)");
+        return;
+    }
+    apply_bookmark_markers(index);
+    touch_state();
+    const std::string what = "line " + std::to_string(line + 1);
+    toast(marked ? "bookmark " + what : "bookmark removed " + what);
+}
+
+void App::bookmark_step(int direction) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    const EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    const int line_count = editor_at(index).GetTotalLines();
+    const std::vector<int> lines = cae::bookmarks::inside(tab.bookmarks, line_count);
+    if (lines.empty()) {
+        toast("no bookmarks");
+        return;
+    }
+    const int from = editor_at(index).GetCursorPosition().mLine;
+    const int target = direction < 0 ? cae::bookmarks::previous(lines, from)
+                                     : cae::bookmarks::next(lines, from);
+    if (target < 0) return;
+    editor_at(index).SetCursorPosition(TextEditor::Coordinates(target, 0));
+    toast("bookmark line " + std::to_string(target + 1));
+}
+
+void App::clear_bookmarks() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    if (tab.bookmarks.empty()) {
+        toast("no bookmarks");
+        return;
+    }
+    cae::bookmarks::clear(tab.bookmarks);
+    apply_bookmark_markers(index);
+    touch_state();
+    toast("bookmarks cleared");
+}
+
+void App::jump_to_line_in_tab(int tab_index, int line) {
+    if (tab_index < 0 || tab_index >= static_cast<int>(tabs_.count())) return;
+    select_tab(tab_index);
+    if (tab_index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(tab_index);
+    const int target = std::clamp(line, 0, std::max(0, editor.GetTotalLines() - 1));
+    editor.SetCursorPosition(TextEditor::Coordinates(target, 0));
+}
+
+void App::open_outline() {
+    palette_open();
+    palette_query_ = "fn ";
+    palette_focus_ = true;
 }
 
 void App::selection_range(TextEditor& editor, const std::string& text, size_t& start, size_t& end) {
@@ -2445,6 +2543,11 @@ void App::palette_refresh() {
     palette_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", {}, "find_tabs"});
     palette_entries_.push_back({"replace in file", "Ctrl+H", {}, "replace"});
     palette_entries_.push_back({"go to line", "Ctrl+G", {}, "goto"});
+    palette_entries_.push_back({"toggle bookmark", "Ctrl+F2", {}, "toggle_bookmark"});
+    palette_entries_.push_back({"next bookmark", "F2", {}, "next_bookmark"});
+    palette_entries_.push_back({"previous bookmark", "Shift+F2", {}, "prev_bookmark"});
+    palette_entries_.push_back({"clear bookmarks", "active tab", {}, "clear_bookmarks"});
+    palette_entries_.push_back({"functions in file", "Ctrl+Shift+O", {}, "outline"});
     palette_entries_.push_back({"duplicate line", "Ctrl+D", {}, "duplicate_line"});
     palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
     palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
@@ -2493,6 +2596,29 @@ void App::palette_refresh() {
         const EditorTab& tab = tabs_.items()[i];
         palette_entries_.push_back({"go to tab: " + tab.name + (tab.dirty ? " *" : ""),
                                     "tab " + std::to_string(i + 1), {}, "tab:" + std::to_string(i)});
+    }
+
+    // Functions of the active tab ("fn name"), jumped to on Enter, and the
+    // bookmarked lines of every open tab ("bm tab:line") with a line preview.
+    if (const EditorTab* active_tab = tabs_.active()) {
+        const int active_index = tabs_.active_index();
+        for (const auto& symbol : cae::outline::scan(active_tab->text)) {
+            palette_entries_.push_back({"fn " + symbol.name,
+                                        symbol.kind + " · line " + std::to_string(symbol.line + 1),
+                                        {},
+                                        "symbol:" + std::to_string(active_index) + ":" +
+                                            std::to_string(symbol.line)});
+        }
+    }
+    for (size_t i = 0; i < tabs_.count(); ++i) {
+        const EditorTab& tab = tabs_.items()[i];
+        for (int line : tab.bookmarks) {
+            if (line < 0) continue;
+            palette_entries_.push_back({"bm " + tab.name + ":" + std::to_string(line + 1),
+                                        cae::outline::line_preview(tab.text, line),
+                                        {},
+                                        "bm:" + std::to_string(i) + ":" + std::to_string(line)});
+        }
     }
 
     // Workspace files: anything the sandbox file API wrote and the usual
@@ -2565,6 +2691,16 @@ void App::palette_activate(int match_index) {
         find_status_.clear();
     } else if (chosen.command == "goto") {
         open_goto();
+    } else if (chosen.command == "toggle_bookmark") {
+        toggle_bookmark();
+    } else if (chosen.command == "next_bookmark") {
+        bookmark_step(1);
+    } else if (chosen.command == "prev_bookmark") {
+        bookmark_step(-1);
+    } else if (chosen.command == "clear_bookmarks") {
+        clear_bookmarks();
+    } else if (chosen.command == "outline") {
+        open_outline();
     } else if (chosen.command == "duplicate_line") {
         duplicate_current_line();
     } else if (chosen.command == "toggle_comment") {
@@ -2652,6 +2788,15 @@ void App::palette_activate(int match_index) {
         }
     } else if (chosen.command.rfind("tab:", 0) == 0) {
         select_tab(std::atoi(chosen.command.c_str() + 4));
+    } else if (chosen.command.rfind("symbol:", 0) == 0 || chosen.command.rfind("bm:", 0) == 0) {
+        const bool is_symbol = chosen.command.rfind("symbol:", 0) == 0;
+        const size_t prefix = is_symbol ? 7u : 3u;
+        const size_t colon = chosen.command.find(':', prefix);
+        if (colon != std::string::npos) {
+            const int tab_index = std::atoi(chosen.command.c_str() + prefix);
+            const int line = std::atoi(chosen.command.c_str() + colon + 1);
+            jump_to_line_in_tab(tab_index, line);
+        }
     } else if (chosen.command == "file") {
         open_path(chosen.path);
     }
@@ -3122,6 +3267,61 @@ void App::preview_queue() {
     cae::runqueue::start_next(run_queue_);
 }
 
+void App::preview_bookmarks() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int active = tabs_.active_index();
+    if (active < 0 || active >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
+    cae::bookmarks::clear(tab.bookmarks);
+    cae::bookmarks::add(tab.bookmarks, 1);
+    cae::bookmarks::add(tab.bookmarks, 3);
+    cae::bookmarks::add(tab.bookmarks, 5);
+    apply_bookmark_markers(active);
+    toasts_.clear();
+    editor_at(active).SetCursorPosition(TextEditor::Coordinates(1, 0));
+}
+
+void App::preview_outline() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.add("outline-demo.lua", {},
+                                "local Players = game:GetService(\"Players\")\n\n"
+                                "local function clampHealth(value, limit)\n"
+                                "    return math.min(value, limit)\n"
+                                "end\n\n"
+                                "function aimbot:enable(range)\n"
+                                "    self.range = range\n"
+                                "end\n\n"
+                                "function M.helpers.spawn(x)\n"
+                                "    print(x)\n"
+                                "end\n\n"
+                                "local run = function()\n"
+                                "    print(\"tick\")\n"
+                                "end\n");
+    if (index >= 0) {
+        auto editor = std::make_unique<TextEditor>();
+        apply_editor_palette(*editor, theme_at(theme_index_));
+        editor->SetText(tabs_.items()[static_cast<size_t>(index)].text);
+        if (index >= static_cast<int>(editors_.size())) {
+            editors_.push_back(std::move(editor));
+        } else {
+            editors_.insert(editors_.begin() + index, std::move(editor));
+        }
+    }
+    palette_open();
+    palette_query_ = "fn ";
+    palette_focus_ = false;
+}
+
 void App::preview_recent_palette() {
     goto_open_ = false;
     complete_open_ = false;
@@ -3258,6 +3458,9 @@ void App::frame() {
         find_status_.clear();
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_G)) open_goto();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F2)) toggle_bookmark();
+    if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) bookmark_step(ImGui::GetIO().KeyShift ? -1 : 1);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O)) open_outline();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_UpArrow)) move_lines_current(-1);

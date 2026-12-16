@@ -236,7 +236,8 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
     window_class.lpszClassName = L"CaesiumRender";
     RegisterClassExW(&window_class);
 
-    const int sizes[][2] = {{1920, 1080}, {1366, 768}};
+    // Every size the workspace is checked at; 1024 and 1280 catch cramped layouts.
+    const int sizes[][2] = {{1920, 1080}, {1366, 768}, {1280, 720}, {1024, 768}};
     int failures = 0;
     for (const auto& size : sizes) {
         HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Caesium", WS_POPUP, 0, 0,
@@ -360,6 +361,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_queue();
             draw(3);
             if (!capture(L"-queue")) ++failures;
+            // Bookmarked lines tinted in the editor and counted in the status bar.
+            app.preview_bookmarks();
+            draw(3);
+            if (!capture(L"-bookmarks")) ++failures;
+            // The function outline: Ctrl+Shift+O opens the palette on the fn rows.
+            app.preview_outline();
+            draw(3);
+            if (!capture(L"-outline")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }
