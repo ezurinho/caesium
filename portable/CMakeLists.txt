@@ -24,7 +24,8 @@ add_library(caesium-portable STATIC
     ../src/common/bookmarks.cpp
     ../src/common/outline.cpp
     ../src/common/caseops.cpp
-    ../src/common/docstats.cpp)
+    ../src/common/docstats.cpp
+    ../src/common/encoding.cpp)
 
 target_include_directories(caesium-portable PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-portable PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

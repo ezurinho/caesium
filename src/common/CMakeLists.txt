@@ -26,7 +26,8 @@ add_library(caesium-common STATIC
     bookmarks.cpp
     outline.cpp
     caseops.cpp
-    docstats.cpp)
+    docstats.cpp
+    encoding.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

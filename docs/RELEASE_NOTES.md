@@ -1,3 +1,22 @@
+# CAESIUM 0.17.0
+
+Encoding and BOM tools plus idle autosave for the editor. Player-side execution is still not in this build.
+
+## Encoding & BOM
+
+- `encoding & bom...` in the command palette or the editor right-click menu opens a read-only panel for the active tab: detected encoding (`utf-8`, `utf-8 bom`, `utf-16 le`, `utf-16 be`, `invalid utf-8`), BOM size, UTF-8 validity, NUL bytes, character count, non-ASCII bytes and line-ending style (`lf`, `crlf`, `mixed`, `none`). The status bar shows a badge when the document is not plain UTF-8.
+- `strip bom`, `add utf-8 bom` and `decode utf-16` act on the whole active tab. A document that is not eligible (invalid UTF-8, NUL bytes, UTF-16 when adding a BOM, odd byte count or unpaired surrogate when decoding) is left untouched and the panel says why in lowercase.
+- Each real change records a repeatable `enc_strip_bom`, `enc_add_bom` or `enc_utf16_utf8` entry in the edit history.
+
+## Autosave
+
+- `autosave on` / `autosave off` in the command palette; the sidebar footer shows the current state.
+- A tab that has a file path and unsaved edits is written after 1.5 s without edits. Scratch tabs and clean tabs are never written; a failed write shows a toast and logs the error.
+
+## Render pass
+
+- New `-encoding` captures at 1920x1080, 1366x768, 1280x720 and 1024x768 (80 frames).
+
 # CAESIUM 0.16.0
 
 Case conversion tools and a document statistics panel for the editor. Player-side execution is still not in this build.

@@ -385,6 +385,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_stats();
             draw(3);
             if (!capture(L"-stats")) ++failures;
+            // Encoding and BOM modal: detected encoding, BOM, endings and actions.
+            app.preview_encoding();
+            draw(3);
+            if (!capture(L"-encoding")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

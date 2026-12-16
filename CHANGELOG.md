@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.0 — 2026-12-16
+
+- Add **encoding & bom** in the palette and editor scroll menu: a modal shows the detected encoding (`utf-8`, `utf-8 bom`, `utf-16 le/be`, `invalid utf-8`), BOM size, UTF-8 validity, NUL bytes, character count, non-ASCII bytes and line endings (`lf`, `crlf`, `mixed`). Actions `strip bom`, `add utf-8 bom` and `decode utf-16` rewrite the active tab only when eligible, report a lowercase status, refuse invalid UTF-8 or UTF-16 with a reason, and record repeatable `enc_*` history entries. The status bar shows a small badge for BOM/UTF-16/invalid files. Logic in `src/common/encoding.cpp` with portable tests.
+- Add **autosave** (`autosave on/off` in the palette, sidebar shows the state): a changed tab that has a file path is written after 1.5 s without edits, clears its dirty flag, logs `autosaved <path>` and reports failures with a toast. Scratch tabs and unchanged files are never written.
+- `caesium.exe --render` adds `-encoding` captures at all four sizes (80 frames).
+
+## 0.16.0 — 2026-12-16
+
+- Add case conversion tools (`uppercase`, `lowercase`, `title case`, `sentence case`, `invert case` with `Ctrl+Shift+U`/`Ctrl+Shift+L`/`Ctrl+Shift+I`) and a document statistics panel (lines, words, characters, bytes, longest line), with a one-line changelog on the update chip and `-case`/`-stats` renders.
+
 ## 0.15.0 — 2026-12-16
 
 - Add an **edit history** of conversions: every sort, dedupe, trim, line-ending change, final-newline change, comment toggle and replace-all records its label, bytes before and after, delta, duration and local time. The sidebar `history · N` button or `edit history...` in the palette opens the list; each row has `repeat`, which applies the same conversion to the active tab (replace-all keeps its find, replacement and case flag) and records a fresh entry. `clear edit history` empties the list. The last 40 entries persist in `history.json`. Logic in `src/common/transform_history.cpp` with portable tests.

@@ -266,6 +266,9 @@ void App::load_state() {
             if (const auto* autoexec = settings->find("autoexec"); autoexec && autoexec->is_bool()) {
                 autoexec_enabled_ = autoexec->as_bool();
             }
+            if (const auto* autosave = settings->find("autosave"); autosave && autosave->is_bool()) {
+                autosave_enabled_ = autosave->as_bool();
+            }
         }
     }
 
@@ -298,6 +301,7 @@ void App::save_state() {
     settings.set("recent", std::move(recent));
     settings.set("font_size", json::Value(static_cast<double>(font_size_)));
     settings.set("autoexec", json::Value(autoexec_enabled_));
+    settings.set("autosave", json::Value(autosave_enabled_));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -1108,7 +1112,8 @@ void App::draw_sidebar() {
     ImGui::EndChild();
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("autoexec · %s", autoexec_enabled_ ? "on" : "off");
+    ImGui::Text("autoexec %s · autosave %s", autoexec_enabled_ ? "on" : "off",
+                autosave_enabled_ ? "on" : "off");
     ImGui::PopStyleColor();
     ImGui::SameLine();
     if (ImGui::SmallButton(("presets · " + std::to_string(presets_.size())).c_str())) open_presets();
@@ -1255,6 +1260,7 @@ void App::draw_tab_strip() {
 void App::draw_editor() {
     const Theme& theme = theme_at(theme_index_);
     sync_active_tab();
+    maybe_autosave();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Background));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
@@ -1314,6 +1320,7 @@ void App::draw_editor() {
             if (ImGui::MenuItem("invert case", "Ctrl+Shift+I")) caseops_current(caseops::Mode::Invert);
             ImGui::Separator();
             if (ImGui::MenuItem("document statistics...")) open_stats();
+            if (ImGui::MenuItem("encoding & bom...")) open_encoding();
             ImGui::Separator();
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
             if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
@@ -1485,6 +1492,14 @@ void App::draw_status_bar() {
         ImGui::SameLine();
         ImGui::Text(" · %s", uses_crlf ? "crlf" : "lf");
         mark_left_end();
+        const std::string encoding_badge = encoding::status_badge(document);
+        if (!encoding_badge.empty()) {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
+            ImGui::Text(" · %s", encoding_badge.c_str());
+            ImGui::PopStyleColor();
+            mark_left_end();
+        }
         const EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
         const size_t marks = cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines()).size();
         if (marks > 0) {
@@ -2689,6 +2704,10 @@ void App::palette_refresh() {
     palette_entries_.push_back({"sentence case", "selection or whole file", {}, "case_sentence"});
     palette_entries_.push_back({"invert case", "Ctrl+Shift+I · selection or whole file", {}, "case_invert"});
     palette_entries_.push_back({"document statistics...", "lines, words, chars, bytes, longest line", {}, "stats"});
+    palette_entries_.push_back({"encoding & bom...", "utf-8/utf-16, bom, nul bytes, line endings", {}, "encoding"});
+    palette_entries_.push_back({"strip utf-8 bom", "whole file", {}, "enc_strip_bom"});
+    palette_entries_.push_back({"add utf-8 bom", "whole file", {}, "enc_add_bom"});
+    palette_entries_.push_back({"decode utf-16 to utf-8", "utf-16 le/be with bom", {}, "enc_utf16_utf8"});
     palette_entries_.push_back({"move lines up", "Alt+Up", {}, "move_lines_up"});
     palette_entries_.push_back({"move lines down", "Alt+Down", {}, "move_lines_down"});
     palette_entries_.push_back({"indent lines", "Ctrl+]", {}, "indent_lines"});
@@ -2704,6 +2723,10 @@ void App::palette_refresh() {
     palette_entries_.push_back({"zoom in", "Ctrl+=", {}, "zoom_in"});
     palette_entries_.push_back({"zoom out", "Ctrl+-", {}, "zoom_out"});
     palette_entries_.push_back({"reset zoom", "Ctrl+0", {}, "zoom_reset"});
+    palette_entries_.push_back({"autosave " + std::string(autosave_enabled_ ? "on" : "off"),
+                                autosave_enabled_ ? "saves changed files after 1.5 s idle"
+                                                  : "saves changed files with a path after 1.5 s idle",
+                                {}, "toggle_autosave"});
     palette_entries_.push_back({"autoexec " + std::string(autoexec_enabled_ ? "on" : "off"),
                                 autoexec_enabled_ ? "runs workspace scripts on sandbox attach"
                                                   : "off; runs autoexec/*.lua on sandbox attach",
@@ -2865,6 +2888,14 @@ void App::palette_activate(int match_index) {
         caseops_current(caseops::Mode::Invert);
     } else if (chosen.command == "stats") {
         open_stats();
+    } else if (chosen.command == "encoding") {
+        open_encoding();
+    } else if (chosen.command == "enc_strip_bom") {
+        encoding_current(encoding::Action::StripBom);
+    } else if (chosen.command == "enc_add_bom") {
+        encoding_current(encoding::Action::AddBom);
+    } else if (chosen.command == "enc_utf16_utf8") {
+        encoding_current(encoding::Action::DecodeUtf16);
     } else if (chosen.command == "move_lines_up") {
         move_lines_current(-1);
     } else if (chosen.command == "move_lines_down") {
@@ -2906,6 +2937,11 @@ void App::palette_activate(int match_index) {
         zoom_font(-2);
     } else if (chosen.command == "zoom_reset") {
         reset_font();
+    } else if (chosen.command == "toggle_autosave") {
+        autosave_enabled_ = !autosave_enabled_;
+        touch_state();
+        push("app", std::string("autosave ") + (autosave_enabled_ ? "on" : "off"));
+        toast(std::string("autosave ") + (autosave_enabled_ ? "on" : "off"));
     } else if (chosen.command == "toggle_autoexec") {
         autoexec_enabled_ = !autoexec_enabled_;
         touch_state();
@@ -3394,6 +3430,9 @@ bool App::repeat_transform(const cae::txn::Entry& entry) {
     else if (entry.op == "case_title") caseops_current(caseops::Mode::Title);
     else if (entry.op == "case_sentence") caseops_current(caseops::Mode::Sentence);
     else if (entry.op == "case_invert") caseops_current(caseops::Mode::Invert);
+    else if (entry.op == "enc_strip_bom") encoding_current(encoding::Action::StripBom);
+    else if (entry.op == "enc_add_bom") encoding_current(encoding::Action::AddBom);
+    else if (entry.op == "enc_utf16_utf8") encoding_current(encoding::Action::DecodeUtf16);
     else return false;
     return true;
 }
@@ -3518,6 +3557,7 @@ void App::open_stats() {
     }
     stats_ = docstats::analyze(editor_at(index).GetText());
     stats_open_ = true;
+    encoding_open_ = false;
     presets_open_ = false;
     history_open_ = false;
     palette_is_open_ = false;
@@ -3604,6 +3644,171 @@ void App::preview_stats() {
     palette_is_open_ = false;
     tab_search_open_ = false;
     open_stats();
+    toasts_.clear();
+}
+
+void App::open_encoding() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return;
+    }
+    const std::string text = editor_at(index).GetText();
+    encoding_info_ = encoding::detect(text);
+    encoding_open_ = true;
+    stats_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    tab_search_open_ = false;
+    goto_open_ = false;
+    const EditorTab* tab = tabs_.active();
+    encoding_status_ = (tab ? tab->name : std::string("untitled")) + " · " +
+                       encoding::label(encoding_info_);
+}
+
+void App::encoding_current(encoding::Action action) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string before_text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = before_text.size();
+    const encoding::Result result = encoding::apply(before_text, action);
+    if (!result.ok) {
+        encoding_status_ = result.message;
+        toast(result.message, true);
+        return;
+    }
+    if (!result.changed) {
+        encoding_status_ = result.message;
+        toast(result.message);
+        return;
+    }
+    editor.SetText(result.text);
+    editor.SetCursorPosition(TextEditor::Coordinates());
+    sync_active_tab();
+    touch_state();
+    encoding_info_ = encoding::detect(result.text);
+    encoding_status_ = result.message;
+    toast(result.message);
+    record_transform(encoding::op_name(action), encoding::action_label(action), {}, before,
+                     now_ms() - t0);
+}
+
+void App::draw_encoding_modal() {
+    if (!encoding_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(470.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(390.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
+    if (ImGui::Begin("##encoding", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("encoding & bom");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", encoding_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        const int index = tabs_.active_index();
+        const std::string text = index >= 0 && index < static_cast<int>(editors_.size())
+                                     ? editor_at(index).GetText()
+                                     : std::string();
+        ImGui::BeginChild("##encoding-rows", ImVec2(0, height - 152.0f), false);
+        for (const auto& row : encoding::rows(text)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextUnformatted(row.first.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 170.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(row.second.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+        if (ImGui::Button("strip bom", ImVec2(98, 26))) {
+            encoding_current(encoding::Action::StripBom);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("add utf-8 bom", ImVec2(122, 26))) {
+            encoding_current(encoding::Action::AddBom);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("decode utf-16", ImVec2(122, 26))) {
+            encoding_current(encoding::Action::DecodeUtf16);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("close", ImVec2(80, 26))) encoding_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) encoding_open_ = false;
+        ImGui::End();
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void App::maybe_autosave() {
+    const ULONGLONG now = GetTickCount64();
+    EditorTab* tab = active_tab();
+    if (!autosave_enabled_ || !tab || tab->path.empty() || !tab->dirty) {
+        autosave_snapshot_.clear();
+        last_autosave_try_ = now;
+        return;
+    }
+    if (autosave_snapshot_ != tab->text) {
+        autosave_snapshot_ = tab->text;
+        last_autosave_try_ = now;
+        return;
+    }
+    if (now - last_autosave_try_ < 1500) return;
+    std::string error;
+    if (!paths::write_text(wide(tab->path), tab->text, error)) {
+        last_autosave_try_ = now;
+        push("error", "autosave failed: " + error);
+        toast("autosave failed", true);
+        return;
+    }
+    tab->dirty = false;
+    last_autosave_try_ = now;
+    touch_state();
+    push("app", "autosaved " + tab->path);
+    toast("autosaved " + tab->name);
+}
+
+void App::preview_encoding() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(std::string("\xEF\xBB\xBF", 3) +
+                   "-- demo.lua: bom + mixed line endings\r\nlocal count = 3\nprint(\"count\", count)\r\n");
+    sync_active_tab();
+    open_encoding();
     toasts_.clear();
 }
 
@@ -3950,6 +4155,7 @@ void App::frame() {
     draw_presets_modal();
     draw_history_modal();
     draw_stats_modal();
+    draw_encoding_modal();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The

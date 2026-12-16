@@ -5,6 +5,7 @@
 #include "common/color.hpp"
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
+#include "common/encoding.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
 #include "common/json.hpp"
@@ -512,4 +513,83 @@ TEST(docstats_counts_and_rows) {
     CHECK(rows[6].first == "longest line" && rows[6].second == "0 chars");
     const auto full_rows = docstats::rows(stats);
     CHECK(full_rows[6].second == "16 chars · line 2");
+}
+
+TEST(encoding_detect_apply_and_rows) {
+    const std::string plain = "hello\r\nworld\n";
+    const auto info = encoding::detect(plain);
+    CHECK(info.bom == encoding::Bom::None && info.bom_bytes == 0);
+    CHECK(info.valid_utf8 && !info.has_nul);
+    CHECK(info.chars == plain.size() && info.non_ascii == 0);
+    CHECK(info.crlf == 1 && info.lf_only == 1 && info.mixed_endings);
+    CHECK(std::string(encoding::label(info)) == "utf-8");
+    CHECK(encoding::status_badge(plain).empty());
+
+    const std::string with_bom = std::string("\xEF\xBB\xBF", 3) + "hi";
+    const auto bom_info = encoding::detect(with_bom);
+    CHECK(bom_info.bom == encoding::Bom::Utf8 && bom_info.bom_bytes == 3);
+    CHECK(bom_info.chars == 2 && bom_info.non_ascii == 0);
+    CHECK(std::string(encoding::label(bom_info)) == "utf-8 bom");
+    CHECK(encoding::status_badge(with_bom) == "utf-8 bom");
+
+    const std::string bad = "a\xFF\xFE\xFD";
+    const auto bad_info = encoding::detect(bad);
+    CHECK(!bad_info.valid_utf8);
+    CHECK(std::string(encoding::label(bad_info)) == "invalid utf-8");
+
+    const std::string utf8_apply = "h\xC3\xA9llo\n";
+    const auto non_ascii = encoding::detect(utf8_apply);
+    CHECK(non_ascii.valid_utf8 && non_ascii.non_ascii == 2 && non_ascii.chars == 6);
+
+    const auto stripped = encoding::apply(with_bom, encoding::Action::StripBom);
+    CHECK(stripped.ok && stripped.changed && stripped.text == "hi");
+    CHECK(stripped.message == "utf-8 bom removed");
+    const auto strip_again = encoding::apply("hi", encoding::Action::StripBom);
+    CHECK(strip_again.ok && !strip_again.changed && strip_again.message == "no utf-8 bom");
+    const auto added = encoding::apply("hi", encoding::Action::AddBom);
+    CHECK(added.ok && added.changed && added.text == with_bom);
+    CHECK(added.message == "utf-8 bom added");
+    const auto add_again = encoding::apply(with_bom, encoding::Action::AddBom);
+    CHECK(add_again.ok && !add_again.changed && add_again.message == "utf-8 bom already set");
+    const auto add_bad = encoding::apply(bad, encoding::Action::AddBom);
+    CHECK(!add_bad.ok && add_bad.message == "document is not utf-8");
+
+    // UTF-16 LE with a BOM and a surrogate pair decodes to UTF-8.
+    std::string utf16("\xFF\xFE", 2);
+    for (const unsigned int unit : {0x0068u, 0x00E9u, 0xD83Du, 0xDE00u}) {
+        utf16.push_back(static_cast<char>(unit & 0xFF));
+        utf16.push_back(static_cast<char>((unit >> 8) & 0xFF));
+    }
+    const auto le_info = encoding::detect(utf16);
+    CHECK(le_info.bom == encoding::Bom::Utf16LE && le_info.bom_bytes == 2);
+    CHECK(std::string(encoding::label(le_info)) == "utf-16 le");
+    const auto decoded = encoding::apply(utf16, encoding::Action::DecodeUtf16);
+    CHECK(decoded.ok && decoded.changed);
+    CHECK(decoded.text == "h\xC3\xA9\xF0\x9F\x98\x80");
+    CHECK(decoded.message == "decoded utf-16 le to utf-8");
+    const auto no_bom = encoding::apply("hi", encoding::Action::DecodeUtf16);
+    CHECK(no_bom.ok && !no_bom.changed && no_bom.message == "no utf-16 bom found");
+
+    // Odd UTF-16 body and an unpaired surrogate are refused without changes.
+    const std::string odd = std::string("\xFF\xFE", 2) + "a";
+    const auto odd_result = encoding::apply(odd, encoding::Action::DecodeUtf16);
+    CHECK(!odd_result.ok && odd_result.message == "truncated utf-16 data");
+    const std::string lone = std::string("\xFF\xFE", 2) + std::string("\x00\xD8", 2);
+    const auto lone_result = encoding::apply(lone, encoding::Action::DecodeUtf16);
+    CHECK(!lone_result.ok && lone_result.message == "unpaired utf-16 high surrogate");
+    const auto strip_utf16 = encoding::apply(utf16, encoding::Action::StripBom);
+    CHECK(!strip_utf16.ok && strip_utf16.message == "document is utf-16; decode it to utf-8 first");
+
+    const auto rows = encoding::rows(with_bom + "\r\n");
+    CHECK(rows.size() == 7);
+    CHECK(rows[0].first == "encoding" && rows[0].second == "utf-8 bom");
+    CHECK(rows[2].second == "yes");
+    CHECK(rows[6].first == "line endings");
+    CHECK(std::string(encoding::op_name(encoding::Action::StripBom)) == "enc_strip_bom");
+    CHECK(std::string(encoding::action_label(encoding::Action::DecodeUtf16)) ==
+          "decode utf-16 to utf-8");
+    CHECK(txn::repeatable("enc_strip_bom"));
+    CHECK(txn::repeatable("enc_add_bom"));
+    CHECK(txn::repeatable("enc_utf16_utf8"));
+    CHECK(!txn::repeatable("enc_nope"));
 }

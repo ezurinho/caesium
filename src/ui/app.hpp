@@ -5,6 +5,7 @@
 #include "common/caseops.hpp"
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
+#include "common/encoding.hpp"
 #include "common/frame.hpp"
 #include "common/outline.hpp"
 #include "common/search.hpp"
@@ -104,6 +105,7 @@ public:
     void preview_line_tools();
     void preview_caseops();
     void preview_stats();
+    void preview_encoding();
     void preview_bookmarks();
     void preview_outline();
 
@@ -118,6 +120,8 @@ private:
     void draw_updates_modal();
     void draw_toasts();
     void draw_theme_popup();
+    void draw_encoding_modal();
+    void maybe_autosave();
 
     // Completion popup (Ctrl+Space).
     void draw_complete();
@@ -369,12 +373,24 @@ private:
     // Completed editor conversions: size before/after, duration and repeat.
     std::vector<cae::txn::Entry> history_;
     bool history_open_ = false;
-    std::string history_status_;
+    std::string history_status_ = "";
 
     // Document statistics: lines, words, chars, bytes and longest line.
     bool stats_open_ = false;
     docstats::Stats stats_;
     std::string stats_status_;
+
+    // Encoding and BOM inspection/conversion (UTF-8 BOM, UTF-16 decode).
+    bool encoding_open_ = false;
+    encoding::Info encoding_info_;
+    std::string encoding_status_;
+    void open_encoding();
+    void encoding_current(encoding::Action action);
+
+    // Autosave: saves a changed file that has a path after 1.5 s without edits.
+    bool autosave_enabled_ = false;
+    ULONGLONG last_autosave_try_ = 0;
+    std::string autosave_snapshot_;
 
     // Workspace run queue: pending/running/done scripts with progress.
     cae::runqueue::Queue run_queue_;
