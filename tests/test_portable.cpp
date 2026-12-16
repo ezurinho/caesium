@@ -13,7 +13,9 @@
 #include "common/search.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
-#include "common/update_feed.hpp"
+#include "common/update_feed.hpp"
+#include "common/workspace_presets.hpp"
+#include "common/runqueue.hpp"
 #include "common/version.hpp"
 
 #include <string>
@@ -187,4 +189,73 @@ TEST(search_finds_every_match_across_tabs) {
     CHECK(long_hit.matches.size() == 1);
     CHECK(long_hit.matches[0].preview.find("needle") != std::string::npos);
     CHECK(long_hit.matches[0].preview.size() < 110);
+}
+
+TEST(workspace_presets_roundtrip_and_validation) {
+    using namespace cae::presets;
+    CHECK(sanitize_name("  Night   Editing!! ") == "night editing");
+    CHECK(sanitize_name("RGB_Review-2") == "rgb_review-2");
+    CHECK(valid_name("night editing") && !valid_name("") && !valid_name("bad/name"));
+    std::vector<Preset> list;
+    std::string error;
+    Preset p;
+    p.name = "Night Editing";
+    p.theme = "midnight";
+    p.font_size = 18;
+    p.console_height = 240.0;
+    p.tabs = {"C:/ws/a.lua", "C:/ws/b.lua"};
+    p.active = 1;
+    CHECK(upsert(list, p, error) && error.empty());
+    CHECK(list.size() == 1 && list[0].name == "night editing");
+    p.theme = "rgb";
+    p.active = 99;
+    CHECK(upsert(list, p, error) && list.size() == 1 && list[0].theme == "rgb" && list[0].active == 1);
+    const std::string text = to_json(list);
+    std::vector<Preset> loaded;
+    CHECK(from_json(text, loaded, error) && error.empty());
+    CHECK(loaded.size() == 1 && loaded[0].name == "night editing" && loaded[0].theme == "rgb");
+    CHECK(loaded[0].tabs.size() == 2 && loaded[0].tabs[1] == "C:/ws/b.lua" && loaded[0].active == 1);
+    CHECK(find(loaded, "NIGHT editing") != nullptr);
+    CHECK(remove(loaded, "night editing") && loaded.empty());
+    Preset bad;
+    bad.name = "bad";
+    bad.theme = "neon";
+    CHECK(!upsert(loaded, bad, error) && !error.empty());
+    std::vector<Preset> parsed;
+    CHECK(!from_json("{\"presets\":\"nope\"}", parsed, error));
+    CHECK(!from_json("not json", parsed, error));
+}
+
+TEST(runqueue_sequence_progress_and_cancel) {
+    using namespace cae::runqueue;
+    Queue q;
+    CHECK(empty(q) && progress_text(q).empty());
+    CHECK(enqueue(q, "hello.lua", "C:/ws/hello.lua"));
+    CHECK(!enqueue(q, "hello.lua again", "C:/ws/hello.lua"));
+    CHECK(!enqueue(q, "empty", ""));
+    CHECK(enqueue(q, "tasks.lua", "C:/ws/tasks.lua"));
+    CHECK(enqueue(q, "instance.lua", "C:/ws/instance.lua"));
+    CHECK(q.jobs.size() == 3 && pending_count(q) == 3 && done_count(q) == 0);
+    CHECK(start_next(q) && q.active && current_job(q) && current_job(q)->name == "hello.lua");
+    CHECK(!start_next(q));
+    CHECK(progress_text(q) == "queue 1/3 · hello.lua");
+    finish_current(q, true);
+    CHECK(!q.active && done_count(q) == 1 && failed_count(q) == 0);
+    CHECK(has_path(q, "C:/ws/hello.lua"));
+    CHECK(start_next(q) && current_job(q)->name == "tasks.lua");
+    CHECK(progress_text(q) == "queue 2/3 · tasks.lua");
+    finish_current(q, false);
+    CHECK(failed_count(q) == 1);
+    CHECK(start_next(q) && current_job(q)->name == "instance.lua");
+    finish_current(q, true);
+    CHECK(!start_next(q) && !q.active);
+    CHECK(progress_text(q) == "queue 3/3");
+    CHECK(done_count(q) == 2 && failed_count(q) == 1);
+    clear_finished(q);
+    CHECK(empty(q) && progress_text(q).empty());
+    CHECK(enqueue(q, "a.lua", "a.lua"));
+    CHECK(start_next(q));
+    cancel(q);
+    CHECK(empty(q) && !q.active && current_job(q) == nullptr);
+    CHECK(!start_next(q));
 }

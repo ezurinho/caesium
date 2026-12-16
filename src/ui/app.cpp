@@ -13,6 +13,8 @@
 #include "common/replace.hpp"
 #include "common/search.hpp"
 #include "common/version.hpp"
+#include "common/workspace_presets.hpp"
+#include "common/runqueue.hpp"
 
 #include <TextEditor.h>
 #include <imgui.h>
@@ -255,6 +257,11 @@ void App::load_state() {
     if (load_tabs(paths::join(root, L"tabs.json"), state)) {
         tabs_.restore(state);
     }
+    if (const auto text = paths::read_text(paths::join(root, L"presets.json"))) {
+        std::string preset_error;
+        std::vector<cae::presets::Preset> loaded;
+        if (cae::presets::from_json(*text, loaded, preset_error)) presets_ = std::move(loaded);
+    }
 }
 
 void App::save_state() {
@@ -273,6 +280,7 @@ void App::save_state() {
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
+    save_presets_file();
     state_save_pending_ = false;
 }
 
@@ -430,10 +438,12 @@ void App::reader_loop() {
                 std::string parse_error;
                 const auto body = json::parse(frame->body, parse_error);
                 executing_ = false;
+                bool exec_ok = false;
                 if (body) {
                     const double ms =
                         body->find("ms") ? body->find("ms")->as_number() : 0.0;
                     const bool ok = body->find("ok") && body->find("ok")->as_bool();
+                    exec_ok = ok;
                     if (ok) {
                         char text[64];
                         std::snprintf(text, sizeof(text), "finished in %.1f ms", ms);
@@ -447,11 +457,15 @@ void App::reader_loop() {
                         queue_error_marker(std::move(message));
                     }
                 }
+                last_exec_ok_ = exec_ok;
+                queue_advance_pending_ = true;
             } else if (frame->type == proto::MessageType::Error) {
                 executing_ = false;
                 push("error", frame->body);
                 set_result(frame->body, 0.0);
                 queue_error_marker(frame->body);
+                last_exec_ok_ = false;
+                queue_advance_pending_ = true;
             } else if (frame->type == proto::MessageType::Diagnostics) {
                 set_result(frame->body, 0.0);
             }
@@ -515,6 +529,7 @@ bool App::write_frame(std::string frame) {
 
 void App::disconnect() {
     stop_reader();
+    if (!run_queue_.jobs.empty()) queue_clear();
     std::lock_guard lock(session_mutex_);
     session_.connected = false;
 }
@@ -1053,7 +1068,12 @@ void App::draw_sidebar() {
                               ImVec2(ImGui::GetContentRegionAvail().x - 20.0f, 20))) {
             open_path(script.path);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("open %s", script.relative.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("open %s · right click to queue", script.relative.c_str());
+        if (ImGui::BeginPopupContextItem("##ws-script-menu")) {
+            if (ImGui::MenuItem("open")) open_path(script.path);
+            if (ImGui::MenuItem("queue for run")) enqueue_script(script);
+            ImGui::EndPopup();
+        }
         ImGui::PopID();
     }
     ImGui::EndChild();
@@ -1061,6 +1081,9 @@ void App::draw_sidebar() {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("autoexec · %s", autoexec_enabled_ ? "on" : "off");
     ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (ImGui::SmallButton(("presets · " + std::to_string(presets_.size())).c_str())) open_presets();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("save or apply workspace presets");
 
     ImGui::Dummy(ImVec2(0, 6));
     draw_section_label(theme, "output");
@@ -1413,6 +1436,14 @@ void App::draw_status_bar() {
         const bool uses_crlf = document.find("\r\n") != std::string::npos;
         ImGui::SameLine();
         ImGui::Text(" · %s", uses_crlf ? "crlf" : "lf");
+        mark_left_end();
+    }
+    const std::string queue_text = cae::runqueue::progress_text(run_queue_);
+    if (!queue_text.empty()) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
+        ImGui::Text(" · %s", queue_text.c_str());
+        ImGui::PopStyleColor();
         mark_left_end();
     }
 
@@ -2440,6 +2471,16 @@ void App::palette_refresh() {
                                 {}, "toggle_autoexec"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
+    palette_entries_.push_back({"workspace presets...", "save, apply or delete presets", {}, "presets"});
+    for (const auto& preset : presets_) {
+        palette_entries_.push_back({"apply preset: " + preset.name,
+                                    preset.theme + " · " + std::to_string(preset.tabs.size()) + " tabs",
+                                    {}, "preset_apply:" + preset.name});
+    }
+    palette_entries_.push_back({"export presets", "workspace/caesium-presets.json", {}, "export_presets"});
+    palette_entries_.push_back({"import presets", "workspace/caesium-presets.json", {}, "import_presets"});
+    palette_entries_.push_back({"queue workspace scripts", "run every workspace script in order", {}, "queue_workspace"});
+    palette_entries_.push_back({"clear run queue", "", {}, "queue_clear"});
     palette_entries_.push_back({"next tab", "Ctrl+Tab", {}, "next_tab"});
     palette_entries_.push_back({"previous tab", "Ctrl+Shift+Tab", {}, "prev_tab"});
 
@@ -2584,6 +2625,19 @@ void App::palette_activate(int match_index) {
         export_settings();
     } else if (chosen.command == "import_settings") {
         import_settings();
+    } else if (chosen.command == "presets") {
+        open_presets();
+    } else if (chosen.command == "export_presets") {
+        export_presets();
+    } else if (chosen.command == "import_presets") {
+        import_presets();
+    } else if (chosen.command == "queue_workspace") {
+        queue_workspace_scripts();
+    } else if (chosen.command == "queue_clear") {
+        queue_clear();
+    } else if (chosen.command.rfind("preset_apply:", 0) == 0) {
+        const std::string name = chosen.command.substr(13);
+        if (const auto* preset = cae::presets::find(presets_, name)) apply_preset(*preset);
     } else if (chosen.command == "next_tab") {
         cycle_tab(1);
     } else if (chosen.command == "prev_tab") {
@@ -2731,6 +2785,343 @@ void App::draw_palette() {
     ImGui::PopStyleColor(2);
 }
 
+void App::open_presets() {
+    presets_open_ = true;
+    presets_focus_ = true;
+    preset_name_.clear();
+    preset_status_ = presets_.empty() ? "no presets yet · type a name and press save"
+                                      : "type a name to save · click a preset to apply";
+}
+
+void App::save_presets_file() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    std::string error;
+    paths::write_text(paths::join(root, L"presets.json"),
+                      cae::presets::to_json(presets_), error);
+}
+
+void App::save_current_preset(const std::string& name) {
+    std::string clean = cae::presets::sanitize_name(name);
+    if (clean.empty()) clean = "preset " + std::to_string(presets_.size() + 1);
+    sync_active_tab();
+    cae::presets::Preset preset;
+    preset.name = clean;
+    preset.theme = theme_at(theme_index_).id;
+    preset.follow = follow_;
+    preset.console_height = static_cast<double>(console_height_);
+    preset.font_size = font_size_;
+    preset.autoexec = autoexec_enabled_;
+    const EditorTab* active = active_tab();
+    const std::string active_path = active ? active->path : std::string();
+    for (const auto& tab : tabs_.items()) {
+        if (tab.path.empty()) continue;
+        if (tab.path == active_path) preset.active = static_cast<int>(preset.tabs.size());
+        preset.tabs.push_back(tab.path);
+        if (preset.tabs.size() >= cae::presets::kMaxTabs) break;
+    }
+    std::string error;
+    if (!cae::presets::upsert(presets_, preset, error)) {
+        preset_status_ = "error · " + error;
+        return;
+    }
+    save_presets_file();
+    preset_name_.clear();
+    preset_status_ = "saved · " + presets_.back().name + " (" + std::to_string(presets_.size()) + ")";
+    push("app", "preset saved · " + clean);
+    toast("preset saved · " + clean);
+}
+
+void App::apply_preset(const cae::presets::Preset& preset) {
+    sync_active_tab();
+    theme_index_ = theme_index_for(preset.theme, 0);
+    follow_ = preset.follow;
+    console_height_ = std::clamp(static_cast<float>(preset.console_height), 96.0f, 520.0f);
+    font_size_ = settings_io::clamp_font_size(preset.font_size);
+    autoexec_enabled_ = preset.autoexec;
+    apply_current_theme();
+    int missing = 0;
+    int saved_index = -1;
+    std::string active_path;
+    if (preset.active >= 0 && preset.active < static_cast<int>(preset.tabs.size())) {
+        active_path = preset.tabs[static_cast<size_t>(preset.active)];
+    }
+    for (const auto& path : preset.tabs) {
+        if (!paths::file_exists(wide(path))) {
+            ++missing;
+            continue;
+        }
+        open_path(wide(path));
+        if (path == active_path) saved_index = tabs_.find_path(path);
+    }
+    if (saved_index >= 0) select_tab(saved_index);
+    presets_open_ = false;
+    touch_state();
+    const std::string suffix = missing > 0 ? " · " + std::to_string(missing) + " missing" : "";
+    push("app", "preset applied · " + preset.name + suffix);
+    toast("preset · " + preset.name + suffix);
+}
+
+void App::delete_preset(const std::string& name) {
+    if (!cae::presets::remove(presets_, name)) {
+        preset_status_ = "preset not found";
+        return;
+    }
+    save_presets_file();
+    preset_status_ = "deleted · " + cae::presets::sanitize_name(name);
+    push("app", "preset deleted · " + cae::presets::sanitize_name(name));
+}
+
+void App::export_presets() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(folder, code);
+    const std::wstring file = paths::join(folder, L"caesium-presets.json");
+    std::string error;
+    if (!paths::write_text(file, cae::presets::to_json(presets_), error)) {
+        push("error", "export presets failed: " + error);
+        toast("export presets failed", true);
+        return;
+    }
+    push("app", "exported presets · workspace/caesium-presets.json");
+    toast("presets exported");
+}
+
+void App::import_presets() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring file = paths::join(paths::join(root, L"workspace"), L"caesium-presets.json");
+    const auto text = paths::read_text(file);
+    if (!text) {
+        push("error", "import presets: file not found at workspace/caesium-presets.json");
+        toast("presets file not found", true);
+        return;
+    }
+    std::vector<cae::presets::Preset> loaded;
+    std::string error;
+    if (!cae::presets::from_json(*text, loaded, error)) {
+        push("error", "import presets failed: " + error);
+        toast("import presets failed", true);
+        return;
+    }
+    presets_ = std::move(loaded);
+    save_presets_file();
+    push("app", "imported " + std::to_string(presets_.size()) + " presets");
+    toast("presets imported");
+}
+
+void App::enqueue_script(const autoexec::ScriptEntry& script) {
+    const std::string path = utf8(script.path);
+    if (!cae::runqueue::enqueue(run_queue_, script.relative, path)) {
+        push("warn", "queue: already listed · " + script.relative);
+        return;
+    }
+    push("app", "queued · " + script.relative + " (" + std::to_string(run_queue_.jobs.size()) +
+                    " jobs)");
+    if (!run_queue_.active) {
+        if (!cae::runqueue::start_next(run_queue_)) return;
+        queue_start_next();
+    }
+}
+
+void App::queue_workspace_scripts() {
+    if (workspace_scripts_.empty()) refresh_workspace_scripts();
+    if (workspace_scripts_.empty()) {
+        push("warn", "queue: no workspace scripts found");
+        toast("no workspace scripts", true);
+        return;
+    }
+    int added = 0;
+    for (const auto& script : workspace_scripts_) {
+        if (cae::runqueue::enqueue(run_queue_, script.relative, utf8(script.path))) ++added;
+    }
+    if (added == 0) {
+        push("warn", "queue: every workspace script is already listed");
+        return;
+    }
+    push("app", "queued " + std::to_string(added) + " workspace script(s)");
+    if (!run_queue_.active) {
+        if (!cae::runqueue::start_next(run_queue_)) return;
+        queue_start_next();
+    }
+}
+
+void App::queue_start_next() {
+    while (run_queue_.active && !executing_.load()) {
+        const cae::runqueue::Job* job = cae::runqueue::current_job(run_queue_);
+        if (!job) return;
+        if (!connected_.load()) {
+            push("warn", "attach a target before running the queue");
+            cae::runqueue::cancel(run_queue_);
+            return;
+        }
+        const auto text = paths::read_text(wide(job->path));
+        if (!text || text->empty() || text->size() > proto::kMaxScriptBytes) {
+            push("error", "queue: cannot read " + job->name + " (missing, empty or over 1 MiB)");
+            cae::runqueue::finish_current(run_queue_, false);
+            if (!cae::runqueue::start_next(run_queue_)) {
+                queue_finish_notice();
+                return;
+            }
+            continue;
+        }
+        open_path(wide(job->path));
+        sync_active_tab();
+        if (!write_frame(proto::encode(proto::MessageType::Execute, *text))) {
+            push("error", "queue: could not send " + job->name);
+            cae::runqueue::finish_current(run_queue_, false);
+            if (!cae::runqueue::start_next(run_queue_)) {
+                queue_finish_notice();
+                return;
+            }
+            continue;
+        }
+        const LintResult lint = lint_luau(*text);
+        for (const LintFinding& finding : lint.findings) {
+            push("warn", "lint: " + lint_message(finding));
+        }
+        executing_ = true;
+        last_exec_ok_ = true;
+        set_result("queue · " + job->name + "...", 0.0);
+        return;
+    }
+}
+
+void App::queue_finish_notice() {
+    const size_t ok = cae::runqueue::done_count(run_queue_);
+    const size_t failed = cae::runqueue::failed_count(run_queue_);
+    const std::string text = "queue finished · " + std::to_string(ok) + " ok · " +
+                             std::to_string(failed) + " failed";
+    push("app", text);
+    toast(text, failed > 0);
+}
+
+void App::queue_clear() {
+    const bool had = !run_queue_.jobs.empty();
+    cae::runqueue::cancel(run_queue_);
+    if (had) {
+        push("app", "run queue cleared");
+        toast("run queue cleared");
+    }
+}
+
+void App::draw_presets_modal() {
+    if (!presets_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(440.0f, viewport->WorkSize.x - 40.0f);
+    const float height = std::min(360.0f, viewport->WorkSize.y - 80.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    if (ImGui::Begin("##presets", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("workspace presets");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", preset_status_.empty()
+                                    ? "save the current tabs, theme, zoom and console height"
+                                    : preset_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::SetNextItemWidth(-86.0f);
+        if (presets_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            presets_focus_ = false;
+        }
+        const bool entered = ImGui::InputTextWithHint(
+            "##preset-name", "preset name · enter saves current workspace", &preset_name_,
+            ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        const bool pressed = ImGui::Button("save", ImVec2(-1.0f, 0));
+        if ((entered || pressed) && !preset_name_.empty()) save_current_preset(preset_name_);
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        if (presets_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted("no presets saved yet");
+            ImGui::PopStyleColor();
+        }
+        ImGui::BeginChild("##preset-list", ImVec2(0, 0), false);
+        for (size_t i = 0; i < presets_.size(); ++i) {
+            const auto& preset = presets_[i];
+            ImGui::PushID(static_cast<int>(i));
+            const std::string label = preset.name + "  ·  " + preset.theme + " · " +
+                                      std::to_string(preset.tabs.size()) + " tabs";
+            if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(ImGui::GetContentRegionAvail().x - 62.0f, 24))) {
+                apply_preset(preset);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("delete")) {
+                const std::string name = preset.name;
+                ImGui::PopID();
+                delete_preset(name);
+                break;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) presets_open_ = false;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void App::preview_presets() {
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    presets_.clear();
+    cae::presets::Preset night;
+    night.name = "night editing";
+    night.theme = "midnight";
+    night.font_size = 18;
+    night.console_height = 240.0;
+    night.tabs = {"C:/Caesium/workspace/hello.lua", "C:/Caesium/workspace/tasks.lua"};
+    night.active = 0;
+    cae::presets::Preset rgb;
+    rgb.name = "rgb review";
+    rgb.theme = "rgb";
+    rgb.font_size = 16;
+    rgb.tabs = {"C:/Caesium/workspace/http.lua"};
+    std::string error;
+    cae::presets::upsert(presets_, night, error);
+    cae::presets::upsert(presets_, rgb, error);
+    presets_open_ = true;
+    presets_focus_ = false;
+    preset_name_ = "weekend";
+    preset_status_ = "2 saved presets · click one to apply · delete removes it";
+}
+
+void App::preview_queue() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    run_queue_ = cae::runqueue::Queue{};
+    cae::runqueue::enqueue(run_queue_, "hello.lua", "hello.lua");
+    cae::runqueue::enqueue(run_queue_, "tasks.lua", "tasks.lua");
+    cae::runqueue::enqueue(run_queue_, "instance.lua", "instance.lua");
+    cae::runqueue::start_next(run_queue_);
+    cae::runqueue::finish_current(run_queue_, true);
+    cae::runqueue::start_next(run_queue_);
+}
+
 void App::preview_recent_palette() {
     goto_open_ = false;
     complete_open_ = false;
@@ -2754,6 +3145,14 @@ void App::preview_recent_palette() {
 void App::frame() {
     if (!state_load_attempted_) load_state();
     drain_actions();
+    if (queue_advance_pending_.exchange(false) && run_queue_.active) {
+        cae::runqueue::finish_current(run_queue_, last_exec_ok_.load());
+        if (cae::runqueue::start_next(run_queue_)) {
+            queue_start_next();
+        } else {
+            queue_finish_notice();
+        }
+    }
     if (theme_at(theme_index_).id == "rgb") {
         const float hue = rgb_hue_now();
         if (last_rgb_hue_ < 0.0f || std::fabs(hue - last_rgb_hue_) >= 0.5f) apply_current_theme();
@@ -2806,6 +3205,7 @@ void App::frame() {
     draw_complete();
     draw_goto();
     draw_tab_search();
+    draw_presets_modal();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
@@ -2828,6 +3228,10 @@ void App::frame() {
     if (tab_search_open_) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) tab_search_open_ = false;
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (presets_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) presets_open_ = false;
         return;
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space)) complete_open_at_cursor();

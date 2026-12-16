@@ -16,7 +16,9 @@ add_library(caesium-portable STATIC
     ../src/common/editops.cpp
     ../src/common/settings_io.cpp
     ../src/common/signature.cpp
-    ../src/common/update_feed.cpp)
+    ../src/common/update_feed.cpp
+    ../src/common/workspace_presets.cpp
+    ../src/common/runqueue.cpp)
 
 target_include_directories(caesium-portable PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-portable PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

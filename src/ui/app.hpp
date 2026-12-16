@@ -5,6 +5,8 @@
 #include "common/frame.hpp"
 #include "common/search.hpp"
 #include "common/settings_io.hpp"
+#include "common/workspace_presets.hpp"
+#include "common/runqueue.hpp"
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
@@ -91,6 +93,8 @@ public:
     void preview_duplicate_line();
     void preview_comment_toggle();
     void preview_search();
+    void preview_presets();
+    void preview_queue();
 
 private:
     void draw_chrome();
@@ -302,14 +306,39 @@ private:
     void reset_font();
     void refresh_workspace_scripts();
     void run_autoexec();
+    void open_presets();
+    void draw_presets_modal();
     void export_settings();
     void import_settings();
+    void save_presets_file();
+    void save_current_preset(const std::string& name);
+    void apply_preset(const cae::presets::Preset& preset);
+    void delete_preset(const std::string& name);
+    void export_presets();
+    void import_presets();
+    void queue_workspace_scripts();
+    void enqueue_script(const autoexec::ScriptEntry& script);
+    void queue_start_next();
+    void queue_finish_notice();
+    void queue_clear();
     void apply_typing_helpers(TextEditor& editor, const std::string& before_text, size_t before_offset);
     void toast(std::string text, bool error = false, ULONGLONG ms = 2200);
     int font_size_ = settings_io::kDefaultFontSize;
     bool autoexec_enabled_ = false;
     std::vector<autoexec::ScriptEntry> workspace_scripts_;
     ULONGLONG last_scripts_scan_ = 0;
+
+    // Workspace presets: named snapshots of settings and saved tab paths.
+    std::vector<cae::presets::Preset> presets_;
+    bool presets_open_ = false;
+    bool presets_focus_ = false;
+    std::string preset_name_;
+    std::string preset_status_;
+
+    // Workspace run queue: pending/running/done scripts with progress.
+    cae::runqueue::Queue run_queue_;
+    std::atomic<bool> queue_advance_pending_{false};
+    std::atomic<bool> last_exec_ok_{true};
 };
 
 } // namespace cae::ui

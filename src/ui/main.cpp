@@ -352,6 +352,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_search();
             draw(3);
             if (!capture(L"-search")) ++failures;
+            // Workspace presets dialog: save/apply/delete named snapshots.
+            app.preview_presets();
+            draw(3);
+            if (!capture(L"-presets")) ++failures;
+            // Run queue progress in the status bar after the first job completes.
+            app.preview_queue();
+            draw(3);
+            if (!capture(L"-queue")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0 — 2026-12-16
+
+- Add saveable workspace presets: the sidebar `presets · N` button and the `workspace presets...` palette row open a dialog that saves the current theme, follow-scroll, console height, font size, autoexec flag and open tab paths under a lowercase name (up to 16 presets), applies one with a click and deletes it. Presets persist in `presets.json`, appear in the palette as `apply preset: <name>`, and `export presets` / `import presets` read and write `workspace/caesium-presets.json` with the same validation as settings. Logic in `src/common/workspace_presets.cpp` with portable and Windows tests.
+- Add a workspace run queue: right click a workspace script for `queue for run`, or use `queue workspace scripts` in the palette, to run several scripts one after another in the attached sandbox/core. The status bar shows `queue 2/3 · name`, results advance the queue automatically (a failed job does not stop the rest), and `clear run queue` drops the pending list; a missing, empty or oversized file fails its job with a clear error. Logic in `src/common/runqueue.cpp` with portable and Windows tests.
+- `caesium.exe --render` adds `-presets` and `-queue` captures at 1920x1080 and 1366x768.
+
 ## 0.11.0 — 2026-12-16
 
 - Add find in all tabs: `Ctrl+Shift+F`, the `find in all tabs` command palette row and a dedicated search panel scan every open tab for the query, show `tab:line:column` with a centred preview of the matching line, and jump to the match on Enter or double click. `Aa` toggles case folding, arrows move the selection, the panel caps at 300 matches and reports `N matches in M tabs`; long lines keep the hit inside the preview. The scan lives in `src/common/search.cpp` with tests on Windows and Linux.

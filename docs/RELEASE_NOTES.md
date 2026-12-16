@@ -1,3 +1,23 @@
+# CAESIUM 0.12.0
+
+Workspace presets and a script run queue for the editor. Player-side execution is still not in this build.
+
+## Workspace presets
+
+- The sidebar `presets · N` button and the `workspace presets...` palette row open a dialog that saves the current theme, zoom, console height, autoexec flag and open tab paths under a lowercase name.
+- Click a preset to apply it: theme, font size, console height, autoexec and its existing tab paths come back, and the saved active tab is selected.
+- Presets persist in `presets.json` (up to 16), appear in the palette as `apply preset: <name>`, and can be exported/imported as `workspace/caesium-presets.json`. Missing tab files are skipped and reported.
+
+## Run queue
+
+- Right click a script in the workspace list and choose `queue for run`, or run `queue workspace scripts` from the palette, to run several scripts one after another in the attached sandbox/core.
+- The status bar shows `queue 2/3 · name` while the queue is active; a failed job is recorded and the queue moves on. `clear run queue` drops pending jobs.
+- Missing, empty or over-1-MiB files fail their job with a clear console error instead of hanging the queue.
+
+## Render pass
+
+- New `-presets` and `-queue` captures at 1920x1080 and 1366x768.
+
 # CAESIUM 0.11.0
 
 Find in all tabs, a one-command Windows installer, and a deterministic render pass. Player-side execution is still not in this build.
