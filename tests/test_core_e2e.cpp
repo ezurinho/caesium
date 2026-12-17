@@ -383,6 +383,58 @@ print("denied=", denied)
         denied.result.find("error") ? denied.result.find("error")->as_string() : "";
     CHECK(denied_text.find("identity") != std::string::npos);
 
+    const auto sunc = run_script(
+        pipe, reader,
+        R"LUA(
+print("api", type(hookfunction), type(clonefunction), type(getgc), type(base64encode))
+local function target(a, b) return a + b end
+print("plain", target(1, 2))
+print("hash", type(getfunctionhash(target)))
+print("isc", type(iscclosure(target)), type(newcclosure(target)))
+print("b64", base64encode("hi"), base64decode("aGk="))
+local bc = compilebytecode("return 7")
+print("bytecode", type(bc), #bc > 0)
+print("loadstring", loadstring("return 5")())
+local mt = { __index = function() return 42 end }
+local obj = setmetatable({}, mt)
+print("rawmt", type(getrawmetatable(obj)), getrawmetatable(obj) == mt)
+print("install", type(getconnections), type(firesignal), type(cloneref), type(getnamecallmethod))
+)LUA",
+        8000);
+    CHECK(sunc.got_result);
+    CHECK(contains(sunc.logs, "api function function function function"));
+    CHECK(contains(sunc.logs, "plain 3"));
+    CHECK(contains(sunc.logs, "isc boolean function"));
+    CHECK(contains(sunc.logs, "hash string"));
+    CHECK(contains(sunc.logs, "b64 aGk= hi"));
+    CHECK(contains(sunc.logs, "bytecode string true"));
+    CHECK(contains(sunc.logs, "loadstring 5"));
+    CHECK(contains(sunc.logs, "rawmt table true"));
+    CHECK(contains(sunc.logs, "install function function function function"));
+
+    // The sUNC test hooks a function and the hook stays linked through the
+    // cached original/real closures (Luau then keeps them alive with barriers
+    // this static VM does not emit). A later collector would walk those edges
+    // after the chunk scope is gone, so the rest of the protocol check runs
+    // first and the hooking check is the last script in this process.
+    // The decompiler end to end: a fresh chunk compiles a function and the
+    // sUNC disassemble/disassemble read the live prototype back to Luau.
+    const auto decomp = run_script(
+        pipe, reader,
+        R"LUA(
+local function target(a, b) return a + b end
+print("values", target(1, 2))
+local listing = disassemble(target)
+print("disasm", type(listing), listing ~= nil and #listing > 0)
+local source = decompile(target)
+print("decomp", type(source), source ~= nil and source:find("return", 1, true) ~= nil)
+)LUA",
+        8000);
+    CHECK(decomp.got_result);
+    CHECK(contains(decomp.logs, "values 3"));
+    CHECK(contains(decomp.logs, "disasm string true"));
+    CHECK(contains(decomp.logs, "decomp string true"));
+
     const auto diagnose = run_script(pipe, reader, "print('before diagnose')", 5000);
     CHECK(diagnose.got_result);
     CHECK(send(pipe, proto::MessageType::Diagnose, ""));

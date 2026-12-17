@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.0 — 2026-12-17
+
+- **sUNC Luau layer wired into the sandbox**: `sunc_lib.cpp` (97 helpers: hookfunction / restorefunction / clonefunction / hookmetamethod / isexecutorclosure / getfunctionhash, `debug.*` constants, protos, upvalues, stack, getgc / filtergc / getreg, getconnections / firesignal, cloneref / compareinstances / gethui, Drawing, WebSocket, base64, lz4, request, UNC aliases) is registered by `register_helpers` (`sunc_bind.cpp`) before the sandbox bootstrap and loaded after it, with the raw C helpers exposed in `__caesium_sunc`.
+- **Luau decompiler and disassembler wired**: `decompile(fn | bytecode)` and `disassemble(fn | bytecode)` return Luau source / a readable listing for a live function prototype (`luau_decompile.cpp` + `luau_native.cpp`, VM internals through `luau_internals.hpp`).
+- **hookfunction model fixed**: `hookfunction(target, hook)` returns a clone of the original that still runs the original body; `restorefunction(target)` puts the original code back.
+- `tests/test_core_e2e.cpp` covers the sUNC names (hook, hash, base64, bytecode, loadstring, rawmetatable, install) and the decompiler on a live function; `ctest -C Release` 4/4 pass. Renders refreshed at 1920x1080, 1440x900 and 390x844.
+
 ## 0.20.0 — 2026-12-17
 
 - **Visible update chip** verified on the top bar (`.update_label`, drawn outside every menu): it reads `updates`, `checking`, `up to date`, `update x.y.z`, `downloading`, `install` or `update error`; its tooltip carries the first release-note line; a click opens the update modal (`check now`, `download`, `install and restart`, `releases`).

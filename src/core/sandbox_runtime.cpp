@@ -1,4 +1,6 @@
 #include "core/sandbox_runtime.hpp"
+#include "core/sunc_bind.hpp"
+#include "core/sunc_lib.hpp"
 
 #include "common/http.hpp"
 #include "common/json.hpp"
@@ -589,9 +591,24 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
 
     g_runtime = this;
 
+    // The sUNC C helpers must exist before the sandbox bootstrap runs: the
+    // bootstrap chunk copies them into the global table the scripts see.
+    cae::sunc::register_helpers(state_);
+
     std::string bootstrap_error;
     if (!run_chunk(kBootstrap, bootstrap_error)) {
         error = "sandbox bootstrap failed: " + bootstrap_error;
+        lua_close(state_);
+        state_ = nullptr;
+        g_runtime = nullptr;
+        return false;
+    }
+
+    // The Luau sUNC layer registers hookfunction, getgc, debug.*, Drawing,
+    // WebSocket and the UNC aliases on top of the sandbox functions.
+    std::string sunc_error;
+    if (!run_chunk(cae::sunc::bootstrap(), sunc_error)) {
+        error = "sunc bootstrap failed: " + sunc_error;
         lua_close(state_);
         state_ = nullptr;
         g_runtime = nullptr;
