@@ -1,0 +1,4 @@
+// Application icon resource. The same icon is loaded by the window class in
+// main.cpp through MAKEINTRESOURCEW(1), so the exe, the title bar, the taskbar
+// and the Start Menu shortcut share one mark.
+1 ICON "../../assets/caesium.ico"

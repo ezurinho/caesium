@@ -149,3 +149,34 @@ TEST(injector_reaches_a_real_process_and_starts_the_core) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     pipe::close(pipe);
 }
+
+TEST(roblox_target_matching_accepts_both_player_names_and_install_paths) {
+    // Both executable names the player ships under, in any case.
+    CHECK(inject::is_roblox_process_name(L"RobloxPlayerBeta.exe"));
+    CHECK(inject::is_roblox_process_name(L"robloxplayerbeta.EXE"));
+    CHECK(inject::is_roblox_process_name(L"RobloxPlayer.exe"));
+    CHECK(inject::is_roblox_process_name(L"C:\\Roblox\\versions\\abc\\RobloxPlayerBeta.exe"));
+    CHECK(!inject::is_roblox_process_name(L"RobloxStudioBeta.exe"));
+    CHECK(!inject::is_roblox_process_name(L"RobloxPlayerBeta.exe.bak"));
+    CHECK(!inject::is_roblox_process_name(L""));
+
+    // A renamed client inside the Roblox versions folder is still a target.
+    CHECK(inject::is_roblox_install_path(L"C:\\Users\\me\\AppData\\Local\\Roblox\\Versions\\version-123\\client.exe"));
+    CHECK(!inject::is_roblox_install_path(L"C:\\Games\\Roblox\\client.exe"));
+    CHECK(!inject::is_roblox_install_path(L""));
+    CHECK(inject::is_roblox_target(L"client.exe", L"C:\\Roblox\\Versions\\version-1\\client.exe"));
+    CHECK(!inject::is_roblox_target(L"notepad.exe", L"C:\\Windows\\notepad.exe"));
+
+    // The UI hint names the executable the user has to open.
+    CHECK(std::string(inject::kNoRobloxHint).find("RobloxPlayerBeta.exe") != std::string::npos);
+    CHECK(inject::last_error_hint("OpenProcess", ERROR_ACCESS_DENIED).find("access denied") !=
+          std::string::npos);
+    CHECK(inject::last_error_hint("OpenProcess", ERROR_ACCESS_DENIED).find("administrator") !=
+          std::string::npos);
+
+    // find_roblox only ever returns Roblox Player processes; on a machine with
+    // none running the list is empty rather than an error.
+    for (const auto& target : inject::find_roblox()) {
+        CHECK(inject::is_roblox_process_name(target.name));
+    }
+}

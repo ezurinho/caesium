@@ -206,11 +206,31 @@ bool save_png_rgba(const std::wstring& path, UINT width, UINT height, UINT strid
         SUCCEEDED(encoder->CreateNewFrame(&frame, &bag)) && SUCCEEDED(frame->Initialize(bag)) &&
         SUCCEEDED(frame->SetSize(width, height))) {
         WICPixelFormatGUID format = GUID_WICPixelFormat32bppRGBA;
-        if (SUCCEEDED(frame->SetPixelFormat(&format)) &&
-            SUCCEEDED(frame->WritePixels(height, stride, stride * height,
-                                         const_cast<BYTE*>(pixels))) &&
-            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit())) {
-            ok = true;
+        if (SUCCEEDED(frame->SetPixelFormat(&format))) {
+            // The PNG encoder refuses 32bppRGBA and picks BGRA instead. The
+            // staging texture is R8G8B8A8, so swap red and blue for BGRA; before
+            // this the renders came out with red and blue exchanged.
+            std::vector<BYTE> converted;
+            const BYTE* source = pixels;
+            if (IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA)) {
+                converted.resize(static_cast<size_t>(stride) * height);
+                for (UINT y = 0; y < height; ++y) {
+                    const BYTE* row = pixels + static_cast<size_t>(stride) * y;
+                    BYTE* out = converted.data() + static_cast<size_t>(stride) * y;
+                    for (UINT x = 0; x < width; ++x) {
+                        out[x * 4 + 0] = row[x * 4 + 2];
+                        out[x * 4 + 1] = row[x * 4 + 1];
+                        out[x * 4 + 2] = row[x * 4 + 0];
+                        out[x * 4 + 3] = row[x * 4 + 3];
+                    }
+                }
+                source = converted.data();
+            }
+            if (SUCCEEDED(frame->WritePixels(height, stride, stride * height,
+                                             const_cast<BYTE*>(source))) &&
+                SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit())) {
+                ok = true;
+            }
         }
     }
     if (bag) bag->Release();
@@ -232,6 +252,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
     window_class.lpfnWndProc = window_proc;
     window_class.hInstance = instance;
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    window_class.hIconSm = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+        GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     window_class.hbrBackground = nullptr;
     window_class.lpszClassName = L"CaesiumRender";
     RegisterClassExW(&window_class);
@@ -312,9 +336,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             ++failures;
         } else {
             g_app = &app;
-            // First the default dark workspace, then the animated rgb accent.
+            // First the default dark workspace, then the advanced layout, then
+            // the animated rgb accent.
             draw(4);
             if (!capture(L"")) ++failures;
+            app.preview_mode(false);
+            draw(3);
+            if (!capture(L"-advanced")) ++failures;
+            app.preview_mode(true);
             app.preview_theme("rgb");
             draw(3);
             if (!capture(L"-rgb")) ++failures;
@@ -437,6 +466,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     window_class.lpfnWndProc = window_proc;
     window_class.hInstance = instance;
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    // Resource id 1 from caesium.rc: the title bar, the taskbar button and
+    // Alt-Tab all take this icon, and Explorer reads the same one from the exe.
+    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    window_class.hIconSm = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+        GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     window_class.hbrBackground = nullptr;
     window_class.lpszClassName = L"CaesiumWorkspace";
     RegisterClassExW(&window_class);

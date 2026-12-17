@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.25.0 — 2026-12-17
+
+- **Roblox Player detection fixed and explained.** `src/inject/inject.cpp` / `inject.hpp`: `find_roblox()` matches `RobloxPlayerBeta.exe` and `RobloxPlayer.exe` (case-insensitive). A player process that matches by name but cannot be read (for example `ERROR_ACCESS_DENIED` on an elevated client) is still listed with `access denied` in the picker instead of vanishing. The empty picker and the sidebar read `Roblox Player is not running - open RobloxPlayerBeta.exe first`; `OpenProcess` failures report `access denied ... run Caesium as administrator`. New checks in `tests/test_inject.cpp` cover both names, install paths and the hint.
+- **New Caesium mark and icon.** `scripts/make-icon.py` draws the mark (dark tile, teal open ring, amber core) into `assets/caesium.ico` (7 frames, 16 to 256 px) and `assets/caesium.png`. `src/ui/caesium.rc` embeds the icon in `caesium.exe`; the window class loads the same resource for the title bar, taskbar and Alt-Tab, and the Start Menu shortcut already points at the exe icon.
+- **Workspace redesign.** `src/ui/theme.cpp`: the default `carbon` theme is an ink-dark palette with a teal accent matched to the icon (syntax colours retuned). `draw_chrome` draws the logo mark, a header rule with an accent segment and the tab strip gets the same accent underline.
+- **Simple / Advanced mode.** A visible segmented switch in the header (compact button on narrow windows). Simple (default) shows editor, run controls, console and status bar; Advanced adds the sidebar with session, scripts, output filters and tools. The choice is saved as `mode` in `settings.json` and restored on launch.
+- **Update chip rule.** The header chip only appears when a newer release exists (`Available`, `Downloading`, `Ready`); idle, checking, up to date and failed checks stay hidden. The version in the status bar opens the updates panel for a manual check, and the sidebar has an `updates` button in Advanced mode.
+- **Render colour fix.** `src/ui/main.cpp`: `--render` converts the R8G8B8A8 frame to BGRA when WIC picks that format for PNG, so saved renders no longer have red and blue exchanged. A new `-advanced` capture shows the Advanced layout at every size.
+- **Comparison doc.** `docs/VERSUS-POTASSIUM.md` compares Caesium with Potassium from published figures and lists the gaps in attack order.
+- Build and tests: `test-core-e2e` 1 test / 0 checks failed; `test-common` 35, `test-portable` 22, `test-inject` 2 tests, all 0 failed; `caesium.exe --render` 0 failures.
+
 ## 0.24.0 — 2026-12-17
 
 - **Decompiler: for-loop headers.** `src/core/luau_decompile.cpp`: a numeric `for` now reads `for i = start, limit[, step] do` from the Luau layout (limit A, step A+1, index A+2) with the debug local name as the loop variable; before it printed the step register as the name and the registers in the wrong order (`for 1 = a1, 1, 1 do`). A generic `for` now lists its debug-named variables and unquotes the iterator, so `for k, v in pairs(t) do` comes out instead of `for "pairs", a1, r4 in "pairs" do`.

@@ -75,21 +75,22 @@ std::vector<Theme> build_themes() {
                                   0x3B3670, 0x5DD39E, 0xF0C060, 0xFF6B7D, syntax));
     }
     {
-        auto syntax = base_palette(rgb(0xFF7B72), rgb(0xB5CEA8), rgb(0xCE9178), rgb(0xA8A8B3),
-                                   rgb(0x6A9955), rgb(0xE8E8EC), rgb(0x3A3A44), rgb(0x5A5A62),
-                                   rgb(0x34343C));
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xD8D8DC);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xD8D8DC);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x9CDCFE);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x9CDCFE);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x17171A);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x202026, 90);
+        auto syntax = base_palette(rgb(0xFF7B72), rgb(0xE9B454), rgb(0x8FD9A8), rgb(0x9FB4BE),
+                                   rgb(0x56707C), rgb(0x35D6C0), rgb(0x214C4E), rgb(0x4A5E69),
+                                   rgb(0x223039));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xDCE6EA);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xDCE6EA);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7FD6E8);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7FD6E8);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x101418);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x182128, 110);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF07178);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x7FB8FF, 40);
-        list.push_back(make_theme("carbon", "carbon", true, 0x17171A, 0x1C1C20, 0x222227,
-                                  0x2A2A30, 0x2A2A30, 0x3A3A42, 0xD8D8DC, 0x909098, 0x5A5A62,
-                                  0xE8E8EC, 0xFFFFFF, 0x141416, 0x2C2C33, 0x35353D, 0x3F3F49,
-                                  0x3A3A44, 0x89D185, 0xE2C08D, 0xF07178, syntax));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x35D6C0, 40);
+        // Ink dark with a teal accent: the house default, matched to the icon.
+        list.push_back(make_theme("carbon", "carbon", true, 0x101418, 0x151A1F, 0x1B2229,
+                                  0x222B33, 0x243039, 0x33424E, 0xDCE6EA, 0x8FA2AC, 0x56707C,
+                                  0x35D6C0, 0x5AE6D2, 0x061614, 0x1F2A31, 0x28363F, 0x31434E,
+                                  0x214C4E, 0x5DD39E, 0xE9B454, 0xF07178, syntax));
     }
     {
         auto syntax = base_palette(rgb(0x7CB7FF), rgb(0xFFD479), rgb(0x9ECE6A), rgb(0x7F93B5),

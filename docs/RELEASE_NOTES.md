@@ -1,3 +1,14 @@
+# CAESIUM 0.25.0
+
+- Roblox Player detection: the picker matches RobloxPlayerBeta.exe and RobloxPlayer.exe, lists a player it cannot read as `access denied`, and says `Roblox Player is not running - open RobloxPlayerBeta.exe first` when none is open.
+- New Caesium logo and icon: a dark tile with a teal open ring and an amber core, embedded in caesium.exe for the title bar, taskbar and Start Menu shortcut.
+- Workspace redesign: ink-dark default theme with a teal accent; header with the logo mark and accent rule.
+- Simple / Advanced switch in the header; Simple is the default and the choice is remembered in settings.json.
+- Update chip only appears when a newer release exists; the version in the status bar opens the updates panel.
+- Render fix: --render saves true colours (no red/blue swap) and captures the Advanced layout.
+- Player execution is still not implemented; signatures still ship empty. See docs/VERSUS-POTASSIUM.md for what is done and what is next.
+- Tests: test-core-e2e 1 test / 0 checks failed; test-common 35, test-portable 22, test-inject 2.
+
 # CAESIUM 0.24.0
 
 - Decompiler: for-loop headers. Numeric for prints `for i = start, limit[, step] do` (debug local name, step only when it is not 1); generic for lists its variables and unquotes the iterator, so `for k, v in pairs(t) do` comes out instead of `for "pairs", a1, r4 in "pairs" do`.

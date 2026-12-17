@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(caesium VERSION 0.24.0 LANGUAGES CXX)
+project(caesium VERSION 0.25.0 LANGUAGES CXX)
 
 option(CAESIUM_BUILD_TESTS "Build the test suites" OFF)
 
@@ -20,6 +20,8 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 if(MSVC)
+    # The .rc resource script compiles the application icon into caesium.exe.
+    enable_language(RC)
     add_compile_options(/W4 /permissive- /utf-8 /Zc:__cplusplus /MP)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     add_link_options(/DYNAMICBASE /NXCOMPAT)

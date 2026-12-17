@@ -36,12 +36,26 @@ std::string last_error_text(const char* step) {
     return std::string(step) + " failed (GetLastError=" + std::to_string(GetLastError()) + ")";
 }
 
-std::wstring process_path(DWORD pid) {
+std::wstring lower_ascii_w(std::wstring text) {
+    for (wchar_t& ch : text) {
+        if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+    }
+    return text;
+}
+
+std::wstring process_path(DWORD pid, DWORD* error = nullptr) {
+    if (error) *error = 0;
     Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
-    if (!process.valid()) return {};
+    if (!process.valid()) {
+        if (error) *error = GetLastError();
+        return {};
+    }
     wchar_t buffer[MAX_PATH * 2] = {};
     DWORD size = static_cast<DWORD>(std::size(buffer));
-    if (!QueryFullProcessImageNameW(process.get(), 0, buffer, &size)) return {};
+    if (!QueryFullProcessImageNameW(process.get(), 0, buffer, &size)) {
+        if (error) *error = GetLastError();
+        return {};
+    }
     return std::wstring(buffer, size);
 }
 
@@ -62,6 +76,31 @@ std::string wide_to_utf8(const std::wstring& text) {
     return out;
 }
 
+bool is_roblox_process_name(const std::wstring& name) {
+    // The player ships as RobloxPlayerBeta.exe; newer installers also use the
+    // shorter RobloxPlayer.exe name. Compare the file name only, case-folded.
+    const std::wstring file = lower_ascii_w(std::filesystem::path(name).filename().wstring());
+    return file == L"robloxplayerbeta.exe" || file == L"robloxplayer.exe";
+}
+
+bool is_roblox_install_path(const std::wstring& path) {
+    if (path.empty()) return false;
+    return lower_ascii_w(path).find(L"\\roblox\\versions\\") != std::wstring::npos;
+}
+
+bool is_roblox_target(const std::wstring& name, const std::wstring& path) {
+    return is_roblox_process_name(name) || is_roblox_install_path(path);
+}
+
+std::string last_error_hint(const char* step, unsigned long code) {
+    std::string text = std::string(step) + " failed (GetLastError=" + std::to_string(code) + ")";
+    if (code == ERROR_ACCESS_DENIED) {
+        text += ": access denied. Roblox Player may be elevated or protected; run Caesium as "
+                "administrator";
+    }
+    return text;
+}
+
 std::vector<Target> find_roblox() {
     std::vector<Target> targets;
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
@@ -71,11 +110,21 @@ std::vector<Target> find_roblox() {
     entry.dwSize = sizeof(entry);
     if (!Process32FirstW(snapshot.get(), &entry)) return targets;
     do {
-        if (_wcsicmp(entry.szExeFile, L"RobloxPlayerBeta.exe") != 0) continue;
+        if (!is_roblox_process_name(entry.szExeFile)) continue;
         Target target;
         target.pid = entry.th32ProcessID;
         target.name = entry.szExeFile;
-        target.path = process_path(entry.th32ProcessID);
+        DWORD path_error = 0;
+        target.path = process_path(entry.th32ProcessID, &path_error);
+        if (target.path.empty()) {
+            // Still listed: the name matched, so the user has the player open.
+            // The workspace explains the access problem instead of hiding it.
+            target.accessible = false;
+            target.access_error = path_error ? last_error_hint("reading the player path", path_error)
+                                             : "the player path could not be read";
+        } else if (!is_roblox_target(target.name, target.path)) {
+            continue;
+        }
         targets.push_back(std::move(target));
     } while (Process32NextW(snapshot.get(), &entry));
     return targets;
@@ -128,7 +177,7 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
                                    PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
                                FALSE, pid));
     if (!process.valid()) {
-        error = last_error_text("OpenProcess");
+        error = last_error_hint("OpenProcess", GetLastError());
         return false;
     }
 

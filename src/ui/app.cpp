@@ -250,6 +250,9 @@ void App::load_state() {
             if (const auto* follow = settings->find("follow"); follow && follow->is_bool()) {
                 follow_ = follow->as_bool();
             }
+            if (const auto* mode = settings->find("mode"); mode && mode->is_string()) {
+                simple_mode_ = mode->as_string() != "advanced";
+            }
             if (const auto* height = settings->find("console_height");
                 height && height->is_number()) {
                 console_height_ = std::clamp(static_cast<float>(height->as_number()), 96.0f, 520.0f);
@@ -310,6 +313,7 @@ void App::save_state() {
     json::Value settings = json::Value::object();
     settings.set("theme", json::Value(theme_at(theme_index_).id));
     settings.set("follow", json::Value(follow_));
+    settings.set("mode", json::Value(simple_mode_ ? "simple" : "advanced"));
     settings.set("console_height", json::Value(static_cast<double>(console_height_)));
     json::Value recent = json::Value::array();
     for (const std::string& path : recent_) recent.push_back(path);
@@ -581,10 +585,15 @@ void App::disconnect() {
 bool App::attach_roblox() {
     poll_targets();
     if (targets_.empty()) {
-        push("warn", "no RobloxPlayerBeta.exe found; start the game first");
+        push("warn", inject::kNoRobloxHint);
         return false;
     }
     const auto& target = targets_[static_cast<size_t>(selected_target_)];
+    if (!target.accessible) {
+        push("error", "Roblox Player (pid " + std::to_string(target.pid) +
+                          ") is running but access was denied: " + target.access_error);
+        return false;
+    }
     std::string error;
     if (!inject::inject(target.pid, core_path(), error)) {
         push("error", "inject failed: " + error);
@@ -866,14 +875,26 @@ void App::draw_chrome() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetWindowPos();
 
-    draw->AddRectFilled(ImVec2(origin.x + 20, origin.y + 18), ImVec2(origin.x + 36, origin.y + 34),
-                        theme.color(ThemeField::Accent), 4.0f);
-    draw->AddRectFilled(ImVec2(origin.x + 24, origin.y + 22), ImVec2(origin.x + 32, origin.y + 30),
-                        theme.color(ThemeField::Background), 2.0f);
-
     const float width = ImGui::GetWindowWidth();
     const bool compact = width < 760.0f;
-    ImGui::SetCursorPos(ImVec2(46, 19));
+
+    // The same mark as the application icon: a dark rounded tile, an open ring
+    // in the accent colour and an amber core.
+    const ImVec2 mark(origin.x + 18, origin.y + 16);
+    draw->AddRectFilled(mark, ImVec2(mark.x + 24, mark.y + 24),
+                        theme.color(ThemeField::SurfaceRaised), 6.0f);
+    draw->AddCircle(ImVec2(mark.x + 12, mark.y + 12), 7.0f, theme.color(ThemeField::Accent), 20, 2.6f);
+    draw->AddRectFilled(ImVec2(mark.x + 18, mark.y + 7), ImVec2(mark.x + 25, mark.y + 17),
+                        theme.color(ThemeField::Surface), 0.0f);
+    draw->AddCircleFilled(ImVec2(mark.x + 12, mark.y + 12), 2.4f, theme.color(ThemeField::Warning));
+    // A thin rule under the header with a short accent segment: the chrome gets
+    // an edge instead of floating on the body.
+    draw->AddRectFilled(ImVec2(origin.x, origin.y + 55), ImVec2(origin.x + width, origin.y + 56),
+                        theme.color(ThemeField::Border), 0.0f);
+    draw->AddRectFilled(ImVec2(origin.x + 18, origin.y + 54), ImVec2(origin.x + 86, origin.y + 56),
+                        theme.color(ThemeField::Accent), 1.0f);
+
+    ImGui::SetCursorPos(ImVec2(50, 19));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
     ImGui::TextUnformatted("CAESIUM");
     ImGui::PopStyleColor();
@@ -900,30 +921,83 @@ void App::draw_chrome() {
     draw_theme_popup();
     right -= theme_width + 8.0f;
 
-    const std::string update_label =
-        compact ? std::string(phase_label(update.phase))
-                : std::string(phase_label(update.phase)) +
-                      (update.phase == UpdateSnapshot::Phase::Available ||
-                               update.phase == UpdateSnapshot::Phase::Ready
-                           ? " " + update.latest
-                           : "");
-    const float update_width = compact ? 92.0f : 124.0f;
-    ImGui::SetCursorPos(ImVec2(right - update_width, top));
-    ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::SurfaceRaised));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceHover));
-    if (ImGui::Button(update_label.c_str(), ImVec2(update_width, 28))) updates_open_ = true;
-    ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) {
-        // Short changelog on the chip: the first line of the release notes.
-        std::string headline = update.notes;
-        const size_t newline = headline.find('\n');
-        if (newline != std::string::npos) headline.resize(newline);
-        if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+    // The update chip exists only when a newer release is really there. Idle,
+    // checking, up to date and failed checks stay invisible; the version in the
+    // status bar opens the updates panel for a manual check.
+    const bool has_update = update.phase == UpdateSnapshot::Phase::Available ||
+                            update.phase == UpdateSnapshot::Phase::Downloading ||
+                            update.phase == UpdateSnapshot::Phase::Ready;
+    if (has_update) {
+        const std::string update_label = compact
+            ? std::string(phase_label(update.phase))
+            : std::string(phase_label(update.phase)) + " " + update.latest;
+        const float update_width = compact ? 92.0f : 150.0f;
+        ImGui::SetCursorPos(ImVec2(right - update_width, top));
+        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Accent));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
+        if (ImGui::Button(update_label.c_str(), ImVec2(update_width, 28))) updates_open_ = true;
+        ImGui::PopStyleColor(3);
+        if (ImGui::IsItemHovered()) {
+            // Short changelog on the chip: the first line of the release notes.
+            std::string headline = update.notes;
+            const size_t newline = headline.find('\n');
+            if (newline != std::string::npos) headline.resize(newline);
+            if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+        }
+        draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
+                                     ImGui::GetItemRectMin().y + 14),
+                              3.0f, phase_color(theme, update.phase));
+        right -= update_width + 8.0f;
     }
-    draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
-                                 ImGui::GetItemRectMin().y + 14),
-                          3.0f, phase_color(theme, update.phase));
-    right -= update_width + 10.0f;
+
+    // Simple / Advanced segmented switch; the choice is saved in settings.json.
+    {
+        const float mode_width = compact ? 58.0f : 164.0f;
+        ImGui::SetCursorPos(ImVec2(right - mode_width, top));
+        if (compact) {
+            if (ImGui::Button(simple_mode_ ? "simple" : "adv", ImVec2(mode_width, 28))) {
+                simple_mode_ = !simple_mode_;
+                touch_state();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(simple_mode_ ? "simple mode: click for the full workspace"
+                                               : "advanced mode: click for the clean view");
+        } else {
+            const float half = (mode_width - 4.0f) * 0.5f;
+            const ImVec2 seg = ImGui::GetCursorScreenPos();
+            draw->AddRectFilled(seg, ImVec2(seg.x + mode_width, seg.y + 28),
+                                theme.color(ThemeField::SurfaceRaised), 14.0f);
+            if (simple_mode_)
+                draw->AddRectFilled(ImVec2(seg.x + 2, seg.y + 2),
+                                    ImVec2(seg.x + 2 + half, seg.y + 26),
+                                    theme.color(ThemeField::Accent), 12.0f);
+            else
+                draw->AddRectFilled(ImVec2(seg.x + mode_width - 2 - half, seg.y + 2),
+                                    ImVec2(seg.x + mode_width - 2, seg.y + 26),
+                                    theme.color(ThemeField::Accent), 12.0f);
+            const ImU32 simple_ink =
+                simple_mode_ ? theme.color(ThemeField::AccentText) : theme.color(ThemeField::TextDim);
+            const ImU32 adv_ink =
+                simple_mode_ ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::AccentText);
+            const float sw = ImGui::CalcTextSize("simple").x;
+            const float aw = ImGui::CalcTextSize("advanced").x;
+            draw->AddText(ImVec2(seg.x + (half - sw) * 0.5f + 2, seg.y + 6), simple_ink, "simple");
+            draw->AddText(ImVec2(seg.x + mode_width - half + (half - aw) * 0.5f - 2, seg.y + 6),
+                          adv_ink, "advanced");
+            ImGui::InvisibleButton("##mode", ImVec2(mode_width, 28));
+            if (ImGui::IsItemClicked()) {
+                const bool want_simple = ImGui::GetIO().MousePos.x < seg.x + mode_width * 0.5f;
+                if (want_simple != simple_mode_) {
+                    simple_mode_ = want_simple;
+                    touch_state();
+                }
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("simple: editor, run, console. advanced: every panel and statistic.");
+        }
+        right -= mode_width + 8.0f;
+    }
 
     Session copy;
     {
@@ -958,15 +1032,18 @@ void App::draw_chrome() {
     if (targets_.empty()) {
         ImGui::BeginDisabled();
         int none = 0;
-        const char* placeholder = "no Roblox process";
+        const char* placeholder = "Roblox Player is not running";
         ImGui::Combo("##target", &none, &placeholder, 1);
         ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", inject::kNoRobloxHint);
     } else {
         std::vector<std::string> labels;
         labels.reserve(targets_.size());
         for (const auto& target : targets_) {
             labels.push_back("pid " + std::to_string(target.pid) + " · " +
-                             inject::wide_to_utf8(target.name));
+                             inject::wide_to_utf8(target.name) +
+                             (target.accessible ? "" : " · access denied"));
         }
         std::vector<const char*> pointers;
         pointers.reserve(labels.size());
@@ -1063,6 +1140,8 @@ void App::draw_sidebar() {
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     if (connected_.load()) {
         ImGui::Text("pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
+    } else if (targets_.empty()) {
+        ImGui::TextUnformatted("Roblox Player is not running");
     } else {
         ImGui::TextUnformatted("pick a process above.");
     }
@@ -1073,6 +1152,8 @@ void App::draw_sidebar() {
     if (connected_.load()) {
         ImGui::Text("core %s · luau 0.750",
                     copy.core_version.empty() ? "?" : copy.core_version.c_str());
+    } else if (targets_.empty()) {
+        ImGui::TextUnformatted("open RobloxPlayerBeta.exe first");
     } else {
         ImGui::TextUnformatted("attach to start a session.");
     }
@@ -1151,6 +1232,9 @@ void App::draw_sidebar() {
     ImGui::SameLine();
     if (ImGui::SmallButton(("runs · " + std::to_string(queue_history_.size())).c_str())) open_queue_history();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("run queue history · duration and retry");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("updates")) updates_open_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for a newer release and read the notes");
     if (ImGui::SmallButton(format_on_save_ ? "fmt on save · on" : "fmt on save · off")) {
         format_on_save_ = !format_on_save_;
         touch_state();
@@ -1535,10 +1619,13 @@ void App::draw_status_bar() {
             ImGui::Text(" · ln %d, col %d · %s", cursor.mLine + 1, cursor.mColumn + 1,
                         uses_crlf ? "crlf" : "lf");
         }
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceRaised));
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
-        ImGui::SetCursorPos(ImVec2(std::max(14.0f, bar_width - 50.0f), 7));
-        ImGui::Text("v%s", version());
-        ImGui::PopStyleColor();
+        ImGui::SetCursorPos(ImVec2(std::max(14.0f, bar_width - 64.0f), 4));
+        if (ImGui::Button(("v" + std::string(version())).c_str())) updates_open_ = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for updates");
+        ImGui::PopStyleColor(3);
         ImGui::PopStyleColor();
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -1612,9 +1699,12 @@ void App::draw_status_bar() {
     ImGui::SetCursorPos(ImVec2(x, 7));
     ImGui::TextUnformatted(hint);
     ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceRaised));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
-    ImGui::Text("v%s", version());
-    ImGui::PopStyleColor();
+    if (ImGui::Button(("v" + std::string(version())).c_str())) updates_open_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for updates");
+    ImGui::PopStyleColor(3);
     ImGui::PopStyleColor();
 
     ImGui::EndChild();
@@ -4818,7 +4908,7 @@ void App::frame() {
     const ImVec2 content = ImGui::GetContentRegionAvail();
     const float bar = 30.0f;
     ImGui::BeginChild("##body", ImVec2(0, content.y - bar), false);
-    if (ImGui::GetWindowWidth() >= 760.0f) {
+    if (!simple_mode_ && ImGui::GetWindowWidth() >= 760.0f) {
         draw_sidebar();
         ImGui::SameLine(0, 0);
     }

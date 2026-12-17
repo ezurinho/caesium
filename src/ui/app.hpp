@@ -67,6 +67,7 @@ public:
     // %APPDATA%\Caesium state, and can show the rgb theme without saving it.
     void set_data_root(std::wstring root) { data_root_ = std::move(root); }
     void preview_theme(const std::string& id);
+    void preview_mode(bool simple) { simple_mode_ = simple; }
     void preview_completion() { complete_open_at_cursor(); }
     void preview_replace() {
         complete_open_ = false;
@@ -230,6 +231,10 @@ private:
     int theme_index_ = theme_index_for("carbon", 0);
     float last_rgb_hue_ = -1.0f;
     float console_height_ = 210.0f;
+    // Simple mode hides the sidebar and shows only the editor, run controls,
+    // console and status bar. Advanced shows every panel and statistic. The
+    // choice is saved in settings.json as "mode".
+    bool simple_mode_ = true;
     bool follow_ = true;
     bool filter_print_ = true;
     bool filter_warn_ = true;

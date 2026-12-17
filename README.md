@@ -27,7 +27,7 @@ The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, t
 
 ## Quickstart
 
-1. Download `caesium-0.24.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest) and run it: it installs to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and opens the app. Prefer a portable copy? Download `caesium.exe`, `caesium-core.dll` and the zip and keep the exe and the DLL in one folder.
+1. Download `caesium-0.25.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest) and run it: it installs to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and opens the app. Prefer a portable copy? Download `caesium.exe`, `caesium-core.dll` and the zip and keep the exe and the DLL in one folder.
 2. Run `caesium.exe --sandbox` to open the workspace with the in-process Luau runtime attached, or press **Open sandbox**.
 3. Press **F5** to run the active tab. `Ctrl+T` opens a tab, `Ctrl+P` opens the command palette, `Ctrl+F` finds in the file.
 4. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose**.
@@ -36,6 +36,9 @@ Build from source, tests and release steps: [docs/BUILD.md](docs/BUILD.md).
 
 ## What works today
 
+- **Simple / Advanced**: a segmented switch sits in the header. Simple (default) keeps the editor, run controls, console and status bar; Advanced adds the sidebar with session, scripts, output filters and tools. The choice is saved in `settings.json`.
+- **Logo and icon**: `scripts/make-icon.py` draws the mark into `assets/caesium.ico` (7 frames, 16 to 256 px). The icon is embedded in `caesium.exe` and used for the title bar, taskbar, Alt-Tab and the Start Menu shortcut.
+- **Roblox Player detection**: the picker lists every `RobloxPlayerBeta.exe` and `RobloxPlayer.exe` process, marks a player whose access is denied instead of hiding it, and shows `Roblox Player is not running - open RobloxPlayerBeta.exe first` when none is open.
 - **Workspace**: tabbed editor with Luau syntax highlighting, swappable themes, a filterable timestamped console, an attach pill that detaches on click, running/finished status, open/save, drag-and-drop file opening, an editor context menu, a find bar, a command palette, and a draggable console split. Tabs, the active tab, the theme and the console height persist in `%APPDATA%\Caesium`, so a restart comes back where it left off.
 - **Completion popup**: `Ctrl+Space` opens a filterable list at the cursor with snippets, keywords, globals, executor helpers and members after `game:`, `task.`, `Instance.`, `string.`, `table.`, `math.` and `os.`. Enter or a double click inserts the text and replaces the prefix; Esc closes.
 - **Lint before F5**: bare `wait()`, `spawn()` and `delay()` calls print a console warning with the line and the `task.*` replacement; lines over 120 characters warn too. Comments and strings are skipped and the script still runs.
@@ -53,7 +56,7 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 
 ## Install
 
-1. Run `caesium-0.24.0-setup.exe` from the latest release. It installs per user into `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and a per-user uninstall entry, and opens the app. `setup.exe /Q` installs silently without launching, and `uninstall.cmd` in the install folder removes everything. From a source checkout, `pwsh -File scripts/make-installer.ps1 -Verify` builds `dist/caesium-<version>-setup.exe` with the IExpress packer included in Windows and checks the silent install/uninstall. The zip route still works: keep `caesium.exe` and `caesium-core.dll` in one folder.
+1. Run `caesium-0.25.0-setup.exe` from the latest release. It installs per user into `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and a per-user uninstall entry, and opens the app. `setup.exe /Q` installs silently without launching, and `uninstall.cmd` in the install folder removes everything. From a source checkout, `pwsh -File scripts/make-installer.ps1 -Verify` builds `dist/caesium-<version>-setup.exe` with the IExpress packer included in Windows and checks the silent install/uninstall. The zip route still works: keep `caesium.exe` and `caesium-core.dll` in one folder.
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 
