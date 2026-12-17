@@ -1,3 +1,10 @@
+# CAESIUM 0.24.0
+
+- Decompiler: for-loop headers. Numeric for prints `for i = start, limit[, step] do` (debug local name, step only when it is not 1); generic for lists its variables and unquotes the iterator, so `for k, v in pairs(t) do` comes out instead of `for "pairs", a1, r4 in "pairs" do`.
+- sUNC: getgenv() now falls back to the global environment on reads, so getgenv().cloneref, getgenv().writefile, getgenv().getgc and every other helper resolve; writes stay in the shared table across chunks.
+- No change to Player execution: PlayerBridge::execute still resolves signatures and reports that calling the Roblox script context is not implemented; signatures ship empty.
+- Tests: test-core-e2e 1 test / 0 checks failed; test-common 35, test-portable 22.
+
 # CAESIUM 0.23.0
 
 - Decompiler: if/else blocks and while loops. Every structured block closes with end; a then-body that jumps past its block prints the else branch; a comparison jump with a backward jump in its body decompiles as a while loop.

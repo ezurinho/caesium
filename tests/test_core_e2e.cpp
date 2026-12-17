@@ -501,6 +501,34 @@ print("ctrl-while", src_while ~= nil and src_while:find("while", 1, true) ~= nil
     CHECK(contains(control.logs, "ctrl-ifonly true false true"));
     CHECK(contains(control.logs, "ctrl-while true true true"));
 
+    // Decompiler: for-loop headers, and getgenv() reaching the executor
+    // helpers through its __index fallback to the global environment.
+    const auto loops = run_script(
+        pipe, reader,
+        R"LUA_LOOPS(
+local function f_num(a) local s = 0 for i = 1, a do s = s + i end return s end
+local function f_step(a) local s = 0 for i = 1, a, 2 do s = s + i end return s end
+local function f_gen(t) local s = 0 for k, v in pairs(t) do s = s + v end return s end
+local src_num = decompile(f_num)
+local src_step = decompile(f_step)
+local src_gen = decompile(f_gen)
+print("loop-num", src_num ~= nil and src_num:find("for i2 = 1, a1 do", 1, true) ~= nil)
+print("loop-step", src_step ~= nil and src_step:find("for i2 = 1, a1, 2 do", 1, true) ~= nil)
+print("loop-gen", src_gen ~= nil and src_gen:find("for v1, v2 in pairs(a1) do", 1, true) ~= nil)
+local g = getgenv()
+print("genv", type(g.cloneref), type(g.writefile), type(g.hookfunction), type(g.getgc), type(g.pairs))
+getgenv().GENV_MARK = 7
+)LUA_LOOPS",
+        8000);
+    CHECK(loops.got_result);
+    CHECK(contains(loops.logs, "loop-num true"));
+    CHECK(contains(loops.logs, "loop-step true"));
+    CHECK(contains(loops.logs, "loop-gen true"));
+    CHECK(contains(loops.logs, "genv function function function function function"));
+    const auto genvmark = run_script(pipe, reader, "print('genvmark', getgenv().GENV_MARK)", 5000);
+    CHECK(genvmark.got_result);
+    CHECK(contains(genvmark.logs, "genvmark 7"));
+
     // A full collection keeps the sandbox globals: a chunk collects twice
     // and still sees print, type and its own functions.
     const auto plain_gc = run_script(

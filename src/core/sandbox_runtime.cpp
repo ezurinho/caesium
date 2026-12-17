@@ -819,6 +819,18 @@ int SandboxRuntime::l_loadstring(lua_State* state) {
 
 int SandboxRuntime::l_getgenv(lua_State* state) {
     lua_getfield(state, LUA_REGISTRYINDEX, "caesium.genv");
+    // getgenv() is the shared table scripts write to. Reads fall back to the
+    // global environment so executor helpers (cloneref, writefile, getgc, ...)
+    // are reachable as getgenv().name, as sUNC scripts expect. Writes still
+    // land in the shared table and survive across chunks.
+    if (lua_getmetatable(state, -1) == 0) {
+        lua_newtable(state);
+        lua_pushvalue(state, LUA_GLOBALSINDEX);
+        lua_setfield(state, -2, "__index");
+        lua_setmetatable(state, -2);
+    } else {
+        lua_pop(state, 1);
+    }
     return 1;
 }
 

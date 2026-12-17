@@ -702,17 +702,61 @@ public:
             case LOP_JUMPX: break;
             case LOP_FORNPREP: {
                 int target = pc + 1 + D;
-                // FORNPREP A D: loop registers A (start), A+2 (step), control A+3? In Luau: A=index, A+1=limit, A+2=step.
-                std::string var = regs_[A + 1].empty() ? ("i" + std::to_string(A)) : regs_[A + 1];
-                std::string lhsVar = "for " + var + " = " + expr(A) + ", " + expr(A + 1) + ", " + expr(A + 2) + " do";
-                emit(lhsVar);
+                // Luau numeric for layout: A = limit, A+1 = step, A+2 = index
+                // (it holds the start value before the loop runs). The visible
+                // loop variable is the index register; its debug local name is
+                // the loop variable when the compiler emitted one.
+                std::string start = expr(A + 2);
+                std::string var;
+                for (size_t i = 0; i < p_.localNames.size(); ++i) {
+                    if (int(p_.localReg[i]) == int(A) + 2 && int(p_.localStart[i]) <= pc) {
+                        std::string nm = sanitizeIdent(p_.localNames[i]);
+                        if (!nm.empty()) var = nm;
+                    }
+                }
+                if (var.empty()) var = "i" + std::to_string(A);
+                regs_.names[size_t(A) + 2] = var;
+                std::string header = "for " + var + " = " + start + ", " + expr(A);
+                if (expr(A + 1) != "1") header += ", " + expr(A + 1);
+                emit(header + " do");
                 stack.push_back({5, target, target});
                 break;
             }
             case LOP_FORNLOOP: break;
             case LOP_FORGPREP: case LOP_FORGPREP_INEXT: case LOP_FORGPREP_NEXT: {
                 int target = pc + 1 + D;
-                emit("for " + expr(A) + ", " + expr(A + 1) + ", " + expr(A + 2) + " in " + expr(A) + " do");
+                // Generator, state and index live in A, A+1, A+2; the visible
+                // loop variables start at A+3 with debug local names. A global
+                // iterator is stored as a quoted string constant; unquote it so
+                // pairs(t) reads like the source instead of "pairs", t.
+                std::string vars;
+                int found = 0;
+                for (int r = int(A) + 3; r < int(A) + 9; ++r) {
+                    std::string nm;
+                    for (size_t i = 0; i < p_.localNames.size(); ++i) {
+                        if (int(p_.localReg[i]) == r && int(p_.localStart[i]) <= pc) {
+                            std::string s = sanitizeIdent(p_.localNames[i]);
+                            if (!s.empty()) nm = s;
+                        }
+                    }
+                    if (nm.empty()) break;
+                    if (found) vars += ", ";
+                    vars += nm;
+                    ++found;
+                }
+                if (found == 0) vars = "v1, v2";
+                std::string gen = expr(A);
+                if (gen.size() >= 2 && gen.front() == '"' && gen.back() == '"') gen = gen.substr(1, gen.size() - 2);
+                std::string state = expr(A + 1);
+                std::string header;
+                if ((gen == "pairs" || gen == "ipairs") && state != "nil") {
+                    header = "for " + vars + " in " + gen + "(" + state + ") do";
+                } else if (gen == "next" && state != "nil") {
+                    header = "for " + vars + " in next, " + state + " do";
+                } else {
+                    header = "for " + vars + " in " + gen + (state != "nil" ? ", " + state : "") + " do";
+                }
+                emit(header);
                 stack.push_back({5, target, target});
                 break;
             }

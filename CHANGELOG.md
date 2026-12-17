@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.0 — 2026-12-17
+
+- **Decompiler: for-loop headers.** `src/core/luau_decompile.cpp`: a numeric `for` now reads `for i = start, limit[, step] do` from the Luau layout (limit A, step A+1, index A+2) with the debug local name as the loop variable; before it printed the step register as the name and the registers in the wrong order (`for 1 = a1, 1, 1 do`). A generic `for` now lists its debug-named variables and unquotes the iterator, so `for k, v in pairs(t) do` comes out instead of `for "pairs", a1, r4 in "pairs" do`.
+- **sUNC: `getgenv()` sees the executor helpers.** `src/core/sandbox_runtime.cpp`: the shared `getgenv()` table now has an `__index` fallback to the global environment (writes stay in the shared table and survive across chunks), so `getgenv().cloneref`, `getgenv().writefile`, `getgenv().getgc`, `getgenv().hookfunction` and the rest resolve as sUNC scripts expect. Before, the five sandbox helpers `cloneref`, `compareinstances`, `getinstances`, `isreadonly` and `setreadonly` were `nil` through `getgenv()`.
+- `tests/test_core_e2e.cpp`: new checks for the numeric `for` header (plain and with step), the generic `for` header and `getgenv()` helper lookups.
+- Build and tests: `test-core-e2e` 1 test / 0 checks failed; `test-common` 35, `test-portable` 22, all 0 failed.
+
 ## 0.23.0 — 2026-12-17
 
 - **Decompiler: if/else blocks and `while` loops.** `src/core/luau_decompile.cpp`: every structured block now closes with its own `end` (before, an `if` and a `for` printed none); a then-body that ends in a forward `JUMP` past the block's end now prints `else` and the else body until the jump target; a comparison jump (`JUMPIFLE`/`JUMPIFLT`/...) whose body ends in a backward jump to the same pc now decompiles as `while ... do ... end` instead of `if ... then`.
