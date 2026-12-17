@@ -1,4 +1,4 @@
-# CAESIUM 0.21.0
+# CAESIUM 0.21.1
 
 - sUNC Luau layer: 97 helpers registered in the sandbox (hookfunction, clonefunction, hookmetamethod, isexecutorclosure, getfunctionhash, debug.*, getgc, filtergc, getreg, getconnections, firesignal, cloneref, Drawing, WebSocket, base64, lz4, request, UNC aliases).
 - Luau decompiler and disassembler: decompile(fn | bytecode) and disassemble(fn | bytecode) for live functions and bytecode strings.
@@ -381,3 +381,8 @@ A lint pass before every run and named profiles for side-by-side windows. Player
 - `caesium.exe --profile <name>` keeps that window's settings and tabs under `%APPDATA%\Caesium\profiles\<name>`.
 - The name is lower-cased and limited to 24 characters of letters, digits, `-` and `_`; anything else opens the default folder.
 
+## 0.21.1 highlights
+
+- `hookfunction` survives collections and works across chunks: anchors in the registry, restore to the pristine original, second hooks OK.
+- `clonefunction`/`hookfunction` handles own a deep copy of the proto; no double free and no use-after-free after GC (crash fixed).
+- New test: hook, GC twice, call from another chunk, restore, GC, hook another function.

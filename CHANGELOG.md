@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.1 — 2026-12-17
+
+- **hookfunction stays stable across chunks and collections**: the helper now anchors every hooked closure (target, installed hook, pristine original and every returned handle) in the Lua registry, a GC root, so a later chunk can keep calling the hooked function after `collectgarbage("collect")`, `restorefunction` restores the pristine original, and a second hook on a new function works.
+- **clone proto owns its memory**: `cloneProto` deep-copies code, constants, line info, abslineinfo, locals, upvalues and typeinfo, and never copies the original's JIT/feedback/lazy pointers; the original `clonefunction` handle and a collector no longer free the same arrays twice (fixes the crash after hooking).
+- `cloneClosure` grows the stack size before `become` only when the donor proto needs more, never shrinking it.
+- `__caesium_sunc.collectgarbage_raw` and `__caesium_sunc.hookanchors_raw` expose a full GC and the live anchor count to tests and scripts (the sandbox hides `collectgarbage`).
+- `tests/test_core_e2e.cpp`: real multi-chunk hook test — hook, collect twice, call from a new chunk, restore, collect, hook a second function.
+
 ## 0.21.0 — 2026-12-17
 
 - **sUNC Luau layer wired into the sandbox**: `sunc_lib.cpp` (97 helpers: hookfunction / restorefunction / clonefunction / hookmetamethod / isexecutorclosure / getfunctionhash, `debug.*` constants, protos, upvalues, stack, getgc / filtergc / getreg, getconnections / firesignal, cloneref / compareinstances / gethui, Drawing, WebSocket, base64, lz4, request, UNC aliases) is registered by `register_helpers` (`sunc_bind.cpp`) before the sandbox bootstrap and loaded after it, with the raw C helpers exposed in `__caesium_sunc`.

@@ -39,23 +39,71 @@ Proto* cloneProto(lua_State* L, Proto* p) {
     q->nups = p->nups;
     q->flags = p->flags;
     q->sizecode = p->sizecode;
-    q->code = p->code;
-    q->codeentry = p->code;
+    q->code = nullptr;
+    q->codeentry = nullptr;
     q->sizek = p->sizek;
-    q->k = p->k;
+    q->k = nullptr;
     q->sizep = p->sizep;
     q->debugname = p->debugname;
     q->bytecodeid = p->bytecodeid;
-    q->lineinfo = p->lineinfo;
-    q->abslineinfo = p->abslineinfo;
+    q->lineinfo = nullptr;
+    q->abslineinfo = nullptr;
     q->sizelineinfo = p->sizelineinfo;
     q->linegaplog2 = p->linegaplog2;
-    q->locvars = p->locvars;
+    q->locvars = nullptr;
     q->sizelocvars = p->sizelocvars;
-    q->upvalues = p->upvalues;
+    q->upvalues = nullptr;
     q->sizeupvalues = p->sizeupvalues;
-    q->typeinfo = p->typeinfo;
+    q->typeinfo = nullptr;
     q->sizetypeinfo = p->sizetypeinfo;
+    // The clone shares the immutable arrays of the original (code, constants,
+    // debug info); only the links the collector walks are per-clone. The
+    // executable side (JIT data, feedback, laziness) is left empty: the
+    // original proto owns those pointers and freeing the clone must not
+    // release them twice.
+    q->execdata = nullptr;
+    q->exectarget = 0;
+    q->execcount = 0;
+    q->execflags = 0;
+    q->feedbackvec = nullptr;
+    q->feedbackvecsize = 0;
+    q->debuginsn = nullptr;
+    q->lazychunk = nullptr;
+    // Deep clone: the collector frees a proto's code, constants, debug arrays
+    // and children through the proto's own pointers. A clone that pointed at
+    // the original's arrays would be freed twice (or read after free) once
+    // either proto is collected, so each clone gets its own copy of everything
+    // luaF_freeproto releases.
+    if (p->sizecode > 0 && p->code) {
+        q->code = luaM_newarray(L, p->sizecode, Instruction, q->memcat);
+        std::memcpy(q->code, p->code, sizeof(Instruction) * static_cast<size_t>(p->sizecode));
+        q->codeentry = q->code;
+    }
+    if (p->sizek > 0 && p->k) {
+        q->k = luaM_newarray(L, p->sizek, TValue, q->memcat);
+        std::memcpy(q->k, p->k, sizeof(TValue) * static_cast<size_t>(p->sizek));
+    }
+    if (p->sizelineinfo > 0 && p->lineinfo) {
+        q->lineinfo = luaM_newarray(L, p->sizelineinfo, uint8_t, q->memcat);
+        std::memcpy(q->lineinfo, p->lineinfo, sizeof(uint8_t) * static_cast<size_t>(p->sizelineinfo));
+    }
+    if (p->abslineinfo) {
+        const int count = (p->sizecode >> p->linegaplog2) + (p->sizecode & ((1 << p->linegaplog2) - 1) ? 1 : 0) + 1;
+        q->abslineinfo = luaM_newarray(L, count, int, q->memcat);
+        std::memcpy(q->abslineinfo, p->abslineinfo, sizeof(int) * static_cast<size_t>(count));
+    }
+    if (p->sizelocvars > 0 && p->locvars) {
+        q->locvars = luaM_newarray(L, p->sizelocvars, LocVar, q->memcat);
+        std::memcpy(q->locvars, p->locvars, sizeof(LocVar) * static_cast<size_t>(p->sizelocvars));
+    }
+    if (p->sizeupvalues > 0 && p->upvalues) {
+        q->upvalues = luaM_newarray(L, p->sizeupvalues, TString*, q->memcat);
+        std::memcpy(q->upvalues, p->upvalues, sizeof(TString*) * static_cast<size_t>(p->sizeupvalues));
+    }
+    if (p->sizetypeinfo > 0 && p->typeinfo) {
+        q->typeinfo = luaM_newarray(L, p->sizetypeinfo, uint8_t, q->memcat);
+        std::memcpy(q->typeinfo, p->typeinfo, sizeof(uint8_t) * static_cast<size_t>(p->sizetypeinfo));
+    }
     if (p->sizep > 0 && p->p) {
         q->p = luaM_newarray(L, p->sizep, Proto*, q->memcat);
         for (int i = 0; i < p->sizep; ++i) q->p[i] = p->p[i] ? cloneProto(L, p->p[i]) : nullptr;
@@ -91,7 +139,7 @@ void become(lua_State* L, Closure* c, Closure* donor) {
     }
     Proto* p = cloneProto(L, donor->l.p);
     c->l.p = p;
-    c->stacksize = p->maxstacksize;
+    if (p->maxstacksize > c->stacksize) c->stacksize = p->maxstacksize;
     for (int i = 0; i < c->nupvalues; ++i) setnilvalue(&c->l.uprefs[i]);
     c->nupvalues = donor->nupvalues;
     for (int i = 0; i < donor->nupvalues; ++i) c->l.uprefs[i] = donor->l.uprefs[i];
@@ -99,16 +147,57 @@ void become(lua_State* L, Closure* c, Closure* donor) {
     luaC_objbarrier(L, c, p);
 }
 
-// Maps every handle given to the caller to the original closure it restores to.
-std::unordered_map<const Closure*, Closure*>& hookOriginal() {
-    static std::unordered_map<const Closure*, Closure*> map;
+// Hook anchors are per lua_State. Each hook keeps the target closure, the
+// installed hook closure and a pristine clone of the first original, plus
+// every handle ever returned to the caller. The VM does not emit write
+// barriers when raw pointers are rewired, and a later collector only sees the
+// closures still reachable from the Lua side. Keeping the GC objects reachable
+// from the registry (through a table the helper owns) makes hooks survive any
+// number of collections and lets a later chunk restore the original.
+struct HookAnchor {
+    Closure* target = nullptr;
+    Closure* original = nullptr;  // pristine clone taken before the first hook
+    Closure* first = nullptr;     // the closure as it was before the first hook
+    std::vector<Closure*> handles;
+};
+
+struct HookStore {
+    std::unordered_map<const Closure*, HookAnchor> anchors;
+    std::unordered_map<const Closure*, Closure*> byHandle;
+};
+
+std::unordered_map<lua_State*, HookStore>& hookStores() {
+    static std::unordered_map<lua_State*, HookStore> map;
     return map;
 }
 
-// A pristine clone of the original closure, taken before the first hook.
-std::unordered_map<const Closure*, std::shared_ptr<Closure>>& pristine() {
-    static std::unordered_map<const Closure*, std::shared_ptr<Closure>> map;
-    return map;
+HookStore& hookStore(lua_State* L) {
+    return hookStores()[L];
+}
+
+// The anchor table lives in the registry under a key the GC marks: the
+// registry is a root, and arrays in a table are traversed by the collector.
+const char kAnchorKey[] = "caesium.hook_anchors";
+const char kAnchorMeta[] = "caesium.hook_anchors.meta";
+
+void pushAnchors(lua_State* L, bool create) {
+    lua_getfield(L, LUA_REGISTRYINDEX, kAnchorKey);
+    if (lua_type(L, -1) == LUA_TTABLE || !create) return;
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, kAnchorKey);
+}
+
+// Anchors a closure in the registry (a GC root) under a light userdata key
+// derived from its pointer, so every live hook closure is a strong root and
+// survives any number of collections.
+void anchorClosure(lua_State* L, Closure* c) {
+    if (!c) return;
+    TValue v;
+    setclvalue(L, &v, c);
+    luaA_pushvalue(L, &v);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, c);
 }
 
 std::unordered_map<const Closure*, bool>& executorClosures() {
@@ -173,17 +262,23 @@ IntResult hook_function(lua_State* L, int targetIndex, int hookIndex) {
     Closure* hook = closureAt(L, hookIndex);
     if (!target || !hook || target->isC || hook->isC) return {0, false, false};
     if (target->nupvalues != hook->nupvalues) return {0, false, false};
-
-    if (pristine().find(target) == pristine().end()) {
-        Closure* snapshot = cloneClosure(L, target);
-        pristine()[target] = std::shared_ptr<Closure>(snapshot, [](Closure*) {});
-        if (hookOriginal().find(target) == hookOriginal().end()) hookOriginal()[target] = target;
+    HookStore& store = hookStore(L);
+    HookAnchor& anchor = store.anchors[target];
+    if (!anchor.target) {
+        anchor.target = target;
+        anchor.first = target;
+        anchor.original = cloneClosure(L, target);
+        anchorClosure(L, anchor.first);
+        anchorClosure(L, anchor.original);
     }
-    // The handle returned to the caller: a clone that also runs the hook.
+    // The handle returned to the caller: a clone that runs the hook body but
+    // keeps the pristine original reachable from the table.
     Closure* handle = cloneClosure(L, target);
     if (!handle) return {0, false, false};
-    hookOriginal()[handle] = hookOriginal()[target];
     become(L, handle, hook);
+    anchor.handles.push_back(handle);
+    store.byHandle[handle] = target;
+    anchorClosure(L, handle);
     // The engine entry: now runs the hook.
     become(L, target, hook);
     pushClosure(L, handle);
@@ -193,40 +288,46 @@ IntResult hook_function(lua_State* L, int targetIndex, int hookIndex) {
 IntResult restore_function(lua_State* L, int targetIndex) {
     Closure* target = closureAt(L, targetIndex);
     if (!target) return {0, false, false};
-    auto orig = hookOriginal().find(target);
-    auto snap = pristine().find(target);
-    if (orig == hookOriginal().end() || snap == pristine().end()) return {0, false, false};
-    Closure* real = snap->second.get();
-    int count = orig->second == target ? 1 : 0;
-    become(L, target, real);
-    if (orig->second != target) { become(L, orig->second, real); ++count; }
-    hookOriginal().erase(target);
-    return {0, count > 0, count > 0};
+    HookStore& store = hookStore(L);
+    Closure* key = target;
+    auto byHandle = store.byHandle.find(target);
+    if (byHandle != store.byHandle.end()) key = byHandle->second;
+    auto it = store.anchors.find(key);
+    if (it == store.anchors.end() || !it->second.original) return {0, false, false};
+    HookAnchor& anchor = it->second;
+    become(L, anchor.target, anchor.original);
+    anchorClosure(L, anchor.original);
+    store.anchors.erase(it);
+    store.byHandle.erase(target);
+    return {0, true, true};
 }
 
 IntResult hook_metamethod(lua_State* L, int objectIndex, int nameIndex, int hookIndex) {
     if (lua_type(L, nameIndex) != LUA_TSTRING) return {0, false, false};
-    std::string name = lua_tostring(L, nameIndex);
+    const char* name = lua_tostring(L, nameIndex);
     if (!lua_getmetatable(L, objectIndex)) return {0, false, false};
     const int meta = lua_gettop(L);
-    lua_getfield(L, meta, name.c_str());
+    lua_getfield(L, meta, name);
     const int slot = lua_gettop(L);
     Closure* original = closureAt(L, slot);
     Closure* hook = closureAt(L, hookIndex);
     if (!original || !hook || original->isC || hook->isC) { lua_pop(L, 2); return {0, false, false}; }
     if (original->nupvalues != hook->nupvalues) { lua_pop(L, 2); return {0, false, false}; }
-    // The caller gets the original closure itself as the handle.
-    if (pristine().find(original) == pristine().end()) {
-        Closure* snapshot = cloneClosure(L, original);
-        pristine()[original] = std::shared_ptr<Closure>(snapshot, [](Closure*) {});
-        if (hookOriginal().find(original) == hookOriginal().end()) hookOriginal()[original] = original;
+    HookStore& store = hookStore(L);
+    HookAnchor& anchor = store.anchors[original];
+    if (!anchor.target) {
+        anchor.target = original;
+        anchor.first = original;
+        anchor.original = cloneClosure(L, original);
+        anchorClosure(L, anchor.first);
+        anchorClosure(L, anchor.original);
     }
     Closure* entry = cloneClosure(L, original);
     if (!entry) { lua_pop(L, 2); return {0, false, false}; }
-    hookOriginal()[entry] = hookOriginal()[original];
     become(L, entry, hook);
-    // Replace the metamethod in the metatable, then push the original as the
-    // return value (the stack still has it at `slot`).
+    anchor.handles.push_back(entry);
+    store.byHandle[entry] = original;
+    anchorClosure(L, entry);
     lua_pushvalue(L, meta);
     lua_pushvalue(L, nameIndex);
     TValue v; setclvalue(L, &v, entry);
@@ -234,6 +335,12 @@ IntResult hook_metamethod(lua_State* L, int objectIndex, int nameIndex, int hook
     lua_settable(L, -3);
     lua_settop(L, slot);
     return {1, true, true};
+}
+
+int hook_anchor_count() {
+    int total = 0;
+    for (auto& entry : hookStores()) total += static_cast<int>(entry.second.anchors.size());
+    return total;
 }
 
 int clone_function(lua_State* L, int funcIndex) {

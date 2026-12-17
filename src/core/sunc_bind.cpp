@@ -410,6 +410,19 @@ int l_disassemble_raw(lua_State* L) {
     return 0;
 }
 
+int l_collectgarbage_raw(lua_State* L) {
+    // A full collection happens while the chunk is running: the VM keeps its
+    // live values on the stack, so this is the same as the base library's
+    // collectgarbage("collect") that the sandbox does not expose.
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    return 0;
+}
+
+int l_hookanchors_raw(lua_State* L) {
+    lua_pushinteger(L, native::hook_anchor_count());
+    return 1;
+}
+
 int l_namecallmethod_raw(lua_State* L) { lua_pushnil(L); return 1; }
 int l_threadscript_raw(lua_State* L) { lua_pushnil(L); return 1; }
 
@@ -420,6 +433,8 @@ int l_threadscript_raw(lua_State* L) { lua_pushnil(L); return 1; }
 void register_helpers(lua_State* L) {
     static const luaL_Reg funcs[] = {
         {"hookfunction_raw", l_hookfunction_raw},
+        {"hookanchors_raw", l_hookanchors_raw},
+        {"collectgarbage_raw", l_collectgarbage_raw},
         {"restorefunction_raw", l_restorefunction_raw},
         {"hookmetamethod_raw", l_hookmetamethod_raw},
         {"clonefunction_raw", l_clonefunction_raw},

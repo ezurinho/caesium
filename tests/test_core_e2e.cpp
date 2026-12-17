@@ -151,14 +151,15 @@ TEST(core_sandbox_runs_luau_and_speaks_the_protocol) {
 
     const auto first = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 local answer = 41 + 1
 print("answer=" .. answer)
 warn("warming")
 task.spawn(function() print("spawned") end)
 task.defer(function() print("deferred") end)
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(first.got_result);
     CHECK(first.result.is_object());
     CHECK(first.result.find("ok") && first.result.find("ok")->as_bool());
@@ -173,7 +174,7 @@ task.defer(function() print("deferred") end)
 
     const auto instances = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 local part = Instance.new("Part")
 part.Name = "TestPart"
 part.Parent = workspace
@@ -182,8 +183,9 @@ print("children", #workspace:GetChildren())
 print("base", part:IsA("BasePart"), "instance", part:IsA("Instance"))
 part:Destroy()
 print("after", #workspace:GetChildren())
-)LUA",
-        5000);
+
+
+)LUA_HOOK",        5000);
     CHECK(instances.got_result);
     CHECK(instances.result.find("ok") && instances.result.find("ok")->as_bool());
     CHECK(contains(instances.logs, "full Workspace.TestPart"));
@@ -196,7 +198,7 @@ print("after", #workspace:GetChildren())
     // ChildAdded, BindableEvent) and the teleport/fps/touch helpers.
     const auto unc = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 local folder = Instance.new("Folder")
 local clone = cloneref(folder)
 print("cloneref", compareinstances(folder, clone), clone.Name)
@@ -245,8 +247,9 @@ event.Event:Fire("third")
 print("event", got, once)
 folder.Parent = nil
 print("detached", folder:GetFullName())
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(unc.got_result);
     CHECK(unc.result.find("ok") && unc.result.find("ok")->as_bool());
     CHECK(contains(unc.logs, "cloneref true Folder"));
@@ -264,7 +267,7 @@ print("detached", folder:GetFullName())
     // ClearAllChildren work on the sandbox instance tables.
     const auto instance_helpers = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 local holder = Instance.new("Folder")
 local nested = Instance.new("Folder")
 nested.Name = "Nested"
@@ -299,8 +302,9 @@ print("cleared", #holder:GetChildren(), nested.Parent == nil, part.Parent == nes
 print("detached", nested:IsAncestorOf(part), holder:IsAncestorOf(part))
 part:Destroy()
 nested:Destroy()
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(instance_helpers.got_result);
     CHECK(instance_helpers.result.find("ok") && instance_helpers.result.find("ok")->as_bool());
     CHECK(contains(instance_helpers.logs, "byclass true true"));
@@ -320,7 +324,7 @@ nested:Destroy()
 
     const auto files = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 local dir = "e2e-files"
 if isfolder(dir) then
     for _, entry in ipairs(listfiles(dir)) do
@@ -345,8 +349,9 @@ print("delfile=", pcall(delfile, dir .. "/a.txt"), isfile(dir .. "/a.txt"))
 delfile(dir .. "/m.lua")
 print("delfolder=", pcall(delfolder, dir), isfolder(dir))
 rconsoleerr("rconsole-line")
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(files.got_result);
     CHECK(files.result.find("ok") && files.result.find("ok")->as_bool());
     CHECK(contains(files.logs, "content=one+two"));
@@ -362,15 +367,16 @@ rconsoleerr("rconsole-line")
 
     const auto request_guard = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 setidentity(7)
 local response = request({ Url = "https://example.com/", Method = "POST", Body = "x" })
 print("post=", response.Success, response.StatusCode, response.StatusMessage)
 setidentity(2)
 local denied = pcall(request, { Url = "https://example.com/" })
 print("denied=", denied)
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(request_guard.got_result);
     CHECK(request_guard.result.find("ok") && request_guard.result.find("ok")->as_bool());
     CHECK(contains(request_guard.logs, "post= false 0"));
@@ -385,7 +391,7 @@ print("denied=", denied)
 
     const auto sunc = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 print("api", type(hookfunction), type(clonefunction), type(getgc), type(base64encode))
 local function target(a, b) return a + b end
 print("plain", target(1, 2))
@@ -399,8 +405,9 @@ local mt = { __index = function() return 42 end }
 local obj = setmetatable({}, mt)
 print("rawmt", type(getrawmetatable(obj)), getrawmetatable(obj) == mt)
 print("install", type(getconnections), type(firesignal), type(cloneref), type(getnamecallmethod))
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(sunc.got_result);
     CHECK(contains(sunc.logs, "api function function function function"));
     CHECK(contains(sunc.logs, "plain 3"));
@@ -421,19 +428,84 @@ print("install", type(getconnections), type(firesignal), type(cloneref), type(ge
     // sUNC disassemble/disassemble read the live prototype back to Luau.
     const auto decomp = run_script(
         pipe, reader,
-        R"LUA(
+        R"LUA_HOOK(
 local function target(a, b) return a + b end
 print("values", target(1, 2))
 local listing = disassemble(target)
 print("disasm", type(listing), listing ~= nil and #listing > 0)
 local source = decompile(target)
 print("decomp", type(source), source ~= nil and source:find("return", 1, true) ~= nil)
-)LUA",
-        8000);
+
+
+)LUA_HOOK",        8000);
     CHECK(decomp.got_result);
     CHECK(contains(decomp.logs, "values 3"));
     CHECK(contains(decomp.logs, "disasm string true"));
     CHECK(contains(decomp.logs, "decomp string true"));
+
+    // A full collection keeps the sandbox globals: a chunk collects twice
+    // and still sees print, type and its own functions.
+    const auto plain_gc = run_script(
+        pipe, reader,
+        R"LUA_GC(
+local function f(a) return a + 1 end
+__caesium_sunc.collectgarbage_raw()
+__caesium_sunc.collectgarbage_raw()
+print("plain gc", f(1), type(print))
+)LUA_GC",
+        8000);
+    CHECK(plain_gc.got_result);
+    CHECK(contains(plain_gc.logs, "plain gc 2 function"));
+
+    // hookfunction must survive collections across chunks: hook in one
+    // script, collect twice, call the hooked function from a fresh chunk,
+    // restore it and collect again, then hook a second function.
+    const auto hook = run_script(
+        pipe, reader,
+        R"LUA_HOOK(
+local function target(a, b) return a + b end
+local function hook(a, b) return (a + b) * 10 end
+local old = hookfunction(target, hook)
+print("hooked", target(2, 3), old(4, 5))
+getgenv().HOOKED_TARGET = target
+)LUA_HOOK",
+        8000);
+    CHECK(hook.got_result);
+    CHECK(contains(hook.logs, "hooked 50 9"));
+    const auto hook_gc = run_script(
+        pipe, reader,
+        R"LUA_GC(
+local t = getgenv().HOOKED_TARGET
+__caesium_sunc.collectgarbage_raw()
+__caesium_sunc.collectgarbage_raw()
+print("after gc", t(1, 2))
+)LUA_GC",
+        8000);
+    CHECK(hook_gc.got_result);
+    CHECK(contains(hook_gc.logs, "after gc 30"));
+    const auto hook_restore = run_script(
+        pipe, reader,
+        R"LUA_RESTORE(
+local t = getgenv().HOOKED_TARGET
+restorefunction(t)
+__caesium_sunc.collectgarbage_raw()
+print("restored", t(7, 8))
+)LUA_RESTORE",
+        8000);
+    CHECK(hook_restore.got_result);
+    CHECK(contains(hook_restore.logs, "restored 15"));
+    const auto hook_second = run_script(
+        pipe, reader,
+        R"LUA_SECOND(
+local function target(a, b) return a - b end
+local function hook(a, b) return (a - b) + 100 end
+hookfunction(target, hook)
+__caesium_sunc.collectgarbage_raw()
+print("second", target(9, 4))
+)LUA_SECOND",
+        8000);
+    CHECK(hook_second.got_result);
+    CHECK(contains(hook_second.logs, "second 105"));
 
     const auto diagnose = run_script(pipe, reader, "print('before diagnose')", 5000);
     CHECK(diagnose.got_result);

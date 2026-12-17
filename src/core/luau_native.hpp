@@ -23,6 +23,8 @@ IntResult hook_function(lua_State* L, int targetIndex, int hookIndex);
 IntResult restore_function(lua_State* L, int targetIndex);
 IntResult hook_metamethod(lua_State* L, int objectIndex, int nameIndex, int hookIndex);
 int clone_function(lua_State* L, int funcIndex);
+// Number of live hooks the helper keeps anchored across collections.
+int hook_anchor_count();
 int is_executor_closure(lua_State* L, int funcIndex);
 void mark_executor(lua_State* L, int funcIndex);
 int get_function_hash(lua_State* L, int funcIndex);
