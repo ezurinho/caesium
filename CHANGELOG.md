@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.0 — 2026-12-17
+
+- **Visible update chip** verified on the top bar (`.update_label`, drawn outside every menu): it reads `updates`, `checking`, `up to date`, `update x.y.z`, `downloading`, `install` or `update error`; its tooltip carries the first release-note line; a click opens the update modal (`check now`, `download`, `install and restart`, `releases`).
+- Rebuilt Release (`build\bin\Release`), `ctest -C Release` 4/4 suites pass and `caesium.exe --render` writes 138 frames (0 failures) at 1920x1080, 1440x900 and 390x844.
+
 ## 0.19.0 — 2026-12-16
 
 - Add a **Luau formatter**: reindents block keywords (`function`, `if`, `for`, `while`, `do`, `repeat`, `end`, `until`, `else`, `elseif`, `then`) and multiline brackets, trims trailing spaces, preserves line endings and trailing newline, skips strings, comments and long-bracket literals, and leaves single-line `if ... else ...` expressions intact. Selection formats only the complete lines it touches; pure logic lives in `src/common/luau_format.cpp` with portable tests.
