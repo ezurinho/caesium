@@ -375,7 +375,26 @@ end
 -- ---------------------------------------------------------------------------
 function G.getconnections(signal)
     if type(signal) ~= "table" then error("getconnections: signal expected", 2) end
-    return getconnections_raw(signal)
+    local raw = getconnections_raw(signal)
+    local list = {}
+    for index = 1, #raw do
+        local entry = raw[index]
+        -- A live sandbox connection is already an sUNC connection object (its
+        -- Function/Enabled/Disable/Enable/Disconnect fields). A plain record
+        -- { Function = fn, Enabled = bool } is wrapped so every answer has the
+        -- same shape: Function, Enabled, Disable, Enable, Disconnect.
+        if type(entry) == "table" then
+            local connection = entry
+            if type(connection.Disable) ~= "function" then
+                function connection:Disable() self.Enabled = false end
+                function connection:Enable() self.Enabled = true end
+                function connection:Disconnect() self.Enabled = false end
+            end
+            if connection.Enabled == nil then connection.Enabled = true end
+            list[#list + 1] = connection
+        end
+    end
+    return list
 end
 
 function G.firesignal(signal, ...)
@@ -384,15 +403,12 @@ function G.firesignal(signal, ...)
     local connections = getconnections_raw(signal)
     for index = 1, #connections do
         local entry = connections[index]
-        if entry.Enabled ~= false and type(entry.Function) == "function" then
-            local ok, result = pcall(entry.Function, table.unpack(args, 1, args.n))
+        if type(entry) == "table" and entry.Enabled ~= false and type(entry.Function) == "function" then
+            local ok = pcall(entry.Function, table.unpack(args, 1, args.n))
             if not ok and type(signal.Fire) == "function" then
                 pcall(signal.Fire, signal, table.unpack(args, 1, args.n))
             end
         end
-    end
-    if type(signal.Fire) == "function" then
-        pcall(signal.Fire, signal, table.unpack(args, 1, args.n))
     end
     return nil
 end

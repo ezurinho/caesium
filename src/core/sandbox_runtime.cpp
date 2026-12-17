@@ -48,22 +48,32 @@ local eventNames = {
 }
 
 local function newSignal()
-    local listeners = {}
+    -- One record per live listener. The record is also the sUNC connection
+    -- object getconnections(signal) returns: Function, Enabled, Disable,
+    -- Enable, Disconnect and Connected. The signal keeps the list in its
+    -- _connections field so the C helper reads the live list, not a copy.
     local signal = {}
+    local listeners = {}
+    signal._connections = listeners
     function signal:Connect(callback)
         assert(type(callback) == "function", "Connect expects a function")
-        local entry = { callback = callback, connected = true }
-        table.insert(listeners, entry)
-        local connection = { Connected = true }
-        function connection:Disconnect()
-            if not entry.connected then return end
-            entry.connected = false
-            connection.Connected = false
+        local entry = { Function = callback, Enabled = true, Connected = true, callback = callback }
+        function entry:Disable()
+            self.Enabled = false
+        end
+        function entry:Enable()
+            if self.Connected then self.Enabled = true end
+        end
+        function entry:Disconnect()
+            if not self.Connected then return end
+            self.Connected = false
+            self.Enabled = false
             for index, item in ipairs(listeners) do
-                if item == entry then table.remove(listeners, index) break end
+                if item == self then table.remove(listeners, index) break end
             end
         end
-        return connection
+        table.insert(listeners, entry)
+        return entry
     end
     function signal:Once(callback)
         local connection
@@ -77,8 +87,8 @@ local function newSignal()
         local snapshot = {}
         for index, item in ipairs(listeners) do snapshot[index] = item end
         for _, item in ipairs(snapshot) do
-            if item.connected then
-                local ok, failure = pcall(item.callback, ...)
+            if item.Connected and item.Enabled ~= false then
+                local ok, failure = pcall(item.Function or item.callback, ...)
                 if not ok then warn("signal handler: " .. tostring(failure)) end
             end
         end

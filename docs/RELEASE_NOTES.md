@@ -1,4 +1,11 @@
-# CAESIUM 0.21.1
+# CAESIUM 0.22.0
+
+- sUNC Luau layer: 97 helpers registered in the sandbox; `getconnections` now returns the live listener list of a sandbox signal as connection objects (Function, Enabled, Disable, Enable, Disconnect) and `firesignal` / `replicatesignal` drive those handlers directly.
+- Luau decompiler and disassembler: decompile(fn | bytecode) and disassemble(fn | bytecode) for live functions and bytecode strings.
+- hookfunction returns a clone of the original; restorefunction puts the original back.
+- ctest -C Release 4/4 pass; 138 render frames at 1920x1080, 1440x900 and 390x844.
+
+
 
 - sUNC Luau layer: 97 helpers registered in the sandbox (hookfunction, clonefunction, hookmetamethod, isexecutorclosure, getfunctionhash, debug.*, getgc, filtergc, getreg, getconnections, firesignal, cloneref, Drawing, WebSocket, base64, lz4, request, UNC aliases).
 - Luau decompiler and disassembler: decompile(fn | bytecode) and disassemble(fn | bytecode) for live functions and bytecode strings.

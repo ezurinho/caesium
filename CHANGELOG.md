@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.22.0 — 2026-12-17
+
+- **Live sUNC connections**: `getconnections(signal)` now returns the real listener list of a sandbox signal (`Changed`, `ChildAdded`, `GetPropertyChangedSignal(name)`, `BindableEvent.Event`, ...) instead of an empty table. Every connection is an sUNC connection object: `Function`, `Enabled`, `Disable()`, `Enable()`, `Disconnect()` and `Connected`; the list is the signal's own live listener list, so `Disable` mutes the handler, `Enable` brings it back and `Disconnect` removes the entry from the next `getconnections` answer.
+- `firesignal(signal, ...)` calls the connected handlers directly (through the connection objects) and skips muted ones; `replicatesignal` shares that path. A plain `{ Function = fn, Enabled = bool }` record is wrapped so every answer has the same shape.
+- `tests/test_core_e2e.cpp`: new script block on a real `Changed` signal — connect, list `getconnections` (1 function, enabled), `Disable` while the name changes (handler stays silent), `Enable` (Name fires), `firesignal` (custom argument reaches the handler), `Disconnect` (`getconnections` drops to 0).
+- Build and tests: `test-core-e2e` 1 test / 0 checks failed; `test-common` 35, `test-portable` 22, all 0 failed.
+
 ## 0.21.1 — 2026-12-17
 
 - **hookfunction stays stable across chunks and collections**: the helper now anchors every hooked closure (target, installed hook, pristine original and every returned handle) in the Lua registry, a GC root, so a later chunk can keep calling the hooked function after `collectgarbage("collect")`, `restorefunction` restores the pristine original, and a second hook on a new function works.

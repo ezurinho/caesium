@@ -317,6 +317,40 @@ nested:Destroy()
     CHECK(contains(instance_helpers.logs, "detached true false"));
 
 
+    // sUNC connections on a live sandbox signal: getconnections returns the
+    // real listener list (Function/Enabled/Disable/Enable/Disconnect),
+    // Disable mutes the handler, Enable brings it back, Disconnect removes the
+    // connection from the list, and firesignal calls the connected handlers
+    // without going through the signal:Fire fan-out twice.
+    const auto connections = run_script(
+        pipe, reader,
+        R"LUA_HOOK(
+local folder = Instance.new("Folder")
+local hits = {}
+local link = folder.Changed:Connect(function(property) table.insert(hits, property) end)
+local list = getconnections(folder.Changed)
+print("connections", #list, type(list[1].Function), list[1].Enabled)
+list[1]:Disable()
+folder.Name = "silent"
+print("disabled", #hits)
+list[1]:Enable()
+folder.Name = "loud"
+print("enabled", #hits, hits[1])
+firesignal(folder.Changed, "fired")
+print("firesignal", #hits, hits[2])
+link:Disconnect()
+print("after disconnect", #getconnections(folder.Changed), #hits)
+
+)LUA_HOOK",
+        8000);
+    CHECK(connections.got_result);
+    CHECK(connections.result.find("ok") && connections.result.find("ok")->as_bool());
+    CHECK(contains(connections.logs, "connections 1 function true"));
+    CHECK(contains(connections.logs, "disabled 0"));
+    CHECK(contains(connections.logs, "enabled 1 Name"));
+    CHECK(contains(connections.logs, "firesignal 2 fired"));
+    CHECK(contains(connections.logs, "after disconnect 0 2"));
+
     const auto broken = run_script(pipe, reader, "local x = ", 5000);
     CHECK(broken.got_result);
     CHECK(broken.result.find("ok") && !broken.result.find("ok")->as_bool());
