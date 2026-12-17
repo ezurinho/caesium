@@ -477,6 +477,30 @@ print("decomp", type(source), source ~= nil and source:find("return", 1, true) ~
     CHECK(contains(decomp.logs, "disasm string true"));
     CHECK(contains(decomp.logs, "decomp string true"));
 
+    // Decompiler: if/else and while. A then-body that falls through to an
+    // `else` holds a forward JUMP past the if's own end; a comparison jump
+    // whose body ends in a backward jump to the same pc is a while loop.
+    // Before this, the `if` block printed no `end`, no `else` branch, and a
+    // while loop came out as an `if`.
+    const auto control = run_script(
+        pipe, reader,
+        R"LUA_CTRL(
+local function f_ifelse(a) local r = 0 if a > 0 then r = 1 else r = 2 end return r end
+local function f_ifonly(a) local r = 0 if a > 0 then r = 1 end return r end
+local function f_while(n) local s = 0 local i = 1 while i <= n do s = s + i i = i + 1 end return s end
+local src_ifelse = decompile(f_ifelse)
+local src_ifonly = decompile(f_ifonly)
+local src_while = decompile(f_while)
+print("ctrl-ifelse", src_ifelse ~= nil and src_ifelse:find("if", 1, true) ~= nil, src_ifelse ~= nil and src_ifelse:find("else", 1, true) ~= nil, src_ifelse ~= nil and src_ifelse:find("end", 1, true) ~= nil)
+print("ctrl-ifonly", src_ifonly ~= nil and src_ifonly:find("if", 1, true) ~= nil, src_ifonly ~= nil and src_ifonly:find("else", 1, true) ~= nil, src_ifonly ~= nil and src_ifonly:find("end", 1, true) ~= nil)
+print("ctrl-while", src_while ~= nil and src_while:find("while", 1, true) ~= nil, src_while ~= nil and src_while:find("do", 1, true) ~= nil, src_while ~= nil and src_while:find("end", 1, true) ~= nil)
+)LUA_CTRL",
+        8000);
+    CHECK(control.got_result);
+    CHECK(contains(control.logs, "ctrl-ifelse true true true"));
+    CHECK(contains(control.logs, "ctrl-ifonly true false true"));
+    CHECK(contains(control.logs, "ctrl-while true true true"));
+
     // A full collection keeps the sandbox globals: a chunk collects twice
     // and still sees print, type and its own functions.
     const auto plain_gc = run_script(

@@ -506,11 +506,11 @@ public:
         int pc = 0;
         auto indent = [&]() { out << std::string(size_t(depth_ + 1 + int(stack.size())) * 2, ' '); };
         while (pc < n) {
-            // Close blocks that end here.
+            // Close blocks that end here. Every structured block (if, while,
+            // for) needs its own `end`; before this only kinds 0..2 printed one.
             while (!stack.empty() && pc >= stack.back().end) {
-                if (stack.back().kind == 0) { indent(); out << "end\n"; }
-                else if (stack.back().kind == 1) { indent(); out << "end\n"; }
-                else if (stack.back().kind == 2) { indent(); out << "end\n"; }
+                indent();
+                out << "end\n";
                 stack.pop_back();
             }
             // Debug locals that start here.
@@ -604,6 +604,14 @@ public:
             }
             case LOP_JUMP: case LOP_JUMPBACK: {
                 int target = pc + 1 + D;
+                if (op == LOP_JUMP && D > 0 && !stack.empty() && stack.back().kind == 4 &&
+                    target > stack.back().end && target <= n) {
+                    // The then-body ends with a jump past its own end: what sits
+                    // between the end and the jump target is the else branch.
+                    indent();
+                    out << "else\n";
+                    stack.back().end = target;
+                }
                 if (op == LOP_JUMPBACK && D < 0 && !p_.code.empty()) {
                     // backward jump: while/repeat loop back
                     bool found = false;
@@ -670,8 +678,24 @@ public:
                 std::string cond = lhs + " " + cmp + " " + rhs;
                 int target = pc + 1 + D;
                 if (target <= n && target > pc) {
-                    emit("if " + std::string(invert ? "not " : "") + "(" + cond + ") then");
-                    stack.push_back({4, pc, target});
+                    // A backward jump from inside the body to this pc closes a
+                    // while loop; the body ends with that jump instead of `if`.
+                    bool loop = false;
+                    int scan = pc + 1;
+                    while (scan < target) {
+                        uint32_t si = p_.code[size_t(scan)];
+                        uint8_t sop = opOf(si);
+                        if ((sop == LOP_JUMPBACK || sop == LOP_JUMP) && scan + 1 + dOf(si) <= pc) { loop = true; break; }
+                        int stride = Luau::getOpLength(LuauOpcode(sop));
+                        scan += stride > 0 ? stride : 1;
+                    }
+                    if (loop) {
+                        emit("while not (" + cond + ") do");
+                        stack.push_back({3, pc, target});
+                    } else {
+                        emit("if " + std::string(invert ? "not " : "") + "(" + cond + ") then");
+                        stack.push_back({4, pc, target});
+                    }
                 }
                 break;
             }

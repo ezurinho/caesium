@@ -1,3 +1,11 @@
+# CAESIUM 0.23.0
+
+- Decompiler: if/else blocks and while loops. Every structured block closes with end; a then-body that jumps past its block prints the else branch; a comparison jump with a backward jump in its body decompiles as a while loop.
+- sUNC Luau layer: 97 helpers registered in the sandbox; getconnections returns the live listener list of a sandbox signal as connection objects, firesignal calls each handler once.
+- Luau decompiler and disassembler: decompile(fn | bytecode) and disassemble(fn | bytecode) for live functions and bytecode strings.
+- hookfunction returns a clone of the original; restorefunction puts the original back.
+- Tests: test-core-e2e 1 test / 0 checks failed; test-common 35, test-portable 22.
+
 # CAESIUM 0.22.0
 
 - sUNC Luau layer: 97 helpers registered in the sandbox; `getconnections` now returns the live listener list of a sandbox signal as connection objects (Function, Enabled, Disable, Enable, Disconnect) and `firesignal` / `replicatesignal` drive those handlers directly.

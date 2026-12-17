@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0 — 2026-12-17
+
+- **Decompiler: if/else blocks and `while` loops.** `src/core/luau_decompile.cpp`: every structured block now closes with its own `end` (before, an `if` and a `for` printed none); a then-body that ends in a forward `JUMP` past the block's end now prints `else` and the else body until the jump target; a comparison jump (`JUMPIFLE`/`JUMPIFLT`/...) whose body ends in a backward jump to the same pc now decompiles as `while ... do ... end` instead of `if ... then`.
+- `tests/test_core_e2e.cpp`: a new script block decompiles an if/else function, an if-only function and a while loop and checks the output contains `if`/`else`/`end`, `if`/`end` without `else`, and `while`/`do`/`end`.
+- Build and tests: `test-core-e2e` 1 test / 0 checks failed; `test-common` 35, `test-portable` 22, all 0 failed.
+
 ## 0.22.0 — 2026-12-17
 
 - **Live sUNC connections**: `getconnections(signal)` now returns the real listener list of a sandbox signal (`Changed`, `ChildAdded`, `GetPropertyChangedSignal(name)`, `BindableEvent.Event`, ...) instead of an empty table. Every connection is an sUNC connection object: `Function`, `Enabled`, `Disable()`, `Enable()`, `Disconnect()` and `Connected`; the list is the signal's own live listener list, so `Disable` mutes the handler, `Enable` brings it back and `Disconnect` removes the entry from the next `getconnections` answer.
