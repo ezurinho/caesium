@@ -1,3 +1,23 @@
+# CAESIUM 0.19.0
+
+Luau formatter, format preview and format-on-save for the editor. Player-side execution is still not in this build.
+
+## Luau formatter
+
+- Reindents Luau blocks (`function`, `if`, `for`, `while`, `do`, `repeat`, `end`, `until`, `else`, `elseif`, `then`) and multiline brackets, trims trailing spaces and preserves line endings and the final newline.
+- Skips strings, comments and long-bracket literals; single-line `if ... else ...` expressions stay intact. A selection formats the complete lines it touches.
+- Pure logic in `src/common/luau_format.cpp` with portable tests.
+
+## Format preview and save
+
+- Palette `format preview...`, editor menu `format preview...` or `Shift+Alt+F` opens the modal with `indent 2` / `indent 4`, `format on save`, changed-line rows (`line N / - before / + after`), `apply`, `format all`, `format lines` and `close`.
+- Sidebar `fmt on save · on/off` or palette `format on save on/off` formats the active tab before save and idle autosave; settings persist in `settings.json`.
+- Applying records one repeatable `format` entry in edit history.
+
+## Render pass
+
+- `caesium.exe --render` writes 138 frames at six sizes, including 1440x900 and 390x844, and adds `-format` captures. The compact 390 layout hides the sidebar and tightens the toolbar, chrome, tab strip and status bar.
+
 # CAESIUM 0.18.0
 
 Replace preview and run queue history for the editor. Player-side execution is still not in this build.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.0 — 2026-12-16
+
+- Add a **Luau formatter**: reindents block keywords (`function`, `if`, `for`, `while`, `do`, `repeat`, `end`, `until`, `else`, `elseif`, `then`) and multiline brackets, trims trailing spaces, preserves line endings and trailing newline, skips strings, comments and long-bracket literals, and leaves single-line `if ... else ...` expressions intact. Selection formats only the complete lines it touches; pure logic lives in `src/common/luau_format.cpp` with portable tests.
+- Add **format preview**: palette `format preview...`, editor menu `format preview...` or `Shift+Alt+F` opens a modal with `indent 2` / `indent 4`, a `format on save` toggle, changed-line rows (`line N / - before / + after`), `apply`, `format all`, `format lines` and `close`. Applying records one repeatable `format` history entry.
+- Add **format on save**: sidebar toggle `fmt on save · on/off` and palette `format on save on/off`; saving or idle-autosaving a tab formats it first and reports the change. The setting persists as `format_indent` and `format_on_save` in `settings.json`.
+- `caesium.exe --render` now writes 138 frames at six sizes including 1440x900 and 390x844, and adds `-format` captures; the 390 layout hides the sidebar and tightens the toolbar, chrome, tab strip and status bar.
+
 ## 0.18.0 — 2026-12-16
 
 - Add **replace preview**: the find bar gains a `preview` button (and the palette `replace preview...`) that opens a modal with the exact match count, affected lines, up to four `line N · "before" -> "after"` rows and an honest `no matches · nothing would change` state; `apply all` runs the real replace-all path, records the history entry and closes the modal. Pure logic `replace::preview` in `src/common/replace.cpp` with portable tests.

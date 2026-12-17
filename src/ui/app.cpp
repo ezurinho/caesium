@@ -8,6 +8,7 @@
 #include "common/editops.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
+#include "common/luau_format.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
 #include "common/outline.hpp"
@@ -270,6 +271,14 @@ void App::load_state() {
             if (const auto* autosave = settings->find("autosave"); autosave && autosave->is_bool()) {
                 autosave_enabled_ = autosave->as_bool();
             }
+            if (const auto* format_save = settings->find("format_on_save");
+                format_save && format_save->is_bool()) {
+                format_on_save_ = format_save->as_bool();
+            }
+            if (const auto* indent = settings->find("format_indent"); indent && indent->is_number()) {
+                const int width = static_cast<int>(indent->as_number());
+                if (width == 2 || width == 4) format_indent_width_ = width;
+            }
         }
     }
 
@@ -308,6 +317,8 @@ void App::save_state() {
     settings.set("font_size", json::Value(static_cast<double>(font_size_)));
     settings.set("autoexec", json::Value(autoexec_enabled_));
     settings.set("autosave", json::Value(autosave_enabled_));
+    settings.set("format_on_save", json::Value(format_on_save_));
+    settings.set("format_indent", json::Value(static_cast<double>(format_indent_width_)));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -774,6 +785,7 @@ void App::save_script(bool save_as) {
     }
 
     sync_active_tab();
+    apply_format_on_save(tab);
     std::string error;
     if (!paths::write_text(target, tab->text, error)) {
         push("error", "save failed: " + error);
@@ -859,19 +871,22 @@ void App::draw_chrome() {
     draw->AddRectFilled(ImVec2(origin.x + 24, origin.y + 22), ImVec2(origin.x + 32, origin.y + 30),
                         theme.color(ThemeField::Background), 2.0f);
 
+    const float width = ImGui::GetWindowWidth();
+    const bool compact = width < 760.0f;
     ImGui::SetCursorPos(ImVec2(46, 19));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
     ImGui::TextUnformatted("CAESIUM");
     ImGui::PopStyleColor();
-    ImGui::SameLine();
-    ImGui::SetCursorPosY(22);
-    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-    ImGui::Text("workspace %s", version());
-    ImGui::PopStyleColor();
+    if (!compact) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(22);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::Text("workspace %s", version());
+        ImGui::PopStyleColor();
+    }
 
     // Everything right of the wordmark is laid out from the right edge in, so
     // the cluster never overlaps when the session pill grows or shrinks.
-    const float width = ImGui::GetWindowWidth();
     const float top = 14.0f;
     float right = width - 16.0f;
 
@@ -879,20 +894,24 @@ void App::draw_chrome() {
     if (ImGui::Button("-", ImVec2(28, 28))) ShowWindow(window_, SW_MINIMIZE);
     right -= 28.0f + 8.0f;
 
-    ImGui::SetCursorPos(ImVec2(right - 70.0f, top));
-    if (ImGui::Button("theme", ImVec2(70, 28))) ImGui::OpenPopup("##themes");
+    const float theme_width = compact ? 56.0f : 70.0f;
+    ImGui::SetCursorPos(ImVec2(right - theme_width, top));
+    if (ImGui::Button("theme", ImVec2(theme_width, 28))) ImGui::OpenPopup("##themes");
     draw_theme_popup();
-    right -= 70.0f + 8.0f;
+    right -= theme_width + 8.0f;
 
     const std::string update_label =
-        std::string(phase_label(update.phase)) + (update.phase == UpdateSnapshot::Phase::Available ||
-                                                          update.phase == UpdateSnapshot::Phase::Ready
-                                                      ? " " + update.latest
-                                                      : "");
-    ImGui::SetCursorPos(ImVec2(right - 124.0f, top));
+        compact ? std::string(phase_label(update.phase))
+                : std::string(phase_label(update.phase)) +
+                      (update.phase == UpdateSnapshot::Phase::Available ||
+                               update.phase == UpdateSnapshot::Phase::Ready
+                           ? " " + update.latest
+                           : "");
+    const float update_width = compact ? 92.0f : 124.0f;
+    ImGui::SetCursorPos(ImVec2(right - update_width, top));
     ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::SurfaceRaised));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceHover));
-    if (ImGui::Button(update_label.c_str(), ImVec2(124, 28))) updates_open_ = true;
+    if (ImGui::Button(update_label.c_str(), ImVec2(update_width, 28))) updates_open_ = true;
     ImGui::PopStyleColor(2);
     if (ImGui::IsItemHovered()) {
         // Short changelog on the chip: the first line of the release notes.
@@ -904,7 +923,7 @@ void App::draw_chrome() {
     draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
                                  ImGui::GetItemRectMin().y + 14),
                           3.0f, phase_color(theme, update.phase));
-    right -= 124.0f + 10.0f;
+    right -= update_width + 10.0f;
 
     Session copy;
     {
@@ -912,6 +931,7 @@ void App::draw_chrome() {
         copy = session_;
     }
 
+    if (!compact) {
     if (connected_.load()) {
         char pill[96];
         std::snprintf(pill, sizeof(pill), "pid %u · %s", copy.pid,
@@ -962,6 +982,7 @@ void App::draw_chrome() {
     ImGui::BeginDisabled(connected_.load());
     if (ImGui::Button("sandbox", ImVec2(86, 28))) attach_sandbox();
     ImGui::EndDisabled();
+    }
 
     ImGui::PopStyleColor();
     ImGui::EndChild();
@@ -1130,6 +1151,12 @@ void App::draw_sidebar() {
     ImGui::SameLine();
     if (ImGui::SmallButton(("runs · " + std::to_string(queue_history_.size())).c_str())) open_queue_history();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("run queue history · duration and retry");
+    if (ImGui::SmallButton(format_on_save_ ? "fmt on save · on" : "fmt on save · off")) {
+        format_on_save_ = !format_on_save_;
+        touch_state();
+        push("app", std::string("format on save ") + (format_on_save_ ? "on" : "off"));
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("format the tab before save and autosave");
 
     ImGui::Dummy(ImVec2(0, 6));
     draw_section_label(theme, "output");
@@ -1189,15 +1216,22 @@ void App::draw_tab_strip() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
     ImGui::BeginChild("##tabs", ImVec2(0, 42), false, ImGuiWindowFlags_NoScrollbar);
     ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float tab_bar_width = ImGui::GetWindowWidth();
+    const bool compact = tab_bar_width < 760.0f;
+    const float controls_width = compact ? 178.0f : 236.0f;
 
     ImGui::SetCursorPos(ImVec2(8, 8));
     for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
         const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
         const bool active = i == tabs_.active_index();
+        const float tab_width = compact
+            ? std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 46.0f, 84.0f, 132.0f)
+            : std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 62.0f, 120.0f, 230.0f);
+        if (compact && ImGui::GetCursorPosX() + tab_width > tab_bar_width - controls_width - 36.0f) {
+            break;
+        }
         ImGui::PushID(i);
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const float tab_width =
-            std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 62.0f, 120.0f, 230.0f);
         ImGui::InvisibleButton("##tab", ImVec2(tab_width, 30));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
@@ -1242,25 +1276,30 @@ void App::draw_tab_strip() {
         ImGui::SameLine(0, 4);
     }
 
-    if (ImGui::Button("+", ImVec2(30, 30))) new_tab();
+    if (ImGui::Button("+", ImVec2(compact ? 26.0f : 30.0f, 30))) new_tab();
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     ImGui::SetCursorPosY(15);
-    if (ImGui::GetWindowWidth() > 900) ImGui::TextUnformatted("ctrl+t new · ctrl+w close · ctrl+p files");
+    if (!compact && ImGui::GetWindowWidth() > 900)
+        ImGui::TextUnformatted("ctrl+t new · ctrl+w close · ctrl+p files");
     ImGui::PopStyleColor();
 
-    ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 236, 8));
+    ImGui::SetCursorPos(ImVec2(tab_bar_width - controls_width, 8));
+    const float run_width = compact ? 58.0f : 86.0f;
+    const float file_width = compact ? 50.0f : 66.0f;
     ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Accent));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
     ImGui::BeginDisabled(executing_.load());
-    if (ImGui::Button(executing_.load() ? "running" : "run  F5", ImVec2(86, 26))) execute();
+    if (ImGui::Button(executing_.load() ? "run..." : (compact ? "run" : "run  F5"),
+                      ImVec2(run_width, 26)))
+        execute();
     ImGui::EndDisabled();
     ImGui::PopStyleColor(3);
-    ImGui::SameLine(0, 8);
-    if (ImGui::Button("open", ImVec2(66, 26))) open_script();
-    ImGui::SameLine(0, 8);
-    if (ImGui::Button("save", ImVec2(66, 26))) save_script(false);
+    ImGui::SameLine(0, 6);
+    if (ImGui::Button("open", ImVec2(file_width, 26))) open_script();
+    ImGui::SameLine(0, 6);
+    if (ImGui::Button("save", ImVec2(file_width, 26))) save_script(false);
 
 
     ImGui::EndChild();
@@ -1331,6 +1370,9 @@ void App::draw_editor() {
             ImGui::Separator();
             if (ImGui::MenuItem("document statistics...")) open_stats();
             if (ImGui::MenuItem("encoding & bom...")) open_encoding();
+            ImGui::Separator();
+            if (ImGui::MenuItem("format luau", "Shift+Alt+F")) format_current(true);
+            if (ImGui::MenuItem("format preview...")) open_format_preview();
             ImGui::Separator();
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
             if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
@@ -1474,6 +1516,34 @@ void App::draw_status_bar() {
         copy = session_;
         result = last_result_;
     }
+    const float bar_width = ImGui::GetWindowWidth();
+    const bool compact_status = bar_width < 760.0f;
+    if (compact_status) {
+        if (connected_.load()) {
+            ImGui::Text("pid %u · %s", copy.pid,
+                        copy.mode.empty() ? "core" : copy.mode.c_str());
+        } else {
+            ImGui::TextUnformatted("disconnected");
+        }
+        const int active_tab = tabs_.active_index();
+        if (active_tab >= 0 && active_tab < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(active_tab);
+            const TextEditor::Coordinates cursor = editor.GetCursorPosition();
+            const std::string document = editor.GetText();
+            const bool uses_crlf = document.find("\r\n") != std::string::npos;
+            ImGui::SameLine();
+            ImGui::Text(" · ln %d, col %d · %s", cursor.mLine + 1, cursor.mColumn + 1,
+                        uses_crlf ? "crlf" : "lf");
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
+        ImGui::SetCursorPos(ImVec2(std::max(14.0f, bar_width - 50.0f), 7));
+        ImGui::Text("v%s", version());
+        ImGui::PopStyleColor();
+        ImGui::PopStyleColor();
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        return;
+    }
     if (connected_.load()) {
         ImGui::Text("attached · pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
     } else {
@@ -1529,7 +1599,6 @@ void App::draw_status_bar() {
         mark_left_end();
     }
 
-    const float bar_width = ImGui::GetWindowWidth();
     const char* hint =
         bar_width >= 1340.0f
             ? "F5 run · Ctrl+S save · Ctrl+G line · Ctrl+P files · Ctrl+Space complete · Ctrl+= zoom"
@@ -2718,6 +2787,13 @@ void App::palette_refresh() {
     palette_entries_.push_back({"invert case", "Ctrl+Shift+I · selection or whole file", {}, "case_invert"});
     palette_entries_.push_back({"document statistics...", "lines, words, chars, bytes, longest line", {}, "stats"});
     palette_entries_.push_back({"encoding & bom...", "utf-8/utf-16, bom, nul bytes, line endings", {}, "encoding"});
+    palette_entries_.push_back({"format preview...", "Shift+Alt+F · before/after rows for the active tab", {}, "format_preview"});
+    palette_entries_.push_back({"format luau document", "reindent blocks, trim trailing spaces", {}, "format_document"});
+    palette_entries_.push_back({"format luau lines", "selection or whole file", {}, "format_selection"});
+    palette_entries_.push_back({"format on save " + std::string(format_on_save_ ? "on" : "off"),
+                                format_on_save_ ? "formats the active tab before save and autosave"
+                                                : "off; format the tab before save and autosave",
+                                {}, "toggle_format_on_save"});
     palette_entries_.push_back({"strip utf-8 bom", "whole file", {}, "enc_strip_bom"});
     palette_entries_.push_back({"add utf-8 bom", "whole file", {}, "enc_add_bom"});
     palette_entries_.push_back({"decode utf-16 to utf-8", "utf-16 le/be with bom", {}, "enc_utf16_utf8"});
@@ -2984,6 +3060,17 @@ void App::palette_activate(int match_index) {
         cae::qh::clear(queue_history_);
         save_queue_history_file();
         toast(had ? "queue history cleared" : "queue history is empty");
+    } else if (chosen.command == "format_preview") {
+        open_format_preview();
+    } else if (chosen.command == "format_document") {
+        format_current(false);
+    } else if (chosen.command == "format_selection") {
+        format_current(true);
+    } else if (chosen.command == "toggle_format_on_save") {
+        format_on_save_ = !format_on_save_;
+        touch_state();
+        push("app", std::string("format on save ") + (format_on_save_ ? "on" : "off"));
+        toast(std::string("format on save ") + (format_on_save_ ? "on" : "off"));
     } else if (chosen.command == "replace_preview") {
         open_replace_preview();
     } else if (chosen.command == "history") {
@@ -3461,6 +3548,7 @@ bool App::repeat_transform(const cae::txn::Entry& entry) {
     else if (entry.op == "enc_strip_bom") encoding_current(encoding::Action::StripBom);
     else if (entry.op == "enc_add_bom") encoding_current(encoding::Action::AddBom);
     else if (entry.op == "enc_utf16_utf8") encoding_current(encoding::Action::DecodeUtf16);
+    else if (entry.op == "format") format_current(false);
     else return false;
     return true;
 }
@@ -3807,6 +3895,7 @@ void App::maybe_autosave() {
         return;
     }
     if (now - last_autosave_try_ < 1500) return;
+    apply_format_on_save(tab);
     std::string error;
     if (!paths::write_text(wide(tab->path), tab->text, error)) {
         last_autosave_try_ = now;
@@ -4124,6 +4213,260 @@ void App::preview_queue_history() {
     c.at = "12:04:14";
     cae::qh::add(queue_history_, c);
     open_queue_history();
+    toasts_.clear();
+}
+
+void App::open_format_preview() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    format_preview_selection_ = start != end;
+    format_preview_ = luau_format::preview(text, start, end, {format_indent_width_, true}, 8);
+    format_preview_open_ = true;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    encoding_open_ = false;
+    replace_preview_open_ = false;
+    queue_history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    updates_open_ = false;
+    const EditorTab* tab = tabs_.active();
+    const std::string name = tab ? tab->name : std::string("untitled");
+    const std::string scope = format_preview_selection_ ? "selection" : "document";
+    if (!format_preview_.ok) {
+        format_preview_status_ = name + " · could not format";
+    } else if (!format_preview_.changed) {
+        format_preview_status_ =
+            name + " · " + scope + " · already formatted · nothing would change";
+    } else {
+        format_preview_status_ = name + " · " + scope + " · " +
+                                 std::to_string(format_preview_.lines_changed) + " of " +
+                                 std::to_string(format_preview_.formatted_lines) +
+                                 " lines would change · indent " +
+                                 std::to_string(format_indent_width_) + " spaces";
+    }
+}
+
+void App::format_current(bool selection_only) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", true);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    if (!selection_only) {
+        start = 0;
+        end = 0;
+    }
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const luau_format::Result result =
+        luau_format::format(text, start, end, {format_indent_width_, true});
+    if (!result.ok) {
+        toast("format failed", true);
+        return;
+    }
+    if (!result.changed) {
+        format_preview_open_ = false;
+        toast("already formatted");
+        return;
+    }
+    editor.SetText(result.text);
+    if (result.sel_start == 0 && result.sel_end == 0) {
+        editor.SetCursorPosition(
+            coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    } else {
+        const TextEditor::Coordinates start_pos =
+            coordinates_for_offset(result.text, result.sel_start);
+        const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+        editor.SetSelection(start_pos, end_pos);
+        editor.SetCursorPosition(end_pos);
+    }
+    sync_active_tab();
+    touch_state();
+    format_preview_open_ = false;
+    toast("formatted " + std::to_string(result.changed_lines) + " lines");
+    record_transform("format", "format luau", {}, before, now_ms() - t0);
+}
+
+bool App::apply_format_on_save(EditorTab* tab) {
+    if (!format_on_save_ || !tab) return false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return false;
+    }
+    if (&tabs_.items()[static_cast<size_t>(index)] != tab) return false;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const luau_format::Result result =
+        luau_format::format(text, 0, 0, {format_indent_width_, true});
+    if (!result.ok || !result.changed) return false;
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    record_transform("format", "format on save", {}, before, now_ms() - t0);
+    return true;
+}
+
+void App::draw_format_modal() {
+    if (!format_preview_open_) return;
+    const Theme& theme = theme_at(theme_index_);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(560.0f, viewport->WorkSize.x - 32.0f);
+    const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
+    bool apply = false;
+    int new_indent = 0;
+    if (ImGui::Begin("##format", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("format preview");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("%s", format_preview_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 2));
+        for (const int candidate : {2, 4}) {
+            ImGui::PushID(candidate);
+            const bool selected = format_indent_width_ == candidate;
+            if (selected) {
+                ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Accent));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
+            }
+            if (ImGui::Button(candidate == 2 ? "indent 2" : "indent 4", ImVec2(76, 24)) &&
+                !selected) {
+                new_indent = candidate;
+            }
+            if (selected) ImGui::PopStyleColor(3);
+            ImGui::PopID();
+            ImGui::SameLine(0, 6);
+        }
+        if (ImGui::Checkbox("format on save", &format_on_save_)) {
+            touch_state();
+            const std::string state = std::string("format on save ") + (format_on_save_ ? "on" : "off");
+            push("app", state);
+            toast(state);
+        }
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0, 2));
+        const float body_height = std::max(80.0f, height - 142.0f);
+        ImGui::BeginChild("##format-rows", ImVec2(0, body_height), false);
+        if (!format_preview_.ok) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted("could not format this document");
+            ImGui::PopStyleColor();
+        } else if (!format_preview_.changed) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted("already formatted · nothing would change");
+            ImGui::PopStyleColor();
+        } else {
+            for (const auto& row : format_preview_.rows) {
+                ImGui::PushID(row.line);
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                ImGui::Text("line %d", row.line);
+                ImGui::PopStyleColor();
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+                ImGui::TextWrapped("- %s", row.before.c_str());
+                ImGui::PopStyleColor();
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+                ImGui::TextWrapped("+ %s", row.after.c_str());
+                ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0, 2));
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+            if (format_preview_.lines_changed > format_preview_.rows.size()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                ImGui::Text("and %zu more changed lines",
+                            format_preview_.lines_changed - format_preview_.rows.size());
+                ImGui::PopStyleColor();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0, 2));
+        ImGui::BeginDisabled(!format_preview_.changed);
+        if (ImGui::Button("format", ImVec2(96, 26))) apply = true;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("close", ImVec2(84, 26))) format_preview_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) format_preview_open_ = false;
+        ImGui::End();
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    if (new_indent != 0) {
+        format_indent_width_ = new_indent;
+        touch_state();
+        open_format_preview();
+        return;
+    }
+    if (apply && format_preview_open_) format_current(format_preview_selection_);
+}
+
+void App::preview_format() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    encoding_open_ = false;
+    replace_preview_open_ = false;
+    queue_history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    updates_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(
+        "local function greet(name)\n"
+        "if name == \"\" then\n"
+        "return \"hello\"\n"
+        "else\n"
+        "return \"hi \" .. name   \n"
+        "end\n"
+        "end\n"
+        "for i = 1, 3 do\n"
+        "print(greet(\"caesium\"), i)\n"
+        "end\n");
+    sync_active_tab();
+    format_indent_width_ = 4;
+    open_format_preview();
     toasts_.clear();
 }
 
@@ -4475,8 +4818,10 @@ void App::frame() {
     const ImVec2 content = ImGui::GetContentRegionAvail();
     const float bar = 30.0f;
     ImGui::BeginChild("##body", ImVec2(0, content.y - bar), false);
-    draw_sidebar();
-    ImGui::SameLine(0, 0);
+    if (ImGui::GetWindowWidth() >= 760.0f) {
+        draw_sidebar();
+        ImGui::SameLine(0, 0);
+    }
     ImGui::BeginChild("##workspace", ImVec2(0, 0), false);
     draw_tab_strip();
     draw_workspace();
@@ -4495,6 +4840,7 @@ void App::frame() {
     draw_history_modal();
     draw_stats_modal();
     draw_encoding_modal();
+    draw_format_modal();
     draw_replace_preview_modal();
     draw_queue_history_modal();
     draw_toasts();
@@ -4555,6 +4901,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_U)) caseops_current(caseops::Mode::Upper);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_L)) caseops_current(caseops::Mode::Lower);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_I)) caseops_current(caseops::Mode::Invert);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_F)) open_format_preview();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_UpArrow)) move_lines_current(-1);

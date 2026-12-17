@@ -13,7 +13,8 @@ bool repeatable(const std::string& op) {
            op == "final_newline" || op == "final_no_newline" || op == "comment" ||
            op == "replace_all" || op == "case_upper" || op == "case_lower" ||
            op == "case_title" || op == "case_sentence" || op == "case_invert" ||
-           op == "enc_strip_bom" || op == "enc_add_bom" || op == "enc_utf16_utf8";
+           op == "enc_strip_bom" || op == "enc_add_bom" || op == "enc_utf16_utf8" ||
+           op == "format";
 }
 
 bool add(std::vector<Entry>& list, Entry entry) {

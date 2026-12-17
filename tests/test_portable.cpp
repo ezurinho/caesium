@@ -10,6 +10,7 @@
 #include "common/frame.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
+#include "common/luau_format.hpp"
 #include "common/nav.hpp"
 #include "common/outline.hpp"
 #include "common/outfmt.hpp"
@@ -592,6 +593,7 @@ TEST(encoding_detect_apply_and_rows) {
     CHECK(txn::repeatable("enc_strip_bom"));
     CHECK(txn::repeatable("enc_add_bom"));
     CHECK(txn::repeatable("enc_utf16_utf8"));
+    CHECK(txn::repeatable("format"));
     CHECK(!txn::repeatable("enc_nope"));
 }
 
@@ -658,4 +660,121 @@ TEST(queue_history_add_roundtrip_and_format) {
     CHECK(list.size() == qh::kMaxEntries && list.front().name == "s34.lua");
     qh::clear(list);
     CHECK(list.empty());
+}
+
+TEST(luau_format_blocks_strings_and_comments) {
+    const std::string text =
+        "local function add(a, b)\n"
+        "if a > b then\n"
+        "  return a   \n"
+        "else\n"
+        "return b\n"
+        "end\n"
+        "end\n";
+    const auto result = luau_format::format(text, 0, 0);
+    CHECK(result.ok && result.changed);
+    CHECK(result.changed_lines == 5 && result.formatted_lines == 7);
+    CHECK(result.text ==
+          "local function add(a, b)\n"
+          "    if a > b then\n"
+          "        return a\n"
+          "    else\n"
+          "        return b\n"
+          "    end\n"
+          "end\n");
+
+    const std::string loops =
+        "for i = 1, 3 do\n"
+        "print(i)\n"
+        "end\n"
+        "local function f()\n"
+        "do\n"
+        "x = 1\n"
+        "end\n"
+        "end\n"
+        "repeat\n"
+        "x = x + 1\n"
+        "until x > 3\n";
+    const auto loop_result = luau_format::format(loops, 0, 0);
+    CHECK(loop_result.ok && loop_result.changed);
+    CHECK(loop_result.text ==
+          "for i = 1, 3 do\n"
+          "    print(i)\n"
+          "end\n"
+          "local function f()\n"
+          "    do\n"
+          "        x = 1\n"
+          "    end\n"
+          "end\n"
+          "repeat\n"
+          "    x = x + 1\n"
+          "until x > 3\n");
+}
+
+TEST(luau_format_expressions_literals_and_crlf) {
+    const std::string expression =
+        "local x = if flag then 1 else 2\n"
+        "print(x)\n";
+    const auto expression_result = luau_format::format(expression, 0, 0);
+    CHECK(expression_result.ok && !expression_result.changed);
+    CHECK(expression_result.text == expression);
+
+    const std::string literals =
+        "local s = \"function if end\"\n"
+        "--[[ function\n"
+        "still a comment\n"
+        "]]\n"
+        "local t = [[\n"
+        "if not a block then\n"
+        "]]\n"
+        "local function f()\n"
+        "print(s, t)\n"
+        "end\n";
+    const auto literal_result = luau_format::format(literals, 0, 0);
+    CHECK(literal_result.ok && literal_result.changed);
+    CHECK(literal_result.text.find("still a comment") != std::string::npos);
+    CHECK(literal_result.text.find("if not a block then") != std::string::npos);
+    CHECK(literal_result.text.find("    print(s, t)") != std::string::npos);
+    CHECK(literal_result.text.find("    still a comment") == std::string::npos);
+
+    const std::string crlf = "local function f()\r\nprint(1)\r\nend\r\n";
+    const auto crlf_result = luau_format::format(crlf, 0, 0);
+    CHECK(crlf_result.ok && crlf_result.changed);
+    CHECK(crlf_result.text == "local function f()\r\n    print(1)\r\nend\r\n");
+    CHECK(crlf_result.text.find("\r\n") != std::string::npos);
+}
+
+TEST(luau_format_selection_preview_options_and_empty) {
+    const std::string text =
+        "local function f()\n"
+        "print(1)\n"
+        "end\n"
+        "print(\"outside\")\n";
+    const size_t start = text.find("print(1)");
+    const size_t end = start + std::string("print(1)").size();
+    const auto selected = luau_format::format(text, start, end);
+    CHECK(selected.ok && selected.changed);
+    CHECK(selected.formatted_lines == 1 && selected.changed_lines == 1);
+    CHECK(selected.text ==
+          "local function f()\n"
+          "    print(1)\n"
+          "end\n"
+          "print(\"outside\")\n");
+    CHECK(selected.sel_start == std::string("local function f()\n").size());
+    CHECK(selected.sel_end == selected.sel_start + std::string("    print(1)").size());
+
+    const std::string demo = "function f()\nreturn 1\nend\n";
+    const auto two = luau_format::format(demo, 0, 0, {2, true});
+    CHECK(two.ok && two.changed && two.text == "function f()\n  return 1\nend\n");
+    const auto view = luau_format::preview(demo, 0, 0);
+    CHECK(view.ok && view.changed && view.lines_changed == 1);
+    CHECK(view.rows.size() == 1 && view.rows[0].line == 2);
+    CHECK(view.rows[0].before == "return 1" && view.rows[0].after == "    return 1");
+    const auto settled = luau_format::preview(two.text, 0, 0, {2, true});
+    CHECK(settled.ok && !settled.changed && settled.rows.empty());
+
+    const auto empty = luau_format::format("", 0, 0);
+    CHECK(empty.ok && !empty.changed && empty.text.empty());
+    const auto clamped = luau_format::format(demo, 999, 999);
+    CHECK(clamped.ok && clamped.changed && clamped.formatted_lines == 3);
 }

@@ -26,7 +26,8 @@ add_library(caesium-portable STATIC
     ../src/common/caseops.cpp
     ../src/common/docstats.cpp
     ../src/common/encoding.cpp
-    ../src/common/queue_history.cpp)
+    ../src/common/queue_history.cpp
+    ../src/common/luau_format.cpp)
 
 target_include_directories(caesium-portable PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-portable PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

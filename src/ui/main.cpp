@@ -236,8 +236,9 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
     window_class.lpszClassName = L"CaesiumRender";
     RegisterClassExW(&window_class);
 
-    // Every size the workspace is checked at; 1024 and 1280 catch cramped layouts.
-    const int sizes[][2] = {{1920, 1080}, {1366, 768}, {1280, 720}, {1024, 768}};
+    // Every size the workspace is checked at; 1024, 1280 and 390 catch cramped layouts.
+    const int sizes[][2] = {{1920, 1080}, {1440, 900}, {1366, 768},
+                            {1280, 720}, {1024, 768}, {390, 844}};
     int failures = 0;
     for (const auto& size : sizes) {
         HWND window = CreateWindowExW(0, window_class.lpszClassName, L"Caesium", WS_POPUP, 0, 0,
@@ -397,6 +398,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_queue_history();
             draw(3);
             if (!capture(L"-qhistory")) ++failures;
+            // Luau format preview: before/after rows, indent toggle and format on save.
+            app.preview_format();
+            draw(3);
+            if (!capture(L"-format")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

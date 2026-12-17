@@ -6,6 +6,7 @@
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
 #include "common/encoding.hpp"
+#include "common/luau_format.hpp"
 #include "common/queue_history.hpp"
 #include "common/replace.hpp"
 #include "common/frame.hpp"
@@ -108,6 +109,7 @@ public:
     void preview_caseops();
     void preview_stats();
     void preview_encoding();
+    void preview_format();
     void preview_replace_preview();
     void preview_queue_history();
     void preview_bookmarks();
@@ -125,6 +127,10 @@ private:
     void draw_toasts();
     void draw_theme_popup();
     void draw_encoding_modal();
+    void draw_format_modal();
+    void open_format_preview();
+    void format_current(bool selection_only);
+    bool apply_format_on_save(EditorTab* tab);
     void draw_replace_preview_modal();
     void draw_queue_history_modal();
     void open_replace_preview();
@@ -414,6 +420,14 @@ private:
     bool queue_history_open_ = false;
     std::string queue_history_status_;
     double queue_job_started_ms_ = 0.0;
+
+    // Luau formatter: preview modal, indent width and format-on-save toggle.
+    bool format_preview_open_ = false;
+    bool format_preview_selection_ = false;
+    int format_indent_width_ = 4;
+    cae::luau_format::Preview format_preview_;
+    std::string format_preview_status_;
+    bool format_on_save_ = false;
 };
 
 } // namespace cae::ui
