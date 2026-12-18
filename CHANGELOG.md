@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.0 — 2026-12-18
+
+- **Roblox detection works live and covers the new desktop app.** `src/ui/app.cpp`: `poll_targets()` now runs every frame (throttled to 2 s), so a player opened after the workspace appears in the picker instead of the one-time startup scan leaving it hidden. Verified on the live PC: with Roblox open on its home screen the picker shows the process and the sidebar reads `Roblox is open at the home screen`.
+- **Home screen vs in a game.** `src/inject/inject.cpp` / `inject.hpp`: `roblox_kind(name, path)` classifies `player` (RobloxPlayerBeta.exe, RobloxPlayer.exe, anything under the Roblox Versions folder), `store` (Windows10Universal.exe, Roblox.exe, Roblox exes under WindowsApps) and `none` (Studio, crash handler, installers). `looks_like_home_launch(command_line)` reads the player command line through `NtQueryInformationProcess(ProcessCommandLineInformation)`: the new desktop app starts RobloxPlayerBeta.exe with no arguments on its home screen, while joining an experience passes `-j`, `-t`, `--play` or a `roblox://` deeplink.
+- **Clear messages.** With only the home screen or the Store shell open, Attach says `Roblox is open at the home screen - join a game to attach` and does not inject into a process with no game loaded. With no Roblox process at all the old `Roblox Player is not running - open RobloxPlayerBeta.exe first` stays. Access-denied targets still list their reason.
+- **Tests.** `tests/test_inject.cpp` adds `roblox_kind_classifies_player_store_and_home_launch` (player/store/none names and paths, home vs join command lines, the home-screen hint); `test-inject` 3 tests, 0 failed. `test-common` 35, `test-portable` 22, `test-core-e2e` 1 test, all 0 failed. `caesium.exe --render` 0 failures; renders regenerated at 1920/1440/390 and the home-screen state is visible in them.
+- Still not done: Player execution (`PlayerBridge::execute` returns "not implemented", signatures ship empty), the three sUNC stubs (`getnamecallmethod`, `debug.getstack`, `getscriptfromthread`), and the PEB-unlink stealth step. See `docs/VERSUS-POTASSIUM.md`.
+
 ## 0.25.0 — 2026-12-17
 
 - **Roblox Player detection fixed and explained.** `src/inject/inject.cpp` / `inject.hpp`: `find_roblox()` matches `RobloxPlayerBeta.exe` and `RobloxPlayer.exe` (case-insensitive). A player process that matches by name but cannot be read (for example `ERROR_ACCESS_DENIED` on an elevated client) is still listed with `access denied` in the picker instead of vanishing. The empty picker and the sidebar read `Roblox Player is not running - open RobloxPlayerBeta.exe first`; `OpenProcess` failures report `access denied ... run Caesium as administrator`. New checks in `tests/test_inject.cpp` cover both names, install paths and the hint.

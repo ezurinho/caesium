@@ -39,6 +39,8 @@ The file API resolves every path under `%APPDATA%\Caesium\workspace` and refuses
 
 Caesium uses the standard `LoadLibraryW` injection (`OpenProcess`, `VirtualAllocEx`, `CreateRemoteThread`) and a named pipe for its protocol. It does not strip handles, load a driver, hide modules or evade detection. On a protected client (Roblox Hyperion walks the loaded module list, checks thread start addresses and watches process handles) the injection can be blocked or the process can be terminated. There is no bypass in this build.
 
+0.26.0 adds the new desktop app: the target list refreshes every 2 s, `roblox_kind` classifies the player, the Store shell and non-client names, and the player command line tells the home screen (no arguments) from a joined experience (`-j`, `-t`, `--play`, `roblox://`). Attach refuses the home screen with a clear message instead of injecting into a process with no game loaded. The injection itself is still the standard LoadLibraryW call.
+
 0.25.0 makes the detection path honest rather than quiet: the process finder matches `RobloxPlayerBeta.exe` and `RobloxPlayer.exe`, keeps a player it cannot read in the list as `access denied` (with the `OpenProcess` reason, usually a client running elevated or protected), and asks for an administrator run instead of showing an empty picker. `docs/VERSUS-POTASSIUM.md` lists the remaining gaps against a kernel-level executor.
 
 ## Updates

@@ -1,13 +1,13 @@
 # Caesium vs Potassium
 
-A factual comparison of Caesium 0.25.0 with Potassium, the executor most often
+A factual comparison of Caesium 0.26.0 with Potassium, the executor most often
 named as the reference for "complete sUNC". Figures for Potassium come from
 public listings checked on 2026-12-17; they are not measured here. Where a
 number is unknown it is written as unknown.
 
 ## Side by side
 
-| | Caesium 0.25.0 | Potassium 2.7.x |
+| | Caesium 0.26.0 | Potassium 2.7.x |
 |---|---|---|
 | Price | free, source on GitHub | $22.99 lifetime |
 | Platform | Windows 10/11 x64 | Windows |

@@ -168,6 +168,7 @@ private:
 
     // Session.
     void poll_targets();
+    bool home_only_targets() const;
     void connect_pipe(uint32_t pid);
     void reader_loop();
     void stop_reader();

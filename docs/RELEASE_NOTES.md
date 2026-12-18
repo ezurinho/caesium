@@ -1,3 +1,12 @@
+# CAESIUM 0.26.0
+
+- Roblox detection is live: the target list refreshes every 2 seconds, so opening Roblox after Caesium no longer leaves the picker stuck on "not running".
+- The new Roblox desktop app is recognised: RobloxPlayerBeta.exe started with no arguments is the home screen. Attach then says "Roblox is open at the home screen - join a game to attach" instead of injecting into a process with no game loaded. Store shell names (Windows10Universal.exe, Roblox.exe, WindowsApps) are classified as the home screen too.
+- Joining an experience (-j, -t, --play, roblox:// deeplink) marks the player as in a game and Attach works as before.
+- Studio, the crash handler and the installers are never listed as the client.
+- Tests: test-inject 3 tests / 0 failed; test-common 35, test-portable 22, test-core-e2e 1 test, all 0 failed.
+- Player execution is still not implemented; signatures still ship empty. See docs/VERSUS-POTASSIUM.md.
+
 # CAESIUM 0.25.0
 
 - Roblox Player detection: the picker matches RobloxPlayerBeta.exe and RobloxPlayer.exe, lists a player it cannot read as `access denied`, and says `Roblox Player is not running - open RobloxPlayerBeta.exe first` when none is open.

@@ -88,8 +88,49 @@ bool is_roblox_install_path(const std::wstring& path) {
     return lower_ascii_w(path).find(L"\\roblox\\versions\\") != std::wstring::npos;
 }
 
+RobloxKind roblox_kind(const std::wstring& name, const std::wstring& path) {
+    const std::wstring file = lower_ascii_w(std::filesystem::path(name).filename().wstring());
+    const std::wstring lower_path = lower_ascii_w(path);
+    // Studio, the crash handler and the installers live in the same folders as
+    // the client but are never the game itself.
+    if (file == L"robloxstudiobeta.exe" || file == L"robloxstudio.exe" ||
+        file == L"robloxcrashhandler.exe" || file == L"robloxplayerlauncher.exe" ||
+        file == L"robloxplayerinstaller.exe") {
+        return RobloxKind::None;
+    }
+    if (file == L"robloxplayerbeta.exe" || file == L"robloxplayer.exe") return RobloxKind::Player;
+    // The Store app shell and the legacy Universal app open on the home screen.
+    if (file == L"windows10universal.exe" || file == L"roblox.exe") return RobloxKind::Store;
+    if (!lower_path.empty() && lower_path.find(L"\\roblox\\versions\\") != std::wstring::npos) {
+        return RobloxKind::Player;
+    }
+    if (lower_path.find(L"\\windowsapps\\") != std::wstring::npos &&
+        (lower_path.find(L"roblox") != std::wstring::npos || file.find(L"roblox") != std::wstring::npos)) {
+        return RobloxKind::Store;
+    }
+    return RobloxKind::None;
+}
+
 bool is_roblox_target(const std::wstring& name, const std::wstring& path) {
-    return is_roblox_process_name(name) || is_roblox_install_path(path);
+    return roblox_kind(name, path) != RobloxKind::None;
+}
+
+bool looks_like_home_launch(const std::wstring& command_line) {
+    if (command_line.empty()) return false;
+    const std::wstring lower = lower_ascii_w(command_line);
+    // Joining an experience passes a join script (-j), a ticket (-t), --play or
+    // a deeplink to an experience. The home screen in the new desktop app
+    // starts the exe with no arguments (verified on the player process while it
+    // sits on the home screen).
+    static const wchar_t* const kJoinTokens[] = {
+        L"-j ",       L"-j\"",        L"--joinscripturl", L"--deeplink",
+        L"roblox://", L"placeid=",    L" -t ",            L"--authenticationticket",
+        L" --play",
+    };
+    for (const wchar_t* token : kJoinTokens) {
+        if (lower.find(token) != std::wstring::npos) return false;
+    }
+    return true;
 }
 
 std::string last_error_hint(const char* step, unsigned long code) {
@@ -101,6 +142,41 @@ std::string last_error_hint(const char* step, unsigned long code) {
     return text;
 }
 
+std::wstring process_command_line(DWORD pid, bool& ok) {
+    ok = false;
+    if (pid == 0 || pid == GetCurrentProcessId()) return {};
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.valid()) return {};
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return {};
+    using QueryFn = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    const auto query = reinterpret_cast<QueryFn>(GetProcAddress(ntdll, "NtQueryInformationProcess"));
+    if (!query) return {};
+    // ProcessCommandLineInformation = 60 (Windows 8.1+). The answer is one
+    // block: a UNICODE_STRING header followed by the command line text, with
+    // Buffer pointing inside that block. Ask for the required size first.
+    ULONG needed = 0;
+    query(process.get(), 60, nullptr, 0, &needed);
+    if (needed < 16 || needed > 128 * 1024) return {};
+    std::vector<unsigned char> buffer(static_cast<size_t>(needed) + 64, 0);
+    ULONG returned = 0;
+    const LONG status =
+        query(process.get(), 60, buffer.data(), static_cast<ULONG>(buffer.size()), &returned);
+    if (status < 0) return {};
+    struct UnicodeString {
+        USHORT Length;
+        USHORT MaximumLength;
+        PWSTR Buffer;
+    };
+    const auto* text = reinterpret_cast<const UnicodeString*>(buffer.data());
+    if (text->Length == 0 || text->Length % 2 != 0 || !text->Buffer) return {};
+    const auto base = reinterpret_cast<uintptr_t>(buffer.data());
+    const auto pointer = reinterpret_cast<uintptr_t>(text->Buffer);
+    if (pointer < base || pointer - base + text->Length > buffer.size()) return {};
+    ok = true;
+    return std::wstring(text->Buffer, text->Length / 2);
+}
+
 std::vector<Target> find_roblox() {
     std::vector<Target> targets;
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
@@ -110,20 +186,32 @@ std::vector<Target> find_roblox() {
     entry.dwSize = sizeof(entry);
     if (!Process32FirstW(snapshot.get(), &entry)) return targets;
     do {
-        if (!is_roblox_process_name(entry.szExeFile)) continue;
+        const std::wstring file = lower_ascii_w(std::filesystem::path(entry.szExeFile).filename().wstring());
+        // Cheap name filter before opening the process for its path: the player
+        // and store names, plus any Roblox*.exe the store app may ship.
+        const bool candidate = file == L"windows10universal.exe" || file.rfind(L"roblox", 0) == 0;
+        if (!candidate) continue;
         Target target;
         target.pid = entry.th32ProcessID;
         target.name = entry.szExeFile;
         DWORD path_error = 0;
         target.path = process_path(entry.th32ProcessID, &path_error);
         if (target.path.empty()) {
-            // Still listed: the name matched, so the user has the player open.
+            // Still listed: the name matched, so the user has the app open.
             // The workspace explains the access problem instead of hiding it.
+            target.kind = roblox_kind(target.name, L"");
+            if (target.kind == RobloxKind::None) continue;
             target.accessible = false;
             target.access_error = path_error ? last_error_hint("reading the player path", path_error)
                                              : "the player path could not be read";
-        } else if (!is_roblox_target(target.name, target.path)) {
-            continue;
+        } else {
+            target.kind = roblox_kind(target.name, target.path);
+            if (target.kind == RobloxKind::None) continue;
+        }
+        if (target.kind == RobloxKind::Player) {
+            bool command_ok = false;
+            const std::wstring command_line = process_command_line(entry.th32ProcessID, command_ok);
+            target.home = command_ok && looks_like_home_launch(command_line);
         }
         targets.push_back(std::move(target));
     } while (Process32NextW(snapshot.get(), &entry));

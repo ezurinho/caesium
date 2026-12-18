@@ -177,6 +177,37 @@ TEST(roblox_target_matching_accepts_both_player_names_and_install_paths) {
     // find_roblox only ever returns Roblox Player processes; on a machine with
     // none running the list is empty rather than an error.
     for (const auto& target : inject::find_roblox()) {
-        CHECK(inject::is_roblox_process_name(target.name));
+        CHECK(inject::roblox_kind(target.name, target.path) != inject::RobloxKind::None);
     }
+}
+
+TEST(roblox_kind_classifies_player_store_and_home_launch) {
+    using inject::RobloxKind;
+    // The classic player and the new desktop app both run RobloxPlayerBeta.exe,
+    // from AppData or from Program Files.
+    CHECK(inject::roblox_kind(L"RobloxPlayerBeta.exe", L"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe") == RobloxKind::Player);
+    CHECK(inject::roblox_kind(L"RobloxPlayerBeta.exe", L"C:\\Users\\me\\AppData\\Local\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe") == RobloxKind::Player);
+    CHECK(inject::roblox_kind(L"RobloxPlayer.exe", L"") == RobloxKind::Player);
+    CHECK(inject::roblox_kind(L"client.exe", L"C:\\Roblox\\Versions\\version-1\\client.exe") == RobloxKind::Player);
+    // Store shell names and WindowsApps paths are the home screen app.
+    CHECK(inject::roblox_kind(L"Windows10Universal.exe", L"C:\\Program Files\\WindowsApps\\ROBLOXCORPORATION.ROBLOX_1.0.0.0_x64__abc\\Windows10Universal.exe") == RobloxKind::Store);
+    CHECK(inject::roblox_kind(L"Roblox.exe", L"C:\\Program Files\\WindowsApps\\ROBLOXCORPORATION.ROBLOX_1.0.0.0_x64__abc\\Roblox.exe") == RobloxKind::Store);
+    CHECK(inject::roblox_kind(L"Roblox.exe", L"") == RobloxKind::Store);
+    // Studio, the crash handler and the installers are never the client.
+    CHECK(inject::roblox_kind(L"RobloxStudioBeta.exe", L"C:\\Program Files\\Roblox\\Versions\\version-1\\RobloxStudioBeta.exe") == RobloxKind::None);
+    CHECK(inject::roblox_kind(L"RobloxCrashHandler.exe", L"C:\\Program Files\\Roblox\\Versions\\version-dd\\RobloxCrashHandler.exe") == RobloxKind::None);
+    CHECK(inject::roblox_kind(L"RobloxPlayerInstaller.exe", L"C:\\Program Files\\Roblox\\Versions\\version-dd\\RobloxPlayerInstaller.exe") == RobloxKind::None);
+    CHECK(inject::roblox_kind(L"notepad.exe", L"C:\\Windows\\notepad.exe") == RobloxKind::None);
+    CHECK(inject::roblox_kind(L"", L"") == RobloxKind::None);
+    // Home screen: the desktop app starts the exe with no arguments (seen on
+    // the live process). Joining an experience adds -j / -t / --deeplink.
+    CHECK(inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" "));
+    CHECK(!inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" --play -a https://roblox.com/Login/Negotiate.ashx -t ticket -j https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame&placeId=1"));
+    CHECK(!inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" --app --deeplink roblox://experiences/start?placeId=1"));
+    CHECK(!inject::looks_like_home_launch(L"RobloxPlayerBeta.exe -j https://example.test/join"));
+    CHECK(!inject::looks_like_home_launch(L""));
+    // The home-screen hint tells the user what to do instead of claiming that
+    // Roblox is not running.
+    CHECK(std::string(inject::kHomeScreenHint).find("home screen") != std::string::npos);
+    CHECK(std::string(inject::kHomeScreenHint).find("join a game") != std::string::npos);
 }

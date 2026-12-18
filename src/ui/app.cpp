@@ -374,6 +374,14 @@ void App::poll_targets() {
     }
 }
 
+bool App::home_only_targets() const {
+    if (targets_.empty()) return false;
+    for (const auto& target : targets_) {
+        if (target.kind == inject::RobloxKind::Player && !target.home) return false;
+    }
+    return true;
+}
+
 void App::push(std::string level, std::string text) {
     // rconsoleclear arrives as a log line with level "clear"; it wipes the
     // buffer instead of adding a line of its own.
@@ -588,12 +596,37 @@ bool App::attach_roblox() {
         push("warn", inject::kNoRobloxHint);
         return false;
     }
-    const auto& target = targets_[static_cast<size_t>(selected_target_)];
-    if (!target.accessible) {
+    if (selected_target_ < 0 || selected_target_ >= static_cast<int>(targets_.size()))
+        selected_target_ = 0;
+    // A player already in an experience is the only useful target. The new
+    // desktop app keeps RobloxPlayerBeta.exe on its home screen with no join
+    // arguments; the Store shell is the home screen too.
+    auto in_game = [](const inject::Target& item) {
+        return item.kind == inject::RobloxKind::Player && !item.home && item.accessible;
+    };
+    int pick = in_game(targets_[static_cast<size_t>(selected_target_)]) ? selected_target_ : -1;
+    if (pick < 0) {
+        for (int i = 0; i < static_cast<int>(targets_.size()); ++i) {
+            if (in_game(targets_[static_cast<size_t>(i)])) {
+                pick = i;
+                break;
+            }
+        }
+    }
+    if (pick < 0) {
+        for (const auto& item : targets_) {
+            if (item.kind == inject::RobloxKind::Store || item.home) {
+                push("warn", inject::kHomeScreenHint);
+                return false;
+            }
+        }
+        const auto& target = targets_[static_cast<size_t>(selected_target_)];
         push("error", "Roblox Player (pid " + std::to_string(target.pid) +
                           ") is running but access was denied: " + target.access_error);
         return false;
     }
+    selected_target_ = pick;
+    const auto& target = targets_[static_cast<size_t>(pick)];
     std::string error;
     if (!inject::inject(target.pid, core_path(), error)) {
         push("error", "inject failed: " + error);
@@ -1029,20 +1062,23 @@ void App::draw_chrome() {
     left = std::max(left, 330.0f);
     ImGui::SetCursorPos(ImVec2(left, top + 1.0f));
     ImGui::SetNextItemWidth(206);
-    if (targets_.empty()) {
+    if (targets_.empty() || home_only_targets()) {
         ImGui::BeginDisabled();
         int none = 0;
-        const char* placeholder = "Roblox Player is not running";
+        const char* placeholder =
+            targets_.empty() ? "Roblox Player is not running" : "Roblox is open at the home screen";
         ImGui::Combo("##target", &none, &placeholder, 1);
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", inject::kNoRobloxHint);
+            ImGui::SetTooltip("%s", targets_.empty() ? inject::kNoRobloxHint : inject::kHomeScreenHint);
     } else {
         std::vector<std::string> labels;
         labels.reserve(targets_.size());
         for (const auto& target : targets_) {
+            const bool home = target.kind == inject::RobloxKind::Store || target.home;
             labels.push_back("pid " + std::to_string(target.pid) + " · " +
                              inject::wide_to_utf8(target.name) +
+                             (home ? " · home screen" : "") +
                              (target.accessible ? "" : " · access denied"));
         }
         std::vector<const char*> pointers;
@@ -1142,6 +1178,8 @@ void App::draw_sidebar() {
         ImGui::Text("pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
     } else if (targets_.empty()) {
         ImGui::TextUnformatted("Roblox Player is not running");
+    } else if (home_only_targets()) {
+        ImGui::TextUnformatted("Roblox is open at the home screen");
     } else {
         ImGui::TextUnformatted("pick a process above.");
     }
@@ -1154,6 +1192,8 @@ void App::draw_sidebar() {
                     copy.core_version.empty() ? "?" : copy.core_version.c_str());
     } else if (targets_.empty()) {
         ImGui::TextUnformatted("open RobloxPlayerBeta.exe first");
+    } else if (home_only_targets()) {
+        ImGui::TextUnformatted("join a game to attach");
     } else {
         ImGui::TextUnformatted("attach to start a session.");
     }
@@ -4858,6 +4898,9 @@ void App::preview_recent_palette() {
 
 void App::frame() {
     if (!state_load_attempted_) load_state();
+    // Keep the Roblox target list live: the player may be opened after the
+    // workspace, so a one-time scan at startup would hide it forever.
+    poll_targets();
     drain_actions();
     if (queue_advance_pending_.exchange(false) && run_queue_.active) {
         const cae::runqueue::Job* done = cae::runqueue::current_job(run_queue_);
