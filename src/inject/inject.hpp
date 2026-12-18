@@ -88,6 +88,23 @@ int pick_target(const std::vector<Target>& targets);
 // a missing DLL and an already loaded core are final.
 bool is_retryable_inject_error(const std::string& error);
 
+// What the current target list means for attach, as one value. Lets the UI
+// show one hint and decide whether a wait makes sense without repeating the
+// scan in two places.
+enum class AttachStage { NoProcess, HomeOnly, SecondaryOnly, AccessDenied, Ready };
+AttachStage attach_stage(const std::vector<Target>& targets);
+
+// Delay before retry `attempt` (1-based, the attempt that just failed):
+// 350, 700, 1200 then 1800 ms for later attempts.
+int retry_delay_ms(int attempt);
+
+// The "wait for game" window: 60 s from the moment the wait is armed.
+constexpr int kWaitForGameMs = 60000;
+// Milliseconds left in the wait, clamped to [0, kWaitForGameMs].
+int wait_remaining_ms(int elapsed_ms);
+// "waiting for the game \xc2\xb7 42s left", empty when nothing is left.
+std::string wait_line(int remaining_ms);
+
 // Classifies a process by executable name and path. Player: RobloxPlayerBeta.exe,
 // RobloxPlayer.exe or any exe under the Roblox Versions folder. Store:
 // Windows10Universal.exe, Roblox.exe, or a Roblox exe under WindowsApps.

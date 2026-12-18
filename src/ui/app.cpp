@@ -382,6 +382,21 @@ void App::poll_targets() {
     else if (selected_target_ >= static_cast<int>(targets_.size())) {
         selected_target_ = static_cast<int>(targets_.size()) - 1;
     }
+    // Armed "wait for game": attach the moment a loaded copy shows up, give up
+    // after kWaitForGameMs. Runs from the 2 s poll so the UI never blocks.
+    if (wait_started_ != 0 && !connected_.load()) {
+        const int elapsed = static_cast<int>(now - wait_started_);
+        const int left = inject::wait_remaining_ms(elapsed);
+        if (left <= 0) {
+            wait_started_ = 0;
+            attach_status_ = "no game appeared in 60 s";
+            push("warn", attach_status_);
+        } else if (inject::pick_target(targets_) >= 0) {
+            wait_started_ = 0;
+            push("app", "game window found - attaching");
+            attach_roblox();
+        }
+    }
 }
 
 bool App::home_only_targets() const {
@@ -607,14 +622,28 @@ void App::disconnect() {
     if (!run_queue_.jobs.empty()) queue_clear();
     std::lock_guard lock(session_mutex_);
     session_.connected = false;
+    wait_started_ = 0;
 }
 
 bool App::attach_roblox() {
     poll_targets();
-    if (targets_.empty()) {
-        attach_status_ = inject::kNoRobloxHint;
-        push("warn", inject::kNoRobloxHint);
-        return false;
+    switch (inject::attach_stage(targets_)) {
+        case inject::AttachStage::NoProcess:
+            attach_status_ = inject::kNoRobloxHint;
+            push("warn", inject::kNoRobloxHint);
+            return false;
+        case inject::AttachStage::SecondaryOnly:
+            attach_status_ = inject::kSecondaryOnlyHint;
+            push("warn", inject::kSecondaryOnlyHint);
+            return false;
+        case inject::AttachStage::HomeOnly:
+            attach_status_ = inject::kHomeScreenHint;
+            push("warn", inject::kHomeScreenHint);
+            return false;
+        case inject::AttachStage::Ready:
+            break;
+        case inject::AttachStage::AccessDenied:
+            break;
     }
     if (selected_target_ < 0 || selected_target_ >= static_cast<int>(targets_.size()))
         selected_target_ = 0;
@@ -624,48 +653,31 @@ bool App::attach_roblox() {
     // always the one the user is playing.
     int pick = inject::pick_target(targets_);
     if (pick < 0) {
-        bool only_helper = true;
-        for (const auto& item : targets_) {
-            if (item.kind == inject::RobloxKind::Player && !item.secondary && !item.tray) {
-                only_helper = false;
-                break;
-            }
-        }
-        if (only_helper) {
-            attach_status_ = inject::kSecondaryOnlyHint;
-            push("warn", attach_status_);
-            return false;
-        }
-        for (const auto& item : targets_) {
-            if (item.kind == inject::RobloxKind::Store ||
-                (item.kind == inject::RobloxKind::Player && item.home && !item.secondary && !item.tray)) {
-                attach_status_ = inject::kHomeScreenHint;
-                push("warn", inject::kHomeScreenHint);
-                return false;
-            }
-        }
         const auto& target = targets_[static_cast<size_t>(selected_target_)];
         attach_status_ = "access denied (pid " + std::to_string(target.pid) + "): " + target.access_error;
         push("error", "Roblox Player (pid " + std::to_string(target.pid) +
                           ") is running but access was denied: " + target.access_error);
         return false;
     }
-    // The client can refuse the first remote thread while it is still loading
-    // a place. Retry a few times with a short pause and re-scan between tries
-    // so a copy that just appeared is picked up.
+    // The client can refuse the first remote thread while a place is still
+    // loading. Retry five times with a growing pause (350 ms up to 1.8 s) and
+    // re-scan between tries so a copy that just finished loading is picked up.
+    constexpr int kAttachTries = 5;
     std::string error;
-    for (int attempt = 1; attempt <= 3; ++attempt) {
+    for (int attempt = 1; attempt <= kAttachTries; ++attempt) {
         const auto& target = targets_[static_cast<size_t>(pick)];
         selected_target_ = pick;
         if (inject::inject(target.pid, core_path(), error)) {
             attach_status_.clear();
+            wait_started_ = 0;
             connect_pipe(target.pid);
             return true;
         }
-        if (!inject::is_retryable_inject_error(error) || attempt == 3) break;
-        attach_status_ = "retrying attach (" + std::to_string(attempt) + "/3): " + error;
+        if (!inject::is_retryable_inject_error(error) || attempt == kAttachTries) break;
+        attach_status_ = "retrying attach (" + std::to_string(attempt) + "/" +
+                         std::to_string(kAttachTries) + "): " + error;
         push("warn", attach_status_);
-        Sleep(350);
+        Sleep(static_cast<DWORD>(inject::retry_delay_ms(attempt)));
         last_target_poll_ = 0;
         poll_targets();
         pick = inject::pick_target(targets_);
@@ -1236,10 +1248,16 @@ void App::draw_sidebar() {
     ImGui::TextUnformatted(connected_.load() ? "attached" : "no target");
     ImGui::PopStyleColor();
 
+    const bool waiting = wait_started_ != 0 && !connected_.load();
+    const std::string wait_text = waiting
+        ? inject::wait_line(inject::wait_remaining_ms(static_cast<int>(GetTickCount64() - wait_started_)))
+        : std::string();
     ImGui::SetCursorScreenPos(ImVec2(card.x + 12, card.y + 30));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     if (connected_.load()) {
         ImGui::Text("pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
+    } else if (waiting && !wait_text.empty()) {
+        ImGui::TextUnformatted(wait_text.c_str());
     } else if (targets_.empty()) {
         ImGui::TextUnformatted("Roblox Player is not running");
     } else if (home_only_targets()) {
@@ -1256,6 +1274,8 @@ void App::draw_sidebar() {
     if (connected_.load()) {
         ImGui::Text("core %s · luau 0.750",
                     copy.core_version.empty() ? "?" : copy.core_version.c_str());
+    } else if (waiting) {
+        ImGui::TextUnformatted("attaches when a place loads");
     } else if (targets_.empty()) {
         ImGui::TextUnformatted("open RobloxPlayerBeta.exe first");
     } else if (home_only_targets()) {
@@ -1268,8 +1288,23 @@ void App::draw_sidebar() {
     ImGui::SetCursorScreenPos(ImVec2(card.x + 8, card.y + 68));
     if (connected_.load()) {
         if (ImGui::Button("disconnect", ImVec2(card_width - 16, 22))) disconnect();
-    } else if (ImGui::Button("start the sandbox", ImVec2(card_width - 16, 22))) {
-        attach_sandbox();
+    } else {
+        const float half = (card_width - 16.0f - 6.0f) * 0.5f;
+        if (ImGui::Button("sandbox", ImVec2(half, 22))) attach_sandbox();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run scripts in the local sandbox, no game needed");
+        ImGui::SameLine(0, 6);
+        if (waiting) {
+            if (ImGui::Button("stop wait", ImVec2(half, 22))) {
+                wait_started_ = 0;
+                push("app", "stopped waiting for the game");
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cancel the wait for a loaded game");
+        } else if (ImGui::Button("wait game", ImVec2(half, 22))) {
+            wait_started_ = GetTickCount64();
+            attach_status_.clear();
+            push("app", "waiting for the game to load (60 s)");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach on its own when a place finishes loading (60 s)");
     }
     ImGui::SetCursorScreenPos(ImVec2(card.x, card.y + 106));
 

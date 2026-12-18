@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.0 - 2026-12-18
+
+- **Wait for game toggle.** The session card now has a `wait game` button next to `sandbox`: while armed (60 s) the 2 s target poll looks for a loaded copy and attaches on its own as soon as a place finishes loading. The card shows `waiting for the game · 42s left`; `stop wait` cancels and the wait expires with `no game appeared in 60 s`.
+- **One attach stage helper.** `inject::attach_stage()` in `src/inject/inject.hpp` / `inject.cpp` classifies the target list as NoProcess, HomeOnly, SecondaryOnly, AccessDenied or Ready; `attach_roblox()` uses it instead of repeating the scan, so the hint and the wait agree.
+- **Longer attach retry.** `attach_roblox()` retries up to five times with a growing pause (`inject::retry_delay_ms`: 350, 700, 1200, 1800 ms) and re-scans between tries, for a client that is still loading a place.
+- **Tests.** `tests/test_inject.cpp`: `attach_stage_wait_and_retry_policy` covers every stage, the backoff and the wait clamp and line. test-inject 5/5, test-common 35, test-portable 22, test-core-e2e 1.
+
 ## 0.29.0 — 2026-12-18
 
 - **Loaded-game detection from the window title.** `src/inject/inject.cpp` / `inject.hpp`: `find_roblox()` now records the caption of each player's best top-level window (`window_title`, `game_window` via `looks_like_game_title`). The home screen window is titled `Roblox`; a loaded place shows the experience name (for example `Blox Fruits`), so a player whose command line could not be read still counts as in a game. `pick_target()` and `home_only_targets()` use it: a copy with a place-name window beats a home-screen copy even when its command line is unreadable.

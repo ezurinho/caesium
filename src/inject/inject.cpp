@@ -187,6 +187,55 @@ bool is_retryable_inject_error(const std::string& error) {
            error.find("WriteProcessMemory failed") != std::string::npos;
 }
 
+AttachStage attach_stage(const std::vector<Target>& targets) {
+    if (targets.empty()) return AttachStage::NoProcess;
+    bool assistant = false;
+    bool home = false;
+    bool denied = false;
+    for (const auto& t : targets) {
+        if (t.kind == RobloxKind::Store) {
+            home = true;
+            continue;
+        }
+        if (t.kind != RobloxKind::Player) continue;
+        if (t.tray || t.secondary) {
+            assistant = true;
+            continue;
+        }
+        // A join command line or a window titled with the place name means a
+        // loaded game; the windowed home copy alone is still the home screen.
+        if (!t.home || t.game_window) {
+            if (t.accessible) return AttachStage::Ready;
+            denied = true;
+            continue;
+        }
+        home = true;
+    }
+    if (home) return AttachStage::HomeOnly;
+    if (assistant && !denied) return AttachStage::SecondaryOnly;
+    return AttachStage::AccessDenied;
+}
+
+int retry_delay_ms(int attempt) {
+    if (attempt <= 1) return 350;
+    if (attempt == 2) return 700;
+    if (attempt == 3) return 1200;
+    return 1800;
+}
+
+int wait_remaining_ms(int elapsed_ms) {
+    int left = kWaitForGameMs - elapsed_ms;
+    if (left < 0) left = 0;
+    if (left > kWaitForGameMs) left = kWaitForGameMs;
+    return left;
+}
+
+std::string wait_line(int remaining_ms) {
+    if (remaining_ms <= 0) return "";
+    const int secs = (remaining_ms + 999) / 1000;
+    return "waiting for the game \xc2\xb7 " + std::to_string(secs) + "s left";
+}
+
 bool looks_like_home_launch(const std::wstring& command_line) {
     if (command_line.empty()) return false;
     const std::wstring lower = lower_ascii_w(command_line);

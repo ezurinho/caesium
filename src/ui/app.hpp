@@ -226,6 +226,9 @@ private:
     std::vector<inject::Target> targets_;
     int selected_target_ = 0;
     ULONGLONG last_target_poll_ = 0;
+    // When non-zero, the "wait for game" toggle is armed since this tick:
+    // poll_targets attaches as soon as a loaded copy appears or expires at 60 s.
+    ULONGLONG wait_started_ = 0;
     // Last attach outcome shown in the target card (empty after a good attach).
     std::string attach_status_;
 

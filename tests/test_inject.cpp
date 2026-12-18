@@ -315,3 +315,66 @@ TEST(attach_robustness_ranks_windows_and_picks_the_game_copy) {
     CHECK(!inject::is_retryable_inject_error("the DLL does not exist: C:\\x.dll"));
     CHECK(!inject::is_retryable_inject_error("refusing to inject into pid 0 or the workspace itself"));
 }
+
+TEST(attach_stage_wait_and_retry_policy) {
+    using inject::AttachStage;
+    using inject::RobloxKind;
+    auto make = [](uint32_t pid, RobloxKind kind, bool home, bool window, bool tray, bool secondary, bool accessible) {
+        inject::Target t;
+        t.pid = pid; t.kind = kind; t.home = home; t.has_window = window; t.tray = tray;
+        t.secondary = secondary; t.accessible = accessible;
+        return t;
+    };
+    // Empty list: nothing to attach to.
+    CHECK(inject::attach_stage({}) == AttachStage::NoProcess);
+    // A loaded game copy is ready.
+    std::vector<inject::Target> list;
+    list.push_back(make(1, RobloxKind::Player, false, true, false, false, true));
+    CHECK(inject::attach_stage(list) == AttachStage::Ready);
+    // Home screen only: the store shell or a home copy without a place title.
+    list.clear();
+    list.push_back(make(2, RobloxKind::Player, true, true, false, false, true));
+    CHECK(inject::attach_stage(list) == AttachStage::HomeOnly);
+    list.clear();
+    list.push_back(make(3, RobloxKind::Store, false, false, false, false, true));
+    CHECK(inject::attach_stage(list) == AttachStage::HomeOnly);
+    // Home copy whose window title is the place name counts as loaded.
+    list[0] = make(4, RobloxKind::Player, true, true, false, false, true);
+    list[0].window_title = L"Blox Fruits";
+    list[0].game_window = true;
+    CHECK(inject::attach_stage(list) == AttachStage::Ready);
+    // Only helper / tray copies: no game to attach to yet.
+    list.clear();
+    list.push_back(make(5, RobloxKind::Player, true, false, true, false, true));
+    CHECK(inject::attach_stage(list) == AttachStage::SecondaryOnly);
+    list.clear();
+    list.push_back(make(6, RobloxKind::Player, false, true, false, true, true));
+    CHECK(inject::attach_stage(list) == AttachStage::SecondaryOnly);
+    // A game copy that is running but cannot be opened: access denied.
+    list.clear();
+    list.push_back(make(7, RobloxKind::Player, false, true, false, false, false));
+    CHECK(inject::attach_stage(list) == AttachStage::AccessDenied);
+    // A home copy and a loaded game together: attach to the game.
+    list.push_back(make(8, RobloxKind::Player, false, true, false, false, true));
+    CHECK(inject::attach_stage(list) == AttachStage::Ready);
+
+    // Retry backoff: 350, 700, 1200, then 1800 ms for every later try.
+    CHECK(inject::retry_delay_ms(1) == 350);
+    CHECK(inject::retry_delay_ms(2) == 700);
+    CHECK(inject::retry_delay_ms(3) == 1200);
+    CHECK(inject::retry_delay_ms(4) == 1800);
+    CHECK(inject::retry_delay_ms(9) == 1800);
+    CHECK(inject::retry_delay_ms(0) == 350);
+
+    // Wait for game window: 60 s, clamped, and the line names the seconds left.
+    CHECK(inject::kWaitForGameMs == 60000);
+    CHECK(inject::wait_remaining_ms(0) == 60000);
+    CHECK(inject::wait_remaining_ms(17500) == 42500);
+    CHECK(inject::wait_remaining_ms(60000) == 0);
+    CHECK(inject::wait_remaining_ms(999999) == 0);
+    CHECK(inject::wait_remaining_ms(-500) == 60000);
+    CHECK(inject::wait_line(0).empty());
+    CHECK(inject::wait_line(42500) == "waiting for the game \xc2\xb7 43s left");
+    CHECK(inject::wait_line(1) == "waiting for the game \xc2\xb7 1s left");
+    CHECK(inject::wait_line(60000) == "waiting for the game \xc2\xb7 60s left");
+}
