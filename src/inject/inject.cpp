@@ -115,6 +115,15 @@ bool is_roblox_target(const std::wstring& name, const std::wstring& path) {
     return roblox_kind(name, path) != RobloxKind::None;
 }
 
+std::string bootstrapper_kind(const std::wstring& path) {
+    const std::wstring lower = lower_ascii_w(path);
+    if (lower.find(L"\\bloxstrap\\") != std::wstring::npos) return "bloxstrap";
+    if (lower.find(L"\\fishstrap\\") != std::wstring::npos) return "fishstrap";
+    if (lower.find(L"\\rbxstrap\\") != std::wstring::npos) return "rbxstrap";
+    if (lower.find(L"\\voidstrap\\") != std::wstring::npos) return "voidstrap";
+    return "roblox";
+}
+
 bool looks_like_tray_launch(const std::wstring& command_line) {
     if (command_line.empty()) return false;
     return lower_ascii_w(command_line).find(L"--launch-to-tray") != std::wstring::npos;
@@ -244,9 +253,10 @@ bool looks_like_home_launch(const std::wstring& command_line) {
     // starts the exe with no arguments (verified on the player process while it
     // sits on the home screen).
     static const wchar_t* const kJoinTokens[] = {
-        L"-j ",       L"-j\"",        L"--joinscripturl", L"--deeplink",
-        L"roblox://", L"placeid=",    L" -t ",            L"--authenticationticket",
-        L" --play",
+        L"-j ",          L"-j\"",        L"--joinscripturl", L"--deeplink",
+        L"roblox://",    L"placeid=",    L" -t ",            L"--authenticationticket",
+        L" --play",      L"launchmode:play", L"gameinfo:",   L"roblox-player:",
+        L"launchmode:joinexisting", L"+placelaunchid",
     };
     for (const wchar_t* token : kJoinTokens) {
         if (lower.find(token) != std::wstring::npos) return false;
@@ -400,6 +410,11 @@ std::vector<Target> find_roblox() {
             target.window_area = scan.best_area;
             target.window_title = scan.best_title;
             target.game_window = looks_like_game_title(scan.best_title);
+            // A real game window (experience name, not "Roblox") wins over the
+            // command line: Bloxstrap/Fishstrap can launch without a token the
+            // parser knows, and the old rule then called a loaded game home.
+            if (target.game_window) target.home = false;
+            target.bootstrapper = bootstrapper_kind(target.path);
         }
         targets.push_back(std::move(target));
     } while (Process32NextW(snapshot.get(), &entry));

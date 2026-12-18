@@ -145,6 +145,78 @@ std::vector<Theme> build_themes() {
                                   0xCFC8FF, 0x1F9D63, 0xB07A10, 0xD64550, syntax));
     }
 
+    // Named color themes requested for the workspace: Catppuccin Mocha, Tokyo
+    // Night, Gruvbox (dark) and Sakura Drift. Offsets follow the same field order
+    // as the built-in skins above.
+    {
+        auto syntax = base_palette(rgb(0xCBA6F7), rgb(0xF9E2AF), rgb(0xA6E3A1), rgb(0x9399B2),
+                                   rgb(0x6C7086), rgb(0x89B4FA), rgb(0x45475A), rgb(0x6C7086),
+                                   rgb(0x313244));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xCDD6F4);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xCDD6F4);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x89B4FA);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x89B4FA);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x1E1E2E);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x313244, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF38BA8);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xCBA6F7, 40);
+        list.push_back(make_theme("catppuccin", "catppuccin mocha", true, 0x1E1E2E, 0x282A3A, 0x313244,
+                                  0x45475A, 0x45475A, 0x585B70, 0xCDD6F4, 0xA6ADC8, 0x6C7086,
+                                  0xCBA6F7, 0xDAB9FF, 0x1E1E2E, 0x89B4FA, 0xB4BEFE, 0x6C8EE0,
+                                  0x45475A, 0xA6E3A1, 0xF9E2AF, 0xF38BA8, syntax));
+    }
+    {
+        auto syntax = base_palette(rgb(0xBB9AF7), rgb(0xE0AF68), rgb(0x9ECE6A), rgb(0x7388B8),
+                                   rgb(0x565F89), rgb(0x7AA2F7), rgb(0x283457), rgb(0x565F89),
+                                   rgb(0x24283B));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xC0CAF5);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xC0CAF5);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7AA2F7);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7AA2F7);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x1A1B26);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x24283B, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF7768E);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x7AA2F7, 40);
+        list.push_back(make_theme("tokyo", "tokyo night", true, 0x1A1B26, 0x1F2335, 0x24283B,
+                                  0x292E42, 0x292E42, 0x3B4261, 0xC0CAF5, 0x9AA5CE, 0x565F89,
+                                  0x7AA2F7, 0x89B4FF, 0x1A1B26, 0x2AC3DE, 0x4AD8F0, 0x1A9FB8,
+                                  0x283457, 0x9ECE6A, 0xE0AF68, 0xF7768E, syntax));
+    }
+    {
+        auto syntax = base_palette(rgb(0xD3869B), rgb(0xFABD2F), rgb(0xB8BB26), rgb(0xA89984),
+                                   rgb(0x928374), rgb(0x83A598), rgb(0x504945), rgb(0x928374),
+                                   rgb(0x3C3836));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xEBDBB2);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xEBDBB2);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x83A598);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x83A598);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x282828);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x3C3836, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFB4934);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xFABD2F, 40);
+        list.push_back(make_theme("gruvbox", "gruvbox", true, 0x282828, 0x32302F, 0x3C3836,
+                                  0x504945, 0x504945, 0x665C54, 0xEBDBB2, 0xA89984, 0x928374,
+                                  0xFABD2F, 0xFFD866, 0x282828, 0xFE8019, 0xFF9B3D, 0xD86A10,
+                                  0x504945, 0xB8BB26, 0xFABD2F, 0xFB4934, syntax));
+    }
+    {
+        auto syntax = base_palette(rgb(0xF472B6), rgb(0xFCD34D), rgb(0x86EFAC), rgb(0xB9A3B2),
+                                   rgb(0x8A7684), rgb(0xF9A8D4), rgb(0x4A2F43), rgb(0x8A7684),
+                                   rgb(0x2E242D));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xF2E6EE);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xF2E6EE);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0xF9A8D4);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0xF9A8D4);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x1A1419);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x2E242D, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFB7185);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0xF472B6, 40);
+        list.push_back(make_theme("sakura", "sakura drift", true, 0x1A1419, 0x241C23, 0x2E242D,
+                                  0x3A2E39, 0x3A2E39, 0x4E3F4C, 0xF2E6EE, 0xB9A3B2, 0x8A7684,
+                                  0xF472B6, 0xFF8FC8, 0x1A1419, 0xF9A8D4, 0xFBCFE8, 0xDB5F9B,
+                                  0x4A2F43, 0x86EFAC, 0xFCD34D, 0xFB7185, syntax));
+    }
+
     return list;
 }
 

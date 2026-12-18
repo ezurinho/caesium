@@ -378,3 +378,31 @@ TEST(attach_stage_wait_and_retry_policy) {
     CHECK(inject::wait_line(1) == "waiting for the game \xc2\xb7 1s left");
     CHECK(inject::wait_line(60000) == "waiting for the game \xc2\xb7 60s left");
 }
+TEST(bootstrappers_and_loaded_game_detection) {
+    using namespace cae::inject;
+    const std::wstring blox = L"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\version-abc\\RobloxPlayerBeta.exe";
+    const std::wstring fish = L"C:\\Users\\me\\AppData\\Local\\Fishstrap\\Versions\\version-abc\\RobloxPlayerBeta.exe";
+    CHECK(roblox_kind(L"RobloxPlayerBeta.exe", blox) == RobloxKind::Player);
+    CHECK(roblox_kind(L"RobloxPlayerBeta.exe", fish) == RobloxKind::Player);
+    CHECK(bootstrapper_kind(blox) == "bloxstrap");
+    CHECK(bootstrapper_kind(fish) == "fishstrap");
+    CHECK(bootstrapper_kind(L"C:\\Users\\me\\AppData\\Local\\Rbxstrap\\Versions\\v\\RobloxPlayerBeta.exe") == "rbxstrap");
+    CHECK(bootstrapper_kind(L"C:\\Users\\me\\AppData\\Local\\Voidstrap\\Versions\\v\\RobloxPlayerBeta.exe") == "voidstrap");
+    CHECK(bootstrapper_kind(L"C:\\Program Files\\Roblox\\Versions\\version-abc\\RobloxPlayerBeta.exe") == "roblox");
+    CHECK(bootstrapper_kind(L"") == "roblox");
+    CHECK(!looks_like_home_launch(L"RobloxPlayerBeta.exe roblox-player:1+launchmode:play+gameinfo:abc+placelauncherurl:https://example"));
+    CHECK(!looks_like_home_launch(L"RobloxPlayerBeta.exe +placelaunchid 12"));
+    CHECK(looks_like_home_launch(L"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\v\\RobloxPlayerBeta.exe"));
+
+    std::vector<Target> list;
+    Target home;
+    home.pid = 1; home.kind = RobloxKind::Player; home.home = true; home.game_window = false; home.has_window = true;
+    list.push_back(home);
+    CHECK(attach_stage(list) == AttachStage::HomeOnly);
+    Target loaded = home;
+    loaded.pid = 2; loaded.home = false; loaded.game_window = true; loaded.window_title = L"Blox Fruits";
+    loaded.bootstrapper = "bloxstrap";
+    list.push_back(loaded);
+    CHECK(attach_stage(list) == AttachStage::Ready);
+    CHECK(pick_target(list) == 1);
+}

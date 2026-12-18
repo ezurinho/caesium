@@ -308,6 +308,34 @@ game.PlaceId = 0
 game.JobId = "caesium-sandbox"
 game.PlaceVersion = 0
 
+-- Executor HTTP on the DataModel (real scripts call game:HttpGet instead of the
+-- bare global). The colon call passes the table first, so unwrap it here; HttpGet
+-- still enforces the identity check (7 by default for scripts).
+function game:HttpGet(url, headers, nocache)
+    return HttpGet(url, headers, nocache)
+end
+function game:HttpGetAsync(url, headers, nocache)
+    return HttpGet(url, headers, nocache)
+end
+game.HttpGet = function(_, url, headers, nocache)
+    return HttpGet(url, headers, nocache)
+end
+
+-- Common executor API shims. `syn.request` is the same table request() takes;
+-- protect_gui/unprotect_gui only return the instance in the sandbox.
+local syn = {}
+syn.request = function(options) return request(options) end
+syn.protect_gui = function(gui) return gui end
+syn.unprotect_gui = function(_) end
+syn.get_thread_identity = getidentity
+syn.set_thread_identity = setidentity
+syn.is_sirius = function() return false end
+syn.context = "caesium"
+_G.syn = syn
+_G.http_request = request
+_G.http_get = function(url, headers) return HttpGet(url, headers) end
+_G.HttpGetAsync = game.HttpGetAsync
+
 workspace = service("Workspace")
 Workspace = workspace
 Players = service("Players")
@@ -650,7 +678,8 @@ std::string SandboxRuntime::describe() const {
     root["identity"] = identity_;
     root["max_script_bytes"] = 1024 * 1024;
     json::Value api = json::Value::array();
-    for (const char* name : {"print", "warn", "HttpGet", "request", "loadstring", "getgenv",
+    for (const char* name : {"print", "warn", "HttpGet", "request", "http_request", "syn", "loadstring", "getgenv",
+                             "game:HttpGet", "game:HttpGetAsync",
                              "getrenv", "getidentity", "setidentity", "getthreadidentity",
                              "setthreadidentity", "identifyexecutor", "checkcaller", "islclosure",
                              "iscclosure", "newcclosure", "setclipboard", "toclipboard", "tick",

@@ -416,7 +416,32 @@ print("denied=", denied)
     CHECK(contains(request_guard.logs, "post= false 0"));
     CHECK(contains(request_guard.logs, "denied= false"));
 
-    const auto denied = run_script(pipe, reader, "HttpGet('https://example.com')", 5000);
+    // Executor globals the popular scripts call: game:HttpGet (method on the
+    // DataModel, not only the bare global), game.HttpGet, syn.request,
+    // http_request, identifyexecutor and a default identity of 7.
+    const auto methods = run_script(
+        pipe, reader,
+        R"LUA_HOOK(
+setidentity(7)
+print("ident", identifyexecutor(), getidentity())
+print("gamehttp", type(game.HttpGet), type(game.HttpGetAsync), type(game.HttpPost))
+print("synhttp", type(syn), type(syn.request), type(http_request), type(http_get))
+print("gametype", type(game.GetService), game.ClassName)
+local bad = pcall(function() return game:HttpGet("://not a url") end)
+print("gameerr", type(bad))
+)LUA_HOOK",
+        5000);
+    CHECK(methods.got_result);
+    CHECK(contains(methods.logs, "ident Caesium "));
+    CHECK(contains(methods.logs, " 7"));
+    CHECK(contains(methods.logs, "gamehttp function function nil") ||
+          contains(methods.logs, "gamehttp function function function"));
+    CHECK(contains(methods.logs, "synhttp table function function function"));
+    CHECK(contains(methods.logs, "gametype function DataModel"));
+    CHECK(contains(methods.logs, "gameerr boolean"));
+
+    // Scripts start at identity 7 (executor level); dropping to 2 makes HttpGet refuse.
+    const auto denied = run_script(pipe, reader, "setidentity(2); HttpGet('https://example.com')", 5000);
     CHECK(denied.got_result);
     CHECK(denied.result.find("ok") && !denied.result.find("ok")->as_bool());
     const std::string denied_text =

@@ -46,7 +46,15 @@ struct Target {
     // True for elevated / crash-handler secondary copies whose command line
     // starts with "\??\" (as Roblox alt managers filter out): never a target.
     bool secondary = false;
+    // Which launcher installed the client: "roblox", "bloxstrap", "fishstrap",
+    // "rbxstrap" or "voidstrap". Bootstrappers reuse RobloxPlayerBeta.exe under
+    // their own Versions folder; the tag is informational for the picker.
+    std::string bootstrapper = "roblox";
 };
+
+// Launcher tag from the executable path: "bloxstrap", "fishstrap", "rbxstrap",
+// "voidstrap" or "roblox". Case-folded; empty path gives "roblox".
+std::string bootstrapper_kind(const std::wstring& path);
 
 // True when the command line carries --launch-to-tray (an idle tray copy).
 bool looks_like_tray_launch(const std::wstring& command_line);
@@ -112,6 +120,9 @@ std::string wait_line(int remaining_ms);
 RobloxKind roblox_kind(const std::wstring& name, const std::wstring& path);
 
 // True when a player command line has no join arguments (just the exe path).
+// Recognises the join forms used by the classic launcher and by Bloxstrap /
+// Fishstrap / Rbxstrap (roblox-player:1+launchmode:play+gameinfo:..., -j, -t,
+// roblox://, placeId=, --deeplink, --play).
 bool looks_like_home_launch(const std::wstring& command_line);
 
 // True when the executable name is a Roblox Player client. Both the classic

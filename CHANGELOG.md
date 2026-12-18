@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.31.0 - 2026-12-18
+
+- **Scripts run at executor identity 7.** `src/core/sandbox_runtime.hpp`: the sandbox default identity is now 7 (the level real executors give scripts), so `HttpGet` and `request` work without calling `setidentity(7)` first; `setidentity(2)` still drops to the game level and makes them refuse.
+- **`game:HttpGet` and the common executor globals.** `src/core/sandbox_runtime.cpp` bootstrap: the DataModel now has `game:HttpGet`, `game:HttpGetAsync` and `game.HttpGet` (they call the same HTTP helper), plus the `syn` table (`syn.request`, `syn.protect_gui`, `syn.unprotect_gui`, `syn.get_thread_identity`, `syn.set_thread_identity`, `syn.is_sirius`, `syn.context`), `http_request` and `http_get`. Scripts that call `game:HttpGet(url)` no longer fail with "attempt to call missing method 'HttpGet' of table 'game'".
+- **Attach with loaded games through bootstrappers.** `src/inject/inject.hpp` / `inject.cpp`: `looks_like_home_launch` now recognises the join forms used by Bloxstrap, Fishstrap and Rbxstrap (`roblox-player:1+launchmode:play+gameinfo:...`, `+placelaunchid`); a loaded game window title (experience name) clears the home flag, so a place open from a bootstrapper is never read as the home screen. New `bootstrapper_kind(path)` tags each target `roblox`, `bloxstrap`, `fishstrap`, `rbxstrap` or `voidstrap`.
+- **Four new themes.** `src/ui/theme.cpp`: Catppuccin Mocha, Tokyo Night, Gruvbox and Sakura Drift next to the existing carbon/midnight/rgb/light skins, with their own editor palettes.
+- **Tests.** `tests/test_inject.cpp`: `bootstrappers_and_loaded_game_detection` (bootstrapper paths and tags, bootstrapper join command lines, loaded window beats home). `tests/test_core_e2e.cpp`: the protocol test now asserts the default identity 7, `game:HttpGet`, `game.HttpGet`, `syn.request`, `http_request` and that a bad URL returns an error instead of crashing. test-inject 6/6, test-common 35, test-portable 22, test-core-e2e 1, all 0 failed; `caesium.exe --render docs/renders` 0 failures.
+- **Still not done (honest):** `PlayerBridge::execute` is still not wired into a live Roblox client, so the sandbox and the sUNC helpers run in-process and the official sUNC test script was not run inside Roblox. The Script Hub, saved-script folders and the Environment panel are not in this build; the injector is still the user-mode LoadLibrary path and no claim of being undetected is made.
+
 ## 0.30.0 - 2026-12-18
 
 - **Wait for game toggle.** The session card now has a `wait game` button next to `sandbox`: while armed (60 s) the 2 s target poll looks for a loaded copy and attaches on its own as soon as a place finishes loading. The card shows `waiting for the game · 42s left`; `stop wait` cancels and the wait expires with `no game appeared in 60 s`.
