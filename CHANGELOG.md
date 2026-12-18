@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.0 — 2026-12-18
+
+- **Attach picks the real game copy.** `src/inject/inject.cpp` / `inject.hpp`: `find_roblox()` now records each player's top-level window (`window_rank`: visible, unowned, not a tool window; captioned beats uncaptioned, then area; minimised still counts), its creation time and whether the command line carries `--launch-to-tray`. Roblox leaves windowless tray copies behind, so the first process in the list was not always the one the user is playing. `pick_target()` ranks copies: a game with a window, then a game, then a windowed copy; tray copies are never picked, access-denied copies are skipped, ties go to the newest process then the largest window. The picker labels copies `tray` or `no window`.
+- **Retry with backoff.** `attach_roblox()` retries a transient inject failure up to 3 times (350 ms apart, re-scanning targets between tries) and stops at once on a final error (access denied, missing DLL, core already loaded). `is_retryable_inject_error()` decides.
+- **Reason in the target card.** The sidebar card shows the last attach outcome (`retrying attach (1/3): ...`, `inject failed: ...`, access denied with the pid) instead of a generic line.
+- **Tests.** `tests/test_inject.cpp` adds `attach_robustness_ranks_windows_and_picks_the_game_copy` (tray command line, window ranking, pick order across tray/home/game/denied copies, retry rule); `test-inject` 4 tests, 0 failed. `test-common` 35, `test-portable` 22, `test-core-e2e` 1, all 0 failed. `caesium.exe --render` 0 failures; renders at 1920/1440/390 viewed.
+- Not verified on a live game session: the window scan and retry were tested with synthetic targets, not with Roblox running a place on this PC.
+
 ## 0.27.0 — 2026-12-18
 
 - **The RGB theme really cycles now.** `src/ui/app.cpp`: every custom-drawn widget read the static base theme, so only the ImGui style colours changed. The app now keeps `active_theme_` (the base theme, or the rgb theme with the current hue) and draws the whole workspace from it: header, tabs, buttons, focus, scrollbars, selection, borders and the editor's identifier colours. The hue moves through the full circle every 9 seconds.

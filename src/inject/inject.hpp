@@ -24,7 +24,52 @@ struct Target {
     // (usually ERROR_ACCESS_DENIED: the player is elevated or protected).
     bool accessible = true;
     std::string access_error;
+    // True when the process owns a visible, unowned top-level window with a
+    // caption (the game window). Roblox leaves windowless background copies
+    // behind (--launch-to-tray), so the window is the reliable sign of the
+    // client the user is looking at.
+    bool has_window = false;
+    // Window area in pixels of the best top-level window (0 when none).
+    long long window_area = 0;
+    // True when the command line carries --launch-to-tray: an idle copy that
+    // shows no window and hands the next launch its game.
+    bool tray = false;
+    // Process creation time in FILETIME ticks (0 when unreadable). Newer wins
+    // when two copies look equally good.
+    uint64_t started_at = 0;
 };
+
+// True when the command line carries --launch-to-tray (an idle tray copy).
+bool looks_like_tray_launch(const std::wstring& command_line);
+
+// One top-level window's facts, as read from the window itself. Kept plain so
+// the ranking is a pure function the tests can drive.
+struct WindowFacts {
+    bool visible = false;
+    bool owned = false;
+    bool tool = false;
+    bool iconic = false;
+    bool caption = false;
+    long long width = 0;
+    long long height = 0;
+};
+
+// Score for a candidate main window: -1 when it is not one (hidden, owned,
+// tool window, or no area). A captioned window outranks an uncaptioned one,
+// then larger area wins; an iconic (minimised) window scores 1.
+long long window_rank(const WindowFacts& facts);
+
+// Index of the best process to attach to, or -1 when none is usable. Order:
+// an accessible player in a game with a window, then an accessible player in
+// a game, then an accessible player with a window, then any accessible
+// player. Ties go to the newest process, then the largest window. Tray copies
+// and home-screen copies without a window are never picked over a game.
+int pick_target(const std::vector<Target>& targets);
+
+// True when an inject error is worth another try a moment later (the client
+// was still starting or the remote thread was refused once). Access denied,
+// a missing DLL and an already loaded core are final.
+bool is_retryable_inject_error(const std::string& error);
 
 // Classifies a process by executable name and path. Player: RobloxPlayerBeta.exe,
 // RobloxPlayer.exe or any exe under the Roblox Versions folder. Store:

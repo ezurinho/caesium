@@ -211,3 +211,75 @@ TEST(roblox_kind_classifies_player_store_and_home_launch) {
     CHECK(std::string(inject::kHomeScreenHint).find("home screen") != std::string::npos);
     CHECK(std::string(inject::kHomeScreenHint).find("join a game") != std::string::npos);
 }
+
+TEST(attach_robustness_ranks_windows_and_picks_the_game_copy) {
+    using inject::RobloxKind;
+    // Tray copies carry --launch-to-tray; a join line does not.
+    CHECK(inject::looks_like_tray_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe\" --launch-to-tray"));
+    CHECK(inject::looks_like_tray_launch(L"RobloxPlayerBeta.exe --LAUNCH-TO-TRAY"));
+    CHECK(!inject::looks_like_tray_launch(L"RobloxPlayerBeta.exe -j https://example.test/join"));
+    CHECK(!inject::looks_like_tray_launch(L""));
+
+    // Window ranking: hidden, owned and tool windows never count; a captioned
+    // window beats an uncaptioned one; a minimised window still counts as 1.
+    inject::WindowFacts hidden;
+    hidden.width = 1280; hidden.height = 720; hidden.caption = true;
+    CHECK(inject::window_rank(hidden) == -1);
+    inject::WindowFacts owned = hidden; owned.visible = true; owned.owned = true;
+    CHECK(inject::window_rank(owned) == -1);
+    inject::WindowFacts tool = hidden; tool.visible = true; tool.tool = true;
+    CHECK(inject::window_rank(tool) == -1);
+    inject::WindowFacts empty = hidden; empty.visible = true; empty.width = 0;
+    CHECK(inject::window_rank(empty) == -1);
+    inject::WindowFacts iconic = hidden; iconic.visible = true; iconic.iconic = true;
+    CHECK(inject::window_rank(iconic) == 1);
+    inject::WindowFacts plain = hidden; plain.visible = true; plain.caption = false; plain.width = 1920; plain.height = 1080;
+    inject::WindowFacts captioned = plain; captioned.caption = true;
+    inject::WindowFacts small = captioned; small.width = 800; small.height = 600;
+    CHECK(inject::window_rank(captioned) > inject::window_rank(plain));
+    CHECK(inject::window_rank(captioned) > inject::window_rank(small));
+    CHECK(inject::window_rank(small) > inject::window_rank(plain));
+
+    // Picking among copies: the game with a window wins over a tray copy, a
+    // home-screen copy and an older game copy; access denied is skipped.
+    auto make = [](uint32_t pid, bool home, bool window, bool tray, bool accessible, uint64_t started, long long area) {
+        inject::Target t;
+        t.pid = pid; t.kind = RobloxKind::Player; t.home = home; t.has_window = window;
+        t.tray = tray; t.accessible = accessible; t.started_at = started; t.window_area = area;
+        return t;
+    };
+    std::vector<inject::Target> list;
+    list.push_back(make(10, true, false, true, true, 500, 0));        // idle tray copy
+    list.push_back(make(11, true, true, false, true, 900, 1280 * 720)); // home screen with window
+    list.push_back(make(12, false, true, false, true, 700, 1920 * 1080)); // game, older
+    list.push_back(make(13, false, true, false, true, 800, 1280 * 720));  // game, newer
+    list.push_back(make(14, false, true, false, false, 999, 1920 * 1080)); // game, access denied
+    CHECK(inject::pick_target(list) == 3);
+    // Without the newer game the older game with the larger window wins.
+    list.erase(list.begin() + 3);
+    CHECK(inject::pick_target(list) == 2);
+    // A game without a window still beats a home screen with a window.
+    list[2].has_window = false; list[2].window_area = 0;
+    CHECK(inject::pick_target(list) == 2);
+    // No game: the windowed home copy is picked over the tray copy.
+    list.erase(list.begin() + 2);
+    CHECK(inject::pick_target(list) == 1);
+    // Only tray copies: nothing usable.
+    list.erase(list.begin() + 1);
+    CHECK(inject::pick_target(list) == -1);
+    // A Store shell is never picked.
+    std::vector<inject::Target> store(1);
+    store[0].pid = 20; store[0].kind = RobloxKind::Store; store[0].accessible = true;
+    CHECK(inject::pick_target(store) == -1);
+    CHECK(inject::pick_target({}) == -1);
+
+    // Retry rule: transient failures retry, final ones do not.
+    CHECK(inject::is_retryable_inject_error("CreateRemoteThread failed (GetLastError=5)"));
+    CHECK(inject::is_retryable_inject_error("LoadLibraryW timed out after 15 s"));
+    CHECK(inject::is_retryable_inject_error("LoadLibraryW returned NULL; the DLL failed to load or a dependency is missing"));
+    CHECK(inject::is_retryable_inject_error("OpenProcess failed (GetLastError=87)"));
+    CHECK(!inject::is_retryable_inject_error("OpenProcess failed (GetLastError=5): access denied. Roblox Player may be elevated or protected; run Caesium as administrator"));
+    CHECK(!inject::is_retryable_inject_error("the core is already loaded in the target"));
+    CHECK(!inject::is_retryable_inject_error("the DLL does not exist: C:\\x.dll"));
+    CHECK(!inject::is_retryable_inject_error("refusing to inject into pid 0 or the workspace itself"));
+}

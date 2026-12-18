@@ -115,6 +115,60 @@ bool is_roblox_target(const std::wstring& name, const std::wstring& path) {
     return roblox_kind(name, path) != RobloxKind::None;
 }
 
+bool looks_like_tray_launch(const std::wstring& command_line) {
+    if (command_line.empty()) return false;
+    return lower_ascii_w(command_line).find(L"--launch-to-tray") != std::wstring::npos;
+}
+
+long long window_rank(const WindowFacts& facts) {
+    if (!facts.visible || facts.owned || facts.tool) return -1;
+    if (facts.iconic) return 1;
+    if (facts.width <= 0 || facts.height <= 0) return -1;
+    const long long area = facts.width * facts.height;
+    // A captioned window is the game window; an uncaptioned helper window
+    // (overlay host, splash) ranks below any captioned one of any size.
+    return (facts.caption ? (1LL << 40) : 0) + area;
+}
+
+int pick_target(const std::vector<Target>& targets) {
+    int best = -1;
+    // Lexicographic key: game loaded, window shown, not a tray copy, newer
+    // process, larger window. Compared field by field so a big window can
+    // never outweigh a newer process.
+    auto better = [](const Target& a, const Target& b) {
+        const bool ag = !a.home, bg = !b.home;
+        if (ag != bg) return ag;
+        if (a.has_window != b.has_window) return a.has_window;
+        if (a.tray != b.tray) return !a.tray;
+        if (a.started_at != b.started_at) return a.started_at > b.started_at;
+        return a.window_area > b.window_area;
+    };
+    for (int i = 0; i < static_cast<int>(targets.size()); ++i) {
+        const Target& t = targets[static_cast<size_t>(i)];
+        if (t.kind != RobloxKind::Player || !t.accessible) continue;
+        // An idle tray copy (--launch-to-tray) has no window and hands its
+        // next launch to another process; it is never the game to attach to.
+        if (t.tray) continue;
+        if (best < 0 || better(t, targets[static_cast<size_t>(best)])) best = i;
+    }
+    return best;
+}
+
+bool is_retryable_inject_error(const std::string& error) {
+    if (error.find("access denied") != std::string::npos) return false;
+    if (error.find("already loaded") != std::string::npos) return false;
+    if (error.find("does not exist") != std::string::npos) return false;
+    if (error.find("refusing") != std::string::npos) return false;
+    if (error.find("must be absolute") != std::string::npos) return false;
+    return error.find("OpenProcess failed") != std::string::npos ||
+           error.find("CreateRemoteThread failed") != std::string::npos ||
+           error.find("LoadLibraryW timed out") != std::string::npos ||
+           error.find("LoadLibraryW returned NULL") != std::string::npos ||
+           error.find("WaitForSingleObject failed") != std::string::npos ||
+           error.find("VirtualAllocEx failed") != std::string::npos ||
+           error.find("WriteProcessMemory failed") != std::string::npos;
+}
+
 bool looks_like_home_launch(const std::wstring& command_line) {
     if (command_line.empty()) return false;
     const std::wstring lower = lower_ascii_w(command_line);
@@ -177,6 +231,51 @@ std::wstring process_command_line(DWORD pid, bool& ok) {
     return std::wstring(text->Buffer, text->Length / 2);
 }
 
+namespace {
+
+struct WindowScan {
+    DWORD pid = 0;
+    long long best_rank = -1;
+    long long best_area = 0;
+};
+
+BOOL CALLBACK scan_window(HWND hwnd, LPARAM data) {
+    auto* scan = reinterpret_cast<WindowScan*>(data);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != scan->pid) return TRUE;
+    WindowFacts facts;
+    facts.visible = IsWindowVisible(hwnd) != FALSE;
+    facts.owned = GetWindow(hwnd, GW_OWNER) != nullptr;
+    facts.tool = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0;
+    facts.iconic = IsIconic(hwnd) != FALSE;
+    facts.caption = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+    RECT rect{};
+    if (GetWindowRect(hwnd, &rect)) {
+        facts.width = rect.right - rect.left;
+        facts.height = rect.bottom - rect.top;
+    }
+    const long long rank = window_rank(facts);
+    if (rank > scan->best_rank) {
+        scan->best_rank = rank;
+        scan->best_area = facts.width > 0 && facts.height > 0 ? facts.width * facts.height : 0;
+    }
+    return TRUE;
+}
+
+uint64_t process_start_time(DWORD pid) {
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.valid()) return 0;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(process.get(), &created, &exited, &kernel, &user)) return 0;
+    ULARGE_INTEGER ticks{};
+    ticks.LowPart = created.dwLowDateTime;
+    ticks.HighPart = created.dwHighDateTime;
+    return ticks.QuadPart;
+}
+
+} // namespace
+
 std::vector<Target> find_roblox() {
     std::vector<Target> targets;
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
@@ -212,6 +311,13 @@ std::vector<Target> find_roblox() {
             bool command_ok = false;
             const std::wstring command_line = process_command_line(entry.th32ProcessID, command_ok);
             target.home = command_ok && looks_like_home_launch(command_line);
+            target.tray = command_ok && looks_like_tray_launch(command_line);
+            target.started_at = process_start_time(entry.th32ProcessID);
+            WindowScan scan;
+            scan.pid = entry.th32ProcessID;
+            EnumWindows(scan_window, reinterpret_cast<LPARAM>(&scan));
+            target.has_window = scan.best_rank > 0;
+            target.window_area = scan.best_area;
         }
         targets.push_back(std::move(target));
     } while (Process32NextW(snapshot.get(), &entry));

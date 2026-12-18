@@ -226,6 +226,8 @@ private:
     std::vector<inject::Target> targets_;
     int selected_target_ = 0;
     ULONGLONG last_target_poll_ = 0;
+    // Last attach outcome shown in the target card (empty after a good attach).
+    std::string attach_status_;
 
     Tabs tabs_;
     std::vector<std::unique_ptr<TextEditor>> editors_;

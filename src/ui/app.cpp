@@ -603,47 +603,55 @@ void App::disconnect() {
 bool App::attach_roblox() {
     poll_targets();
     if (targets_.empty()) {
+        attach_status_ = inject::kNoRobloxHint;
         push("warn", inject::kNoRobloxHint);
         return false;
     }
     if (selected_target_ < 0 || selected_target_ >= static_cast<int>(targets_.size()))
         selected_target_ = 0;
-    // A player already in an experience is the only useful target. The new
-    // desktop app keeps RobloxPlayerBeta.exe on its home screen with no join
-    // arguments; the Store shell is the home screen too.
-    auto in_game = [](const inject::Target& item) {
-        return item.kind == inject::RobloxKind::Player && !item.home && item.accessible;
-    };
-    int pick = in_game(targets_[static_cast<size_t>(selected_target_)]) ? selected_target_ : -1;
-    if (pick < 0) {
-        for (int i = 0; i < static_cast<int>(targets_.size()); ++i) {
-            if (in_game(targets_[static_cast<size_t>(i)])) {
-                pick = i;
-                break;
-            }
-        }
-    }
+    // pick_target ranks the copies: a game with a window first, then a game,
+    // then a windowed copy, then any accessible player. Roblox leaves
+    // windowless tray copies behind, so the first process in the list is not
+    // always the one the user is playing.
+    int pick = inject::pick_target(targets_);
     if (pick < 0) {
         for (const auto& item : targets_) {
             if (item.kind == inject::RobloxKind::Store || item.home) {
+                attach_status_ = inject::kHomeScreenHint;
                 push("warn", inject::kHomeScreenHint);
                 return false;
             }
         }
         const auto& target = targets_[static_cast<size_t>(selected_target_)];
+        attach_status_ = "access denied (pid " + std::to_string(target.pid) + "): " + target.access_error;
         push("error", "Roblox Player (pid " + std::to_string(target.pid) +
                           ") is running but access was denied: " + target.access_error);
         return false;
     }
-    selected_target_ = pick;
-    const auto& target = targets_[static_cast<size_t>(pick)];
+    // The client can refuse the first remote thread while it is still loading
+    // a place. Retry a few times with a short pause and re-scan between tries
+    // so a copy that just appeared is picked up.
     std::string error;
-    if (!inject::inject(target.pid, core_path(), error)) {
-        push("error", "inject failed: " + error);
-        return false;
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+        const auto& target = targets_[static_cast<size_t>(pick)];
+        selected_target_ = pick;
+        if (inject::inject(target.pid, core_path(), error)) {
+            attach_status_.clear();
+            connect_pipe(target.pid);
+            return true;
+        }
+        if (!inject::is_retryable_inject_error(error) || attempt == 3) break;
+        attach_status_ = "retrying attach (" + std::to_string(attempt) + "/3): " + error;
+        push("warn", attach_status_);
+        Sleep(350);
+        last_target_poll_ = 0;
+        poll_targets();
+        pick = inject::pick_target(targets_);
+        if (pick < 0) break;
     }
-    connect_pipe(target.pid);
-    return true;
+    attach_status_ = "inject failed: " + error;
+    push("error", attach_status_);
+    return false;
 }
 
 bool App::attach_sandbox() {
@@ -1089,6 +1097,10 @@ void App::draw_chrome() {
             labels.push_back("pid " + std::to_string(target.pid) + " · " +
                              inject::wide_to_utf8(target.name) +
                              (home ? " · home screen" : "") +
+                             (target.tray ? " · tray" : "") +
+                             (target.kind == inject::RobloxKind::Player && !target.has_window && !target.tray
+                                  ? " · no window"
+                                  : "") +
                              (target.accessible ? "" : " · access denied"));
         }
         std::vector<const char*> pointers;
@@ -1198,6 +1210,8 @@ void App::draw_sidebar() {
         ImGui::TextUnformatted("Roblox Player is not running");
     } else if (home_only_targets()) {
         ImGui::TextUnformatted("Roblox is open at the home screen");
+    } else if (!attach_status_.empty()) {
+        ImGui::TextUnformatted(attach_status_.c_str());
     } else {
         ImGui::TextUnformatted("pick a process above.");
     }
