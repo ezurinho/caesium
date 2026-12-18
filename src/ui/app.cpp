@@ -3,6 +3,7 @@
 
 #include "common/bookmarks.hpp"
 #include "common/caseops.hpp"
+#include "common/color.hpp"
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
 #include "common/editops.hpp"
@@ -45,17 +46,18 @@ namespace {
 
 TextEditor::Coordinates coordinates_for_offset(const std::string& text, size_t offset);
 size_t offset_for_coordinates(const std::string& text, const TextEditor::Coordinates& coordinates);
-// Windows "show animations" setting; when off the RGB hue holds still.
-bool system_animations_enabled() {
-    BOOL enabled = TRUE;
-    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) return true;
-    return enabled != FALSE;
-}
-
-float rgb_hue_now() {
-    if (!system_animations_enabled()) return 205.0f;
-    constexpr ULONGLONG period = 9000;
-    return static_cast<float>((GetTickCount64() % period) * 360.0 / static_cast<double>(period));
+// The RGB theme hue in degrees. CAESIUM_RGB_AT_MS pins the clock so the render
+// harness can capture two frames with different hues; the reduce-motion setting
+// freezes the hue at the base blue.
+float rgb_hue_now(bool reduce_motion) {
+    if (reduce_motion) return 205.0f;
+    wchar_t pinned[32] = {};
+    const DWORD pinned_len = GetEnvironmentVariableW(L"CAESIUM_RGB_AT_MS", pinned, 32);
+    if (pinned_len > 0 && pinned_len < 32) {
+        const double ms = _wtof(pinned);
+        return cae::rgb_hue_at(ms, 9000.0);
+    }
+    return cae::rgb_hue_at(static_cast<double>(GetTickCount64()), 9000.0);
 }
 
 double now_ms() {
@@ -187,6 +189,7 @@ bool App::initialize(HWND window, std::string& error) {
     if (data_root_.empty()) data_root_ = paths::app_data_directory(profile_name_);
 
     load_state();
+    active_theme_ = theme_at(theme_index_);
 
     if (tabs_.empty()) {
         tabs_.add("demo.lua", {}, 
@@ -200,7 +203,7 @@ bool App::initialize(HWND window, std::string& error) {
     for (auto& tab : tabs_.items()) {
         tab.text = normalize_text(tab.text);
         auto editor = std::make_unique<TextEditor>();
-        apply_editor_palette(*editor, theme_at(theme_index_));
+        apply_editor_palette(*editor, active_theme_);
         editor->SetText(tab.text);
         tab.dirty = false;
         editors_.push_back(std::move(editor));
@@ -249,6 +252,9 @@ void App::load_state() {
             }
             if (const auto* follow = settings->find("follow"); follow && follow->is_bool()) {
                 follow_ = follow->as_bool();
+            }
+            if (const auto* motion = settings->find("reduce_motion"); motion && motion->is_bool()) {
+                reduce_motion_ = motion->as_bool();
             }
             if (const auto* mode = settings->find("mode"); mode && mode->is_string()) {
                 simple_mode_ = mode->as_string() != "advanced";
@@ -311,8 +317,9 @@ void App::save_state() {
     std::string error;
 
     json::Value settings = json::Value::object();
-    settings.set("theme", json::Value(theme_at(theme_index_).id));
+    settings.set("theme", json::Value(active_theme_.id));
     settings.set("follow", json::Value(follow_));
+    settings.set("reduce_motion", json::Value(reduce_motion_));
     settings.set("mode", json::Value(simple_mode_ ? "simple" : "advanced"));
     settings.set("console_height", json::Value(static_cast<double>(console_height_)));
     json::Value recent = json::Value::array();
@@ -351,11 +358,14 @@ void App::apply_current_theme() {
     const Theme& base = theme_at(theme_index_);
     Theme theme = base;
     if (base.id == "rgb") {
-        last_rgb_hue_ = rgb_hue_now();
+        last_rgb_hue_ = rgb_hue_now(reduce_motion_);
         theme = theme_with_hue(base, last_rgb_hue_);
     } else {
         last_rgb_hue_ = -1.0f;
     }
+    // Every custom-drawn widget reads active_theme_, so the cycling hue reaches
+    // the whole workspace, not only the ImGui style colours.
+    active_theme_ = theme;
     apply_theme(theme, window_);
     for (auto& editor : editors_) apply_editor_palette(*editor, theme);
 }
@@ -683,7 +693,7 @@ void App::new_tab() {
     const int index = tabs_.add_scratch();
     if (index < 0) return;
     auto editor = std::make_unique<TextEditor>();
-    apply_editor_palette(*editor, theme_at(theme_index_));
+    apply_editor_palette(*editor, active_theme_);
     editors_.insert(editors_.begin() + index, std::move(editor));
     select_tab(index);
 }
@@ -747,7 +757,7 @@ void App::open_path(const std::wstring& file) {
     }
     const int index = tabs_.add(file_name_utf8(file), path_utf8, *text);
     auto editor = std::make_unique<TextEditor>();
-    apply_editor_palette(*editor, theme_at(theme_index_));
+    apply_editor_palette(*editor, active_theme_);
     editor->SetText(*text);
     editors_.insert(editors_.begin() + index, std::move(editor));
     select_tab(index);
@@ -898,7 +908,7 @@ void App::execute() {
 // Chrome
 
 void App::draw_chrome() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     const UpdateSnapshot update = updates_.snapshot();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
@@ -1103,7 +1113,7 @@ void App::draw_chrome() {
 }
 
 void App::draw_theme_popup() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGui::SetNextWindowSize(ImVec2(230, 0));
     if (ImGui::BeginPopup("##themes")) {
         ImGui::TextUnformatted("appearance");
@@ -1136,6 +1146,14 @@ void App::draw_theme_popup() {
             }
             ImGui::PopID();
         }
+        ImGui::Separator();
+        if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
+            apply_current_theme();
+            touch_state();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
+        }
         ImGui::EndPopup();
     }
 }
@@ -1144,7 +1162,7 @@ void App::draw_theme_popup() {
 // Sidebar
 
 void App::draw_sidebar() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
     ImGui::BeginChild("##sidebar", ImVec2(238, 0), false, ImGuiWindowFlags_NoScrollbar);
 
@@ -1327,7 +1345,7 @@ void App::draw_sidebar() {
 // Workspace
 
 void App::draw_workspace() {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme_at(theme_index_), ThemeField::Background));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(active_theme_, ThemeField::Background));
     ImGui::BeginChild("##editor-console", ImVec2(0, 0), false);
     draw_editor();
     draw_console();
@@ -1336,7 +1354,7 @@ void App::draw_workspace() {
 }
 
 void App::draw_tab_strip() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
     ImGui::BeginChild("##tabs", ImVec2(0, 42), false, ImGuiWindowFlags_NoScrollbar);
     ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -1431,7 +1449,7 @@ void App::draw_tab_strip() {
 }
 
 void App::draw_editor() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     sync_active_tab();
     maybe_autosave();
 
@@ -1546,7 +1564,7 @@ void App::draw_editor() {
 }
 
 void App::draw_console() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
     ImGui::BeginChild("##console", ImVec2(0, console_height_), false, ImGuiWindowFlags_NoScrollbar);
 
@@ -1623,7 +1641,7 @@ void App::draw_console() {
 }
 
 void App::draw_status_bar() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
     ImGui::BeginChild("##status", ImVec2(0, 30), false, ImGuiWindowFlags_NoScrollbar);
     ImGui::SetCursorPos(ImVec2(14, 7));
@@ -1756,7 +1774,7 @@ void App::draw_status_bar() {
 
 void App::draw_updates_modal() {
     if (!updates_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     const auto snapshot = updates_.snapshot();
 
     ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -1882,7 +1900,7 @@ void App::apply_update() {
 
 void App::draw_toasts() {
     if (toasts_.empty()) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     const ULONGLONG now = GetTickCount64();
     toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(),
                                  [now](const Toast& toast) { return toast.until <= now; }),
@@ -1991,7 +2009,7 @@ void App::find_next(bool backwards) {
 }
 
 void App::draw_find_bar() {
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     const float width = 430.0f;
     const float x = std::max(10.0f, ImGui::GetWindowWidth() - width - 14.0f);
     ImGui::SetCursorPos(ImVec2(x, 10.0f));
@@ -2567,7 +2585,7 @@ void App::run_autoexec() {
 
 void App::export_settings() {
     settings_io::Snapshot snapshot;
-    snapshot.theme = theme_at(theme_index_).id;
+    snapshot.theme = active_theme_.id;
     snapshot.follow = follow_;
     snapshot.console_height = static_cast<double>(console_height_);
     snapshot.font_size = font_size_;
@@ -2657,7 +2675,7 @@ void App::open_goto() {
 
 void App::draw_goto() {
     if (!goto_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(360.0f, viewport->WorkSize.x - 40.0f);
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
@@ -2764,7 +2782,7 @@ void App::jump_to_tab_match(int match_index) {
 
 void App::draw_tab_search() {
     if (!tab_search_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(640.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(380.0f, viewport->WorkSize.y - 120.0f);
@@ -3266,7 +3284,7 @@ std::string ellipsize_text(const std::string& text, float max_width, bool keep_t
 
 void App::draw_palette() {
     if (!palette_is_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
 
     // Substring match over label and detail; commands stay above files/tabs
     // because they were inserted first and the sort is stable.
@@ -3387,7 +3405,7 @@ void App::save_current_preset(const std::string& name) {
     sync_active_tab();
     cae::presets::Preset preset;
     preset.name = clean;
-    preset.theme = theme_at(theme_index_).id;
+    preset.theme = active_theme_.id;
     preset.follow = follow_;
     preset.console_height = static_cast<double>(console_height_);
     preset.font_size = font_size_;
@@ -3685,7 +3703,7 @@ bool App::repeat_transform(const cae::txn::Entry& entry) {
 
 void App::draw_history_modal() {
     if (!history_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(560.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
@@ -3817,7 +3835,7 @@ void App::open_stats() {
 
 void App::draw_stats_modal() {
     if (!stats_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(430.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(400.0f, viewport->WorkSize.y - 60.0f);
@@ -3949,7 +3967,7 @@ void App::encoding_current(encoding::Action action) {
 
 void App::draw_encoding_modal() {
     if (!encoding_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(470.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(390.0f, viewport->WorkSize.y - 60.0f);
@@ -4069,7 +4087,7 @@ void App::open_replace_preview() {
 
 void App::draw_replace_preview_modal() {
     if (!replace_preview_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(540.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
@@ -4206,7 +4224,7 @@ void App::retry_queue_entry(const cae::qh::Entry& entry) {
 
 void App::draw_queue_history_modal() {
     if (!queue_history_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(540.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
@@ -4462,7 +4480,7 @@ bool App::apply_format_on_save(EditorTab* tab) {
 
 void App::draw_format_modal() {
     if (!format_preview_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(560.0f, viewport->WorkSize.x - 32.0f);
     const float height = std::min(430.0f, viewport->WorkSize.y - 60.0f);
@@ -4681,7 +4699,7 @@ bool App::preview_history() {
 
 void App::draw_presets_modal() {
     if (!presets_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(440.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(360.0f, viewport->WorkSize.y - 80.0f);
@@ -4863,7 +4881,7 @@ void App::preview_outline() {
                                 "end\n");
     if (index >= 0) {
         auto editor = std::make_unique<TextEditor>();
-        apply_editor_palette(*editor, theme_at(theme_index_));
+        apply_editor_palette(*editor, active_theme_);
         editor->SetText(tabs_.items()[static_cast<size_t>(index)].text);
         if (index >= static_cast<int>(editors_.size())) {
             editors_.push_back(std::move(editor));
@@ -4915,8 +4933,8 @@ void App::frame() {
             queue_finish_notice();
         }
     }
-    if (theme_at(theme_index_).id == "rgb") {
-        const float hue = rgb_hue_now();
+    if (active_theme_.id == "rgb") {
+        const float hue = rgb_hue_now(reduce_motion_);
         if (last_rgb_hue_ < 0.0f || std::fabs(hue - last_rgb_hue_) >= 0.5f) apply_current_theme();
     }
     if (!pending_drops_.empty()) {
@@ -5101,7 +5119,7 @@ void App::complete_insert() {
 
 void App::draw_complete() {
     if (!complete_open_) return;
-    const Theme& theme = theme_at(theme_index_);
+    const Theme& theme = active_theme_;
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(480.0f, viewport->WorkSize.x - 40.0f);
     const float height = std::min(330.0f, viewport->WorkSize.y - 120.0f);

@@ -347,6 +347,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_theme("rgb");
             draw(3);
             if (!capture(L"-rgb")) ++failures;
+            // Same theme, half a period later: the hue must have moved.
+            SetEnvironmentVariableW(L"CAESIUM_RGB_AT_MS", L"4500");
+            draw(2);
+            if (!capture(L"-rgb2")) ++failures;
+            SetEnvironmentVariableW(L"CAESIUM_RGB_AT_MS", nullptr);
             app.preview_theme("carbon");
             // And the Ctrl+Space completion popup, opened the same way the key does.
             app.preview_completion();

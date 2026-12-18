@@ -1,3 +1,10 @@
+# CAESIUM 0.27.0
+
+- The RGB theme cycles for real: the hue now reaches the whole workspace (header, tabs, buttons, borders, selection, scrollbars, editor identifiers), not only the ImGui style colours. Full circle every 9 seconds.
+- Appearance has a `reduce motion` checkbox (saved and exported with the settings); it holds the RGB hue still at the base blue.
+- `caesium.exe --render` now also writes `-rgb2`, half a period after `-rgb`, so the hue change is visible in the renders.
+- Tests: test-common 35, test-portable 22, test-core-e2e 1 test, test-inject 3 tests, all 0 failed.
+
 # CAESIUM 0.26.0
 
 - Roblox detection is live: the target list refreshes every 2 seconds, so opening Roblox after Caesium no longer leaves the picker stuck on "not running".

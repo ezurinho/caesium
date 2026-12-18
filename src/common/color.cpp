@@ -38,4 +38,11 @@ uint32_t hsl_to_rgb(float hue_degrees, float saturation, float lightness) {
     return (channel(r + m) << 16) | (channel(g + m) << 8) | channel(b + m);
 }
 
+float rgb_hue_at(double ms, double period_ms) {
+    if (!(period_ms > 0.0)) return 0.0f;
+    double phase = std::fmod(ms, period_ms);
+    if (phase < 0.0) phase += period_ms;
+    return static_cast<float>(phase * 360.0 / period_ms);
+}
+
 } // namespace cae

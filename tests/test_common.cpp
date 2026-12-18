@@ -361,6 +361,16 @@ TEST(hsl_to_rgb_primary_hues_and_clamps) {
     CHECK(cae::hsl_to_rgb(0.0f, -2.0f, 0.25f) == 0x404040u);
     // Animated hues around the circle never repeat neighbours.
     CHECK(cae::hsl_to_rgb(0.0f, 0.82f, 0.64f) != cae::hsl_to_rgb(90.0f, 0.82f, 0.64f));
+    // The RGB theme hue moves with the clock and wraps at the period.
+    CHECK(cae::rgb_hue_at(0.0, 9000.0) == 0.0f);
+    CHECK(cae::rgb_hue_at(2250.0, 9000.0) == 90.0f);
+    CHECK(cae::rgb_hue_at(4500.0, 9000.0) == 180.0f);
+    CHECK(cae::rgb_hue_at(9000.0, 9000.0) == 0.0f);
+    CHECK(cae::rgb_hue_at(13500.0, 9000.0) == 180.0f);
+    CHECK(cae::rgb_hue_at(-2250.0, 9000.0) == 270.0f);
+    CHECK(cae::rgb_hue_at(100.0, 0.0) == 0.0f);
+    CHECK(cae::rgb_hue_at(100.0, -5.0) == 0.0f);
+    CHECK(cae::rgb_hue_at(1000.0, 9000.0) != cae::rgb_hue_at(5500.0, 9000.0));
 }
 
 TEST(completion_parses_prefix_and_member_trigger) {
@@ -820,13 +830,20 @@ TEST(settings_io_round_trips_and_validates) {
     original.console_height = 300.0;
     original.font_size = 20;
     original.autoexec = true;
+    original.reduce_motion = true;
     const std::string text = to_json(original);
     Snapshot parsed;
     std::string error;
     CHECK(from_json(text, parsed, error));
     CHECK(error.empty());
     CHECK(parsed.theme == "midnight" && !parsed.follow && parsed.console_height == 300.0);
-    CHECK(parsed.font_size == 20 && parsed.autoexec);
+    CHECK(parsed.font_size == 20 && parsed.autoexec && parsed.reduce_motion);
+    // Older exports without reduce_motion still import; a wrong type is refused.
+    Snapshot legacy;
+    CHECK(from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":16,"autoexec":false})", legacy, error));
+    CHECK(!legacy.reduce_motion);
+    CHECK(!from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":16,"autoexec":false,"reduce_motion":"yes"})", legacy, error));
+    CHECK(error.find("reduce_motion") != std::string::npos);
 
     CHECK(!from_json("{not json", parsed, error));
     CHECK(!error.empty());

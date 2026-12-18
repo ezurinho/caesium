@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.27.0 — 2026-12-18
+
+- **The RGB theme really cycles now.** `src/ui/app.cpp`: every custom-drawn widget read the static base theme, so only the ImGui style colours changed. The app now keeps `active_theme_` (the base theme, or the rgb theme with the current hue) and draws the whole workspace from it: header, tabs, buttons, focus, scrollbars, selection, borders and the editor's identifier colours. The hue moves through the full circle every 9 seconds.
+- **Reduce motion.** Appearance has a `reduce motion` checkbox (saved in `settings.json` as `reduce_motion`, exported and imported with the settings snapshot); when on, the RGB hue holds at the base blue. The Windows "show animations" check was replaced by this explicit setting so the cycle works on every machine.
+- **Hue helper and tests.** `cae::rgb_hue_at(ms, period)` in `src/common/color.cpp` wraps at the period; `tests/test_common.cpp` checks the wrap, negative times and a bad period, and the `reduce_motion` round trip (older exports still import).
+- **Render proof.** `caesium.exe --render` captures `-rgb` and `-rgb2` (half a period later, pinned with `CAESIUM_RGB_AT_MS`); the 1920x1080 pair shows the accent at hue 270 and 180.
+- Build and tests: `test-common` 35, `test-portable` 22, `test-core-e2e` 1 test, `test-inject` 3 tests, all 0 failed; `caesium.exe --render` 0 failures.
+
 ## 0.26.0 — 2026-12-18
 
 - **Roblox detection works live and covers the new desktop app.** `src/ui/app.cpp`: `poll_targets()` now runs every frame (throttled to 2 s), so a player opened after the workspace appears in the picker instead of the one-time startup scan leaving it hidden. Verified on the live PC: with Roblox open on its home screen the picker shows the process and the sidebar reads `Roblox is open at the home screen`.

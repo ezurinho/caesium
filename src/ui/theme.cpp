@@ -194,7 +194,13 @@ Theme theme_with_hue(const Theme& base, float hue) {
     theme.colors[static_cast<size_t>(ThemeField::ButtonActive)] = packed_hsl(hue - 12.0f, 0.42f, 0.18f);
     theme.colors[static_cast<size_t>(ThemeField::Selection)] = packed_hsl(hue, 0.45f, 0.34f);
     theme.colors[static_cast<size_t>(ThemeField::BorderStrong)] = packed_hsl(hue, 0.35f, 0.36f);
-    // Bookmarked lines tint with the cycling accent too.
+    theme.colors[static_cast<size_t>(ThemeField::Border)] = packed_hsl(hue, 0.22f, 0.24f);
+    theme.colors[static_cast<size_t>(ThemeField::SurfaceRaised)] = packed_hsl(hue, 0.20f, 0.14f);
+    theme.colors[static_cast<size_t>(ThemeField::SurfaceHover)] = packed_hsl(hue, 0.24f, 0.18f);
+    theme.colors[static_cast<size_t>(ThemeField::AccentText)] = packed_hsl(hue, 0.55f, 0.08f);
+    // The editor's identifiers and bookmarked lines tint with the cycling accent too.
+    theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = packed_hsl(hue, 0.72f, 0.68f);
+    theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = packed_hsl(hue, 0.72f, 0.68f);
     theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = packed_hsl(hue, 0.82f, 0.64f, 44);
     return theme;
 }

@@ -230,7 +230,12 @@ private:
     Tabs tabs_;
     std::vector<std::unique_ptr<TextEditor>> editors_;
     int theme_index_ = theme_index_for("carbon", 0);
+    // The theme actually drawn this frame: the base theme, or the rgb theme with
+    // the current hue applied. Every custom-drawn widget reads this one.
+    Theme active_theme_;
     float last_rgb_hue_ = -1.0f;
+    // Appearance -> reduce motion: freezes the RGB hue and skips entrance motion.
+    bool reduce_motion_ = false;
     float console_height_ = 210.0f;
     // Simple mode hides the sidebar and shows only the editor, run controls,
     // console and status bar. Advanced shows every panel and statistic. The

@@ -18,6 +18,7 @@ struct Snapshot {
     double console_height = 210.0;
     int font_size = kDefaultFontSize;
     bool autoexec = false;
+    bool reduce_motion = false;
 };
 
 bool valid_theme(const std::string& id);
