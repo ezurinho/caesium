@@ -386,10 +386,19 @@ void App::poll_targets() {
 
 bool App::home_only_targets() const {
     if (targets_.empty()) return false;
+    bool any_home = false;
     for (const auto& target : targets_) {
-        if (target.kind == inject::RobloxKind::Player && !target.home) return false;
+        if (target.kind == inject::RobloxKind::Store) {
+            any_home = true;
+            continue;
+        }
+        if (target.kind != inject::RobloxKind::Player || target.tray || target.secondary) continue;
+        // A join command line or a window titled with the place name means a
+        // game is loaded, even when the command line could not be read.
+        if (!target.home || target.game_window) return false;
+        any_home = true;
     }
-    return true;
+    return any_home;
 }
 
 void App::push(std::string level, std::string text) {
@@ -615,8 +624,21 @@ bool App::attach_roblox() {
     // always the one the user is playing.
     int pick = inject::pick_target(targets_);
     if (pick < 0) {
+        bool only_helper = true;
         for (const auto& item : targets_) {
-            if (item.kind == inject::RobloxKind::Store || item.home) {
+            if (item.kind == inject::RobloxKind::Player && !item.secondary && !item.tray) {
+                only_helper = false;
+                break;
+            }
+        }
+        if (only_helper) {
+            attach_status_ = inject::kSecondaryOnlyHint;
+            push("warn", attach_status_);
+            return false;
+        }
+        for (const auto& item : targets_) {
+            if (item.kind == inject::RobloxKind::Store ||
+                (item.kind == inject::RobloxKind::Player && item.home && !item.secondary && !item.tray)) {
                 attach_status_ = inject::kHomeScreenHint;
                 push("warn", inject::kHomeScreenHint);
                 return false;
@@ -1093,11 +1115,23 @@ void App::draw_chrome() {
         std::vector<std::string> labels;
         labels.reserve(targets_.size());
         for (const auto& target : targets_) {
-            const bool home = target.kind == inject::RobloxKind::Store || target.home;
+            const bool home = (target.kind == inject::RobloxKind::Store || target.home) &&
+                              !target.game_window;
+            // The window caption names the loaded place ("Blox Fruits"); show
+            // it, cut to 22 bytes on a UTF-8 boundary so the picker stays one line.
+            std::string title = inject::wide_to_utf8(target.window_title);
+            if (title.size() > 22) {
+                size_t cut = 22;
+                while (cut > 0 && (static_cast<unsigned char>(title[cut]) & 0xC0) == 0x80) --cut;
+                title.resize(cut);
+                title += "\u2026";
+            }
             labels.push_back("pid " + std::to_string(target.pid) + " · " +
                              inject::wide_to_utf8(target.name) +
+                             (title.empty() ? "" : " · " + title) +
                              (home ? " · home screen" : "") +
                              (target.tray ? " · tray" : "") +
+                             (target.secondary ? " · secondary" : "") +
                              (target.kind == inject::RobloxKind::Player && !target.has_window && !target.tray
                                   ? " · no window"
                                   : "") +

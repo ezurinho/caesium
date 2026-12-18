@@ -37,10 +37,27 @@ struct Target {
     // Process creation time in FILETIME ticks (0 when unreadable). Newer wins
     // when two copies look equally good.
     uint64_t started_at = 0;
+    // Caption of the best top-level window (empty when none or unreadable).
+    // The home screen window is titled "Roblox"; a loaded place shows the
+    // experience name.
+    std::wstring window_title;
+    // True when window_title names a loaded place (not empty, not "Roblox").
+    bool game_window = false;
+    // True for elevated / crash-handler secondary copies whose command line
+    // starts with "\??\" (as Roblox alt managers filter out): never a target.
+    bool secondary = false;
 };
 
 // True when the command line carries --launch-to-tray (an idle tray copy).
 bool looks_like_tray_launch(const std::wstring& command_line);
+
+// True for a secondary copy: the kernel command line starts with "\??\"
+// (crash handler, elevated helper). Such a copy never loads a place.
+bool is_secondary_launch(const std::wstring& command_line);
+
+// True when a window title names a loaded place: non-empty and not the home
+// screen title "Roblox" (also "Roblox Player"). Case-folded.
+bool looks_like_game_title(const std::wstring& title);
 
 // One top-level window's facts, as read from the window itself. Kept plain so
 // the ranking is a pure function the tests can drive.
@@ -119,5 +136,10 @@ const char* const kNoRobloxHint = "Roblox Player is not running - open RobloxPla
 // screen (or only the Store app shell is running): there is no experience yet.
 const char* const kHomeScreenHint =
     "Roblox is open at the home screen - join a game to attach";
+
+// Shown when only crash-handler / elevated helper copies (\??\ command line)
+// or idle tray copies exist: there is no game process to attach to yet.
+const char* const kSecondaryOnlyHint =
+    "only Roblox helper copies are running - open the game to attach";
 
 } // namespace cae::inject

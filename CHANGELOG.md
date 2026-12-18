@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.29.0 — 2026-12-18
+
+- **Loaded-game detection from the window title.** `src/inject/inject.cpp` / `inject.hpp`: `find_roblox()` now records the caption of each player's best top-level window (`window_title`, `game_window` via `looks_like_game_title`). The home screen window is titled `Roblox`; a loaded place shows the experience name (for example `Blox Fruits`), so a player whose command line could not be read still counts as in a game. `pick_target()` and `home_only_targets()` use it: a copy with a place-name window beats a home-screen copy even when its command line is unreadable.
+- **Helper copies filtered out.** `is_secondary_launch()` spots crash-handler / elevated helper copies whose kernel command line starts with `\??\` (the same filter Roblox alt managers use). `pick_target()` skips them; when only helper or tray copies exist, Attach says `only Roblox helper copies are running - open the game to attach` instead of claiming Roblox is not running.
+- **Picker shows the place name.** Each row in the process picker adds the window title (cut to 22 bytes on a UTF-8 boundary) and a `secondary` tag, so two copies are told apart by the place they run.
+- **Tests.** `tests/test_inject.cpp`: `attach_robustness_ranks_windows_and_picks_the_game_copy` adds the secondary-launch rule, the window-title rule and the pick order across a place-name home copy and a secondary copy.
+- Not verified with Roblox running a place on this PC: the new rules are tested with synthetic targets.
+
 ## 0.28.0 — 2026-12-18
 
 - **Attach picks the real game copy.** `src/inject/inject.cpp` / `inject.hpp`: `find_roblox()` now records each player's top-level window (`window_rank`: visible, unowned, not a tool window; captioned beats uncaptioned, then area; minimised still counts), its creation time and whether the command line carries `--launch-to-tray`. Roblox leaves windowless tray copies behind, so the first process in the list was not always the one the user is playing. `pick_target()` ranks copies: a game with a window, then a game, then a windowed copy; tray copies are never picked, access-denied copies are skipped, ties go to the newest process then the largest window. The picker labels copies `tray` or `no window`.

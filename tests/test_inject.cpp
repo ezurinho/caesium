@@ -273,6 +273,38 @@ TEST(attach_robustness_ranks_windows_and_picks_the_game_copy) {
     CHECK(inject::pick_target(store) == -1);
     CHECK(inject::pick_target({}) == -1);
 
+    // Secondary copies (\??\ command line) and window titles: the home window
+    // is "Roblox", a loaded place shows its own name.
+    CHECK(inject::is_secondary_launch(L"\\??\\C:\\Program Files\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe"));
+    CHECK(!inject::is_secondary_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe\" -j https://x/join"));
+    CHECK(!inject::is_secondary_launch(L""));
+    CHECK(!inject::is_secondary_launch(L"C:\\Roblox\\RobloxPlayerBeta.exe"));
+    CHECK(!inject::looks_like_game_title(L""));
+    CHECK(!inject::looks_like_game_title(L"Roblox"));
+    CHECK(!inject::looks_like_game_title(L"ROBLOX"));
+    CHECK(!inject::looks_like_game_title(L"Roblox Player"));
+    CHECK(inject::looks_like_game_title(L"Blox Fruits"));
+    CHECK(inject::looks_like_game_title(L"Roblox - Adopt Me"));
+
+    // A home-screen copy whose window title is the place name counts as loaded,
+    // and a crash-handler copy is never picked even when it has a window.
+    list.clear();
+    list.push_back(make(30, true, true, false, true, 900, 1280 * 720)); // home w/ window, title unknown
+    list[0].window_title = L"Roblox";
+    list.push_back(make(31, true, true, false, true, 500, 1280 * 720)); // home flag, but title is a place
+    list[1].window_title = L"Blox Fruits";
+    list[1].game_window = true;
+    CHECK(inject::pick_target(list) == 1);
+    list.clear();
+    list.push_back(make(40, false, true, false, true, 999, 1920 * 1080)); // game, but secondary
+    list[0].secondary = true;
+    list.push_back(make(41, false, true, false, true, 500, 1280 * 720));  // real game, older
+    CHECK(inject::pick_target(list) == 1);
+    list.erase(list.begin() + 1);
+    list[0].secondary = true;
+    CHECK(inject::pick_target(list) == -1);
+    CHECK(std::string(inject::kSecondaryOnlyHint).find("helper copies") != std::string::npos);
+
     // Retry rule: transient failures retry, final ones do not.
     CHECK(inject::is_retryable_inject_error("CreateRemoteThread failed (GetLastError=5)"));
     CHECK(inject::is_retryable_inject_error("LoadLibraryW timed out after 15 s"));

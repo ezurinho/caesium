@@ -120,6 +120,19 @@ bool looks_like_tray_launch(const std::wstring& command_line) {
     return lower_ascii_w(command_line).find(L"--launch-to-tray") != std::wstring::npos;
 }
 
+bool is_secondary_launch(const std::wstring& command_line) {
+    // Roblox alt managers skip secondary copies whose command line starts
+    // with the NT path prefix "\??\" (crash handler, elevated helper).
+    if (command_line.size() < 4) return false;
+    return command_line.rfind(L"\\??\\", 0) == 0;
+}
+
+bool looks_like_game_title(const std::wstring& title) {
+    if (title.empty()) return false;
+    const std::wstring lower = lower_ascii_w(title);
+    return lower != L"roblox" && lower != L"roblox player";
+}
+
 long long window_rank(const WindowFacts& facts) {
     if (!facts.visible || facts.owned || facts.tool) return -1;
     if (facts.iconic) return 1;
@@ -136,7 +149,9 @@ int pick_target(const std::vector<Target>& targets) {
     // process, larger window. Compared field by field so a big window can
     // never outweigh a newer process.
     auto better = [](const Target& a, const Target& b) {
-        const bool ag = !a.home, bg = !b.home;
+        // A loaded place is a join command line, or a window whose caption is
+        // the experience name (the home screen window reads "Roblox").
+        const bool ag = !a.home || a.game_window, bg = !b.home || b.game_window;
         if (ag != bg) return ag;
         if (a.has_window != b.has_window) return a.has_window;
         if (a.tray != b.tray) return !a.tray;
@@ -149,6 +164,9 @@ int pick_target(const std::vector<Target>& targets) {
         // An idle tray copy (--launch-to-tray) has no window and hands its
         // next launch to another process; it is never the game to attach to.
         if (t.tray) continue;
+        // Crash-handler and elevated helper copies (\??\ command line) never
+        // hold a place.
+        if (t.secondary) continue;
         if (best < 0 || better(t, targets[static_cast<size_t>(best)])) best = i;
     }
     return best;
@@ -237,7 +255,18 @@ struct WindowScan {
     DWORD pid = 0;
     long long best_rank = -1;
     long long best_area = 0;
+    std::wstring best_title;
 };
+
+std::wstring window_caption(HWND hwnd) {
+    const int length = GetWindowTextLengthW(hwnd);
+    if (length <= 0 || length > 512) return {};
+    std::wstring title(static_cast<size_t>(length) + 1, L'\0');
+    const int copied = GetWindowTextW(hwnd, title.data(), length + 1);
+    if (copied <= 0) return {};
+    title.resize(static_cast<size_t>(copied));
+    return title;
+}
 
 BOOL CALLBACK scan_window(HWND hwnd, LPARAM data) {
     auto* scan = reinterpret_cast<WindowScan*>(data);
@@ -259,6 +288,7 @@ BOOL CALLBACK scan_window(HWND hwnd, LPARAM data) {
     if (rank > scan->best_rank) {
         scan->best_rank = rank;
         scan->best_area = facts.width > 0 && facts.height > 0 ? facts.width * facts.height : 0;
+        scan->best_title = window_caption(hwnd);
     }
     return TRUE;
 }
@@ -312,12 +342,15 @@ std::vector<Target> find_roblox() {
             const std::wstring command_line = process_command_line(entry.th32ProcessID, command_ok);
             target.home = command_ok && looks_like_home_launch(command_line);
             target.tray = command_ok && looks_like_tray_launch(command_line);
+            target.secondary = command_ok && is_secondary_launch(command_line);
             target.started_at = process_start_time(entry.th32ProcessID);
             WindowScan scan;
             scan.pid = entry.th32ProcessID;
             EnumWindows(scan_window, reinterpret_cast<LPARAM>(&scan));
             target.has_window = scan.best_rank > 0;
             target.window_area = scan.best_area;
+            target.window_title = scan.best_title;
+            target.game_window = looks_like_game_title(scan.best_title);
         }
         targets.push_back(std::move(target));
     } while (Process32NextW(snapshot.get(), &entry));
