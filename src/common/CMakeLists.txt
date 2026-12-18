@@ -29,6 +29,7 @@ add_library(caesium-common STATIC
     docstats.cpp
     encoding.cpp
     queue_history.cpp
+    scripthub.cpp
     luau_format.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)

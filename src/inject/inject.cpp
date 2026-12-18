@@ -1,9 +1,12 @@
 #include "inject/inject.hpp"
 
+#include "common/paths.hpp"
+
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
 
+#include <chrono>
 #include <filesystem>
 
 namespace cae::inject {
@@ -142,6 +145,70 @@ bool looks_like_game_title(const std::wstring& title) {
     return lower != L"roblox" && lower != L"roblox player";
 }
 
+LogGameState parse_log_state(std::string_view log_text) {
+    LogGameState state = LogGameState::Unknown;
+    size_t pos = 0;
+    while (pos <= log_text.size()) {
+        size_t end = log_text.find('\n', pos);
+        if (end == std::string_view::npos) end = log_text.size();
+        const std::string_view line = log_text.substr(pos, end - pos);
+        // In-game markers: a DataModel started or a join request was sent.
+        if (line.find("initialized DataModel(") != std::string_view::npos ||
+            line.find("::start dataModel(") != std::string_view::npos ||
+            line.find("Joining game '") != std::string_view::npos) {
+            state = LogGameState::InGame;
+        } else if (line.find("::stop") != std::string_view::npos ||
+                   line.find("::pause dataModel(") != std::string_view::npos ||
+                   line.find("returnToLuaApp") != std::string_view::npos ||
+                   line.find("Sending disconnect with reason") != std::string_view::npos) {
+            state = LogGameState::Home;
+        }
+        if (end >= log_text.size()) break;
+        pos = end + 1;
+    }
+    return state;
+}
+
+LogGameState read_roblox_log_state() {
+    wchar_t local[MAX_PATH * 2] = {};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(std::size(local)));
+    if (length == 0 || length >= std::size(local)) return LogGameState::Unknown;
+    const std::wstring base(local, length);
+    const std::vector<std::wstring> folders = {
+        base + L"\\Roblox\\logs",  base + L"\\Roblox\\Logs",
+        base + L"\\Bloxstrap\\Logs", base + L"\\Fishstrap\\Logs",
+        base + L"\\Fishstrap\\logs",
+    };
+    std::error_code code;
+    std::filesystem::path newest;
+    std::filesystem::file_time_type newest_at{};
+    for (const auto& folder : folders) {
+        if (!std::filesystem::exists(folder, code)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(folder, code)) {
+            if (code || !entry.is_regular_file(code)) continue;
+            const std::wstring name = lower_ascii_w(entry.path().filename().wstring());
+            if (name.size() < 4 || name.compare(name.size() - 4, 4, L".log") != 0) continue;
+            // Prefer the client's own _last.log; any recent .log is a fallback.
+            const auto stamp = entry.last_write_time(code);
+            if (code) continue;
+            if (newest.empty() || stamp > newest_at) {
+                newest = entry.path();
+                newest_at = stamp;
+            }
+        }
+    }
+    if (newest.empty()) return LogGameState::Unknown;
+    // A log older than 15 minutes belongs to a session that already ended.
+    const auto now = std::filesystem::file_time_type::clock::now();
+    if (now - newest_at > std::chrono::minutes(15)) return LogGameState::Unknown;
+    const auto text = paths::read_text(newest.wstring());
+    if (!text) return LogGameState::Unknown;
+    // Only the tail matters: the last state event is the current state.
+    std::string_view tail(*text);
+    if (tail.size() > 512u * 1024u) tail.remove_prefix(tail.size() - 512u * 1024u);
+    return parse_log_state(tail);
+}
+
 long long window_rank(const WindowFacts& facts) {
     if (!facts.visible || facts.owned || facts.tool) return -1;
     if (facts.iconic) return 1;
@@ -160,7 +227,8 @@ int pick_target(const std::vector<Target>& targets) {
     auto better = [](const Target& a, const Target& b) {
         // A loaded place is a join command line, or a window whose caption is
         // the experience name (the home screen window reads "Roblox").
-        const bool ag = !a.home || a.game_window, bg = !b.home || b.game_window;
+        const bool ag = !a.home || a.game_window || a.in_game_log;
+        const bool bg = !b.home || b.game_window || b.in_game_log;
         if (ag != bg) return ag;
         if (a.has_window != b.has_window) return a.has_window;
         if (a.tray != b.tray) return !a.tray;
@@ -213,7 +281,7 @@ AttachStage attach_stage(const std::vector<Target>& targets) {
         }
         // A join command line or a window titled with the place name means a
         // loaded game; the windowed home copy alone is still the home screen.
-        if (!t.home || t.game_window) {
+        if (!t.home || t.game_window || t.in_game_log) {
             if (t.accessible) return AttachStage::Ready;
             denied = true;
             continue;
@@ -258,6 +326,16 @@ bool looks_like_home_launch(const std::wstring& command_line) {
         L" --play",      L"launchmode:play", L"gameinfo:",   L"roblox-player:",
         L"launchmode:joinexisting", L"+placelaunchid",
     };
+    // The new desktop app opens on its home screen with --app or
+    // launchmode:app; a place can load later in the same process. A deeplink
+    // or place id on the same line is still a join.
+    if (lower.find(L"launchmode:app") != std::wstring::npos) {
+        const bool join = lower.find(L"--deeplink") != std::wstring::npos ||
+                          lower.find(L"placeid=") != std::wstring::npos ||
+                          lower.find(L"gameinfo:") != std::wstring::npos ||
+                          lower.find(L"launchmode:play") != std::wstring::npos;
+        return !join;
+    }
     for (const wchar_t* token : kJoinTokens) {
         if (lower.find(token) != std::wstring::npos) return false;
     }
@@ -369,6 +447,9 @@ std::vector<Target> find_roblox() {
     std::vector<Target> targets;
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     if (!snapshot.valid()) return targets;
+    // The client log knows whether a place is loaded even when the window
+    // title stays "Roblox" or a bootstrapper custom title hides it.
+    const LogGameState log_state = read_roblox_log_state();
 
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
@@ -414,6 +495,12 @@ std::vector<Target> find_roblox() {
             // command line: Bloxstrap/Fishstrap can launch without a token the
             // parser knows, and the old rule then called a loaded game home.
             if (target.game_window) target.home = false;
+            if (log_state == LogGameState::InGame) {
+                target.home = false;
+                target.in_game_log = true;
+            } else if (log_state == LogGameState::Home && !target.game_window) {
+                target.home = true;
+            }
             target.bootstrapper = bootstrapper_kind(target.path);
         }
         targets.push_back(std::move(target));

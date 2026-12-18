@@ -15,6 +15,7 @@
 #include "common/settings_io.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
+#include "common/scripthub.hpp"
 #include "common/transform_history.hpp"
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
@@ -115,6 +116,8 @@ public:
     void preview_queue_history();
     void preview_bookmarks();
     void preview_outline();
+    void preview_environment();
+    void preview_hub();
 
 private:
     void draw_chrome();
@@ -125,6 +128,14 @@ private:
     void draw_console();
     void draw_status_bar();
     void draw_updates_modal();
+    void draw_env_modal();
+    void draw_hub_modal();
+    void draw_rename_modal();
+    void open_hub();
+    void hub_fetch(const std::string& query, bool trending);
+    void hub_run(int index);
+    void hub_view(int index);
+    void hub_save(int index);
     void draw_toasts();
     void draw_theme_popup();
     void draw_encoding_modal();
@@ -258,6 +269,38 @@ private:
     UpdateService updates_;
     bool update_started_ = false;
     bool updates_open_ = false;
+
+    // Environment modal: list of executor globals the attached core reports
+    // from its live global table (Diagnose -> runtime.api / runtime.missing).
+    bool env_open_ = false;
+    bool env_requested_ = false;
+    std::vector<std::string> env_api_;
+    std::vector<std::string> env_missing_;
+    std::string env_identity_;
+
+    // Script hub: RoScripts + ScriptBlox results fetched off the UI thread.
+    bool hub_open_ = false;
+    bool hub_focus_ = false;
+    bool hub_keyless_ = false;
+    bool hub_loading_ = false;
+    std::atomic<bool> hub_done_{false};
+    std::string hub_query_;
+    std::string hub_status_;
+    std::string hub_notice_;
+    int hub_confirm_ = -1;
+    int hub_selected_ = -1;
+    std::vector<hub::Entry> hub_entries_;
+    std::vector<hub::Entry> hub_pending_;
+    std::string hub_pending_status_;
+    std::mutex hub_mutex_;
+    std::thread hub_worker_;
+
+    // Workspace rename modal.
+    bool rename_open_ = false;
+    bool rename_focus_ = false;
+    std::wstring rename_path_;
+    std::string rename_buffer_;
+    std::string rename_status_;
     bool theme_popup_open_ = false;
     std::string last_update_error_;
     bool quit_ = false;

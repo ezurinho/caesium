@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -631,6 +632,27 @@ print("second", target(9, 4))
         if (body) {
             CHECK(body->find("mode") && body->find("mode")->as_string() == "sandbox");
             CHECK(body->find("runtime") && body->find("runtime")->is_object());
+            if (const auto* runtime = body->find("runtime"); runtime && runtime->is_object()) {
+                // Environment panel source: the probe list is read from the live
+                // global table, so executor globals scripts call must be listed.
+                const auto* api = runtime->find("api");
+                CHECK(api && api->is_array());
+                std::vector<std::string> names;
+                if (api && api->is_array()) {
+                    for (const auto& item : api->items()) {
+                        if (item.is_string()) names.push_back(item.as_string());
+                    }
+                }
+                const auto has = [&names](const std::string& name) {
+                    return std::find(names.begin(), names.end(), name) != names.end();
+                };
+                for (const char* required : {"game:HttpGet", "game:HttpGetAsync", "HttpGet", "request",
+                                            "http_request", "syn.request", "syn", "getgenv", "getrenv",
+                                            "loadstring", "hookfunction", "getgc", "getreg", "task.spawn",
+                                            "setclipboard", "writefile", "readfile", "Drawing"}) {
+                    CHECK(has(required));
+                }
+            }
         }
     }
 

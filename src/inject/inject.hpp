@@ -43,6 +43,13 @@ struct Target {
     std::wstring window_title;
     // True when window_title names a loaded place (not empty, not "Roblox").
     bool game_window = false;
+    // True when the Roblox client log's last state event says a place is
+    // loaded (DataModelInit / Joining game). Bloxstrap/Fishstrap can keep the
+    // window title as "Roblox" or a custom one while a game runs, and the new
+    // desktop app runs the place in the same process that opened on home, so
+    // the log is the reliable in-game signal (same source Roblox alt managers
+    // use). Set from read_roblox_log_state().
+    bool in_game_log = false;
     // True for elevated / crash-handler secondary copies whose command line
     // starts with "\??\" (as Roblox alt managers filter out): never a target.
     bool secondary = false;
@@ -66,6 +73,16 @@ bool is_secondary_launch(const std::wstring& command_line);
 // True when a window title names a loaded place: non-empty and not the home
 // screen title "Roblox" (also "Roblox Player"). Case-folded.
 bool looks_like_game_title(const std::wstring& title);
+
+// State read from the Roblox client log: the client writes DataModel init and
+// stop lines (UGCGameController / SurfaceController) as it joins and leaves a
+// place. Last event wins.
+enum class LogGameState { Unknown, Home, InGame };
+LogGameState parse_log_state(std::string_view log_text);
+// Reads the newest Roblox player log under %LOCALAPPDATA% (Roblox, Bloxstrap
+// and Fishstrap logs folders) and parses its last state event. Unknown when no
+// recent log exists.
+LogGameState read_roblox_log_state();
 
 // One top-level window's facts, as read from the window itself. Kept plain so
 // the ranking is a pure function the tests can drive.

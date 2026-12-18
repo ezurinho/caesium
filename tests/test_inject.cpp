@@ -406,3 +406,61 @@ TEST(bootstrappers_and_loaded_game_detection) {
     CHECK(attach_stage(list) == AttachStage::Ready);
     CHECK(pick_target(list) == 1);
 }
+
+TEST(log_state_detects_loaded_place_with_roblox_and_bootstrapper_titles) {
+    using namespace cae::inject;
+    // Real client log lines (Roblox alt managers parse the same markers).
+    const std::string line_home = "2026-12-18T10:00:00.000Z,0.0,0000,0000 [FLog::SingleSurfaceApp] returnToLuaApp: ... App has been initialized, returning from game.";
+    const std::string line_init = "2026-12-18T10:01:00.000Z,0.0,0000,0000 [FLog::UGCGameController] UGCGameController, initialized DataModel(1a2b3c)";
+    const std::string line_start = "2026-12-18T10:01:01.000Z,0.0,0000,0000 [FLog::SurfaceController] SurfaceController[_:1]::start dataModel(1a2b3c)";
+    const std::string line_join = "2026-12-18T10:01:01.000Z,0.0,0000,0000 [FLog::Output] ! Joining game 'abc' place 123 at 1.2.3.4";
+    const std::string line_stop = "2026-12-18T10:05:00.000Z,0.0,0000,0000 [FLog::SurfaceController] SurfaceController[_:1]::stop";
+    const std::string line_pause = "2026-12-18T10:05:00.000Z,0.0,0000,0000 [FLog::SurfaceController] SurfaceController[_:1]::pause dataModel(1a2b3c), view(x), destroyView:1.";
+    const std::string line_disc = "2026-12-18T10:05:00.000Z,0.0,0000,0000 [FLog::Network] Sending disconnect with reason: 0";
+
+    CHECK(parse_log_state("") == LogGameState::Unknown);
+    CHECK(parse_log_state(line_home) == LogGameState::Home);
+    CHECK(parse_log_state(line_init) == LogGameState::InGame);
+    CHECK(parse_log_state(line_start) == LogGameState::InGame);
+    CHECK(parse_log_state(line_join) == LogGameState::InGame);
+    CHECK(parse_log_state(line_stop) == LogGameState::Home);
+    CHECK(parse_log_state(line_pause) == LogGameState::Home);
+    CHECK(parse_log_state(line_disc) == LogGameState::Home);
+    // Last event wins: join then a place load stays in game; leaving returns home.
+    CHECK(parse_log_state(line_home + "\n" + line_join + "\n" + line_init + "\n") == LogGameState::InGame);
+    CHECK(parse_log_state(line_init + "\n" + line_start + "\n" + line_stop + "\n" + line_home) == LogGameState::Home);
+    // A log with only loading noise stays unknown.
+    CHECK(parse_log_state("2026-12-18T10:00:00.000Z [FLog::Output] hello world\n") == LogGameState::Unknown);
+
+    // Home-screen launch forms: the new desktop app starts with --app or
+    // launchmode:app, Bloxstrap/Fishstrap pass the roblox-player URI.
+    CHECK(looks_like_home_launch(L"\"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\v\\RobloxPlayerBeta.exe\" --app --rloc en_us --gloc en_us"));
+    CHECK(looks_like_home_launch(L"RobloxPlayerBeta.exe roblox-player:1+launchmode:app+robloxLocale:en_us"));
+    CHECK(!looks_like_home_launch(L"RobloxPlayerBeta.exe roblox-player:1+launchmode:play+gameinfo:abc"));
+    CHECK(!looks_like_home_launch(L"\"RobloxPlayerBeta.exe\" --app --deeplink roblox://experiences/start?placeId=1"));
+    CHECK(!looks_like_home_launch(L"\"RobloxPlayerBeta.exe\" -player \"roblox://placeId=920587237\""));
+
+    // A title kept as "Roblox" (or a Fishstrap custom title that equals the
+    // home title) is overridden by the log's in-game state.
+    std::vector<Target> list;
+    Target home;
+    home.pid = 50; home.kind = RobloxKind::Player; home.home = true; home.has_window = true;
+    home.window_title = L"Roblox";
+    list.push_back(home);
+    CHECK(attach_stage(list) == AttachStage::HomeOnly);
+    CHECK(pick_target(list) == 0);  // home copy with window is still the best when nothing else exists
+    list[0].in_game_log = true;
+    CHECK(attach_stage(list) == AttachStage::Ready);
+    list.clear();
+    Target tray;
+    tray.pid = 51; tray.kind = RobloxKind::Player; tray.home = false; tray.tray = true; tray.has_window = false;
+    tray.in_game_log = true;
+    list.push_back(tray);
+    // A tray copy is never picked even when the log says a place is loaded.
+    CHECK(pick_target(list) == -1);
+    CHECK(attach_stage(list) == AttachStage::SecondaryOnly);
+    list.push_back(home);
+    list[1].in_game_log = true;
+    CHECK(pick_target(list) == 1);
+    CHECK(attach_stage(list) == AttachStage::Ready);
+}

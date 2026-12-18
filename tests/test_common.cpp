@@ -4,6 +4,7 @@
 #include "common/color.hpp"
 #include "common/complete.hpp"
 #include "common/settings_io.hpp"
+#include "common/scripthub.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
 #include "common/json.hpp"
@@ -911,4 +912,58 @@ TEST(search_across_tabs) {
     CHECK(limited.truncated && limited.matches.size() == 1);
     CHECK(summarize(folded) == "3 matches in 2 tabs");
     CHECK(summarize(find_all(sources, "zzz", false, 100)) == "no matches");
+}
+
+TEST(script_hub_parses_roscripts_and_scriptblox) {
+    using namespace cae::hub;
+    CHECK(trending_url() == "https://api.roscripts.io/v1/scripts/trending");
+    CHECK(scriptblox_search_url("blox fruits") == "https://scriptblox.com/api/script/search?page=1&q=blox%20fruits");
+    CHECK(roscripts_search_url("blade ball") == "https://api.roscripts.io/v1/scripts/search?q=blade%20ball");
+    CHECK(roscripts_detail_url("lst_1") == "https://api.roscripts.io/v1/scripts/lst_1");
+
+    // RoScripts trending body (trimmed from the live API response).
+    const std::string rs = R"JSON({"result":{"max":20,"scripts":[{"id":"lst_f25","shortId":"Z4cuzyI","title":"KEYLESS Perfect AUTO PARRY","description":"d","verified":false,"key":false,"patched":false,"views":264,"game":{"placeId":13772394625,"name":"Blade Ball"}},{"id":"lst_key","title":"Paid script","verified":true,"key":true,"views":10,"game":{"name":"Blox Fruits"}}]}})JSON";
+    std::string error;
+    const auto entries = parse_roscripts(rs, error);
+    CHECK(error.empty());
+    CHECK(entries.size() == 2);
+    if (entries.size() == 2) {
+        CHECK(entries[0].source == "roscripts");
+        CHECK(entries[0].id == "lst_f25");
+        CHECK(entries[0].title == "KEYLESS Perfect AUTO PARRY");
+        CHECK(entries[0].game == "Blade Ball");
+        CHECK(entries[0].keyless);
+        CHECK(!entries[0].verified);
+        CHECK(entries[0].views == 264);
+        CHECK(entries[0].code.empty());
+        CHECK(!entries[1].keyless);
+        CHECK(entries[1].verified);
+        CHECK(summary_line(entries[0]) == "Blade Ball \xc2\xb7 keyless \xc2\xb7 unverified \xc2\xb7 264 views");
+        CHECK(summary_line(entries[1]) == "Blox Fruits \xc2\xb7 key \xc2\xb7 verified \xc2\xb7 10 views");
+        CHECK(filtered(entries, true).size() == 1);
+        CHECK(filtered(entries, false).size() == 2);
+    }
+    // Detail body carries the loadstring.
+    const std::string detail = R"JSON({"result":{"script":{"id":"lst_f25","loadstring":"loadstring(game:HttpGet(\"https://script.roscripts.io/Z4cuzyI\"))()"}}})JSON";
+    CHECK(parse_roscripts_loadstring(detail).find("game:HttpGet") != std::string::npos);
+    CHECK(parse_roscripts_loadstring("{}").empty());
+    CHECK(parse_roscripts("not json", error).empty());
+    CHECK(!error.empty());
+    CHECK(parse_roscripts(R"JSON({"result":{"nope":1}})JSON", error).empty());
+
+    // ScriptBlox search body (trimmed from the live API response).
+    const std::string sb = R"JSON({"result":{"totalPages":38,"scripts":[{"title":"[OP] Horizon Hub","slug":"Blox-Fruits-OP-Horizon-Hub-243345","verified":true,"key":true,"keyless":false,"views":5814,"isPatched":false,"game":{"gameId":2753915549,"name":"Blox Fruits"},"script":"loadstring(game:HttpGet(\"https://scriptblox.com/raw/Blox-Fruits-OP-Horizon-Hub-243345\"))()"}]}})JSON";
+    const auto sbEntries = parse_scriptblox(sb, error);
+    CHECK(error.empty());
+    CHECK(sbEntries.size() == 1);
+    if (sbEntries.size() == 1) {
+        CHECK(sbEntries[0].source == "scriptblox");
+        CHECK(sbEntries[0].id == "Blox-Fruits-OP-Horizon-Hub-243345");
+        CHECK(sbEntries[0].game == "Blox Fruits");
+        CHECK(!sbEntries[0].keyless);
+        CHECK(sbEntries[0].verified);
+        CHECK(sbEntries[0].code.find("loadstring(game:HttpGet") != std::string::npos);
+    }
+    CHECK(parse_scriptblox("{}", error).empty());
+    CHECK(!error.empty());
 }

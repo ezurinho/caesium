@@ -84,7 +84,7 @@ private:
 
     lua_State* state_ = nullptr;
     LogSink sink_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     // Scripts run at executor identity 7 like in the common executors, so
     // HttpGet/request work out of the box; setidentity(2) drops to the game
     // level, where the HTTP helpers refuse.

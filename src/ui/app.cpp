@@ -22,6 +22,8 @@
 #include "common/version.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
+#include "common/http.hpp"
+#include "common/scripthub.hpp"
 #include "common/transform_history.hpp"
 
 #include <TextEditor.h>
@@ -224,6 +226,7 @@ void App::shutdown() {
     save_state();
     disconnect();
     updates_.stop();
+    if (hub_worker_.joinable()) hub_worker_.join();
 }
 
 std::wstring App::core_path() const {
@@ -558,6 +561,30 @@ void App::reader_loop() {
                 queue_advance_pending_ = true;
             } else if (frame->type == proto::MessageType::Diagnostics) {
                 set_result(frame->body, 0.0);
+                // Environment panel source: the core probes its live global
+                // table and sends the available and missing executor names.
+                std::string parse_error;
+                const auto body = json::parse(frame->body, parse_error);
+                std::lock_guard lock(console_mutex_);
+                env_api_.clear();
+                env_missing_.clear();
+                env_identity_.clear();
+                if (body) {
+                    if (const auto* runtime = body->find("runtime"); runtime && runtime->is_object()) {
+                        const auto read_list = [runtime](const char* key, std::vector<std::string>& out) {
+                            if (const auto* list = runtime->find(key); list && list->is_array()) {
+                                for (const auto& item : list->items()) {
+                                    if (item.is_string()) out.push_back(item.as_string());
+                                }
+                            }
+                        };
+                        read_list("api", env_api_);
+                        read_list("missing", env_missing_);
+                        if (const auto* idn = runtime->find("identity"); idn && idn->is_number()) {
+                            env_identity_ = std::to_string(static_cast<int>(idn->as_number()));
+                        }
+                    }
+                }
             }
         }
     }
@@ -585,6 +612,7 @@ void App::connect_pipe(uint32_t pid) {
         return;
     }
 
+    env_requested_ = false;
     {
         std::lock_guard lock(session_mutex_);
         session_.connected = true;
@@ -1354,7 +1382,20 @@ void App::draw_sidebar() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("open %s · right click to queue", script.relative.c_str());
         if (ImGui::BeginPopupContextItem("##ws-script-menu")) {
             if (ImGui::MenuItem("open")) open_path(script.path);
+            const std::wstring copy_path = script.path;
+            const std::string copy_name = script.name;
+            if (ImGui::MenuItem("run now")) {
+                open_path(copy_path);
+                execute();
+            }
             if (ImGui::MenuItem("queue for run")) enqueue_script(script);
+            if (ImGui::MenuItem("rename...")) {
+                rename_path_ = copy_path;
+                rename_buffer_ = copy_name;
+                rename_status_.clear();
+                rename_open_ = true;
+                rename_focus_ = true;
+            }
             ImGui::EndPopup();
         }
         ImGui::PopID();
@@ -1376,6 +1417,12 @@ void App::draw_sidebar() {
     ImGui::SameLine();
     if (ImGui::SmallButton("updates")) updates_open_ = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for a newer release and read the notes");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("hub")) open_hub();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("script hub: RoScripts and ScriptBlox, trending and search");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("env")) env_open_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("environment: which executor functions the core provides");
     if (ImGui::SmallButton(format_on_save_ ? "fmt on save · on" : "fmt on save · off")) {
         format_on_save_ = !format_on_save_;
         touch_state();
@@ -5037,6 +5084,17 @@ void App::frame() {
 
     if (state_save_pending_ && GetTickCount64() - state_change_at_ > 800) save_state();
 
+    // Script hub worker finished: take its results on the UI thread.
+    if (hub_loading_ && hub_done_.load()) {
+        if (hub_worker_.joinable()) hub_worker_.join();
+        {
+            std::lock_guard lock(hub_mutex_);
+            hub_entries_ = std::move(hub_pending_);
+            hub_status_ = std::move(hub_pending_status_);
+        }
+        hub_loading_ = false;
+    }
+
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -5066,6 +5124,9 @@ void App::frame() {
     ImGui::End();
 
     draw_updates_modal();
+    draw_env_modal();
+    draw_hub_modal();
+    draw_rename_modal();
     draw_palette();
     draw_complete();
     draw_goto();
@@ -5265,6 +5326,372 @@ void App::draw_complete() {
     ImGui::End();
     ImGui::PopStyleColor(4);
     if (!open) complete_open_ = false;
+}
+
+
+// ---------------------------------------------------------------------------
+// Environment panel, script hub and workspace rename
+
+void App::draw_env_modal() {
+    if (!env_open_) return;
+    const Theme& theme = active_theme_;
+    if (connected_.load() && !env_requested_) {
+        env_requested_ = true;
+        if (!write_frame(proto::encode(proto::MessageType::Diagnose, ""))) env_requested_ = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(520, 520), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Environment", &env_open_)) {
+        if (!connected_.load()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+            ImGui::TextWrapped("Attach a target first: the environment lists what the core's executor table provides.");
+            ImGui::PopStyleColor();
+            ImGui::End();
+            return;
+        }
+        std::vector<std::string> api;
+        std::vector<std::string> missing;
+        std::string identity;
+        {
+            std::lock_guard lock(console_mutex_);
+            api = env_api_;
+            missing = env_missing_;
+            identity = env_identity_;
+        }
+        if (api.empty() && missing.empty()) {
+            ImGui::TextDisabled("probing the executor table...");
+            ImGui::End();
+            return;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::Text("%d of %d executor functions available%s%s", static_cast<int>(api.size()),
+                    static_cast<int>(api.size() + missing.size()),
+                    identity.empty() ? "" : " \xc2\xb7 identity ", identity.c_str());
+        ImGui::TextWrapped("green = present in the live global table; red = missing (a script that calls it fails).");
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+        ImGui::BeginChild("##envlist", ImVec2(0, 0), false);
+        const ImU32 ok = theme.color(ThemeField::Success);
+        const ImU32 bad = theme.color(ThemeField::Danger);
+        for (const auto& name : missing) {
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(pos.x + 6, pos.y + 8), 3.5f, bad);
+            ImGui::Dummy(ImVec2(16, 16));
+            ImGui::SameLine(0, 6);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(260.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, v4(bad));
+            ImGui::TextUnformatted("missing");
+            ImGui::PopStyleColor();
+        }
+        for (const auto& name : api) {
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(pos.x + 6, pos.y + 8), 3.5f, ok);
+            ImGui::Dummy(ImVec2(16, 16));
+            ImGui::SameLine(0, 6);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(260.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, v4(ok));
+            ImGui::TextUnformatted("ok");
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void App::open_hub() {
+    hub_open_ = true;
+    hub_focus_ = true;
+    if (hub_entries_.empty() && !hub_loading_) hub_fetch(std::string(), true);
+}
+
+void App::hub_fetch(const std::string& query, bool trending) {
+    if (hub_worker_.joinable()) hub_worker_.join();
+    hub_loading_ = true;
+    hub_done_.store(false);
+    hub_selected_ = -1;
+    hub_confirm_ = -1;
+    hub_notice_.clear();
+    hub_status_ = trending ? "loading trending scripts..." : "searching...";
+    hub_worker_ = std::thread([this, query, trending] {
+        std::vector<hub::Entry> out;
+        std::string status;
+        const std::vector<std::wstring> browser = {
+            L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            L"Accept: application/json",
+        };
+        const std::vector<std::wstring> plain = {L"User-Agent: Caesium", L"Accept: application/json"};
+        const auto detail_code = [&](hub::Entry& entry) {
+            if (!entry.code.empty() || entry.source != "roscripts") return;
+            const auto detail = http::get(wide(hub::roscripts_detail_url(entry.id)), plain, 256u * 1024u);
+            if (detail.ok) entry.code = hub::parse_roscripts_loadstring(detail.body);
+        };
+        if (trending || query.empty()) {
+            const auto response = http::get(wide(hub::trending_url()), plain, 2u * 1024u * 1024u);
+            std::string error;
+            if (response.ok) out = hub::parse_roscripts(response.body, error);
+            else error = response.error.empty() ? "http " + std::to_string(response.status) : response.error;
+            int loaded = 0;
+            for (auto& entry : out) {
+                if (loaded >= 12) break;
+                if (entry.code.empty()) {
+                    detail_code(entry);
+                    if (!entry.code.empty()) ++loaded;
+                }
+            }
+            status = out.empty() ? "no trending scripts (" + error + ")"
+                                 : std::to_string(out.size()) + " trending scripts from RoScripts";
+        } else {
+            std::string error;
+            const auto sb = http::get(wide(hub::scriptblox_search_url(query)), browser, 2u * 1024u * 1024u);
+            if (sb.ok) out = hub::parse_scriptblox(sb.body, error);
+            else error = sb.error.empty() ? "http " + std::to_string(sb.status) : sb.error;
+            const auto rs = http::get(wide(hub::roscripts_search_url(query)), plain, 2u * 1024u * 1024u);
+            if (rs.ok) {
+                std::string ignored;
+                auto more = hub::parse_roscripts(rs.body, ignored);
+                int loaded = 0;
+                for (auto& entry : more) {
+                    if (loaded < 6) {
+                        detail_code(entry);
+                        if (!entry.code.empty()) ++loaded;
+                    }
+                    out.push_back(std::move(entry));
+                }
+            }
+            status = out.empty() ? "no results for \"" + query + "\"" + (error.empty() ? "" : " (" + error + ")")
+                                 : std::to_string(out.size()) + " results for \"" + query + "\"";
+        }
+        {
+            std::lock_guard lock(hub_mutex_);
+            hub_pending_ = std::move(out);
+            hub_pending_status_ = std::move(status);
+        }
+        hub_done_.store(true);
+    });
+}
+
+void App::hub_view(int index) {
+    if (index < 0 || index >= static_cast<int>(hub_entries_.size())) return;
+    const hub::Entry entry = hub_entries_[static_cast<size_t>(index)];
+    if (entry.code.empty()) {
+        hub_notice_ = "this listing has no loadstring code; open it on the site";
+        return;
+    }
+    std::string name = entry.title;
+    for (char& ch : name) {
+        if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' ||
+            ch == '<' || ch == '>' || ch == '|') ch = '_';
+    }
+    if (name.size() > 36) name.resize(36);
+    name += ".lua";
+    const int tab = tabs_.add(name, {}, entry.code + "\n");
+    if (tab < 0) {
+        push("warn", "tab limit reached");
+        return;
+    }
+    auto editor = std::make_unique<TextEditor>();
+    apply_editor_palette(*editor, active_theme_);
+    editor->SetText(entry.code + "\n");
+    editors_.insert(editors_.begin() + tab, std::move(editor));
+    select_tab(tab);
+    hub_open_ = false;
+    push("app", "opened " + entry.source + " script: " + entry.title);
+}
+
+void App::hub_save(int index) {
+    if (index < 0 || index >= static_cast<int>(hub_entries_.size())) return;
+    const hub::Entry& entry = hub_entries_[static_cast<size_t>(index)];
+    if (entry.code.empty()) {
+        hub_notice_ = "this listing has no loadstring code to save";
+        return;
+    }
+    std::string name;
+    for (const char ch : entry.title) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+        name.push_back(ok ? ch : '_');
+    }
+    while (name.size() > 1 && name.front() == '_') name.erase(name.begin());
+    if (name.size() > 40) name.resize(40);
+    if (name.empty()) name = "hub_script";
+    name += ".lua";
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(folder), code);
+    std::string error;
+    if (!paths::write_text(paths::join(folder, wide(name)), entry.code + "\n", error)) {
+        hub_notice_ = "save failed: " + error;
+        return;
+    }
+    refresh_workspace_scripts();
+    hub_notice_ = "saved to workspace/" + name;
+    push("app", "hub script saved: workspace/" + name);
+}
+
+void App::hub_run(int index) {
+    if (index < 0 || index >= static_cast<int>(hub_entries_.size())) return;
+    const hub::Entry& entry = hub_entries_[static_cast<size_t>(index)];
+    if (entry.code.empty()) {
+        hub_notice_ = "this listing has no loadstring code; use View or the site";
+        return;
+    }
+    if (!connected_.load()) {
+        hub_notice_ = "attach a target first, then Run";
+        return;
+    }
+    // Unverified scripts need a second click before they touch the target.
+    if (!entry.verified && hub_confirm_ != index) {
+        hub_confirm_ = index;
+        hub_notice_ = "unverified script \"" + entry.title + "\" - click Run again to confirm";
+        return;
+    }
+    hub_confirm_ = -1;
+    hub_view(index);
+    execute();
+}
+
+void App::draw_hub_modal() {
+    if (!hub_open_) return;
+    const Theme& theme = active_theme_;
+    ImGui::SetNextWindowSize(ImVec2(760, 580), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Script hub", &hub_open_)) {
+        if (hub_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            hub_focus_ = false;
+        }
+        ImGui::SetNextItemWidth(-200.0f);
+        if (ImGui::InputTextWithHint("##hub-query", "search scripts (e.g. blox fruits)", &hub_query_,
+                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+            hub_fetch(hub_query_, hub_query_.empty());
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("search", ImVec2(70, 0))) hub_fetch(hub_query_, hub_query_.empty());
+        ImGui::SameLine();
+        if (ImGui::Button("trending", ImVec2(84, 0))) {
+            hub_query_.clear();
+            hub_fetch(std::string(), true);
+        }
+        ImGui::Checkbox("Keyless only", &hub_keyless_);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", hub_loading_ ? "loading..." : hub_status_.c_str());
+        if (!hub_notice_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+            ImGui::TextWrapped("%s", hub_notice_.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::Separator();
+        ImGui::BeginChild("##hub-list", ImVec2(0, 0), false);
+        int shown = 0;
+        for (int i = 0; i < static_cast<int>(hub_entries_.size()); ++i) {
+            const hub::Entry& entry = hub_entries_[static_cast<size_t>(i)];
+            if (hub_keyless_ && !entry.keyless) continue;
+            ++shown;
+            ImGui::PushID(i);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const ImU32 dot = entry.verified ? theme.color(ThemeField::Success)
+                                             : theme.color(ThemeField::Warning);
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(pos.x + 6, pos.y + 9), 3.5f, dot);
+            ImGui::Dummy(ImVec2(16, 18));
+            ImGui::SameLine(0, 4);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(entry.title.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::Text("(%s)", entry.source == "roscripts" ? "RoScripts" : "ScriptBlox");
+            ImGui::PopStyleColor();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 16);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextUnformatted(hub::summary_line(entry).c_str());
+            ImGui::PopStyleColor();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 16);
+            ImGui::BeginDisabled(entry.code.empty());
+            if (ImGui::Button("Run", ImVec2(54, 22))) hub_run(i);
+            ImGui::EndDisabled();
+            ImGui::SameLine(0, 6);
+            ImGui::BeginDisabled(entry.code.empty());
+            if (ImGui::Button("View code", ImVec2(84, 22))) hub_view(i);
+            ImGui::EndDisabled();
+            ImGui::SameLine(0, 6);
+            ImGui::BeginDisabled(entry.code.empty());
+            if (ImGui::Button("Save", ImVec2(60, 22))) hub_save(i);
+            ImGui::EndDisabled();
+            if (entry.verified && !entry.keyless) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("needs key at runtime");
+            }
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+        if (!shown && !hub_loading_) ImGui::TextDisabled("no scripts yet - press trending or search");
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void App::draw_rename_modal() {
+    if (!rename_open_) return;
+    if (ImGui::Begin("Rename script", &rename_open_)) {
+        if (rename_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            rename_focus_ = false;
+        }
+        ImGui::SetNextItemWidth(320.0f);
+        const bool submitted = ImGui::InputText("new name", &rename_buffer_, ImGuiInputTextFlags_EnterReturnsTrue);
+        bool apply = submitted;
+        if (ImGui::Button("rename", ImVec2(90, 26))) apply = true;
+        ImGui::SameLine();
+        if (ImGui::Button("cancel", ImVec2(90, 26))) rename_open_ = false;
+        if (apply) {
+            std::string name = rename_buffer_;
+            while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
+            while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+            const bool bad = name.empty() || name.find('\\') != std::string::npos ||
+                             name.find('/') != std::string::npos || name.find(':') != std::string::npos ||
+                             name.find("..") != std::string::npos || name.find('*') != std::string::npos ||
+                             name.find('?') != std::string::npos || name.find('"') != std::string::npos ||
+                             name.find('<') != std::string::npos || name.find('>') != std::string::npos ||
+                             name.find('|') != std::string::npos;
+            if (bad) {
+                rename_status_ = "invalid name: no folder, drive or special characters";
+            } else {
+                if (name.find('.') == std::string::npos) name += ".lua";
+                const std::filesystem::path old_path(rename_path_);
+                const std::filesystem::path new_path = old_path.parent_path() / wide(name);
+                std::error_code code;
+                if (std::filesystem::exists(new_path, code)) {
+                    rename_status_ = "that name already exists";
+                } else {
+                    std::filesystem::rename(old_path, new_path, code);
+                    if (code) {
+                        rename_status_ = "rename failed: " + code.message();
+                    } else {
+                    const std::string old_utf8 = utf8(rename_path_);
+                    const std::string new_utf8 = utf8(new_path.wstring());
+                    for (auto& tab : tabs_.items()) {
+                        if (tab.path == old_utf8) {
+                            tab.path = new_utf8;
+                            tab.name = utf8(paths::file_name(new_path.wstring()));
+                        }
+                    }
+                    refresh_workspace_scripts();
+                    push("app", "renamed to workspace/" + name);
+                    rename_open_ = false;
+                    rename_status_.clear();
+                    }
+                }
+            }
+        }
+        if (!rename_status_.empty()) ImGui::TextWrapped("%s", rename_status_.c_str());
+        ImGui::TextDisabled("new name inside the same workspace folder");
+    }
+    ImGui::End();
 }
 
 

@@ -672,29 +672,75 @@ ExecResult SandboxRuntime::execute(std::string_view source) {
 }
 
 std::string SandboxRuntime::describe() const {
+    std::lock_guard lock(mutex_);
     json::Value root = json::Value::object();
     root["mode"] = "sandbox";
     root["luau"] = "0.750";
     root["identity"] = identity_;
     root["max_script_bytes"] = 1024 * 1024;
+
+    // Environment panel data: each executor name is probed in the live global
+    // table, so the answer is what a script can really call, not a copy of a
+    // list. Dotted names (game:HttpGet, syn.request, task.spawn) probe the
+    // field of their table; anything missing or not a table is absent.
+    const auto resolved = [this](const char* name) -> bool {
+        if (!state_) return false;
+        const std::string_view full(name);
+        const size_t colon = full.find_first_of(":.");
+        if (colon == std::string_view::npos) {
+            lua_getglobal(state_, name);
+            const bool ok = !lua_isnil(state_, -1);
+            lua_pop(state_, 1);
+            return ok;
+        }
+        const std::string base(full.substr(0, colon));
+        const std::string field(full.substr(colon + 1));
+        lua_getglobal(state_, base.c_str());
+        bool ok = false;
+        if (lua_istable(state_, -1)) {
+            lua_getfield(state_, -1, field.c_str());
+            ok = !lua_isnil(state_, -1);
+            lua_pop(state_, 1);
+        }
+        lua_pop(state_, 1);
+        return ok;
+    };
+    static const char* const kProbe[] = {
+        "game:HttpGet", "game:HttpGetAsync", "game.HttpGet", "HttpGet", "HttpGetAsync",
+        "HttpPost", "request", "http_request", "http_get", "syn.request", "syn",
+        "getgenv", "getrenv", "getgc", "getreg", "loadstring", "hookfunction",
+        "hookmetamethod", "restorefunction", "clonefunction", "checkcaller",
+        "isexecutorclosure", "newcclosure", "identifyexecutor", "getidentity",
+        "setidentity", "getthreadidentity", "setthreadidentity", "getcustomasset",
+        "setclipboard", "toclipboard", "writefile", "appendfile", "readfile", "isfile",
+        "isfolder", "listfiles", "makefolder", "delfile", "delfolder", "loadfile",
+        "dofile", "queue_on_teleport", "getqueuedscripts", "setfpscap", "getfpscap",
+        "getinstances", "getnilinstances", "gethui", "cloneref", "compareinstances",
+        "getcallingscript", "isreadonly", "setreadonly", "firetouchinterest",
+        "fireclickdetector", "fireproximityprompt", "firesignal", "replicatesignal",
+        "getconnections", "getscripts", "getloadedmodules", "getrunningscripts",
+        "getrawmetatable", "setrawmetatable", "getnamecallmethod", "getscripthash",
+        "getscriptbytecode", "decompile", "getsenv", "getcallbackvalue", "setcallback",
+        "sethiddenproperty", "gethiddenproperty", "getrenderproperty", "setrenderproperty",
+        "getmessagehandler", "setmessagehandler", "getscriptclosure", "getscriptfromthread",
+        "isrenderobj", "isscriptable", "setscriptable", "filtergc", "cleardrawcache",
+        "gcFunctions", "gcTables", "getfunctionhash", "base64encode", "base64decode",
+        "lz4compress", "lz4decompress", "compilebytecode", "loadbytecode", "sha384",
+        "Drawing", "WebSocket", "task.wait", "task.spawn", "task.defer", "task.delay",
+        "print", "warn", "tick", "rconsoleprint", "rconsolecreate", "rconsoleshow",
+        "rconsolehide", "rconsoleclear", "rconsoledestroy", "rconsolename",
+        "rconsoleinfo", "rconsolewarn", "rconsoleerr", "rconsoleinput", "consoleprint",
+        "game", "workspace", "Instance", "loadstring", "require",
+    };
+    root["identity"] = identity_;
     json::Value api = json::Value::array();
-    for (const char* name : {"print", "warn", "HttpGet", "request", "http_request", "syn", "loadstring", "getgenv",
-                             "game:HttpGet", "game:HttpGetAsync",
-                             "getrenv", "getidentity", "setidentity", "getthreadidentity",
-                             "setthreadidentity", "identifyexecutor", "checkcaller", "islclosure",
-                             "iscclosure", "newcclosure", "setclipboard", "toclipboard", "tick",
-                             "writefile", "appendfile", "readfile", "isfile", "isfolder",
-                             "listfiles", "makefolder", "delfile", "delfolder", "loadfile",
-                             "dofile", "rconsoleprint", "rconsoleinfo", "rconsolewarn",
-                             "rconsoleerr", "rconsoleclear", "task.wait", "task.spawn",
-                             "task.defer", "task.delay", "game", "workspace", "Instance",
-                             "cloneref", "compareinstances", "getinstances", "getnilinstances",
-                             "gethui", "getcallingscript", "isreadonly", "setreadonly",
-                             "queue_on_teleport", "getqueuedscripts", "setfpscap", "getfpscap",
-                             "firetouchinterest"}) {
-        api.push_back(name);
+    json::Value missing = json::Value::array();
+    for (const char* name : kProbe) {
+        if (resolved(name)) api.push_back(name);
+        else missing.push_back(name);
     }
     root["api"] = std::move(api);
+    root["missing"] = std::move(missing);
     return json::dump(root, true);
 }
 

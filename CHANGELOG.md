@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.0 - 2026-12-18
+
+- **Loaded-game detection from the Roblox client log.** `src/inject/inject.cpp`: `parse_log_state` reads the last DataModel / returnToLuaApp / disconnect line; `read_roblox_log_state` scans the newest Roblox, Bloxstrap and Fishstrap log. A loaded place now counts as in game even when the window title stays "Roblox" or is a custom Fishstrap title. `looks_like_home_launch` also treats `launchmode:app` as home unless a deeplink/placeId/gameinfo is present.
+- **Environment panel.** `SandboxRuntime::describe` probes the live global table; `api` lists what scripts can really call and `missing` lists the gaps. The sidebar `env` button opens the Environment window with ok/missing rows.
+- **Script hub.** `common/scripthub.cpp` parses RoScripts (trending/search/detail loadstring) and ScriptBlox (search, inline loadstring); the sidebar `hub` button opens the hub window with Search, Trending, Keyless only, Run, View code and Save; unverified scripts need a second click.
+- **Workspace rename and run now.** Right click a workspace script: `rename...` (validated, renames the file and updates open tabs) and `run now`.
+- **docs/SUNC.md** lists the probed functions and gaps honestly; the official in-game sUNC test was not run here.
+- **Update check verified** with `scripts/verify-update.py` against the live v0.31.0 release (assets, checksum, newer compare).
+
 ## 0.31.0 - 2026-12-18
 
 - **Scripts run at executor identity 7.** `src/core/sandbox_runtime.hpp`: the sandbox default identity is now 7 (the level real executors give scripts), so `HttpGet` and `request` work without calling `setidentity(7)` first; `setidentity(2)` still drops to the game level and makes them refuse.
