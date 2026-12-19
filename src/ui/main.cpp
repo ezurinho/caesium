@@ -444,6 +444,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hub();
             draw(3);
             if (!capture(L"-hub")) ++failures;
+            // Settings modal: every setting behind the gear, reachable in Simple.
+            app.preview_settings();
+            draw(4);
+            if (!capture(L"-settings")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

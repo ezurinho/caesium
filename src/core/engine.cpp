@@ -39,14 +39,26 @@ bool Engine::initialize(std::string& error) {
         send_log(level, text);
     };
 
-    if (GetModuleHandleW(L"RobloxPlayerBeta.dll")) {
+    // The host is Roblox when one of its client modules is loaded, or when the
+    // host executable lives under a Roblox install folder. Checking modules
+    // alone missed builds whose module is named differently (RobloxPlayer.dll)
+    // and silently ran the game process in Sandbox mode.
+    const bool roblox_module = GetModuleHandleW(L"RobloxPlayerBeta.dll") ||
+                               GetModuleHandleW(L"RobloxPlayer.dll") ||
+                               GetModuleHandleW(L"RobloxApp.dll");
+    wchar_t host_path[MAX_PATH * 2] = {};
+    const DWORD host_size = GetModuleFileNameW(
+        nullptr, host_path, static_cast<DWORD>(sizeof(host_path) / sizeof(host_path[0])));
+    std::wstring host_lower(host_size ? host_path : L"");
+    for (wchar_t& c : host_lower) {
+        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+    }
+    const bool roblox_path = host_lower.find(L"\\roblox\\versions\\") != std::wstring::npos ||
+                             (host_lower.find(L"\\windowsapps\\") != std::wstring::npos &&
+                              host_lower.find(L"roblox") != std::wstring::npos);
+    if (roblox_module || roblox_path) {
         mode_ = CoreMode::Player;
-        std::string bridge_error;
-        if (bridge_.initialize(bridge_error)) {
-            file_log_.info("player bridge ready");
-        } else {
-            file_log_.error("player bridge: " + bridge_error);
-        }
+        file_log_.info("player host detected; pipe opens first, bridge comes up on first run");
     } else {
         mode_ = CoreMode::Sandbox;
     }
@@ -177,6 +189,14 @@ void Engine::handle_execute(std::string_view source) {
     ExecResult result;
     if (mode_ == CoreMode::Sandbox) {
         result = sandbox_.execute(source);
+    } else if (!ensure_bridge()) {
+        json::Value body = json::Value::object();
+        body["ok"] = false;
+        body["ms"] = 0.0;
+        body["mode"] = mode_name(mode_);
+        body["error"] = "player bridge unavailable: " + bridge_error_;
+        send_json(proto::MessageType::Result, json::dump(body));
+        return;
     } else {
         result = bridge_.execute(source);
     }
@@ -187,6 +207,20 @@ void Engine::handle_execute(std::string_view source) {
     body["mode"] = mode_name(mode_);
     if (!result.ok) body["error"] = result.error;
     send_json(proto::MessageType::Result, json::dump(body));
+}
+
+bool Engine::ensure_bridge() {
+    if (bridge_attempted_) return bridge_ready_;
+    bridge_attempted_ = true;
+    std::string error;
+    bridge_ready_ = bridge_.initialize(error);
+    if (bridge_ready_) {
+        file_log_.info("player bridge ready");
+    } else {
+        bridge_error_ = error;
+        file_log_.error("player bridge: " + error);
+    }
+    return bridge_ready_;
 }
 
 std::string Engine::hello_json() const {

@@ -82,15 +82,18 @@ std::vector<Theme> build_themes() {
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xDCE6EA);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7FD6E8);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7FD6E8);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x101418);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x182128, 110);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x0B0F14);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x16222C, 120);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF07178);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x35D6C0, 40);
         // Ink dark with a teal accent: the house default, matched to the icon.
-        list.push_back(make_theme("carbon", "carbon", true, 0x101418, 0x151A1F, 0x1B2229,
-                                  0x222B33, 0x243039, 0x33424E, 0xDCE6EA, 0x8FA2AC, 0x56707C,
-                                  0x35D6C0, 0x5AE6D2, 0x061614, 0x1F2A31, 0x28363F, 0x31434E,
-                                  0x214C4E, 0x5DD39E, 0xE9B454, 0xF07178, syntax));
+        // Ink dark with a teal accent: the house default, matched to the icon.
+        // 0.34.0 deepens the well and lifts the accent/hover steps so panels,
+        // buttons and focus states separate without extra borders.
+        list.push_back(make_theme("carbon", "carbon", true, 0x0B0F14, 0x10161D, 0x18202A,
+                                  0x1E2833, 0x25313D, 0x35485A, 0xE4EDF2, 0x93A6B2, 0x5C7386,
+                                  0x2EE6C8, 0x66F4DD, 0x041512, 0x1A2530, 0x223240, 0x2B4052,
+                                  0x1E4A50, 0x4FD69C, 0xF2C14E, 0xFF6B7D, syntax));
     }
     {
         auto syntax = base_palette(rgb(0x7CB7FF), rgb(0xFFD479), rgb(0x9ECE6A), rgb(0x7F93B5),

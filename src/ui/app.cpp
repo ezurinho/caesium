@@ -598,20 +598,42 @@ void App::reader_loop() {
     push("app", "disconnected");
 }
 
-void App::connect_pipe(uint32_t pid) {
+std::string pipe_error_hint(DWORD error) {
+    switch (error) {
+        case ERROR_FILE_NOT_FOUND:
+            return "the core has not opened its pipe yet";
+        case ERROR_ACCESS_DENIED:
+            return "access denied: the game runs at a higher integrity level or in a container";
+        case ERROR_PIPE_BUSY:
+            return "all pipe instances are busy";
+        case ERROR_BROKEN_PIPE:
+        case ERROR_PIPE_NOT_CONNECTED:
+            return "the core closed the pipe";
+        default:
+            return "Windows error " + std::to_string(error);
+    }
+}
+
+void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
     stop_reader();
     DWORD error = 0;
     const std::wstring name = pipe::name_for(L"workspace", pid);
-    pipe_ = pipe::connect(name, 6000, &error);
+    pipe_ = pipe::connect(name, timeout_ms, &error);
     if (!pipe::valid(pipe_)) {
+        pending_core_error_ = pipe_error_hint(error);
         {
             std::lock_guard lock(session_mutex_);
             session_.connected = false;
-            session_.error = "pipe connect failed (GetLastError=" + std::to_string(error) + ")";
+            session_.error = "pipe connect failed (GetLastError=" + std::to_string(error) + "): " +
+                             pending_core_error_;
         }
-        push("error", "could not reach the core pipe for pid " + std::to_string(pid));
+        if (!quiet) {
+            push("error", "could not reach the core pipe for pid " + std::to_string(pid) + " - " +
+                              pending_core_error_);
+        }
         return;
     }
+    pending_core_pid_ = 0;
 
     env_requested_ = false;
     {
@@ -626,6 +648,22 @@ void App::connect_pipe(uint32_t pid) {
     connected_ = true;
     reader_ = std::thread([this] { reader_loop(); });
     push("app", "attached to pid " + std::to_string(pid));
+}
+
+void App::retry_pending_core() {
+    if (pending_core_pid_ == 0 || connected_.load()) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - pending_core_at_ > 45000) {
+        const uint32_t pid = pending_core_pid_;
+        pending_core_pid_ = 0;
+        attach_status_ = "core pipe timeout";
+        push("error", "core did not answer for pid " + std::to_string(pid) + " after 45 s - " +
+                          pending_core_error_ + "; press attach again or use sandbox");
+        return;
+    }
+    if (now - pending_core_last_try_ < 400) return;
+    pending_core_last_try_ = now;
+    connect_pipe(pending_core_pid_, 150, true);
 }
 
 void App::stop_reader() {
@@ -647,6 +685,7 @@ bool App::write_frame(std::string frame) {
 }
 
 void App::disconnect() {
+    pending_core_pid_ = 0;
     stop_reader();
     if (!run_queue_.jobs.empty()) queue_clear();
     std::lock_guard lock(session_mutex_);
@@ -696,10 +735,35 @@ bool App::attach_roblox() {
     for (int attempt = 1; attempt <= kAttachTries; ++attempt) {
         const auto& target = targets_[static_cast<size_t>(pick)];
         selected_target_ = pick;
+        // A previous attach may have loaded the core and only missed the pipe
+        // (slow load, old timeout). Injecting again would just bump the DLL
+        // refcount without running DllMain, so connect to the existing core.
+        std::string loaded_error;
+        if (inject::module_loaded(target.pid, core_path(), loaded_error)) {
+            attach_status_.clear();
+            wait_started_ = 0;
+            connect_pipe(target.pid, 3000);
+            if (!connected_.load()) {
+                pending_core_pid_ = target.pid;
+                pending_core_at_ = GetTickCount64();
+                pending_core_last_try_ = 0;
+                push("warn", "core already loaded in pid " + std::to_string(target.pid) +
+                                  " - waiting for its pipe");
+            }
+            return true;
+        }
         if (inject::inject(target.pid, core_path(), error)) {
             attach_status_.clear();
             wait_started_ = 0;
-            connect_pipe(target.pid);
+            push("app", "core injected into pid " + std::to_string(target.pid) + "; waiting for its pipe");
+            connect_pipe(target.pid, 15000);
+            if (!connected_.load()) {
+                pending_core_pid_ = target.pid;
+                pending_core_at_ = GetTickCount64();
+                pending_core_last_try_ = 0;
+                push("warn", "core pipe not up yet for pid " + std::to_string(target.pid) +
+                                  " - still trying for 45 s on " + pending_core_error_);
+            }
             return true;
         }
         if (!inject::is_retryable_inject_error(error) || attempt == kAttachTries) break;
@@ -1013,11 +1077,14 @@ void App::draw_chrome() {
     ImGui::TextUnformatted("CAESIUM");
     ImGui::PopStyleColor();
     if (!compact) {
-        ImGui::SameLine();
-        ImGui::SetCursorPosY(22);
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-        ImGui::Text("workspace %s", version());
-        ImGui::PopStyleColor();
+        // Version as a small pill: reads as a build tag instead of loose text.
+        const std::string tag = std::string("v") + version();
+        const float pill_w = ImGui::CalcTextSize(tag.c_str()).x + 16.0f;
+        draw->AddRectFilled(ImVec2(origin.x + 112, origin.y + 17),
+                            ImVec2(origin.x + 112 + pill_w, origin.y + 35),
+                            theme.color(ThemeField::SurfaceRaised), 9.0f);
+        draw->AddText(ImVec2(origin.x + 120, origin.y + 19), theme.color(ThemeField::Accent),
+                      tag.c_str());
     }
 
     // Everything right of the wordmark is laid out from the right edge in, so
@@ -1029,10 +1096,33 @@ void App::draw_chrome() {
     if (ImGui::Button("-", ImVec2(28, 28))) ShowWindow(window_, SW_MINIMIZE);
     right -= 28.0f + 8.0f;
 
-    const float theme_width = compact ? 56.0f : 70.0f;
+    // Settings gear: one entry point to every setting, in Simple and Advanced.
+    const float theme_width = compact ? 40.0f : 104.0f;
     ImGui::SetCursorPos(ImVec2(right - theme_width, top));
-    if (ImGui::Button("theme", ImVec2(theme_width, 28))) ImGui::OpenPopup("##themes");
-    draw_theme_popup();
+    {
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##settings-open", ImVec2(theme_width, 28))) settings_open_ = true;
+        const bool hovered = ImGui::IsItemHovered();
+        const ImU32 ink = hovered ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim);
+        ImDrawList* gear = ImGui::GetWindowDrawList();
+        gear->AddRectFilled(pos, ImVec2(pos.x + theme_width, pos.y + 28),
+                            theme.color(hovered ? ThemeField::SurfaceHover : ThemeField::SurfaceRaised),
+                            8.0f);
+        // Eight teeth around a ring: reads as a gear at 16 px without a font glyph.
+        const ImVec2 c(pos.x + 16, pos.y + 14);
+        for (int tooth = 0; tooth < 8; ++tooth) {
+            const float angle = static_cast<float>(tooth) * 3.14159265f / 4.0f;
+            const ImVec2 a(c.x + std::cos(angle) * 4.2f, c.y + std::sin(angle) * 4.2f);
+            const ImVec2 b(c.x + std::cos(angle) * 6.6f, c.y + std::sin(angle) * 6.6f);
+            gear->AddLine(a, b, ink, 2.2f);
+        }
+        gear->AddCircle(c, 4.0f, ink, 20, 1.9f);
+        gear->AddCircleFilled(c, 1.5f, ink);
+        if (!compact) {
+            gear->AddText(ImVec2(pos.x + 30, pos.y + 6), ink, "settings");
+        }
+        if (hovered) ImGui::SetTooltip("settings: theme, RGB, editor, output, session, tools, shortcuts, updates");
+    }
     right -= theme_width + 8.0f;
 
     // The update chip exists only when a newer release is really there. Idle,
@@ -1245,13 +1335,175 @@ void App::draw_theme_popup() {
     }
 }
 
+void App::draw_settings_modal() {
+    if (settings_open_) {
+        ImGui::OpenPopup("##settings-modal");
+        settings_open_ = false;
+    }
+    const Theme& theme = active_theme_;
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(720.0f, viewport->WorkSize.x - 24.0f);
+    ImGui::SetNextWindowSize(ImVec2(width, std::min(620.0f, viewport->WorkSize.y - 24.0f)),
+                             ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18, 14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, color_of(theme, ThemeField::Surface));
+    if (ImGui::BeginPopupModal("##settings-modal", nullptr, ImGuiWindowFlags_NoTitleBar |
+                                                             ImGuiWindowFlags_NoResize |
+                                                             ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted("Settings");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::Text("caesium %s", version());
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 82.0f);
+        if (ImGui::Button("close", ImVec2(64, 26))) ImGui::CloseCurrentPopup();
+        ImGui::Separator();
+
+        ImGui::BeginChild("##settings-scroll", ImVec2(0, 0), false);
+        // Rows wrap when the modal is narrow (390 px capture): a SameLine is
+        // only issued when the next item still fits on the current line.
+        const float wrap_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        const auto wrap = [wrap_edge](float needed) {
+            if (ImGui::GetItemRectMax().x + needed <= wrap_edge) ImGui::SameLine();
+        };
+        draw_section_label(theme, "appearance");
+        const auto& list = themes();
+        for (size_t i = 0; i < list.size(); ++i) {
+            const Theme& item = list[i];
+            ImGui::PushID(static_cast<int>(i));
+            const bool selected = static_cast<int>(i) == theme_index_;
+            ImGui::PushStyleColor(ImGuiCol_Text, v4(item.color(ThemeField::Accent)));
+            const std::string theme_label = std::string(selected ? "● " : "○ ") + item.name;
+            if (ImGui::Button(theme_label.c_str(), ImVec2(0, 26))) {
+                theme_index_ = static_cast<int>(i);
+                apply_current_theme();
+                touch_state();
+            }
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+            if (i + 1 < list.size()) wrap(ImGui::CalcTextSize(item.name.c_str()).x + 54.0f);
+        }
+        if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
+            apply_current_theme();
+            touch_state();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
+        if (ImGui::Checkbox("simple mode", &simple_mode_)) touch_state();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Simple hides the sidebar; Advanced shows the full workspace");
+
+        ImGui::Dummy(ImVec2(0, 4));
+        draw_section_label(theme, "editor");
+        if (ImGui::Button("font -", ImVec2(70, 24))) zoom_font(-1);
+        wrap(110.0f);
+        ImGui::Text("size %d", font_size_);
+        wrap(100.0f);
+        if (ImGui::Button("font +", ImVec2(70, 24))) zoom_font(1);
+        wrap(84.0f);
+        if (ImGui::Button("reset", ImVec2(64, 24))) reset_font();
+        if (ImGui::Checkbox("format on save", &format_on_save_)) touch_state();
+        wrap(150.0f);
+        if (ImGui::Checkbox("autosave", &autosave_enabled_)) touch_state();
+        wrap(180.0f);
+        if (ImGui::Checkbox("auto-execute", &autoexec_enabled_)) touch_state();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run %%APPDATA%%\\Caesium\\autoexec scripts when a session attaches");
+
+        ImGui::Dummy(ImVec2(0, 4));
+        draw_section_label(theme, "output");
+        ImGui::Checkbox("follow", &follow_);
+        wrap(110.0f);
+        ImGui::Checkbox("print", &filter_print_);
+        wrap(110.0f);
+        ImGui::Checkbox("warn", &filter_warn_);
+        wrap(110.0f);
+        ImGui::Checkbox("error", &filter_error_);
+        wrap(110.0f);
+        ImGui::Checkbox("app", &filter_app_);
+
+        ImGui::Dummy(ImVec2(0, 4));
+        draw_section_label(theme, "session");
+        if (connected_.load()) {
+            if (ImGui::Button("disconnect", ImVec2(110, 26))) disconnect();
+        } else {
+            if (ImGui::Button("attach Roblox", ImVec2(110, 26))) attach_roblox();
+            wrap(130.0f);
+            if (ImGui::Button("sandbox", ImVec2(90, 26))) attach_sandbox();
+            wrap(170.0f);
+            if (ImGui::Button("wait game (60 s)", ImVec2(130, 26))) {
+                wait_started_ = GetTickCount64();
+                attach_status_.clear();
+                push("app", "waiting for the game to load (60 s)");
+            }
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        if (connected_.load())
+            ImGui::TextUnformatted("attached");
+        else if (pending_core_pid_ != 0)
+            ImGui::Text("injected into pid %u · waiting for the core pipe", pending_core_pid_);
+        else
+            ImGui::TextWrapped("not attached · sandbox runs locally, attach uses the game");
+        if (!attach_status_.empty()) ImGui::TextWrapped("%s", attach_status_.c_str());
+        ImGui::PopStyleColor();
+
+        ImGui::Dummy(ImVec2(0, 4));
+        draw_section_label(theme, "tools");
+        if (ImGui::Button("Script Hub", ImVec2(96, 26))) open_hub();
+        wrap(150.0f);
+        if (ImGui::Button("Environment", ImVec2(100, 26))) env_open_ = true;
+        wrap(130.0f);
+        if (ImGui::Button("Presets", ImVec2(80, 26))) open_presets();
+        wrap(130.0f);
+        if (ImGui::Button("History", ImVec2(80, 26))) open_history();
+        wrap(120.0f);
+        if (ImGui::Button("Stats", ImVec2(70, 26))) open_stats();
+        if (ImGui::Button("Updates", ImVec2(96, 26))) {
+            updates_open_ = true;
+            ImGui::CloseCurrentPopup();
+        }
+        wrap(170.0f);
+        if (ImGui::Button("export settings", ImVec2(120, 26))) export_settings();
+        wrap(170.0f);
+        if (ImGui::Button("import settings", ImVec2(120, 26))) import_settings();
+
+        ImGui::Dummy(ImVec2(0, 4));
+        draw_section_label(theme, "shortcuts");
+        static const char* const kShortcuts[][2] = {
+            {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+T", "new tab"},
+            {"Ctrl+W", "close tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+F", "find"},
+            {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
+            {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Shift+R", "attach Roblox"},
+            {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
+        };
+        for (const auto& row : kShortcuts) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextUnformatted(row[0]);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(120);
+            ImGui::TextUnformatted(row[1]);
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
 // ---------------------------------------------------------------------------
 // Sidebar
 
 void App::draw_sidebar() {
     const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
-    ImGui::BeginChild("##sidebar", ImVec2(238, 0), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("##sidebar", ImVec2(252, 0), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::GetWindowDrawList()->AddLine(
+        ImVec2(ImGui::GetWindowPos().x + 251, ImGui::GetWindowPos().y),
+        ImVec2(ImGui::GetWindowPos().x + 251, ImGui::GetWindowPos().y + ImGui::GetWindowHeight()),
+        theme.color(ThemeField::Border), 1.0f);
 
     ImGui::Dummy(ImVec2(0, 10));
     ImGui::Indent(14);
@@ -1281,12 +1533,20 @@ void App::draw_sidebar() {
     const std::string wait_text = waiting
         ? inject::wait_line(inject::wait_remaining_ms(static_cast<int>(GetTickCount64() - wait_started_)))
         : std::string();
+    const bool pending_core = pending_core_pid_ != 0 && !connected_.load();
+    const std::string core_wait_text = pending_core
+        ? "waiting for core · " +
+              std::to_string(std::max<int>(0, 45 - static_cast<int>((GetTickCount64() - pending_core_at_) / 1000))) +
+              "s"
+        : std::string();
     ImGui::SetCursorScreenPos(ImVec2(card.x + 12, card.y + 30));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     if (connected_.load()) {
         ImGui::Text("pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
     } else if (waiting && !wait_text.empty()) {
         ImGui::TextUnformatted(wait_text.c_str());
+    } else if (pending_core) {
+        ImGui::TextUnformatted(core_wait_text.c_str());
     } else if (targets_.empty()) {
         ImGui::TextUnformatted("Roblox Player is not running");
     } else if (home_only_targets()) {
@@ -1305,6 +1565,8 @@ void App::draw_sidebar() {
                     copy.core_version.empty() ? "?" : copy.core_version.c_str());
     } else if (waiting) {
         ImGui::TextUnformatted("attaches when a place loads");
+    } else if (pending_core) {
+        ImGui::Text("injected into pid %u", pending_core_pid_);
     } else if (targets_.empty()) {
         ImGui::TextUnformatted("open RobloxPlayerBeta.exe first");
     } else if (home_only_targets()) {
@@ -1341,6 +1603,8 @@ void App::draw_sidebar() {
     if (ImGui::Button("new tab", ImVec2(ImGui::GetContentRegionAvail().x - 20.0f, 28))) {
         new_tab();
     }
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 20.0f);
+    ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_, sizeof(script_filter_));
     ImGui::Dummy(ImVec2(0, 2));
     for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
         EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
@@ -1366,14 +1630,21 @@ void App::draw_sidebar() {
     if (GetTickCount64() - last_scripts_scan_ > 2500) refresh_workspace_scripts();
     ImGui::Dummy(ImVec2(0, 4));
     draw_section_label(theme, ("workspace · " + std::to_string(workspace_scripts_.size())).c_str());
-    ImGui::BeginChild("##ws-scripts", ImVec2(0, 74), false);
+    ImGui::BeginChild("##ws-scripts", ImVec2(0, 112), false);
     if (workspace_scripts_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
         ImGui::TextUnformatted("no .lua scripts yet");
         ImGui::PopStyleColor();
     }
+    std::string filter = script_filter_;
+    for (char& ch : filter) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
         const auto& script = workspace_scripts_[i];
+        if (!filter.empty()) {
+            std::string relative = script.relative;
+            for (char& ch : relative) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (relative.find(filter) == std::string::npos) continue;
+        }
         ImGui::PushID(static_cast<int>(1000 + i));
         if (ImGui::Selectable(script.relative.c_str(), false,
                               ImGuiSelectableFlags_AllowOverlap,
@@ -1390,6 +1661,44 @@ void App::draw_sidebar() {
                 execute();
             }
             if (ImGui::MenuItem("queue for run")) enqueue_script(script);
+            if (ImGui::MenuItem("save")) {
+                open_path(copy_path);
+                save_script(false);
+            }
+            if (ImGui::MenuItem("duplicate")) {
+                std::filesystem::path source(copy_path);
+                std::filesystem::path target = source.parent_path() /
+                    (source.stem().wstring() + L"-copy" + source.extension().wstring());
+                for (int n = 2; n < 100 && std::filesystem::exists(target); ++n) {
+                    target = source.parent_path() /
+                        (source.stem().wstring() + L"-copy" + std::to_wstring(n) +
+                         source.extension().wstring());
+                }
+                std::error_code copy_error;
+                if (std::filesystem::copy_file(source, target, copy_error)) {
+                    push("app", "duplicated to " + inject::wide_to_utf8(target.filename().wstring()));
+                    last_scripts_scan_ = 0;
+                } else {
+                    push("error", "could not duplicate the script");
+                }
+            }
+            if (ImGui::MenuItem(pending_delete_path_ == copy_path ? "delete (click again to confirm)"
+                                                                    : "delete")) {
+                // Two-step: the first click arms the entry, the second removes it.
+                if (pending_delete_path_ == copy_path) {
+                    std::error_code remove_error;
+                    if (std::filesystem::remove(copy_path, remove_error)) {
+                        push("app", "deleted " + script.relative);
+                        last_scripts_scan_ = 0;
+                    } else {
+                        push("error", "could not delete " + script.relative);
+                    }
+                    pending_delete_path_.clear();
+                } else {
+                    pending_delete_path_ = copy_path;
+                    toast("right click > delete again to confirm", false, 3200);
+                }
+            }
             if (ImGui::MenuItem("rename...")) {
                 rename_path_ = copy_path;
                 rename_buffer_ = copy_name;
@@ -5118,6 +5427,7 @@ void App::frame() {
     // workspace, so a one-time scan at startup would hide it forever.
     poll_targets();
     drain_actions();
+    retry_pending_core();
     if (queue_advance_pending_.exchange(false) && run_queue_.active) {
         const cae::runqueue::Job* done = cae::runqueue::current_job(run_queue_);
         const std::string done_name = done ? done->name : std::string();
@@ -5191,6 +5501,7 @@ void App::frame() {
     draw_status_bar();
     ImGui::End();
 
+    draw_settings_modal();
     draw_updates_modal();
     draw_env_modal();
     draw_hub_modal();

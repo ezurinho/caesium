@@ -69,6 +69,7 @@ public:
     void set_data_root(std::wstring root) { data_root_ = std::move(root); }
     void preview_theme(const std::string& id);
     void preview_mode(bool simple) { simple_mode_ = simple; }
+    void preview_settings() { settings_open_ = true; }
     void preview_completion() { complete_open_at_cursor(); }
     void preview_replace() {
         complete_open_ = false;
@@ -182,7 +183,9 @@ private:
     // Session.
     void poll_targets();
     bool home_only_targets() const;
-    void connect_pipe(uint32_t pid);
+    void connect_pipe(uint32_t pid, int timeout_ms = 15000, bool quiet = false);
+    void retry_pending_core();
+    void draw_settings_modal();
     void reader_loop();
     void stop_reader();
     bool write_frame(std::string frame);
@@ -300,6 +303,16 @@ private:
     std::thread hub_worker_;
 
     // Workspace rename modal.
+    // After a successful inject the core can take a few seconds to map and
+    // open its pipe. The UI keeps trying in the background for 45 s instead
+    // of failing once and leaving RUN dead.
+    uint32_t pending_core_pid_ = 0;
+    ULONGLONG pending_core_at_ = 0;
+    ULONGLONG pending_core_last_try_ = 0;
+    std::string pending_core_error_;
+    bool settings_open_ = false;
+    char script_filter_[64] = "";
+    std::wstring pending_delete_path_;
     bool rename_open_ = false;
     bool rename_focus_ = false;
     std::wstring rename_path_;

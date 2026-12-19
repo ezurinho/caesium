@@ -607,6 +607,16 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
             error = "LoadLibraryW returned NULL; the DLL failed to load or a dependency is missing";
             break;
         }
+        // A non-zero exit code also comes back when the game's anti-tamper
+        // unloads the module right after LoadLibrary, or when the DLL was
+        // already resident (the call only bumps the refcount and DllMain does
+        // not run again, so no engine starts). Check the module list so the
+        // workspace reports the real reason instead of "core pipe timeout".
+        std::string after_error;
+        if (!module_loaded(pid, dll_path, after_error) && after_error.empty()) {
+            error = "the DLL was accepted then unloaded immediately (refused by the game)";
+            break;
+        }
         ok = true;
     } while (false);
 

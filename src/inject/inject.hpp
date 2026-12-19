@@ -175,6 +175,11 @@ std::string wide_to_utf8(const std::wstring& text);
 
 // Fixed text for the UI when no Roblox Player process exists. English and
 // explicit: it names the executable the user has to open.
+// True when a module with the same file name as dll_path is loaded in pid.
+// Returns false with an empty error when the module is not loaded; a non-empty
+// error means the module list could not be read.
+bool module_loaded(uint32_t pid, const std::wstring& dll_path, std::string& error);
+
 const char* const kNoRobloxHint = "Roblox Player is not running - open RobloxPlayerBeta.exe first";
 
 // Shown instead of kNoRobloxHint when the new desktop app is open on its home

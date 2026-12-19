@@ -25,6 +25,7 @@ public:
 
 private:
     bool read_frame(proto::Frame& frame, std::string& error);
+    bool ensure_bridge();
     void send(proto::MessageType type, std::string_view body);
     void send_json(proto::MessageType type, const std::string& text);
     void send_log(std::string_view level, std::string_view text);
@@ -42,6 +43,12 @@ private:
     FileLog file_log_;
     std::wstring log_path_;
     ULONGLONG started_at_ = 0;
+    // The player bridge scans RobloxPlayerBeta.dll for signatures. That scan
+    // must not delay the pipe: the workspace connects to the pipe first and
+    // the bridge comes up on the first execute, with its own error text.
+    bool bridge_attempted_ = false;
+    bool bridge_ready_ = false;
+    std::string bridge_error_;
 };
 
 } // namespace cae

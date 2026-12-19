@@ -1,12 +1,21 @@
 #include "common/pipe.hpp"
 
 #include <chrono>
+#include <sddl.h>
 #include <thread>
 
 namespace cae::pipe {
 
 namespace {
 constexpr DWORD kBufferSize = 64u * 1024u;
+
+// The default pipe DACL gives Everyone read access only. The injected core
+// needs a duplex pipe: Roblox Store/MSIX builds and low-integrity hosts run in
+// an AppContainer, so the server grants full access to Everyone and to ALL
+// APPLICATION PACKAGES (S-1-15-2-1) explicitly. Without this the client's
+// CreateFileW with GENERIC_WRITE fails with ERROR_ACCESS_DENIED and the
+// workspace reports "could not reach the core pipe".
+constexpr wchar_t kPipeSddl[] = L"D:(A;;GA;;;WD)(A;;GA;;;AC)";
 }
 
 std::wstring name_for(std::wstring_view stem, uint32_t pid) {
@@ -18,6 +27,14 @@ std::wstring name_for(std::wstring_view stem, uint32_t pid) {
 }
 
 HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error) {
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kPipeSddl, SDDL_REVISION_1,
+                                                             &descriptor, nullptr)) {
+        attributes.lpSecurityDescriptor = descriptor;
+        attributes.bInheritHandle = FALSE;
+    }
     HANDLE pipe = CreateNamedPipeW(
         pipe_name.c_str(),
         PIPE_ACCESS_DUPLEX,
@@ -26,7 +43,8 @@ HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error) {
         kBufferSize,
         kBufferSize,
         0,
-        nullptr);
+        descriptor ? &attributes : nullptr);
+    if (descriptor) LocalFree(descriptor);
     if (pipe == INVALID_HANDLE_VALUE) {
         if (last_error) *last_error = GetLastError();
         return INVALID_HANDLE_VALUE;
