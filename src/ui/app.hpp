@@ -2,6 +2,7 @@
 
 #include "common/autoexec.hpp"
 #include "common/bookmarks.hpp"
+#include "common/brackets.hpp"
 #include "common/caseops.hpp"
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
@@ -375,6 +376,7 @@ private:
     std::vector<cae::search::Source> tab_search_sources();
     void duplicate_current_line();
     void toggle_comment_current();
+    void goto_matching_bracket();
     // Line bookmarks (Ctrl+F2 toggle, F2 / Shift+F2 step, palette jump) and the
     // function outline (Ctrl+Shift+O opens the palette on the fn rows).
     void toggle_bookmark();

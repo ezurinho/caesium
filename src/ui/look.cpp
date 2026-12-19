@@ -1591,6 +1591,7 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+Shift+O", "function outline"},
         {"Ctrl+D", "duplicate the line"},
         {"Ctrl+/", "toggle line comment"},
+        {"Ctrl+B", "go to matching bracket"},
         {"Alt+Up/Down", "move the line"},
         {"Ctrl+] / [", "indent / outdent"},
         {"Ctrl+F2", "toggle bookmark"},

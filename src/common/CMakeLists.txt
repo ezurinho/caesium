@@ -32,7 +32,8 @@ add_library(caesium-common STATIC
     scripthub.cpp
     sunc.cpp
     offsets_feed.cpp
-    luau_format.cpp)
+    luau_format.cpp
+    brackets.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

@@ -2090,6 +2090,7 @@ void App::draw_editor() {
             if (ImGui::MenuItem("functions in file...", "Ctrl+Shift+O")) open_outline();
             if (ImGui::MenuItem("duplicate line", "Ctrl+D")) duplicate_current_line();
             if (ImGui::MenuItem("toggle comment", "Ctrl+/")) toggle_comment_current();
+            if (ImGui::MenuItem("go to matching bracket", "Ctrl+B")) goto_matching_bracket();
             ImGui::Separator();
             if (ImGui::MenuItem("uppercase", "Ctrl+Shift+U")) caseops_current(caseops::Mode::Upper);
             if (ImGui::MenuItem("lowercase", "Ctrl+Shift+L")) caseops_current(caseops::Mode::Lower);
@@ -2887,6 +2888,21 @@ void App::toggle_comment_current() {
     record_transform("comment", "toggle comment", {}, before, now_ms() - t0);
 }
 
+void App::goto_matching_bracket() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    const brackets::Match found = brackets::match(text, cursor);
+    if (!found.ok) {
+        toast(found.error.empty() ? "no matching bracket" : found.error);
+        return;
+    }
+    editor.SetCursorPosition(coordinates_for_offset(text, found.to));
+    toast(std::string("matched ") + found.open + " ... " + found.close);
+}
+
 void App::sort_lines_current(bool descending) {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
@@ -3516,6 +3532,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"functions in file", "Ctrl+Shift+O", {}, "outline"});
     palette_entries_.push_back({"duplicate line", "Ctrl+D", {}, "duplicate_line"});
     palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
+    palette_entries_.push_back({"go to matching bracket", "Ctrl+B · skips strings and comments", {}, "match_bracket"});
     palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
     palette_entries_.push_back({"sort lines z-a", "selection or whole file", {}, "sort_lines_desc"});
     palette_entries_.push_back({"sort lines by length", "selection or whole file", {}, "sort_lines_len"});
@@ -3710,6 +3727,8 @@ void App::palette_activate(int match_index) {
         duplicate_current_line();
     } else if (chosen.command == "toggle_comment") {
         toggle_comment_current();
+    } else if (chosen.command == "match_bracket") {
+        goto_matching_bracket();
     } else if (chosen.command == "sort_lines_asc") {
         sort_lines_current(false);
     } else if (chosen.command == "sort_lines_desc") {
@@ -5845,6 +5864,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_F)) open_format_preview();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate_current_line();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash)) toggle_comment_current();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_B)) goto_matching_bracket();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_UpArrow)) move_lines_current(-1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Alt | ImGuiKey_DownArrow)) move_lines_current(1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_RightBracket)) indent_current(false);

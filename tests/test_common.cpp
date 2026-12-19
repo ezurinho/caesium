@@ -6,6 +6,7 @@
 #include "harness.hpp"
 
 #include "common/autoexec.hpp"
+#include "common/brackets.hpp"
 #include "common/color.hpp"
 #include "common/complete.hpp"
 #include "common/settings_io.hpp"
@@ -649,6 +650,101 @@ TEST(editops_toggle_comment) {
     auto blank = toggle_comment("  \n\n", 0, 4);
     CHECK(blank.ok && blank.text == "  \n\n");
     CHECK(!toggle_comment("abc", 0, 4).ok);
+}
+
+TEST(brackets_match_nested_and_both_directions) {
+    using namespace cae::brackets;
+    const std::string code = "local t = call(alpha[1], { x = (2 + 3) })\n";
+    const size_t open_paren = code.find("call(") + 4;
+    const size_t close_paren = code.rfind(')');
+    auto forward = match(code, open_paren);
+    CHECK(forward.ok);
+    CHECK(forward.forward);
+    CHECK(forward.open == '(' && forward.close == ')');
+    CHECK(forward.from == open_paren);
+    CHECK(forward.to == close_paren);
+    // Cursor right after the closer jumps back to the opener.
+    auto backward = match(code, close_paren + 1);
+    CHECK(backward.ok);
+    CHECK(!backward.forward);
+    CHECK(backward.open == '(' && backward.close == ')');
+    CHECK(backward.from == close_paren);
+    CHECK(backward.to == open_paren);
+    // Every bracket kind matches and nests independently.
+    const std::string inner = "x = { [1] = (2) }";
+    auto brace = match(inner, inner.find('{'));
+    CHECK(brace.ok && brace.to == inner.find('}'));
+    auto square = match(inner, inner.find('['));
+    CHECK(square.ok && square.to == inner.find(']'));
+    auto paren = match(inner, inner.find('('));
+    CHECK(paren.ok && paren.to == inner.find(')'));
+    CHECK(bracket_at(inner, inner.find('{')) == inner.find('{'));
+    CHECK(bracket_at(inner, inner.find('{') + 1) == inner.find('{'));
+    CHECK(bracket_at("()", 1) == 1);
+    CHECK(bracket_at("abc", 1) == std::string::npos);
+    CHECK(bracket_at("", 0) == std::string::npos);
+}
+
+TEST(brackets_skip_strings_and_comments) {
+    using namespace cae::brackets;
+    // A ')' inside a quoted string does not close the real call.
+    const std::string quoted = "print(\"a ) b\", 'c ] d')\n";
+    auto q = match(quoted, 5);
+    CHECK(q.ok);
+    CHECK(q.to == quoted.rfind(')'));
+    // A bracket inside a string is rejected as not code.
+    auto in_string = match(quoted, quoted.find(')'));
+    CHECK(!in_string.ok);
+    CHECK(in_string.error.find("string or comment") != std::string::npos);
+    // Line comments hide brackets.
+    const std::string commented = "if (x) then -- (\n  y = 1\nend\n";
+    auto real = match(commented, commented.find("if (") + 3);
+    CHECK(real.ok && real.to == commented.find(") then"));
+    auto in_comment = match(commented, commented.find("-- (") + 3);
+    CHECK(!in_comment.ok);
+    CHECK(in_comment.error.find("string or comment") != std::string::npos);
+    // Long strings and long comments hide brackets too.
+    const std::string long_text = "local s = [[ ( ]]\nlocal t = { --[=[ ) ]=]\n}\n";
+    auto long_brace = match(long_text, long_text.find('{'));
+    CHECK(long_brace.ok && long_brace.to == long_text.rfind('}'));
+    auto in_long_string = match(long_text, long_text.find("[[ ") + 3);
+    CHECK(!in_long_string.ok);
+    // Escaped quotes do not end a string early.
+    const std::string escaped = "f(\"a \\\" ) b\")\n";
+    auto esc = match(escaped, escaped.find('('));
+    CHECK(esc.ok && esc.to == escaped.rfind(')'));
+}
+
+TEST(brackets_report_unmatched_and_mismatched) {
+    using namespace cae::brackets;
+    auto missing = match("call(a, b", 4);
+    CHECK(!missing.ok);
+    CHECK(missing.error == "unmatched '('");
+    auto missing_close = match("x) + 1", 1);
+    CHECK(!missing_close.ok);
+    CHECK(missing_close.error == "unmatched ')'");
+    auto none = match("local x = 1", 3);
+    CHECK(!none.ok);
+    CHECK(none.error == "no bracket at cursor");
+    auto comma = match("f(a, b)", 4);
+    CHECK(!comma.ok);
+    CHECK(comma.error == "no bracket at cursor");
+    auto mismatch = match("([)]", 0);
+    CHECK(!mismatch.ok);
+    CHECK(mismatch.error.find("mismatched") != std::string::npos);
+    // Out-of-range cursors fail cleanly instead of reading past the text.
+    auto high = match("(a)", 99);
+    CHECK(!high.ok);
+    CHECK(high.error == "no bracket at cursor");
+    auto empty = match("", 0);
+    CHECK(!empty.ok);
+    // Cursor on whitespace after a closer looks back one byte.
+    auto at_end = match("f(x)", 4);
+    CHECK(at_end.ok && at_end.to == 1 && at_end.from == 3);
+    // An opener as the last byte is unmatched, not a crash.
+    auto trailing = match("f(", 2);
+    CHECK(!trailing.ok);
+    CHECK(trailing.error == "unmatched '('");
 }
 
 TEST(editops_typing_helpers) {
