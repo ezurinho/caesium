@@ -5,6 +5,7 @@
 #include "common/paths.hpp"
 #include "common/sha256.hpp"
 #include "common/update_feed.hpp"
+#include "common/update_schedule.hpp"
 #include "common/version.hpp"
 
 #include <windows.h>
@@ -19,7 +20,9 @@ namespace cae::ui {
 
 namespace {
 
-constexpr int64_t kCacheSeconds = 6 * 60 * 60;
+// Same window as the periodic auto-check: a cache entry older than one check
+// interval is refreshed instead of hiding a release published minutes ago.
+constexpr int64_t kCacheSeconds = update_schedule::kAutoCheckSeconds;
 constexpr const wchar_t* kApiLatest =
     L"https://api.github.com/repos/ezurinho/caesium/releases/latest";
 // Non-API fallback: redirects to the latest tag page and is not rate limited.
@@ -152,8 +155,9 @@ void UpdateService::check_worker(bool force) {
         if (const auto text = paths::read_text(cache)) {
             std::string parse_error;
             if (const auto parsed = json::parse(*text, parse_error); parsed && parsed->is_object()) {
-                const int64_t checked =
-                    static_cast<int64_t>(parsed->find("checked_at")->as_number(0.0));
+                const int64_t checked = parsed->find("checked_at")
+                                            ? static_cast<int64_t>(parsed->find("checked_at")->as_number(0.0))
+                                            : 0;
                 const std::string latest =
                     parsed->find("latest") ? parsed->find("latest")->as_string() : "";
                 const int64_t now = static_cast<int64_t>(std::time(nullptr));
@@ -231,6 +235,7 @@ void UpdateService::check_worker(bool force) {
 
     json::Value cache_value = json::Value::object();
     cache_value["checked_at"] = static_cast<double>(now);
+    cache_value["checked_at_ms"] = static_cast<double>(GetTickCount64());
     cache_value["latest"] = version_text;
     cache_value["release_url"] = checked.release_url;
     cache_value["notes_url"] = checked.notes_url;

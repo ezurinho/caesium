@@ -1,3 +1,8 @@
+## 0.43.0 - 2026-12-19
+
+- **Auto-update fixed.** The updater checked once at launch and then reused a 6-hour cache; with no periodic or focus re-check a release published while 0.40.0 stayed open was never seen. `UpdateService` now gets a background check every 10 minutes and a throttled re-check (at most once a minute) when the window regains focus (`src/common/update_schedule.hpp`, test in `test-portable`); the cache TTL equals the check interval. A failed check keeps the update chip visible (`update error`) so `check now` is reachable, and the cache parser tolerates a missing `checked_at`.
+- **Renders regenerated** with the 0.43.0 build.
+
 ## 0.42.0 - 2026-12-19
 
 - **Manual-mapping x64 injector.** When the client accepts the DLL and unloads it at once (Hyperion), `inject()` switches to a manual mapper (`src/inject/pe_map.*`, `src/inject/manual_map.*`): PE32+ validation with bounds checks, in-memory layout, DIR64 relocations, imports resolved inside the target (by name and ordinal), TLS callbacks, section protections and `DllMain(base, 1, 0)` through a RIP-relative stub, with hard caps and fail-closed errors. `CAESIUM_INJECT_MODE=manual|loadlibrary|auto` selects the policy. Live end-to-end test manual-maps the real core into `inject-target.exe`, connects the pipe and runs `print(...)`; `test-inject` is 14/14. Not verified against real Roblox.

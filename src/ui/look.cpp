@@ -359,7 +359,8 @@ void App::draw_chrome() {
     // The update chip exists only when a newer release is really there.
     const bool has_update = update.phase == UpdateSnapshot::Phase::Available ||
                             update.phase == UpdateSnapshot::Phase::Downloading ||
-                            update.phase == UpdateSnapshot::Phase::Ready;
+                            update.phase == UpdateSnapshot::Phase::Ready ||
+                            update.phase == UpdateSnapshot::Phase::Error;
     if (has_update) {
         const std::string label = compact ? std::string(phase_label(update.phase))
                                           : std::string(phase_label(update.phase)) + " " + update.latest;

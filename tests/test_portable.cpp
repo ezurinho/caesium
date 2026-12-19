@@ -23,6 +23,7 @@
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
 #include "common/update_feed.hpp"
+#include "common/update_schedule.hpp"
 
 #include "common/workspace_presets.hpp"
 
@@ -153,6 +154,24 @@ TEST(update_feed_checksum_lookup) {
     CHECK(update_feed::checksum_for(starred, "caesium.exe") == std::string(64, 'c'));
     CHECK(update_feed::checksum_for(sums, "missing.exe").empty());
     CHECK(update_feed::checksum_for("not a checksum list", "caesium.exe").empty());
+}
+
+TEST(update_schedule_periodic_and_focus_checks) {
+    using namespace cae::update_schedule;
+    // First frame runs a check; a repeated frame inside the window does not.
+    CHECK(check_due(1000, 0));
+    CHECK(!check_due(1000 + kAutoCheckSeconds - 1, 1000));
+    CHECK(check_due(1000 + kAutoCheckSeconds, 1000));
+    // Focus re-check only on the transition out of focus, and no more than once
+    // a minute: returning to the window after a release is published shows the
+    // update pill without waiting for the 10-minute tick.
+    CHECK(!focus_due(true, true, 5000, 1000));
+    CHECK(!focus_due(false, false, 5000, 1000));
+    CHECK(!focus_due(false, true, 1030, 1000));
+    CHECK(focus_due(false, true, 1060, 1000));
+    CHECK(focus_due(false, true, 5000, 0));
+    CHECK(kAutoCheckSeconds == 10 * 60);
+    CHECK(kFocusGapSeconds == 60);
 }
 
 TEST(search_finds_every_match_across_tabs) {

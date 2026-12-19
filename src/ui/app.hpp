@@ -292,6 +292,10 @@ private:
     UpdateService updates_;
     bool update_started_ = false;
     bool updates_open_ = false;
+    // Auto-update scheduling: periodic check while open and a re-check when
+    // the window regains focus (throttled in common/update_schedule.hpp).
+    int64_t last_update_check_at_ = 0;
+    bool update_focus_was_ = false;
 
     // Environment modal: list of executor globals the attached core reports
     // from its live global table (Diagnose -> runtime.api / runtime.missing).

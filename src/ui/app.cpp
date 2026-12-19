@@ -23,6 +23,9 @@
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
 #include "common/http.hpp"
+#include "common/update_schedule.hpp"
+
+#include <ctime>
 #include "common/scripthub.hpp"
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
@@ -5675,9 +5678,24 @@ void App::frame() {
     }
     if (palette_is_open_ && GetTickCount64() - palette_refreshed_at_ > 4000) palette_refresh();
 
-    if (!update_started_) {
-        update_started_ = true;
-        updates_.check_background();
+    {
+        const int64_t now = static_cast<int64_t>(std::time(nullptr));
+        const bool focused = window_ && GetForegroundWindow() == window_;
+        bool check = false;
+        if (!update_started_) {
+            update_started_ = true;
+            check = true;
+        } else if (!updates_.busy()) {
+            // Periodic check every 10 minutes plus a throttled re-check when the
+            // window regains focus; both go through the shared cache window.
+            check = update_schedule::check_due(now, last_update_check_at_) ||
+                    update_schedule::focus_due(update_focus_was_, focused, now, last_update_check_at_);
+        }
+        update_focus_was_ = focused;
+        if (check) {
+            last_update_check_at_ = now;
+            updates_.check_background();
+        }
     }
 
     if (state_save_pending_ && GetTickCount64() - state_change_at_ > 800) save_state();
