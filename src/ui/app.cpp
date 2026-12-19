@@ -24,6 +24,7 @@
 #include "common/runqueue.hpp"
 #include "common/http.hpp"
 #include "common/scripthub.hpp"
+#include "common/sunc.hpp"
 #include "common/transform_history.hpp"
 
 #include <TextEditor.h>
@@ -4748,6 +4749,73 @@ void App::preview_format() {
     toasts_.clear();
 }
 
+void App::preview_environment() {
+    format_preview_open_ = false;
+    // The same names the sandbox core probes, with the gaps the live probe
+    // reports (HttpPost and the rconsole* family are not implemented yet).
+    env_api_ = {
+        "game:HttpGet", "game:HttpGetAsync", "game.HttpGet", "HttpGet", "HttpGetAsync", "request",
+        "http_request", "http_get", "syn.request", "syn", "getgenv", "getrenv", "getgc", "getreg",
+        "loadstring", "hookfunction", "hookmetamethod", "restorefunction", "clonefunction",
+        "checkcaller", "isexecutorclosure", "newcclosure", "identifyexecutor", "getidentity",
+        "setidentity", "getthreadidentity", "setthreadidentity", "getcustomasset", "setclipboard",
+        "toclipboard", "writefile", "appendfile", "readfile", "isfile", "isfolder", "listfiles",
+        "makefolder", "delfile", "delfolder", "loadfile", "dofile", "getinstances",
+        "getnilinstances", "gethui", "cloneref", "compareinstances", "getcallingscript",
+        "isreadonly", "setreadonly", "firetouchinterest", "fireclickdetector",
+        "fireproximityprompt", "firesignal", "replicatesignal", "getconnections", "getscripts",
+        "getloadedmodules", "getrunningscripts", "getrawmetatable", "setrawmetatable",
+        "getnamecallmethod", "getscripthash", "getscriptbytecode", "decompile", "getsenv",
+        "getcallbackvalue", "sethiddenproperty", "gethiddenproperty", "getrenderproperty",
+        "setrenderproperty", "getscriptclosure", "getscriptfromthread", "isrenderobj",
+        "isscriptable", "setscriptable", "filtergc", "cleardrawcache", "getfunctionhash",
+        "base64encode", "base64decode", "lz4compress", "lz4decompress", "Drawing", "WebSocket",
+        "task.wait", "task.spawn", "task.defer", "task.delay", "print", "warn", "tick",
+        "rconsoleprint", "rconsoleinfo", "rconsolewarn", "rconsoleerr", "consoleprint"};
+    env_missing_ = {"HttpPost", "rconsolecreate", "rconsoleshow", "rconsolehide",
+                    "rconsoledestroy", "rconsolename", "rconsoleinput"};
+    env_identity_ = "7";
+    connected_.store(true);
+    env_requested_ = true;
+    hub_open_ = false;
+    env_open_ = true;
+    toasts_.clear();
+}
+
+void App::preview_hub() {
+    format_preview_open_ = false;
+    env_open_ = false;
+    hub_entries_.clear();
+    const auto add = [&](const char* source, const char* id, const char* title, const char* game,
+                         bool keyless, bool verified, int views, bool code) {
+        hub::Entry entry;
+        entry.source = source;
+        entry.id = id;
+        entry.title = title;
+        entry.game = game;
+        entry.keyless = keyless;
+        entry.verified = verified;
+        entry.views = views;
+        if (code) entry.code = "loadstring(game:HttpGet(\"https://example.invalid/script.lua\"))()";
+        hub_entries_.push_back(std::move(entry));
+    };
+    add("roscripts", "r1", "Blade Ball Auto Parry", "Blade Ball", true, true, 264, true);
+    add("scriptblox", "s1", "Blade Ball ESP", "Blade Ball", true, false, 1180, true);
+    add("roscripts", "r2", "Blox Fruits Auto Farm", "Blox Fruits", false, true, 2140, true);
+    add("scriptblox", "s2", "Pet Simulator 99 Auto Hatch", "Pet Simulator 99", true, true, 870, false);
+    add("scriptblox", "s3", "Rivals Aim Assist", "Rivals", true, false, 430, true);
+    add("roscripts", "r3", "Blade Ball Hitbox", "Blade Ball", false, false, 92, true);
+    hub_query_.clear();
+    hub_filter_ = "blade";
+    hub_source_ = 0;
+    hub_keyless_ = false;
+    hub_loading_ = false;
+    hub_status_ = "6 results for \"blade ball\"";
+    hub_notice_ = "exported 6 scripts to workspace/hub-saved.json";
+    hub_open_ = true;
+    toasts_.clear();
+}
+
 void App::preview_encoding() {
     presets_open_ = false;
     history_open_ = false;
@@ -5339,7 +5407,14 @@ void App::draw_env_modal() {
         env_requested_ = true;
         if (!write_frame(proto::encode(proto::MessageType::Diagnose, ""))) env_requested_ = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(520, 520), ImGuiCond_FirstUseEver);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(520.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(520.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
     if (ImGui::Begin("Environment", &env_open_)) {
         if (!connected_.load()) {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
@@ -5368,6 +5443,15 @@ void App::draw_env_modal() {
                     identity.empty() ? "" : " \xc2\xb7 identity ", identity.c_str());
         ImGui::TextWrapped("green = present in the live global table; red = missing (a script that calls it fails).");
         ImGui::PopStyleColor();
+        {
+            const sunc::Coverage coverage = sunc::coverage(api);
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  coverage.present == coverage.total
+                                      ? color_of(theme, ThemeField::Success)
+                                      : color_of(theme, ThemeField::TextDim));
+            ImGui::TextWrapped("%s", sunc::line(coverage).c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::Separator();
         ImGui::BeginChild("##envlist", ImVec2(0, 0), false);
         const ImU32 ok = theme.color(ThemeField::Success);
@@ -5556,10 +5640,58 @@ void App::hub_run(int index) {
     execute();
 }
 
+void App::hub_export() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(folder), code);
+    std::string error;
+    if (!paths::write_text(paths::join(folder, L"hub-saved.json"), hub::to_json(hub_entries_), error)) {
+        hub_notice_ = "export failed: " + error;
+        return;
+    }
+    hub_notice_ = "exported " + std::to_string(hub_entries_.size()) + " scripts to workspace/hub-saved.json";
+    push("app", "hub list exported: workspace/hub-saved.json");
+}
+
+void App::hub_import() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const auto text = paths::read_text(paths::join(paths::join(root, L"workspace"), L"hub-saved.json"));
+    if (!text) {
+        hub_notice_ = "no workspace/hub-saved.json to import yet";
+        return;
+    }
+    std::string error;
+    auto saved = hub::import_json(*text, error);
+    if (!error.empty()) {
+        hub_notice_ = "import failed: " + error;
+        return;
+    }
+    int added = 0;
+    for (auto& entry : saved) {
+        const bool duplicate = std::any_of(hub_entries_.begin(), hub_entries_.end(), [&](const hub::Entry& e) {
+            return e.title == entry.title && e.source == entry.source && e.id == entry.id;
+        });
+        if (!duplicate) {
+            hub_entries_.push_back(std::move(entry));
+            ++added;
+        }
+    }
+    hub_notice_ = "imported " + std::to_string(added) + " scripts from workspace/hub-saved.json";
+    push("app", "hub list imported: " + std::to_string(added) + " scripts");
+}
+
 void App::draw_hub_modal() {
     if (!hub_open_) return;
     const Theme& theme = active_theme_;
-    ImGui::SetNextWindowSize(ImVec2(760, 580), ImGuiCond_FirstUseEver);
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(760.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(580.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
     if (ImGui::Begin("Script hub", &hub_open_)) {
         if (hub_focus_) {
             ImGui::SetKeyboardFocusHere();
@@ -5580,6 +5712,22 @@ void App::draw_hub_modal() {
         ImGui::Checkbox("Keyless only", &hub_keyless_);
         ImGui::SameLine();
         ImGui::TextDisabled("%s", hub_loading_ ? "loading..." : hub_status_.c_str());
+        // Client-side filter over the current results plus saved-list exchange.
+        // On a narrow window the filter gets its own full-width row and the
+        // source/exchange buttons sit together on the next row with short labels.
+        const bool narrow = width < 620.0f;
+        ImGui::SetNextItemWidth(narrow ? -1.0f : 220.0f);
+        ImGui::InputTextWithHint("##hub-filter", "filter list (title, game, source)", &hub_filter_);
+        if (!narrow) ImGui::SameLine();
+        if (ImGui::Button("all", ImVec2(narrow ? 40.0f : 48.0f, 0))) hub_source_ = 0;
+        ImGui::SameLine();
+        if (ImGui::Button("RoScripts", ImVec2(narrow ? 76.0f : 86.0f, 0))) hub_source_ = 1;
+        ImGui::SameLine();
+        if (ImGui::Button("ScriptBlox", ImVec2(narrow ? 82.0f : 90.0f, 0))) hub_source_ = 2;
+        ImGui::SameLine();
+        if (ImGui::Button(narrow ? "export" : "export list", ImVec2(narrow ? 58.0f : 92.0f, 0))) hub_export();
+        ImGui::SameLine();
+        if (ImGui::Button(narrow ? "import" : "import list", ImVec2(narrow ? 58.0f : 92.0f, 0))) hub_import();
         if (!hub_notice_.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
             ImGui::TextWrapped("%s", hub_notice_.c_str());
@@ -5587,10 +5735,13 @@ void App::draw_hub_modal() {
         }
         ImGui::Separator();
         ImGui::BeginChild("##hub-list", ImVec2(0, 0), false);
+        const char* source = hub_source_ == 1 ? "roscripts" : (hub_source_ == 2 ? "scriptblox" : "");
         int shown = 0;
+        int matched = 0;
         for (int i = 0; i < static_cast<int>(hub_entries_.size()); ++i) {
             const hub::Entry& entry = hub_entries_[static_cast<size_t>(i)];
-            if (hub_keyless_ && !entry.keyless) continue;
+            if (!hub::matches(entry, hub_filter_, source, hub_keyless_)) continue;
+            ++matched;
             ++shown;
             ImGui::PushID(i);
             const ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -5629,7 +5780,14 @@ void App::draw_hub_modal() {
             ImGui::Separator();
             ImGui::PopID();
         }
-        if (!shown && !hub_loading_) ImGui::TextDisabled("no scripts yet - press trending or search");
+        if (matched > 0) {
+            ImGui::TextDisabled("%d of %d scripts shown · filter: %s", matched,
+                                static_cast<int>(hub_entries_.size()),
+                                hub_filter_.empty() ? "none" : hub_filter_.c_str());
+        }
+        if (!shown && !hub_loading_)
+            ImGui::TextDisabled(hub_entries_.empty() ? "no scripts yet - press trending or search"
+                                                     : "no scripts match this filter");
         ImGui::EndChild();
     }
     ImGui::End();

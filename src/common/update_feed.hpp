@@ -22,6 +22,12 @@ struct Release {
 
 Release parse_release(std::string_view body, std::string_view installed_version);
 
+// Fallback for when api.github.com is rate limited or down: GitHub redirects
+// /releases/latest to /releases/tag/vX.Y.Z, so the final HTML page carries the
+// tag. Builds the standard asset URLs (caesium.exe, SHA256SUMS.txt) under the
+// tag. Returns ok=false when no tag is found.
+Release parse_latest_page(std::string_view html, std::string_view installed_version);
+
 // Returns the lowercase 64-char SHA-256 for `asset_name` from a
 // SHA256SUMS.txt body (`<hex>  <name>` or `<hex> *<name>`), or an empty string.
 // A leading BOM and CRLF line endings are tolerated.

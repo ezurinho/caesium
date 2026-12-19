@@ -1,3 +1,8 @@
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
+
 #include "harness.hpp"
 
 #include "common/autoexec.hpp"
@@ -7,6 +12,7 @@
 #include "common/scripthub.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
+#include "common/http.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/paths.hpp"
@@ -967,3 +973,188 @@ TEST(script_hub_parses_roscripts_and_scriptblox) {
     CHECK(parse_scriptblox("{}", error).empty());
     CHECK(!error.empty());
 }
+
+#ifdef _WIN32
+namespace {
+
+struct LocalServer {
+    SOCKET listener = INVALID_SOCKET;
+    std::thread worker;
+    std::string body;
+    std::atomic<int> failures_left{0};
+    std::atomic<bool> ignore_range{false};
+    std::atomic<int> requests{0};
+    std::atomic<int> range_requests{0};
+    std::atomic<bool> stop{false};
+    int port = 0;
+
+    bool start() {
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
+        listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (listener == INVALID_SOCKET) return false;
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = 0;
+        if (bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) return false;
+        if (listen(listener, 8) != 0) return false;
+        int length = sizeof(address);
+        getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
+        port = ntohs(address.sin_port);
+        worker = std::thread([this] { serve(); });
+        return true;
+    }
+
+    void shutdown() {
+        stop.store(true);
+        closesocket(listener);
+        if (worker.joinable()) worker.join();
+    }
+
+    static void send_all(SOCKET client, const std::string& text) {
+        size_t sent = 0;
+        while (sent < text.size()) {
+            const int n = send(client, text.data() + sent, static_cast<int>(text.size() - sent), 0);
+            if (n <= 0) break;
+            sent += static_cast<size_t>(n);
+        }
+    }
+
+    void serve() {
+        while (!stop.load()) {
+            SOCKET client = accept(listener, nullptr, nullptr);
+            if (client == INVALID_SOCKET) break;
+            char buffer[4096] = {};
+            const int got = recv(client, buffer, sizeof(buffer) - 1, 0);
+            const std::string request = got > 0 ? std::string(buffer, static_cast<size_t>(got)) : std::string();
+            handle(client, request);
+            closesocket(client);
+        }
+    }
+
+    void handle(SOCKET client, const std::string& raw) {
+        ++requests;
+        std::string request = raw;
+        for (char& c : request) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        if (failures_left.load() > 0) {
+            failures_left.fetch_sub(1);
+            send_all(client, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        const bool missing = request.find(" /missing") != std::string::npos;
+        if (missing) {
+            send_all(client, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        size_t offset = 0;
+        bool has_range = false;
+        const size_t at = request.find("range: bytes=");
+        if (at != std::string::npos) {
+            const size_t begin = at + std::string("range: bytes=").size();
+            const size_t end = request.find('-', begin);
+            if (end != std::string::npos && end > begin) {
+                try {
+                    offset = static_cast<size_t>(std::stoul(request.substr(begin, end - begin)));
+                    has_range = true;
+                    ++range_requests;
+                } catch (...) {
+                    has_range = false;
+                }
+            }
+        }
+        const std::string size_text = std::to_string(body.size());
+        if (has_range && !ignore_range.load()) {
+            if (offset >= body.size()) {
+                send_all(client, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + size_text +
+                                     "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                return;
+            }
+            const std::string part = body.substr(offset);
+            send_all(client, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " +
+                                 std::to_string(offset) + "-" + std::to_string(body.size() - 1) + "/" +
+                                 size_text + "\r\nContent-Length: " + std::to_string(part.size()) +
+                                 "\r\nConnection: close\r\n\r\n" + part);
+            return;
+        }
+        send_all(client, "HTTP/1.1 200 OK\r\nContent-Length: " + size_text +
+                             "\r\nConnection: close\r\n\r\n" + body);
+    }
+};
+
+std::string read_all(const std::wstring& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void write_all(const std::wstring& path, const std::string& data) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+}
+
+} // namespace
+
+TEST(http_download_retries_resumes_and_verifies) {
+    namespace fs = std::filesystem;
+    LocalServer server;
+    server.body = "-- caesium update payload --\n";
+    for (int i = 0; i < 4000; ++i) server.body += "line " + std::to_string(i) + "\n";
+    CHECK(server.start());
+    CHECK(server.port != 0);
+    const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(server.port) + L"/caesium.exe";
+    const fs::path dir = fs::temp_directory_path() /
+                         (std::wstring(L"caesium-http-test-") + std::to_wstring(GetCurrentProcessId()));
+    std::error_code code;
+    fs::remove_all(dir, code);
+    fs::create_directories(dir, code);
+    const std::wstring target = (dir / L"caesium.exe").wstring();
+    const std::wstring part = target + L".part";
+    std::string error;
+
+    // 503 twice, then 200: the retry loop still delivers the whole file.
+    server.failures_left.store(2);
+    CHECK(http::download(url, target, {}, error));
+    CHECK(error.empty());
+    CHECK(server.requests.load() == 3);
+    CHECK(read_all(target) == server.body);
+    CHECK(!fs::exists(part));
+
+    // Half already on disk: the request carries Range and a 206 appends the rest.
+    fs::remove(target, code);
+    write_all(part, server.body.substr(0, server.body.size() / 2));
+    server.requests.store(0);
+    server.range_requests.store(0);
+    CHECK(http::download(url, target, {}, error));
+    CHECK(server.range_requests.load() == 1);
+    CHECK(read_all(target) == server.body);
+    CHECK(!fs::exists(part));
+
+    // A server that ignores Range (200 with the whole body) restarts from zero.
+    fs::remove(target, code);
+    write_all(part, server.body.substr(0, 100));
+    server.ignore_range.store(true);
+    CHECK(http::download(url, target, {}, error));
+    CHECK(read_all(target) == server.body);
+    server.ignore_range.store(false);
+
+    // A part that already holds the whole file: 416 means nothing left to fetch.
+    fs::remove(target, code);
+    write_all(part, server.body);
+    server.range_requests.store(0);
+    CHECK(http::download(url, target, {}, error));
+    CHECK(server.range_requests.load() == 1);
+    CHECK(read_all(target) == server.body);
+
+    // 404 is an answer, not a glitch: one request, no retry, clear error.
+    server.requests.store(0);
+    const std::wstring missing_url = L"http://127.0.0.1:" + std::to_wstring(server.port) + L"/missing";
+    CHECK(!http::download(missing_url, target, {}, error));
+    CHECK(error.find("404") != std::string::npos);
+    CHECK(server.requests.load() == 1);
+
+    server.shutdown();
+    fs::remove_all(dir, code);
+}
+#endif

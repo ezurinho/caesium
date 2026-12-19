@@ -436,6 +436,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_format();
             draw(3);
             if (!capture(L"-format")) ++failures;
+            // Environment panel: probed executor names with the honest sUNC line.
+            app.preview_environment();
+            draw(3);
+            if (!capture(L"-environment")) ++failures;
+            // Script hub: client-side filter, source buttons and saved-list exchange.
+            app.preview_hub();
+            draw(3);
+            if (!capture(L"-hub")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

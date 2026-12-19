@@ -58,3 +58,19 @@ set.
 - The core runs the Luau layer in-process when attached to the workspace sandbox; it
   is not a kernel-level or Hypervisor-level bypass and no claim is made that the
   client cannot see loaded modules.
+
+## Reference list and the panel line (0.33.0)
+
+`src/common/sunc.cpp` holds the 81 names published on docs.sunc.io (Closures,
+Debug, Drawing, Encoding, Environment, Filtergc, Filesystem, Http, Instances,
+Metatable, Miscellaneous, Reflection, Scripts, Signals, WebSocket; the Http
+entry is `game:HttpGet`). The Environment panel counts how many of those names
+are in the probed `api` list from the live global table and shows:
+
+    sUNC: N of 81 documented names present · official test must run in Roblox (r.sunc.io); not run here
+
+That number is a name check on the attached core, not a pass of the official
+sUNC test. The official test script must run inside a real Roblox session, so
+it was not run on the build machine. Names the probe does not include yet
+(`debug.*`, `iscclosure`, `islclosure`, `HttpPost`, the `rconsole*` family)
+count as missing until the core implements them.

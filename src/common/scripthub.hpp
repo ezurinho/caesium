@@ -44,6 +44,18 @@ std::vector<Entry> parse_scriptblox(const std::string& body, std::string& error)
 
 // True for a script that is safe to run without a key: keyless flag or no key.
 bool is_keyless(const Entry& entry);
+// Client-side row filter: query is matched case-insensitively against the title,
+// game and source; source is "" (any), "roscripts" or "scriptblox".
+bool matches(const Entry& entry, const std::string& query, const std::string& source,
+             bool only_keyless);
+std::vector<Entry> filter_entries(const std::vector<Entry>& entries, const std::string& query,
+                                  const std::string& source, bool only_keyless);
+
+// Saved-list exchange for the hub's export and import buttons: a JSON array of
+// entries. import_json skips entries without a title and reports a broken body
+// through `error` instead of throwing.
+std::string to_json(const std::vector<Entry>& entries);
+std::vector<Entry> import_json(const std::string& text, std::string& error);
 // Copies only the keyless entries when `only` is set.
 std::vector<Entry> filtered(const std::vector<Entry>& entries, bool only_keyless);
 // Short one-line summary for a row: "Blade Ball · keyless · unverified · 264 views".

@@ -1,5 +1,5 @@
 add_executable(test-common main.cpp test_common.cpp)
-target_link_libraries(test-common PRIVATE caesium-common)
+target_link_libraries(test-common PRIVATE caesium-common ws2_32)
 add_test(NAME common COMMAND test-common)
 
 if(TARGET caesium-core)

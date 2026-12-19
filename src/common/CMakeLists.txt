@@ -30,6 +30,7 @@ add_library(caesium-common STATIC
     encoding.cpp
     queue_history.cpp
     scripthub.cpp
+    sunc.cpp
     luau_format.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)

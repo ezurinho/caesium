@@ -35,6 +35,32 @@ std::string trim_ascii(std::string_view text) {
     return std::string(text.substr(begin, end - begin));
 }
 
+std::string html_unescape(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '&') {
+            out.push_back(text[i]);
+            continue;
+        }
+        const std::string_view rest = text.substr(i);
+        const auto take = [&](std::string_view entity, char ch) {
+            if (rest.substr(0, entity.size()) == entity) {
+                out.push_back(ch);
+                i += entity.size() - 1;
+                return true;
+            }
+            return false;
+        };
+        if (take("&amp;", '&') || take("&quot;", '"') || take("&#39;", '\'') ||
+            take("&#x27;", '\'') || take("&lt;", '<') || take("&gt;", '>')) {
+            continue;
+        }
+        out.push_back('&');
+    }
+    return out;
+}
+
 } // namespace
 
 Release parse_release(std::string_view body, std::string_view installed_version) {
@@ -68,6 +94,54 @@ Release parse_release(std::string_view body, std::string_view installed_version)
             if (name == "SHA256SUMS.txt") out.sums_url = url;
         }
     }
+    return out;
+}
+
+Release parse_latest_page(std::string_view html, std::string_view installed_version) {
+    Release out;
+    out.installed = std::string(installed_version);
+    // Prefer the canonical release link; fall back to any releases/tag/vX.Y.Z mention.
+    const std::string marker = "/ezurinho/caesium/releases/tag/";
+    std::string_view tag;
+    if (const size_t at = html.find(marker); at != std::string_view::npos) {
+        const size_t begin = at + marker.size();
+        size_t end = begin;
+        while (end < html.size()) {
+            const char c = html[end];
+            const bool ok = (c >= '0' && c <= '9') || c == '.' || (end == begin && (c == 'v' || c == 'V'));
+            if (!ok) break;
+            ++end;
+        }
+        tag = html.substr(begin, end - begin);
+    }
+    const std::string version_text =
+        tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') ? std::string(tag.substr(1)) : std::string(tag);
+    if (!parse_version(version_text).has_value()) {
+        out.error = "releases page has no version tag";
+        return out;
+    }
+    const std::string base = "https://github.com/ezurinho/caesium/releases/download/v" + version_text + "/";
+    out.ok = true;
+    out.version = version_text;
+    out.newer = is_newer(version_text, installed_version);
+    out.release_url = "https://github.com/ezurinho/caesium/releases/tag/v" + version_text;
+    out.exe_url = base + "caesium.exe";
+    out.sums_url = base + "SHA256SUMS.txt";
+    // Short note from the page description; the API body is preferred when it works.
+    const std::string meta = "<meta name=\"description\" content=\"";
+    if (const size_t at = html.find(meta); at != std::string_view::npos) {
+        const size_t begin = at + meta.size();
+        const size_t end = html.find('"', begin);
+        if (end != std::string_view::npos) {
+            std::string description = html_unescape(html.substr(begin, end - begin));
+            // Drop the site tagline before " - "; the useful part follows it.
+            if (const size_t dash = description.rfind(" - "); dash != std::string::npos) {
+                description = description.substr(dash + 3);
+            }
+            out.notes = description;
+        }
+    }
+    if (out.notes.empty()) out.notes = "Release " + version_text + " (from the releases page; the API was unavailable).";
     return out;
 }
 

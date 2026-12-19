@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.0 - 2026-12-18
+
+- **Resumable, retrying downloads.** `common/http.cpp`: `http::get` retries transient failures (transport error, 429, 5xx) up to 3 times. `http::download` keeps a `.part` file next to the target and retries up to 4 times: it sends `Range: bytes=<have>-`, appends a 206, restarts on a 200 that ignores Range and accepts a 416 when the part is already the whole file. A 403/404 is returned at once. The SHA-256 check against `SHA256SUMS.txt` still decides if the file is good. Proved by `tests/test_common.cpp` `http_download_retries_resumes_and_verifies` against a local HTTP server (503 twice then 200, 206 resume, 200 ignoring Range, 416, 404 with no retry).
+- **Update check fallback without the API.** When `api.github.com` fails (rate limit, outage), `UpdateService::check_worker` fetches `https://github.com/ezurinho/caesium/releases/latest`, which redirects to the tag page; `update_feed::parse_latest_page` reads the tag and the page description and builds the `caesium.exe` and `SHA256SUMS.txt` download URLs from the tag.
+- **Script hub filter and saved-list exchange.** A client-side filter box (title, game, source), source buttons (all / RoScripts / ScriptBlox), `export list` writes `workspace/hub-saved.json`, and `import list` merges it back without duplicates (`hub::matches`, `filter_entries`, `to_json`, `import_json`). The footer shows `3 of 6 scripts shown · filter: blade`.
+- **Environment panel sUNC line.** `common/sunc.cpp` holds the 81 documented names from docs.sunc.io; the panel shows `sUNC: N of 81 documented names present · official test must run in Roblox (r.sunc.io); not run here`. `docs/SUNC.md` lists the reference names and repeats that the official test was not run here.
+- **Hub and Environment windows fit small screens.** Both are centered and clamped to the viewport (checked at 390x844).
+- **Tests.** test-common 37, test-portable 25, test-inject 7, test-core-e2e 1, all 0 failed. `caesium.exe --render docs/renders` 0 failures, including the new `-hub` and `-environment` captures at six sizes.
+
 ## 0.32.0 - 2026-12-18
 
 - **Loaded-game detection from the Roblox client log.** `src/inject/inject.cpp`: `parse_log_state` reads the last DataModel / returnToLuaApp / disconnect line; `read_roblox_log_state` scans the newest Roblox, Bloxstrap and Fishstrap log. A loaded place now counts as in game even when the window title stays "Roblox" or is a custom Fishstrap title. `looks_like_home_launch` also treats `launchmode:app` as home unless a deeplink/placeId/gameinfo is present.

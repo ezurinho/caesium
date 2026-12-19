@@ -136,6 +136,8 @@ private:
     void hub_run(int index);
     void hub_view(int index);
     void hub_save(int index);
+    void hub_export();
+    void hub_import();
     void draw_toasts();
     void draw_theme_popup();
     void draw_encoding_modal();
@@ -282,6 +284,8 @@ private:
     bool hub_open_ = false;
     bool hub_focus_ = false;
     bool hub_keyless_ = false;
+    std::string hub_filter_;
+    int hub_source_ = 0;  // 0 any, 1 RoScripts, 2 ScriptBlox
     bool hub_loading_ = false;
     std::atomic<bool> hub_done_{false};
     std::string hub_query_;

@@ -6,6 +6,9 @@
 #include <winhttp.h>
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 
 namespace cae::http {
@@ -169,20 +172,89 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
 
 } // namespace
 
+namespace {
+
+// Transport errors (status 0), rate limits and 5xx are worth another try; a
+// 403/404 is an answer, not a glitch.
+bool transient(const Response& response) {
+    return response.status == 0 || response.status == 429 ||
+           (response.status >= 500 && response.status <= 599);
+}
+
+} // namespace
+
 Response get(const std::wstring& url, const std::vector<std::wstring>& headers,
              size_t max_bytes) {
-    return request(url, headers, max_bytes);
+    Response response;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt > 0) Sleep(static_cast<DWORD>(300 * attempt));
+        response = request(url, headers, max_bytes);
+        if (response.ok || !transient(response)) return response;
+    }
+    return response;
 }
 
 bool download(const std::wstring& url, const std::wstring& path,
               const std::vector<std::wstring>& headers, std::string& error) {
     error.clear();
-    const Response response = request(url, headers, 128u * 1024u * 1024u);
-    if (!response.ok) {
-        error = response.error;
-        return false;
+    constexpr size_t kMaxBytes = 128u * 1024u * 1024u;
+    // The partial file survives between attempts and between launches, so a slow
+    // or dropped line resumes with `Range: bytes=<have>-` instead of starting over.
+    const std::wstring part = path + L".part";
+    std::string last_error;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (attempt > 0) Sleep(static_cast<DWORD>(400 * attempt));
+        size_t have = 0;
+        {
+            std::error_code code;
+            const auto size = std::filesystem::file_size(part, code);
+            if (!code) have = static_cast<size_t>(size);
+        }
+        std::vector<std::wstring> attempt_headers = headers;
+        if (have > 0) {
+            attempt_headers.push_back(L"Range: bytes=" + std::to_wstring(have) + L"-");
+        }
+        const Response response = request(url, attempt_headers, kMaxBytes);
+        if (response.status == 416 && have > 0) {
+            // The server says there is nothing past `have`: the part is already the
+            // whole file. Move it into place; the SHA-256 check decides if it is good.
+            if (!MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                error = "could not move the downloaded file into place";
+                return false;
+            }
+            return true;
+        }
+        if (!response.ok) {
+            last_error = response.error;
+            if (!transient(response)) {
+                error = response.error;
+                return false;
+            }
+            continue;
+        }
+        // 206 = the server resumed where the part ended. 200 = full body: either
+        // there was no part or the server ignored Range, so write it from zero.
+        const bool append = have > 0 && response.status == 206;
+        std::string body;
+        if (append) {
+            std::ifstream previous(part, std::ios::binary);
+            if (previous) {
+                body.assign(std::istreambuf_iterator<char>(previous), std::istreambuf_iterator<char>());
+            }
+        }
+        body.append(response.body);
+        if (!paths::write_binary(part, body.data(), body.size(), last_error)) {
+            error = last_error;
+            return false;
+        }
+        if (!MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            error = "could not move the downloaded file into place";
+            return false;
+        }
+        return true;
     }
-    return paths::write_binary(path, response.body.data(), response.body.size(), error);
+    error = last_error.empty() ? "download failed" : last_error;
+    return false;
 }
 
 } // namespace cae::http

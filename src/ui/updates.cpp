@@ -22,6 +22,9 @@ namespace {
 constexpr int64_t kCacheSeconds = 6 * 60 * 60;
 constexpr const wchar_t* kApiLatest =
     L"https://api.github.com/repos/ezurinho/caesium/releases/latest";
+// Non-API fallback: redirects to the latest tag page and is not rate limited.
+constexpr const wchar_t* kLatestPage =
+    L"https://github.com/ezurinho/caesium/releases/latest";
 
 std::vector<std::wstring> headers() {
     return {L"Accept: application/vnd.github+json", L"X-GitHub-Api-Version: 2022-11-28",
@@ -180,21 +183,32 @@ void UpdateService::check_worker(bool force) {
     }
 
     const auto response = http::get(kApiLatest, headers(), 2u * 1024u * 1024u);
-    if (!response.ok) {
-        UpdateSnapshot failed = snapshot();
-        failed.installed = version();
-        failed.phase = UpdateSnapshot::Phase::Error;
-        failed.error = "check failed: " + response.error;
-        set(failed);
-        return;
+    update_feed::Release release;
+    if (response.ok) {
+        release = update_feed::parse_release(response.body, version());
     }
-
-    const update_feed::Release release = update_feed::parse_release(response.body, version());
+    if (!response.ok || !release.ok) {
+        // Fallback when api.github.com fails (rate limit, outage): the releases
+        // page /releases/latest redirects to /releases/tag/vX.Y.Z and the final
+        // page's canonical link carries the tag. Asset URLs follow from the tag.
+        const std::string api_error =
+            response.ok ? release.error : "check failed: " + response.error;
+        const auto page = http::get(kLatestPage, headers(), 4u * 1024u * 1024u);
+        update_feed::Release fallback;
+        if (page.ok) fallback = update_feed::parse_latest_page(page.body, version());
+        if (fallback.ok) {
+            release = std::move(fallback);
+        } else {
+            release = update_feed::Release{};
+            release.installed = std::string(version());
+            release.error = api_error.empty() ? "check failed" : api_error;
+        }
+    }
     if (!release.ok) {
         UpdateSnapshot failed = snapshot();
         failed.installed = version();
         failed.phase = UpdateSnapshot::Phase::Error;
-        failed.error = release.error;
+        failed.error = release.error.empty() ? "check failed" : release.error;
         set(failed);
         return;
     }

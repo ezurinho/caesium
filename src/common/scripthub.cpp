@@ -180,6 +180,89 @@ std::vector<Entry> filtered(const std::vector<Entry>& entries, bool only_keyless
     return out;
 }
 
+namespace {
+
+std::string lower(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+} // namespace
+
+bool matches(const Entry& entry, const std::string& query, const std::string& source,
+             bool only_keyless) {
+    if (only_keyless && !entry.keyless) return false;
+    if (!source.empty() && entry.source != source) return false;
+    const std::string needle = lower(query);
+    if (needle.empty()) return true;
+    const std::string haystack = lower(entry.title + "\n" + entry.game + "\n" + entry.source);
+    return haystack.find(needle) != std::string::npos;
+}
+
+std::vector<Entry> filter_entries(const std::vector<Entry>& entries, const std::string& query,
+                                  const std::string& source, bool only_keyless) {
+    std::vector<Entry> out;
+    for (const auto& entry : entries) {
+        if (matches(entry, query, source, only_keyless)) out.push_back(entry);
+    }
+    return out;
+}
+
+std::string to_json(const std::vector<Entry>& entries) {
+    json::Value root = json::Value::array();
+    for (const auto& entry : entries) {
+        json::Value item = json::Value::object();
+        item["source"] = entry.source;
+        item["id"] = entry.id;
+        item["title"] = entry.title;
+        item["game"] = entry.game;
+        item["code"] = entry.code;
+        item["key"] = entry.key;
+        item["keyless"] = entry.keyless;
+        item["verified"] = entry.verified;
+        item["patched"] = entry.patched;
+        item["views"] = static_cast<double>(entry.views);
+        root.push_back(std::move(item));
+    }
+    return json::dump(root, true);
+}
+
+std::vector<Entry> import_json(const std::string& text, std::string& error) {
+    std::vector<Entry> entries;
+    error.clear();
+    const auto parsed = json::parse(text, error);
+    if (!parsed || !parsed->is_array()) {
+        if (error.empty()) error = "saved list is not a JSON array";
+        return entries;
+    }
+    for (const auto& item : parsed->items()) {
+        if (!item.is_object()) continue;
+        Entry entry;
+        entry.source = text_of(item.find("source"));
+        if (entry.source.empty()) entry.source = "saved";
+        entry.id = text_of(item.find("id"));
+        entry.title = text_of(item.find("title"));
+        if (entry.title.empty()) continue;
+        entry.game = text_of(item.find("game"));
+        entry.code = text_of(item.find("code"));
+        entry.key = text_of(item.find("key"));
+        entry.keyless = flag_of(item.find("keyless"));
+        entry.verified = flag_of(item.find("verified"));
+        entry.patched = flag_of(item.find("patched"));
+        const std::string views = number_text(item.find("views"));
+        try {
+            entry.views = views.empty() ? 0 : std::stoi(views);
+        } catch (...) {
+            entry.views = 0;
+        }
+        entries.push_back(std::move(entry));
+    }
+    return entries;
+}
+
 std::string summary_line(const Entry& entry) {
     std::string line = entry.game.empty() ? std::string("universal") : entry.game;
     line += entry.keyless ? " \xc2\xb7 keyless" : " \xc2\xb7 key";

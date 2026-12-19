@@ -17,7 +17,9 @@
 #include "common/recent.hpp"
 #include "common/replace.hpp"
 #include "common/queue_history.hpp"
+#include "common/scripthub.hpp"
 #include "common/search.hpp"
+#include "common/sunc.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
 #include "common/update_feed.hpp"
@@ -777,4 +779,94 @@ TEST(luau_format_selection_preview_options_and_empty) {
     CHECK(empty.ok && !empty.changed && empty.text.empty());
     const auto clamped = luau_format::format(demo, 999, 999);
     CHECK(clamped.ok && clamped.changed && clamped.formatted_lines == 3);
+}
+
+TEST(update_feed_falls_back_to_the_releases_page) {
+    const std::string page =
+        "<html><head><link rel=\"canonical\" href=\"https://github.com/ezurinho/caesium/releases/tag/v0.33.0\">"
+        "<title>Release Caesium 0.33.0 · ezurinho/caesium · GitHub</title>"
+        "<meta name=\"description\" content=\"Roblox script workspace - Release Caesium 0.33.0 &amp; notes · ezurinho/caesium\">"
+        "</head><body></body></html>";
+    const auto release = update_feed::parse_latest_page(page, "0.32.0");
+    CHECK(release.ok && release.newer);
+    CHECK(release.version == "0.33.0");
+    CHECK(release.release_url == "https://github.com/ezurinho/caesium/releases/tag/v0.33.0");
+    CHECK(release.exe_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/caesium.exe");
+    CHECK(release.sums_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/SHA256SUMS.txt");
+    CHECK(release.notes.find("0.33.0 & notes") != std::string::npos);
+    const auto current = update_feed::parse_latest_page(page, "0.33.0");
+    CHECK(current.ok && !current.newer);
+    const auto none = update_feed::parse_latest_page("<html>not a release page</html>", "0.32.0");
+    CHECK(!none.ok && !none.error.empty());
+}
+
+TEST(script_hub_filter_and_saved_list_exchange) {
+    using namespace cae::hub;
+    std::vector<Entry> entries;
+    Entry a;
+    a.source = "roscripts";
+    a.id = "lst_1";
+    a.title = "Blade Ball Auto Parry";
+    a.game = "Blade Ball";
+    a.keyless = true;
+    a.verified = true;
+    a.views = 264;
+    a.code = "loadstring(game:HttpGet(\"https://example.test/a.lua\"))()";
+    Entry b;
+    b.source = "scriptblox";
+    b.id = "slug-2";
+    b.title = "Blox Fruits Auto Farm";
+    b.game = "Blox Fruits";
+    b.keyless = false;
+    b.key = "yes";
+    b.views = 5814;
+    entries.push_back(a);
+    entries.push_back(b);
+
+    CHECK(filter_entries(entries, "", "", false).size() == 2);
+    CHECK(filter_entries(entries, "BLADE", "", false).size() == 1);
+    CHECK(filter_entries(entries, "blade", "scriptblox", false).empty());
+    CHECK(filter_entries(entries, "blox", "", false).size() == 1);
+    CHECK(filter_entries(entries, "", "roscripts", false).size() == 1);
+    CHECK(filter_entries(entries, "", "", true).size() == 1);
+    CHECK(filter_entries(entries, "fruits", "", true).empty());
+    CHECK(filter_entries(entries, "blade ball", "", false).size() == 1);
+    CHECK(filter_entries(entries, "universal", "", false).empty());
+
+    // Export then import gives the same entries; a new list merges without loss.
+    const std::string saved = to_json(entries);
+    std::string error;
+    const auto back = import_json(saved, error);
+    CHECK(error.empty());
+    CHECK(back.size() == 2);
+    if (back.size() == 2) {
+        CHECK(back[0].source == "roscripts" && back[0].id == "lst_1");
+        CHECK(back[0].title == "Blade Ball Auto Parry" && back[0].game == "Blade Ball");
+        CHECK(back[0].keyless && back[0].verified && back[0].views == 264);
+        CHECK(back[0].code == a.code);
+        CHECK(!back[1].keyless && back[1].key == "yes" && back[1].views == 5814);
+    }
+    // Missing title rows are skipped; a broken body reports an error.
+    const auto partial = import_json(R"([{"title":"Only title"},{"game":"no title"}])", error);
+    CHECK(error.empty() && partial.size() == 1 && partial[0].source == "saved");
+    CHECK(import_json("{not json", error).empty());
+    CHECK(!error.empty());
+    CHECK(import_json(R"({"not":"array"})", error).empty());
+    CHECK(!error.empty());
+}
+
+TEST(sunc_coverage_counts_documented_names) {
+    const auto& names = cae::sunc::names();
+    CHECK(names.size() == 81);
+    std::vector<std::string> available = {"getgenv", "request", "game:HttpGet", "not_sunc"};
+    const auto coverage = cae::sunc::coverage(available);
+    CHECK(coverage.total == 81);
+    CHECK(coverage.present == 3);
+    CHECK(coverage.missing.size() == 78);
+    CHECK(cae::sunc::line(coverage).find("3 of 81") != std::string::npos);
+    CHECK(cae::sunc::line(coverage).find("not run") != std::string::npos);
+    // Every documented name is counted once.
+    std::vector<std::string> all = names;
+    const auto full = cae::sunc::coverage(all);
+    CHECK(full.present == 81 && full.missing.empty());
 }

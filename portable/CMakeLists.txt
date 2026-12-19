@@ -27,6 +27,8 @@ add_library(caesium-portable STATIC
     ../src/common/docstats.cpp
     ../src/common/encoding.cpp
     ../src/common/queue_history.cpp
+    ../src/common/scripthub.cpp
+    ../src/common/sunc.cpp
     ../src/common/luau_format.cpp)
 
 target_include_directories(caesium-portable PUBLIC ${PROJECT_SOURCE_DIR}/src)
