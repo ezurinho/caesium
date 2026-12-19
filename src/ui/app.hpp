@@ -69,7 +69,7 @@ public:
     void set_data_root(std::wstring root) { data_root_ = std::move(root); }
     void preview_theme(const std::string& id);
     void preview_mode(bool simple) { simple_mode_ = simple; }
-    void preview_settings() { settings_open_ = true; }
+    void preview_settings() { settings_open_ = true; clear_session_banner(); }
     void preview_completion() { complete_open_at_cursor(); }
     void preview_replace() {
         complete_open_ = false;
@@ -119,6 +119,9 @@ public:
     void preview_outline();
     void preview_environment();
     void preview_hub();
+    // --render: show the attach handshake while the core pipe is still being
+    // retried (amber strip) and the result toasts in the same frame.
+    void preview_attach_wait(unsigned seconds);
 
 private:
     void draw_chrome();
@@ -247,6 +250,15 @@ private:
     ULONGLONG wait_started_ = 0;
     // Last attach outcome shown in the target card (empty after a good attach).
     std::string attach_status_;
+    // Attach/connection state distance toasts: the strip under the header shows
+    // where the session is ("waiting for core · 12 s", "core pipe timeout") and a
+    // toast marks every real transition so a background attach never is silent.
+    std::string session_banner_;
+    bool session_banner_error_ = false;
+    // --render only: keep the pending core handshake on screen for the capture.
+    bool preview_hold_pending_core_ = false;
+    void set_session_banner(std::string text, bool error = false);
+    void clear_session_banner();
 
     Tabs tabs_;
     std::vector<std::unique_ptr<TextEditor>> editors_;

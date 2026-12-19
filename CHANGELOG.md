@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.0 - 2026-12-19
+
+- **Attach/connection feedback that never goes silent (0.35.0).** A strip under the header now shows the live attach handshake while the core pipe is being retried (`waiting for core pipe · 12 s of 45 s`, amber) and the final red state at the timeout (`core pipe timeout for pid 7040`). Toasts mark the real transitions: `attached to pid N`, `attach failed: <hint>`, `core did not open its pipe in 45 s; press attach again or use sandbox`, `disconnected`. The strip clears on attach, disconnect and every preview.
+- **Renders (0.35.0).** `caesium.exe --render docs/renders` adds `-attach-wait` and `-attach-timeout` at all six sizes (1920x1080, 1440x900, 1366x768, 1280x720, 1024x768, 390x844).
+- **Still to verify on a real Roblox session:** the injector path against a live Roblox Player on this PC was not run here; the handshake changes from 0.34.0 (pipe DACL, inject verify, 45 s retry) stay covered by `test-inject` and `test-common`.
+
 ## 0.34.0 - 2026-12-18
 
 - **Attach handshake: pipe ACL for AppContainer hosts.** `common/pipe.cpp` creates the core pipe with an explicit DACL (`D:(A;;GA;;;WD)(A;;GA;;;AC)`): full access for Everyone and ALL APPLICATION PACKAGES. The default DACL gives Everyone read only, so a client inside Roblox Store/MSIX (AppContainer) or at a different integrity level got ERROR_ACCESS_DENIED with GENERIC_WRITE and the workspace stopped at `could not reach the core pipe`. The server now builds the descriptor with `ConvertStringSecurityDescriptorToSecurityDescriptorW` and frees it after `CreateNamedPipeW` (`advapi32` linked in `caesium-common`).

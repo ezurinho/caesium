@@ -353,6 +353,16 @@ void App::toast(std::string text, bool error, ULONGLONG ms) {
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
 }
 
+void App::set_session_banner(std::string text, bool error) {
+    session_banner_ = std::move(text);
+    session_banner_error_ = error;
+}
+
+void App::clear_session_banner() {
+    session_banner_.clear();
+    session_banner_error_ = false;
+}
+
 void App::preview_theme(const std::string& id) {
     theme_index_ = theme_index_for(id, theme_index_);
     apply_current_theme();
@@ -398,7 +408,7 @@ void App::poll_targets() {
         } else if (inject::pick_target(targets_) >= 0) {
             wait_started_ = 0;
             push("app", "game window found - attaching");
-            attach_roblox();
+            if (!preview_hold_pending_core_) attach_roblox();
         }
     }
 }
@@ -621,6 +631,10 @@ void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
     pipe_ = pipe::connect(name, timeout_ms, &error);
     if (!pipe::valid(pipe_)) {
         pending_core_error_ = pipe_error_hint(error);
+        if (!quiet) {
+            set_session_banner("attach failed: " + pending_core_error_, true);
+            toast("attach failed: " + pending_core_error_, true, 3200);
+        }
         {
             std::lock_guard lock(session_mutex_);
             session_.connected = false;
@@ -634,6 +648,8 @@ void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
         return;
     }
     pending_core_pid_ = 0;
+    clear_session_banner();
+    if (!quiet) toast("attached to pid " + std::to_string(pid), false, 2600);
 
     env_requested_ = false;
     {
@@ -651,18 +667,34 @@ void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
 }
 
 void App::retry_pending_core() {
-    if (pending_core_pid_ == 0 || connected_.load()) return;
+    if (pending_core_pid_ == 0 || connected_.load()) {
+        if (connected_.load() && !session_banner_.empty() && !preview_hold_pending_core_) clear_session_banner();
+        return;
+    }
     const ULONGLONG now = GetTickCount64();
+    if (preview_hold_pending_core_) {
+        // Render-only previews: keep the strip pinned after a preview set it directly.
+        if (session_banner_.empty()) set_session_banner("core pipe timeout for pid 7040", true);
+        return;
+    }
+    const unsigned elapsed = static_cast<unsigned>((now - pending_core_at_) / 1000);
+    if (elapsed < 45) {
+        set_session_banner("waiting for core pipe · " + std::to_string(elapsed) + " s of 45 s" +
+                           (pending_core_error_.empty() ? "" : " · " + pending_core_error_));
+    }
     if (now - pending_core_at_ > 45000) {
         const uint32_t pid = pending_core_pid_;
         pending_core_pid_ = 0;
         attach_status_ = "core pipe timeout";
+        set_session_banner("core pipe timeout for pid " + std::to_string(pid), true);
+        toast("core did not open its pipe in 45 s; press attach again or use sandbox", true, 4200);
         push("error", "core did not answer for pid " + std::to_string(pid) + " after 45 s - " +
                           pending_core_error_ + "; press attach again or use sandbox");
         return;
     }
     if (now - pending_core_last_try_ < 400) return;
     pending_core_last_try_ = now;
+    if (preview_hold_pending_core_) return;
     connect_pipe(pending_core_pid_, 150, true);
 }
 
@@ -685,8 +717,11 @@ bool App::write_frame(std::string frame) {
 }
 
 void App::disconnect() {
+    const bool was = connected_.load();
     pending_core_pid_ = 0;
+    clear_session_banner();
     stop_reader();
+    if (was) toast("disconnected", false, 1800);
     if (!run_queue_.jobs.empty()) queue_clear();
     std::lock_guard lock(session_mutex_);
     session_.connected = false;
@@ -5060,6 +5095,7 @@ void App::preview_format() {
 
 void App::preview_environment() {
     format_preview_open_ = false;
+    clear_session_banner();
     // The same names the sandbox core probes, with the gaps the live probe
     // reports (HttpPost and the rconsole* family are not implemented yet).
     env_api_ = {
@@ -5091,8 +5127,33 @@ void App::preview_environment() {
     toasts_.clear();
 }
 
+void App::preview_attach_wait(unsigned seconds) {
+    format_preview_open_ = false;
+    env_open_ = false;
+    hub_open_ = false;
+    settings_open_ = false;
+    clear_session_banner();
+    toasts_.clear();
+    attach_status_.clear();
+    wait_started_ = 0;
+    if (seconds < 45) {
+        pending_core_pid_ = 7040;
+        pending_core_at_ = GetTickCount64();
+        preview_hold_pending_core_ = true;
+        set_session_banner("waiting for core pipe · " + std::to_string(seconds) + " s of 45 s");
+        toast("attached to pid 7040 · waiting for the core", false, 9000);
+    } else {
+        pending_core_pid_ = 0;
+        preview_hold_pending_core_ = true;
+        set_session_banner("core pipe timeout for pid 7040", true);
+        toast("core did not open its pipe in 45 s; press attach again or use sandbox", true, 9000);
+        attach_status_ = "core pipe timeout";
+    }
+}
+
 void App::preview_hub() {
     format_preview_open_ = false;
+    clear_session_banner();
     env_open_ = false;
     hub_entries_.clear();
     const auto add = [&](const char* source, const char* id, const char* title, const char* game,
@@ -5484,6 +5545,26 @@ void App::frame() {
     ImGui::PopStyleVar();
 
     draw_chrome();
+
+    if (!session_banner_.empty()) {
+        const Theme& theme = active_theme_;
+        const ImVec4 edge = color_of(theme, session_banner_error_ ? ThemeField::Danger : ThemeField::Warning);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::SurfaceRaised, 0.97f));
+        ImGui::PushStyleColor(ImGuiCol_Border, edge);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 7));
+        const float bw = std::min(620.0f, ImGui::GetWindowWidth() - 24.0f);
+        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - bw) * 0.5f);
+        if (ImGui::BeginChild("##session-banner", ImVec2(bw, 34.0f), true,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(session_banner_.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
 
     const ImVec2 content = ImGui::GetContentRegionAvail();
     const float bar = 30.0f;

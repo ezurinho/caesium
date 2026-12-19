@@ -444,6 +444,15 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hub();
             draw(3);
             if (!capture(L"-hub")) ++failures;
+            // Attach handshake while the core pipe is still being retried: amber
+            // strip with the live countdown and the attach toast.
+            app.preview_attach_wait(12);
+            draw(1);
+            if (!capture(L"-attach-wait")) ++failures;
+            // The 45 s timeout: red strip and error toast.
+            app.preview_attach_wait(45);
+            draw(1);
+            if (!capture(L"-attach-timeout")) ++failures;
             // Settings modal: every setting behind the gear, reachable in Simple.
             app.preview_settings();
             draw(4);
