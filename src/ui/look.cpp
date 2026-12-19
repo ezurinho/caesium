@@ -1248,10 +1248,31 @@ void App::draw_status_bar() {
         put("attached · pid " + std::to_string(copy.pid) + " · " + (copy.mode.empty() ? "core" : copy.mode),
             theme.color(ThemeField::TextDim));
     } else {
-        put("disconnected", theme.color(ThemeField::TextFaint));
-        if (!compact_status) {
-            x += 6.0f;
-            put("F5 runs in the sandbox", theme.color(ThemeField::TextFaint));
+        // The sandbox is only the fallback state. While a real attach is in
+        // progress, or a loaded game is waiting for the attach click, the bar
+        // must say so instead of telling the player to run in the sandbox.
+        const bool attaching_wait = wait_started_ != 0;
+        const bool attaching_core = pending_core_pid_ != 0;
+        if (attaching_wait || attaching_core) {
+            const std::string line =
+                attaching_wait
+                    ? inject::wait_line(inject::wait_remaining_ms(
+                          static_cast<int>(GetTickCount64() - wait_started_)))
+                    : "attaching · waiting for core · " +
+                          std::to_string(std::max<int>(
+                              0, 45 - static_cast<int>((GetTickCount64() - pending_core_at_) / 1000))) +
+                          "s";
+            put(line, theme.color(ThemeField::Warning));
+        } else {
+            put("disconnected", theme.color(ThemeField::TextFaint));
+            if (!compact_status) {
+                x += 6.0f;
+                if (inject::game_loaded(targets_)) {
+                    put("game detected - press attach", theme.color(ThemeField::TextDim));
+                } else {
+                    put("F5 runs in the sandbox", theme.color(ThemeField::TextFaint));
+                }
+            }
         }
     }
 

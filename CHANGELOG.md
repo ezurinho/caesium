@@ -1,3 +1,10 @@
+## 0.37.0 - 2026-12-19
+
+- **Game-aware status bar (`src/ui/look.cpp`).** Disconnected no longer always reads `F5 runs in the sandbox`: with a loaded game the bar says `game detected - press attach`, and during the attach handshake it shows the amber wait line (`attaching ...` or `attaching · waiting for core Ns`). The sandbox hint remains only when no game is loaded.
+- **Renders.** All `docs/renders` frames regenerated with the 0.37.0 build; the pill now reads `v0.37.0` (0.36.0 frames were built before the bump and still showed `v0.35.0`).
+- **Installer audit.** `scripts/make-installer.ps1`, `scripts/installer/install.cmd`, `run.vbs`, `uninstall.cmd` are pure ASCII English (shortcut `Caesium`, uninstall entry `Caesium`, messages in English).
+- **Not verified here:** live Roblox attach and the official sUNC test still need Roblox on the PC.
+
 # Changelog
 
 ## 0.36.0 - 2026-12-19
