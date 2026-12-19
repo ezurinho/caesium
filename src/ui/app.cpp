@@ -1438,6 +1438,15 @@ void App::draw_settings_modal() {
     if (ImGui::BeginPopupModal("##settings-modal", nullptr, ImGuiWindowFlags_NoTitleBar |
                                                              ImGuiWindowFlags_NoResize |
                                                              ImGuiWindowFlags_NoSavedSettings)) {
+        // The shortcuts sheet opens over the settings modal: close this popup
+        // first so only one surface is in front.
+        if (shortcuts_open_) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
+            return;
+        }
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
         ImGui::TextUnformatted("Settings");
         ImGui::PopStyleColor();
@@ -1552,6 +1561,11 @@ void App::draw_settings_modal() {
             updates_open_ = true;
             ImGui::CloseCurrentPopup();
         }
+        wrap(130.0f);
+        if (ImGui::Button("Shortcuts", ImVec2(96, 26))) {
+            shortcuts_open_ = true;
+            ImGui::CloseCurrentPopup();
+        }
         wrap(170.0f);
         if (ImGui::Button("export settings", ImVec2(120, 26))) export_settings();
         wrap(170.0f);
@@ -1565,6 +1579,8 @@ void App::draw_settings_modal() {
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Shift+R", "attach Roblox"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
+            {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"},
+            {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
         };
         for (const auto& row : kShortcuts) {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
@@ -5666,10 +5682,18 @@ void App::frame() {
     draw_format_modal();
     draw_replace_preview_modal();
     draw_queue_history_modal();
+    draw_shortcuts_modal();
     draw_toasts();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
     // shifted chords are tested first so Ctrl+Shift+S never also saves.
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) shortcuts_open_ = !shortcuts_open_;
+    if (shortcuts_open_) {
+        // The shortcuts sheet owns the keyboard while it is visible.
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) shortcuts_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
     if (palette_is_open_) {
         // The palette owns the keyboard while it is visible.
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();

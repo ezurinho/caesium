@@ -1,0 +1,124 @@
+# Caesium features and the gaps left
+
+What Caesium ships in the workspace, how it compares with the executors people
+pay for, and the ordered list of gaps. Facts about other products come from
+public listings checked on 2026-12-19; they are not measured here. Where a
+number is unknown it says unknown. The honest limits of the attach path live in
+`docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
+
+## Workspace (UI, editor, tools)
+
+- One dark carbon + teal skin, RGB accent that really cycles, five preview
+  themes, reduce-motion switch, 160–180 ms eased hover/selection/tab motion.
+- Glass surfaces (0.41.0): accent wash and top highlight on the top bar, the
+  session card and the shortcuts sheet; active script row sheen; rotating
+  spinner while waiting for a game or the core pipe (held still with reduce
+  motion); key-cap pills in the shortcuts sheet.
+- Top bar: one version pill (the window title already carries the name and
+  icon), target picker, attach / sandbox, connected pill, Simple / Advanced
+  segmented switch (saved), RGB chip, `?` shortcuts chip, gear, update chip
+  only when a newer release exists, minimise.
+- Sidebar (Advanced): session card (state, pid, mode, core version, wait
+  countdown, auto-attach retries), script search, open tabs, workspace list
+  with right-click menu (open, run now, queue for run, save, duplicate,
+  rename, delete with confirm), tool grid (presets, history, runs, script hub,
+  environment, updates, autoexec, autosave, format on save), output filters
+  and copy/clear.
+- Editor: tabs, line numbers, Luau syntax highlight, current-line highlight,
+  Ln/Col, bookmarks (Ctrl+F2, F2 / Shift+F2), bracket matching, autocomplete
+  popup (Ctrl+Space), Lua lint, Luau formatter preview, case tools, line
+  tools, sort/dedupe/trim, duplicate line, move lines, indent/outdent, CRLF/LF,
+  final newline, encoding/BOM badge, zoom, find / replace / replace preview,
+  find in all tabs, go to line, function outline, command palette (Ctrl+P:
+  files, recent, symbols, commands), run queue with history, document stats,
+  edit history, save output snapshot, workspace presets, settings export /
+  import.
+- Console: timestamped lines, levels, filter chips, error line highlighted in
+  the editor, errors painted red, follow toggle, save and clear.
+- Keyboard shortcuts sheet (0.41.0): F1 or the `?` chip opens a two-column
+  sheet (single column at 390 px) with every chord; Settings > tools also
+  opens it. Esc closes it.
+- Script Hub: RoScripts and ScriptBlox, client-side filter and source buttons,
+  saved-list export/import. Keyless.
+- Environment panel: executor globals probe, sUNC names line
+  (`N of 81 documented names present · official test must run in Roblox`).
+- Attach: normal, Fishstrap and Bloxstrap clients; in-game detection from the
+  process and player log (bare launch no longer reads as home, launcher logs
+  rejected, teleports do not read as home); auto-attach with retries; core
+  pipe with a DACL that AppContainer clients can open; 45 s pipe wait with
+  countdown.
+- Updates: automatic check at open, every 10 minutes and on focus; chip with
+  one-line changelog only when the tag is newer; API first then redirect
+  fallback; download with retries, `.part` + `Range` resume and SHA-256
+  against `SHA256SUMS.txt`.
+- Offsets: installed build hash read from `Versions\version-<hash>`, live
+  table from rbxoffsets.com with exopanda fallback, per-version cache with
+  SHA-256, status-bar line, fail-closed `not attaching` when the build has no
+  table or a needed field is missing.
+
+## Side by side (2026-12-19)
+
+| | Caesium 0.41.0 | Potassium 2.7.x | Wave | Solara | Delta | Swift |
+|---|---|---|---|---|---|---|
+| Price | free, source on GitHub | $22.99 lifetime | ~$4.99 weekly | free | free (iOS) | unknown |
+| Runs scripts inside Roblox | attach path exists, blocked by Hyperion unload on protected builds (see ATTACH_RESEARCH) | yes | yes | yes (external) | yes | claimed |
+| sUNC | 81 documented names probed in the environment; official in-game test not run | 100% (WEAO) | 100% | 96% | 98% | 87% (claimed) |
+| UNC | not measured | 99% | 99% | unknown | 99% | unknown |
+| Functions measured in the environment | sandbox environment (Luau stdlib + task + helpers); not 241 | 241 (RoScripts Singer) | unknown | unknown | unknown | unknown |
+| Decompiler | own bytecode decompiler, partial | yes, faithful | yes | unknown | yes | unknown |
+| Multi-instance | one target picker; one session | yes | yes | unknown | unknown | unknown |
+| Editor | tabs, Lua highlight, autocomplete popup, lint, formatter, bookmarks, outline, palette | Monaco: autocomplete, diagnostics, folding, minimap, sticky scroll, bracket colours | unknown | tabbed editor, script search, themes | unknown | unknown |
+| Script Hub | RoScripts + ScriptBlox, keyless | yes | yes | built-in search | unknown | unknown |
+| Extras | offsets feed, update feed, sUNC probe, Environment panel, export/import | Problems tab, AI, MCP | Wave AI, Drawing overlays, multi-client attach | themes | mobile | unknown |
+
+Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
+<https://potassium-executor.com/changelog.html>,
+<https://roblox-executors.com/compare>,
+<https://executor-library.com/executors>,
+<https://scriptblox.com/executors>,
+<https://www.roshare.net/executors>,
+<http://resync.club/blog/roblox-executors-compared>,
+<https://www.rbxscripts.net/executors>, <https://docs.sunc.io/>.
+
+## UI ideas taken from the community (0.41.0)
+
+- `Disyamee/GlassUI` — glass surfaces: accent wash grad, top highlight lines,
+  tinted cards. Caesium draws them from primitives in `src/ui/look.cpp`; no
+  blur pass and no extra dependency.
+- `dalerank/imspinner` — spinner ideas: the three-arc rotating spinner in the
+  session card and status bar, static with reduce motion.
+- `Elytrion/imgui-customs`, `cmdwtf/imgui_toggle` — Material-style segmented
+  switch and eased hover weights already used in the top bar.
+- `pthom/imgui_bundle` — command palette and markdown ideas; the palette is
+  already there (Ctrl+P).
+- `Patitotective/ImThemes`, `Madam-Herta/Moonlight`, `UntitledImGuiTheme` —
+  palette direction for the carbon + teal default and the five preview themes.
+- `dawnpetal/VelocityUI` — the dark-first workspace hierarchy used as the
+  reference for the rail + tabs + editor + console layout.
+
+## Gaps, in the order to attack them
+
+1. **Player execution past Hyperion.** `LoadLibraryW` is unloaded
+   (`the DLL was accepted then unloaded immediately`). Public sources point to
+   manual mapping without an LDR entry plus persistence, or an external
+   read-only path. Until that works, RUN in a real game cannot start on
+   protected builds. See `docs/ATTACH_RESEARCH.md`.
+2. **sUNC official in game.** The Environment probe counts names. The official
+   test script (`r.sunc.io`) must run in a real session; the three sandbox
+   stubs named in `docs/VERSUS-POTASSIUM.md` are still open.
+3. **Editor: minimap, folding, sticky scroll, bracket colours.** Potassium's
+   Monaco set. `TextEditor` has no minimap; folding and sticky scroll are not
+   in the bundled editor and would need a custom layer.
+4. **Instance explorer.** A tree of `game` from the bridge with live property
+   reads. The bridge now reads the DataModel pointer from the offsets table,
+   so the data source exists; the panel does not.
+5. **Problems tab.** The console already counts and colours errors; a
+   Problems view listing lint + run errors with jump-to-line is a small UI add.
+6. **Multi-instance picker.** The injector lists processes and the top bar
+   picks one target; several attached sessions at once (one pipe per pid) are
+   not routed yet.
+7. **Decompiler completeness.** Assignments inside branches and table
+   constructors still print register expressions; covered inputs exist in
+   `tests/test_core_e2e.cpp`.
+8. **Drawing / overlay API.** `Drawing` names exist in the sUNC probe; the
+   real overlay window is not implemented.

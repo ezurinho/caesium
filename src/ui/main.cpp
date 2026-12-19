@@ -458,6 +458,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_settings();
             draw(4);
             if (!capture(L"-settings")) ++failures;
+            // Shortcuts sheet: every key chord in one glass sheet (F1).
+            app.preview_shortcuts();
+            draw(4);
+            if (!capture(L"-shortcuts")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

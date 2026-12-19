@@ -70,6 +70,7 @@ public:
     void preview_theme(const std::string& id);
     void preview_mode(bool simple) { simple_mode_ = simple; }
     void preview_settings() { settings_open_ = true; clear_session_banner(); }
+    void preview_shortcuts() { settings_open_ = false; shortcuts_open_ = true; clear_session_banner(); }
     void preview_completion() { complete_open_at_cursor(); }
     void preview_replace() {
         complete_open_ = false;
@@ -151,6 +152,7 @@ private:
     bool apply_format_on_save(EditorTab* tab);
     void draw_replace_preview_modal();
     void draw_queue_history_modal();
+    void draw_shortcuts_modal();
     void open_replace_preview();
     void open_queue_history();
     void save_queue_history_file();
@@ -326,6 +328,7 @@ private:
     ULONGLONG pending_core_last_try_ = 0;
     std::string pending_core_error_;
     bool settings_open_ = false;
+    bool shortcuts_open_ = false;
     char script_filter_[64] = "";
     std::wstring pending_delete_path_;
     bool rename_open_ = false;
