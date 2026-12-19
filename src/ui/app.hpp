@@ -271,6 +271,10 @@ private:
     float last_rgb_hue_ = -1.0f;
     // Appearance -> reduce motion: freezes the RGB hue and skips entrance motion.
     bool reduce_motion_ = false;
+    // Appearance -> window opacity (0.55..1.0), applied with WS_EX_LAYERED.
+    float window_opacity_ = 1.0f;
+    int applied_opacity_ = -1;
+    void apply_window_opacity();
     float console_height_ = 210.0f;
     // Simple mode hides the sidebar and shows only the editor, run controls,
     // console and status bar. Advanced shows every panel and statistic. The

@@ -320,7 +320,7 @@ void App::draw_chrome() {
         draw_gear(draw, ImVec2(pos.x + 16.0f, pos.y + 15.0f), ink);
         if (!compact) draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f), ink, "settings");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("settings: theme, RGB, editor, output, session, tools, shortcuts, updates");
+            ImGui::SetTooltip("settings: theme, RGB, opacity, editor, output, session, tools, shortcuts, updates");
         right -= w + 6.0f;
     }
 
@@ -699,6 +699,16 @@ void App::draw_sidebar() {
             if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
             if (ImGui::BeginPopupContextItem("##tab-menu")) {
                 if (ImGui::MenuItem("close")) close_tab(i);
+                if (tabs_.count() > 1 && ImGui::MenuItem("close other tabs")) {
+                    while (tabs_.count() > 1) {
+                        const int keep = tabs_.active_index();
+                        close_tab(keep == 0 ? 1 : 0);
+                    }
+                }
+                if (tabs_.count() > 1 && ImGui::MenuItem("close all tabs")) {
+                    while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
+                    close_tab(0);
+                }
                 ImGui::EndPopup();
             }
             const ImU32 bg = active ? theme.color(ThemeField::SurfaceRaised)

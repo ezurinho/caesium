@@ -295,6 +295,10 @@ void App::load_state() {
                 const int width = static_cast<int>(indent->as_number());
                 if (width == 2 || width == 4) format_indent_width_ = width;
             }
+            if (const auto* opacity = settings->find("window_opacity");
+                opacity && opacity->is_number()) {
+                window_opacity_ = std::clamp(static_cast<float>(opacity->as_number()), 0.55f, 1.0f);
+            }
         }
     }
 
@@ -338,6 +342,7 @@ void App::save_state() {
     settings.set("autosave", json::Value(autosave_enabled_));
     settings.set("format_on_save", json::Value(format_on_save_));
     settings.set("format_indent", json::Value(static_cast<double>(format_indent_width_)));
+    settings.set("window_opacity", json::Value(static_cast<double>(window_opacity_)));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -350,6 +355,28 @@ void App::save_state() {
 void App::touch_state() {
     state_save_pending_ = true;
     state_change_at_ = GetTickCount64();
+}
+
+// Window opacity: the whole window fades to the chosen alpha through a layered
+// window; 100 % removes WS_EX_LAYERED so the default composited path is back.
+void App::apply_window_opacity() {
+    if (!window_) return;
+    const int alpha = static_cast<int>(std::clamp(window_opacity_, 0.55f, 1.0f) * 255.0f + 0.5f);
+    if (alpha == applied_opacity_) return;
+    applied_opacity_ = alpha;
+    LONG_PTR ex = GetWindowLongPtrW(window_, GWL_EXSTYLE);
+    if (alpha >= 255) {
+        if (ex & WS_EX_LAYERED) {
+            SetWindowLongPtrW(window_, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+            SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        return;
+    }
+    if (!(ex & WS_EX_LAYERED)) {
+        SetWindowLongPtrW(window_, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    }
+    SetLayeredWindowAttributes(window_, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
 }
 
 void App::toast(std::string text, bool error, ULONGLONG ms) {
@@ -1490,6 +1517,16 @@ void App::draw_settings_modal() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
         if (ImGui::Checkbox("simple mode", &simple_mode_)) touch_state();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Simple hides the sidebar; Advanced shows the full workspace");
+        {
+            int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
+            ImGui::SetNextItemWidth(180.0f);
+            if (ImGui::SliderInt("window opacity", &opacity_pct, 55, 100, "%d%%")) {
+                window_opacity_ = static_cast<float>(opacity_pct) / 100.0f;
+                touch_state();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Fade the whole window; 100%% is the normal opaque window");
+        }
 
         ImGui::Dummy(ImVec2(0, 4));
         draw_section_label(theme, "editor");
@@ -3521,6 +3558,17 @@ void App::palette_refresh() {
                                 autoexec_enabled_ ? "runs workspace scripts on sandbox attach"
                                                   : "off; runs autoexec/*.lua on sandbox attach",
                                 {}, "toggle_autoexec"});
+    palette_entries_.push_back({"open settings...", "theme, opacity, attach, editor, tools", {}, "open_settings"});
+    palette_entries_.push_back({"keyboard shortcuts", "F1 · every shortcut in the workspace", {}, "open_shortcuts"});
+    palette_entries_.push_back({"toggle rgb accent " + std::string(active_theme_.id == "rgb" ? "off" : "on"),
+                                "cycle the accent colour through the whole window", {}, "toggle_rgb"});
+    palette_entries_.push_back({"toggle simple mode " + std::string(simple_mode_ ? "off" : "on"),
+                                "simple hides the sidebar, advanced shows the full workspace", {}, "toggle_simple"});
+    palette_entries_.push_back({"script hub...", "RoScripts and ScriptBlox", {}, "open_hub"});
+    palette_entries_.push_back({"environment...", "executor functions the core provides", {}, "open_env"});
+    palette_entries_.push_back({"check updates...", "current version and the newest release", {}, "open_updates"});
+    palette_entries_.push_back({"close other tabs", "", {}, "close_other_tabs"});
+    palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
     palette_entries_.push_back({"workspace presets...", "save, apply or delete presets", {}, "presets"});
@@ -3740,6 +3788,33 @@ void App::palette_activate(int match_index) {
         touch_state();
         push("app", std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off"));
         toast(std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off"));
+    } else if (chosen.command == "open_settings") {
+        settings_open_ = true;
+    } else if (chosen.command == "open_shortcuts") {
+        shortcuts_open_ = true;
+    } else if (chosen.command == "toggle_rgb") {
+        const bool rgb_on = active_theme_.id == "rgb";
+        preview_theme(rgb_on ? "carbon" : "rgb");
+        touch_state();
+        push("app", rgb_on ? "rgb accent off" : "rgb accent on");
+    } else if (chosen.command == "toggle_simple") {
+        simple_mode_ = !simple_mode_;
+        touch_state();
+        toast(simple_mode_ ? "simple mode" : "advanced mode");
+    } else if (chosen.command == "open_hub") {
+        open_hub();
+    } else if (chosen.command == "open_env") {
+        env_open_ = true;
+    } else if (chosen.command == "open_updates") {
+        updates_open_ = true;
+    } else if (chosen.command == "close_other_tabs") {
+        while (tabs_.count() > 1) {
+            const int active = tabs_.active_index();
+            close_tab(active == 0 ? 1 : 0);
+        }
+    } else if (chosen.command == "close_all_tabs") {
+        while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
+        close_tab(0);
     } else if (chosen.command == "export_settings") {
         export_settings();
     } else if (chosen.command == "import_settings") {
@@ -5684,6 +5759,7 @@ void App::frame() {
     draw_queue_history_modal();
     draw_shortcuts_modal();
     draw_toasts();
+    apply_window_opacity();
 
     // Shortcuts are raw key state so the editor cannot swallow them. The
     // shifted chords are tested first so Ctrl+Shift+S never also saves.
