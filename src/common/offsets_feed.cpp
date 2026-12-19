@@ -207,8 +207,10 @@ OffsetsDoc parse_offsets_document(std::string_view body, std::string_view wanted
         for (const auto& [field, value] : fields.fields()) {
             if (!value.is_number()) continue;
             const double number = value.as_number(-1.0);
-            if (number < 0.0 || number > 1000000.0) continue;
-            entry[field] = static_cast<int>(number);
+            // Instance fields stay small, but FakeDataModel.Pointer is a module
+            // RVA (hundreds of MB); keep everything up to 1 GiB.
+            if (number < 0.0 || number > 1073741824.0) continue;
+            entry[field] = number;
             ++count;
         }
         if (!entry.fields().empty()) clean[class_name] = entry;
@@ -268,6 +270,24 @@ std::string select_player_fields(std::string_view offsets_json, std::string& err
         return {};
     }
     return json::dump(out);
+}
+
+uint32_t parse_fake_datamodel_pointer(std::string_view offsets_json, std::string& error) {
+    error.clear();
+    std::string parse_error;
+    const auto root = json::parse(offsets_json, parse_error);
+    if (!root || !root->is_object()) {
+        error = "offsets table is not valid JSON";
+        return 0;
+    }
+    const auto* cls = root->find("FakeDataModel");
+    const auto* field = (cls && cls->is_object()) ? cls->find("Pointer") : nullptr;
+    const double value = field && field->is_number() ? field->as_number(-1.0) : -1.0;
+    if (value <= 0.0 || value > 1073741824.0) {
+        error = "missing FakeDataModel.Pointer";
+        return 0;
+    }
+    return static_cast<uint32_t>(value);
 }
 
 Fetcher win_http_fetch() {

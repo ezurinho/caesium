@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.hpp"
+#include "common/player_memory.hpp"
 
 #include <cstdint>
 #include <string>
@@ -20,6 +21,11 @@ public:
     ExecResult execute(std::string_view source);
     std::string describe() const;
     bool available() const;
+
+    // Re-reads the player's DataModel (PlaceId/GameId/LocalPlayer) through the
+    // live build offsets. Cheap; called before diagnostics.
+    void refresh_player();
+    const playermem::PlayerInfo& player_info() const { return player_info_; }
 
     // Build offsets resolved from the live offsets table (for the running
     // Roblox version). Keys are "Class.Field"; -1 means absent.
@@ -48,6 +54,10 @@ private:
     // Fields read from the live offsets table ("Class.Field" -> offset).
     std::vector<std::pair<std::string, int>> offset_fields_;
     int offsets_count_ = 0;
+    // Pointer chain inputs taken from the same table for the memory reader.
+    playermem::BridgeOffsets bridge_offsets_;
+    bool bridge_offsets_ready_ = false;
+    playermem::PlayerInfo player_info_;
 };
 
 } // namespace cae

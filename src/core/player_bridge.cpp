@@ -131,6 +131,40 @@ bool PlayerBridge::initialize(std::string& error) {
         }
     }
 
+    // Pointer-chain inputs for the in-process memory reader. FakeDataModel.Pointer
+    // is a module RVA, so it is read separately from the instance fields.
+    {
+        std::string pointer_error;
+        const uint32_t pointer =
+            offsets::parse_fake_datamodel_pointer(live.offsets_json, pointer_error);
+        const int real_dm = field_offset("FakeDataModel.RealDataModel");
+        const int place = field_offset("DataModel.PlaceId");
+        const int game = field_offset("DataModel.GameId");
+        const int local = field_offset("Player.LocalPlayer");
+        const int cstart = field_offset("Instance.ChildrenStart");
+        const int cend = field_offset("Instance.ChildrenEnd");
+        const int parent = field_offset("Instance.Parent");
+        const int name = field_offset("Instance.Name");
+        const int camera = field_offset("Workspace.CurrentCamera");
+        if (pointer == 0) {
+            offsets_status_ = "offsets: version-" + live.hash + " incomplete - not attaching";
+            error = "offsets for version-" + live.hash + " are incomplete (" + pointer_error +
+                    ") - not attaching";
+            return false;
+        }
+        bridge_offsets_.fake_data_model_pointer = pointer;
+        bridge_offsets_.real_data_model = real_dm;
+        bridge_offsets_.place_id = place;
+        bridge_offsets_.game_id = game;
+        bridge_offsets_.local_player = local;
+        bridge_offsets_.children_start = cstart;
+        bridge_offsets_.children_end = cend;
+        bridge_offsets_.parent = parent;
+        bridge_offsets_.name = name;
+        bridge_offsets_.current_camera = camera;
+        bridge_offsets_ready_ = real_dm >= 0 && place >= 0 && game >= 0;
+    }
+
     const std::wstring config_path =
         paths::join(paths::module_directory(nullptr), L"caesium-signatures.json");
     const auto text = paths::read_text(config_path);
@@ -209,10 +243,22 @@ bool PlayerBridge::initialize(std::string& error) {
     if (symbols_.empty()) {
         config_error_ = "caesium-signatures.json has no symbols to resolve";
         error = config_error_;
+        refresh_player();
         return true; // module present; resolution simply unavailable
     }
+    refresh_player();
     error.clear();
     return true;
+}
+
+void PlayerBridge::refresh_player() {
+    if (!module_found_ || !bridge_offsets_ready_) return;
+    const auto reader = [](uint64_t address, void* out, size_t size) {
+        SIZE_T read = 0;
+        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(address), out,
+                                 size, &read) != 0 && read == size;
+    };
+    player_info_ = playermem::resolve(base_, size_, bridge_offsets_, reader);
 }
 
 ExecResult PlayerBridge::execute(std::string_view source) {
@@ -229,7 +275,16 @@ ExecResult PlayerBridge::execute(std::string_view source) {
             return result;
         }
     }
-    result.error = "signatures resolved and " + std::to_string(offset_fields_.size()) +
+    std::string note;
+    if (player_info_.ok) {
+        note = "player data read: PlaceId " + std::to_string(player_info_.place_id) +
+               ", GameId " + std::to_string(player_info_.game_id);
+        if (!player_info_.player_name.empty()) note += ", LocalPlayer " + player_info_.player_name;
+        note += "; ";
+    } else if (!player_info_.error.empty()) {
+        note = "player data not ready (" + player_info_.error + "); ";
+    }
+    result.error = note + "signatures resolved and " + std::to_string(offset_fields_.size()) +
                    " build offsets loaded (" + std::to_string(offsets_count_) +
                    " in table), but calling Roblox's script context is not implemented in this "
                    "build; use --sandbox-attach for the offline Luau target and read "
@@ -252,8 +307,29 @@ std::string PlayerBridge::describe() const {
         table["used"] = static_cast<int>(offset_fields_.size());
         json::Value fields = json::Value::object();
         for (const auto& [key, value] : offset_fields_) fields[key] = value;
+        if (bridge_offsets_ready_) {
+            fields["FakeDataModel.Pointer"] = static_cast<double>(bridge_offsets_.fake_data_model_pointer);
+        }
         table["fields"] = std::move(fields);
         root["offsets_table"] = std::move(table);
+    }
+    {
+        json::Value player = json::Value::object();
+        player["ok"] = player_info_.ok;
+        player["in_game"] = player_info_.in_game;
+        if (player_info_.ok) {
+            player["place_id"] = static_cast<double>(player_info_.place_id);
+            player["game_id"] = static_cast<double>(player_info_.game_id);
+            player["data_model"] = static_cast<double>(player_info_.data_model);
+            player["players"] = static_cast<double>(player_info_.players);
+            player["local_player"] = static_cast<double>(player_info_.local_player);
+            if (!player_info_.player_name.empty()) player["player_name"] = player_info_.player_name;
+            player["children_scanned"] = player_info_.children_scanned;
+        } else {
+            if (!player_info_.stage.empty()) player["stage"] = player_info_.stage;
+            if (!player_info_.error.empty()) player["error"] = player_info_.error;
+        }
+        root["player"] = std::move(player);
     }
     json::Value symbols = json::Value::array();
     for (const auto& symbol : symbols_) {

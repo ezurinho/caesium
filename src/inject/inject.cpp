@@ -594,7 +594,7 @@ bool module_loaded(uint32_t pid, const std::wstring& dll_path, std::string& erro
     return false;
 }
 
-bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
+static bool inject_once(uint32_t pid, const std::wstring& dll_path, std::string& error) {
     error.clear();
     if (pid == 0 || pid == GetCurrentProcessId()) {
         error = "refusing to inject into pid 0 or the workspace itself";
@@ -686,6 +686,31 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
 
     VirtualFreeEx(process.get(), remote, 0, MEM_RELEASE);
     return ok;
+}
+
+bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
+    // Hyperion (the client's anti-tamper) often unloads a just-loaded module or
+    // kills the remote LoadLibrary thread while the game is still warming up.
+    // A second try a moment later is the cheapest recovery; access denied and a
+    // missing DLL are final and are not retried here.
+    std::string last_error;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        std::string attempt_error;
+        if (inject_once(pid, dll_path, attempt_error)) {
+            error.clear();
+            return true;
+        }
+        last_error = attempt_error;
+        const bool retryable =
+            attempt_error.find("the DLL was accepted then unloaded immediately") != std::string::npos ||
+            attempt_error.find("CreateRemoteThread failed") != std::string::npos ||
+            attempt_error.find("LoadLibraryW timed out") != std::string::npos ||
+            attempt_error.find("OpenProcess failed") != std::string::npos;
+        if (!retryable) break;
+        Sleep(250);
+    }
+    error = last_error;
+    return false;
 }
 
 bool is_elevated() {

@@ -18,6 +18,7 @@
 #include "common/paths.hpp"
 #include "common/nav.hpp"
 #include "common/offsets_feed.hpp"
+#include "common/player_memory.hpp"
 #include "common/outfmt.hpp"
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
@@ -1426,5 +1427,112 @@ TEST(offsets_live_fetch_opt_in) {
     CHECK(second.ok && second.from_cache);
     CHECK(second.count == first.count);
     fs::remove_all(dir, code);
+}
+TEST(offsets_fake_datamodel_pointer_and_player_memory_chain) {
+    namespace fs = std::filesystem;
+    const auto base = fs::path(CAESIUM_SOURCE_DIR) / "tests" / "fixtures";
+    const auto fields_text = paths::read_text((base / "offsets_live_fields.json").wstring());
+    CHECK(fields_text.has_value());
+    if (!fields_text) return;
+    const auto doc = offsets::parse_offsets_document(*fields_text, "c1f9d027352b4852");
+    CHECK(doc.ok);
+    std::string pointer_error = "stale";
+    const uint32_t pointer = offsets::parse_fake_datamodel_pointer(doc.offsets_json, pointer_error);
+    CHECK(pointer_error.empty());
+    CHECK(pointer == 155243344u);
+    std::string missing;
+    CHECK(offsets::parse_fake_datamodel_pointer("{\"FakeDataModel\":{\"RealDataModel\":504}}", missing) == 0);
+    CHECK(missing.find("FakeDataModel.Pointer") != std::string::npos);
+
+    // Fake process image with the live offsets: module base + RVA -> FakeDataModel
+    // -> +RealDataModel -> DataModel -> PlaceId/GameId; children -> "Players".
+    const uint64_t module_base = 0x140000000ULL;
+    const uint64_t module_size = 200000000ULL;
+    const uint64_t fake_dm = 0x10000000ULL;
+    const uint64_t data_model = 0x20000000ULL;
+    const uint64_t children_vec = 0x30000000ULL;
+    const uint64_t players = 0x40001000ULL;
+    const uint64_t local_player = 0x50000000ULL;
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> image;
+    auto put = [&](uint64_t address, const void* data, size_t size) {
+        std::vector<uint8_t> bytes(size);
+        std::memcpy(bytes.data(), data, size);
+        image.emplace_back(address, std::move(bytes));
+    };
+    auto put_u64 = [&](uint64_t address, uint64_t value) { put(address, &value, sizeof(value)); };
+    auto put_i32 = [&](uint64_t address, int32_t value) { put(address, &value, sizeof(value)); };
+    auto put_name = [&](uint64_t address, const char* name) {
+        char buffer[64] = {};
+        std::strncpy(buffer, name, sizeof(buffer) - 1);
+        put(address, buffer, sizeof(buffer));
+    };
+    put_u64(module_base + pointer, fake_dm);
+    put_u64(fake_dm + 504, data_model);
+    put_i32(data_model + 424, 4242);
+    put_i32(data_model + 416, 777);
+    put_u64(data_model + 112, children_vec);
+    put_u64(data_model + 120, children_vec + 24);
+    put_u64(children_vec, 0x40000000ULL);
+    put_u64(children_vec + 8, players);
+    put_u64(children_vec + 16, 0x40002000ULL);
+    put_name(0x40000000ULL, "Workspace");
+    put_name(players, "Players");
+    put_name(0x40002000ULL, "Lighting");
+    put_u64(players + 280, local_player);
+    put_name(local_player, "Ezur");
+    const playermem::Reader reader = [&](uint64_t address, void* out, size_t size) {
+        for (const auto& [at, bytes] : image) {
+            if (address >= at && address + size <= at + bytes.size()) {
+                std::memcpy(out, bytes.data() + (address - at), size);
+                return true;
+            }
+        }
+        return false;
+    };
+    playermem::BridgeOffsets offsets;
+    offsets.fake_data_model_pointer = pointer;
+    offsets.real_data_model = 504;
+    offsets.place_id = 424;
+    offsets.game_id = 416;
+    offsets.local_player = 280;
+    offsets.children_start = 112;
+    offsets.children_end = 8;
+    offsets.parent = 96;
+    offsets.name = 0;
+    offsets.current_camera = 1232;
+    const playermem::PlayerInfo info = playermem::resolve(module_base, module_size, offsets, reader);
+    CHECK(info.ok);
+    CHECK(info.in_game);
+    CHECK(info.place_id == 4242);
+    CHECK(info.game_id == 777);
+    CHECK(info.data_model == data_model);
+    CHECK(info.players == players);
+    CHECK(info.local_player == local_player);
+    CHECK(info.player_name == "Ezur");
+    CHECK(info.children_scanned == 2);
+
+    // Not in a game: FakeDataModel pointer slot is null.
+    auto empty = image;
+    empty.erase(empty.begin());
+    const playermem::Reader empty_reader = [&](uint64_t address, void* out, size_t size) {
+        for (const auto& [at, bytes] : empty) {
+            if (address >= at && address + size <= at + bytes.size()) {
+                std::memcpy(out, bytes.data() + (address - at), size);
+                return true;
+            }
+        }
+        return false;
+    };
+    const playermem::PlayerInfo none = playermem::resolve(module_base, module_size, offsets, empty_reader);
+    CHECK(!none.ok);
+    CHECK(!none.in_game);
+    CHECK(none.error.find("not in a game") != std::string::npos);
+
+    // PlaceId/GameId 0 mean the DataModel exists but no place has loaded yet.
+    image[2].second.assign(4, 0);
+    image[3].second.assign(4, 0);
+    const playermem::PlayerInfo loading = playermem::resolve(module_base, module_size, offsets, reader);
+    CHECK(!loading.ok);
+    CHECK(loading.stage == "loading");
 }
 #endif

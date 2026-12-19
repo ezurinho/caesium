@@ -234,7 +234,11 @@ std::string Engine::hello_json() const {
     return json::dump(root);
 }
 
-std::string Engine::diagnostics_json() const {
+std::string Engine::diagnostics_json() {
+    if (mode_ == CoreMode::Player) {
+        ensure_bridge();
+        bridge_.refresh_player();
+    }
     json::Value root = json::Value::object();
     root["version"] = version();
     root["mode"] = mode_name(mode_);

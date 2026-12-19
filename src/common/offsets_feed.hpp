@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -122,5 +123,10 @@ EnsureResult ensure(const std::wstring& cache_path, const std::string& expect_ha
 // when any required field is absent or out of range, error names every missing
 // key and the result is empty (the bridge then refuses to attach).
 std::string select_player_fields(std::string_view offsets_json, std::string& error);
+
+// FakeDataModel.Pointer is an RVA inside the client module (hundreds of MB), so
+// it does not fit the 16-bit instance-field range. Returns 0 and names the
+// error when the value is absent or not a plausible module offset (< 1 GiB).
+uint32_t parse_fake_datamodel_pointer(std::string_view offsets_json, std::string& error);
 
 } // namespace cae::offsets
