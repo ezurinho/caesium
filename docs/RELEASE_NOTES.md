@@ -1,3 +1,8 @@
+# CAESIUM 0.45.0
+
+- Editor: `go to matching bracket` jumps between a `()`, `[]` or `{}` pair from the bracket at or before the caret, in both directions. `Ctrl+B`, the editor right-click menu and the command palette all trigger it; F1 lists it. It is Lua-aware: brackets inside single/double-quoted strings (with backslash escapes), long strings (`[[...]]`, `[=[...]=]`), line comments (`--`) and long comments (`--[[...]]`) never count. Unmatched or mismatched pairs report an English toast (`unmatched '('`, `mismatched ')' against '('`) instead of moving.
+- New pure helpers in `src/common/brackets.{hpp,cpp}` (`cae::brackets::match`, `bracket_at`) covered by `test-common` (nested both directions, string/comment skipping, unmatched and mismatched diagnostics).
+
 # CAESIUM 0.27.0
 
 - The RGB theme cycles for real: the hue now reaches the whole workspace (header, tabs, buttons, borders, selection, scrollbars, editor identifiers), not only the ImGui style colours. Full circle every 9 seconds.
