@@ -75,27 +75,25 @@ std::vector<Theme> build_themes() {
                                   0x3B3670, 0x5DD39E, 0xF0C060, 0xFF6B7D, syntax));
     }
     {
-        auto syntax = base_palette(rgb(0xFF7B72), rgb(0xE9B454), rgb(0x8FD9A8), rgb(0x9FB4BE),
-                                   rgb(0x56707C), rgb(0x35D6C0), rgb(0x214C4E), rgb(0x4A5E69),
-                                   rgb(0x223039));
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xDCE6EA);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xDCE6EA);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7FD6E8);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7FD6E8);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x0A0E13);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x111A23, 160);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::LineNumber)] = rgb(0x4E6374);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineEdge)] = rgb(0x16222C);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF07178);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x35D6C0, 40);
-        // Ink dark with a teal accent: the house default, matched to the icon.
-        // Ink dark with a teal accent: the house default, matched to the icon.
-        // 0.34.0 deepens the well and lifts the accent/hover steps so panels,
-        // buttons and focus states separate without extra borders.
-        list.push_back(make_theme("carbon", "carbon", true, 0x0A0E13, 0x0F151C, 0x151E28,
-                                  0x1C2733, 0x1F2B36, 0x2E3F4F, 0xE8F1F5, 0x9AAEB9, 0x62798A,
-                                  0x2EE6C8, 0x5CF0D8, 0x03110E, 0x16212B, 0x1E2D3A, 0x283A49,
-                                  0x1E4A50, 0x4FD69C, 0xF2C14E, 0xFF6B7D, syntax));
+        auto syntax = base_palette(rgb(0xFF8A7E), rgb(0xF2C05C), rgb(0x93E0A6), rgb(0xA7BCC8),
+                                   rgb(0x5A7484), rgb(0x3BE8C8), rgb(0x1E4A52), rgb(0x516A7A),
+                                   rgb(0x1F2C37));
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Default)] = rgb(0xE9F2F6);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xE9F2F6);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7BD9EA);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7BD9EA);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x070B10);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x0F1A24, 150);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::LineNumber)] = rgb(0x4C6274);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineEdge)] = rgb(0x14212C);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xFF6F84);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x3BE8C8, 42);
+        // Ink black-blue with an electric mint accent. The house default:
+        // three surface steps, one strong hairline, accent only on live things.
+        list.push_back(make_theme("carbon", "carbon", true, 0x070B10, 0x0B1118, 0x111A23,
+                                  0x17232E, 0x1B2835, 0x2A3D4F, 0xF0F6F8, 0x9DB0BC, 0x5F7687,
+                                  0x3BE8C8, 0x6FF5DD, 0x03130F, 0x132029, 0x1B2E39, 0x223A48,
+                                  0x1D4E55, 0x56DDA4, 0xF5C25A, 0xFF6F84, syntax));
     }
     {
         auto syntax = base_palette(rgb(0x7CB7FF), rgb(0xFFD479), rgb(0x9ECE6A), rgb(0x7F93B5),

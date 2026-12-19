@@ -28,8 +28,8 @@ namespace cae::ui {
 
 namespace {
 
-constexpr float kTopbarHeight = 54.0f;
-constexpr float kRailWidth = 270.0f;
+constexpr float kTopbarHeight = 58.0f;
+constexpr float kRailWidth = 284.0f;
 constexpr float kTabsHeight = 42.0f;
 constexpr float kStatusHeight = 30.0f;
 constexpr float kHoverMs = 160.0f;
@@ -220,6 +220,64 @@ void rail_label(const Theme& theme, float x, float y, float width, const char* t
     }
 }
 
+// One glyph per rail tool, drawn from primitives (no bitmaps).
+void draw_tool_icon(ImDrawList* dl, ImVec2 c, ImU32 ink, int kind) {
+    switch (kind) {
+    case 0: // presets: two sliders
+        dl->AddLine(ImVec2(c.x - 5, c.y - 2.8f), ImVec2(c.x + 5, c.y - 2.8f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x - 5, c.y + 2.8f), ImVec2(c.x + 5, c.y + 2.8f), ink, 1.6f);
+        dl->AddCircleFilled(ImVec2(c.x - 1.6f, c.y - 2.8f), 2.0f, ink, 12);
+        dl->AddCircleFilled(ImVec2(c.x + 1.8f, c.y + 2.8f), 2.0f, ink, 12);
+        break;
+    case 1: // history: clock
+        dl->AddCircle(c, 5.2f, ink, 18, 1.6f);
+        dl->AddLine(c, ImVec2(c.x, c.y - 3.0f), ink, 1.6f);
+        dl->AddLine(c, ImVec2(c.x + 2.4f, c.y + 1.0f), ink, 1.6f);
+        break;
+    case 2: // runs: list
+        for (int i = 0; i < 3; ++i) {
+            const float yy = c.y - 3.4f + i * 3.4f;
+            dl->AddCircleFilled(ImVec2(c.x - 4.6f, yy), 1.1f, ink, 8);
+            dl->AddLine(ImVec2(c.x - 1.6f, yy), ImVec2(c.x + 5.0f, yy), ink, 1.5f);
+        }
+        break;
+    case 3: // hub: grid
+        dl->AddRect(ImVec2(c.x - 5, c.y - 5), ImVec2(c.x - 1, c.y - 1), ink, 1.2f, 0, 1.5f);
+        dl->AddRect(ImVec2(c.x + 1, c.y - 5), ImVec2(c.x + 5, c.y - 1), ink, 1.2f, 0, 1.5f);
+        dl->AddRect(ImVec2(c.x - 5, c.y + 1), ImVec2(c.x - 1, c.y + 5), ink, 1.2f, 0, 1.5f);
+        dl->AddRect(ImVec2(c.x + 1, c.y + 1), ImVec2(c.x + 5, c.y + 5), ink, 1.2f, 0, 1.5f);
+        break;
+    case 4: // environment: nut
+        for (int i = 0; i < 6; ++i) {
+            const float a0 = static_cast<float>(i) * 1.0471976f + 0.5235988f;
+            const float a1 = a0 + 1.0471976f;
+            dl->AddLine(ImVec2(c.x + std::cos(a0) * 5.4f, c.y + std::sin(a0) * 5.4f),
+                        ImVec2(c.x + std::cos(a1) * 5.4f, c.y + std::sin(a1) * 5.4f), ink, 1.5f);
+        }
+        dl->AddCircleFilled(c, 1.6f, ink, 10);
+        break;
+    case 5: // updates: arrow down onto a tray
+        dl->AddLine(ImVec2(c.x, c.y - 5.2f), ImVec2(c.x, c.y + 2.2f), ink, 1.7f);
+        dl->AddLine(ImVec2(c.x - 3.0f, c.y - 0.2f), ImVec2(c.x, c.y + 3.0f), ink, 1.7f);
+        dl->AddLine(ImVec2(c.x + 3.0f, c.y - 0.2f), ImVec2(c.x, c.y + 3.0f), ink, 1.7f);
+        dl->AddLine(ImVec2(c.x - 5.0f, c.y + 5.2f), ImVec2(c.x + 5.0f, c.y + 5.2f), ink, 1.5f);
+        break;
+    case 6: // autoexec: play in a ring
+        dl->AddCircle(c, 5.4f, ink, 18, 1.6f);
+        dl->AddTriangleFilled(ImVec2(c.x - 1.8f, c.y - 2.8f), ImVec2(c.x - 1.8f, c.y + 2.8f), ImVec2(c.x + 3.0f, c.y), ink);
+        break;
+    case 7: // autosave: floppy
+        draw_save(dl, c, ink);
+        break;
+    default: // format: lightning-style spark
+        dl->AddLine(ImVec2(c.x + 1.6f, c.y - 5.4f), ImVec2(c.x - 2.6f, c.y + 0.4f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x - 2.6f, c.y + 0.4f), ImVec2(c.x + 1.0f, c.y + 0.4f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x + 1.0f, c.y + 0.4f), ImVec2(c.x - 1.4f, c.y + 5.4f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x + 3.2f, c.y - 2.0f), ImVec2(c.x + 5.2f, c.y - 2.0f), ink, 1.4f);
+        break;
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -244,8 +302,13 @@ void App::draw_chrome() {
                                   fade(theme.color(ThemeField::Surface), 0.0f),
                                   fade(theme.color(ThemeField::Surface), 0.0f),
                                   fade(theme.color(ThemeField::Accent), 0.02f));
+    draw->AddRectFilledMultiColor(origin, ImVec2(origin.x + 420.0f, origin.y + kTopbarHeight),
+                                  fade(theme.color(ThemeField::Accent), 0.09f),
+                                  fade(theme.color(ThemeField::Accent), 0.0f),
+                                  fade(theme.color(ThemeField::Accent), 0.0f),
+                                  fade(theme.color(ThemeField::Accent), 0.02f));
     draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + 1.0f),
-                        fade(theme.color(ThemeField::Text), 0.075f));
+                        fade(theme.color(ThemeField::Text), 0.08f));
 
     // Bottom hairline and a short accent segment under the mark.
     draw->AddRectFilled(ImVec2(origin.x, origin.y + kTopbarHeight - 1.0f),
@@ -556,12 +619,12 @@ void App::draw_sidebar() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float width = ImGui::GetWindowWidth();
     const float height = ImGui::GetWindowHeight();
-    const float inner = width - 28.0f;  // 14 px padding on both sides
+    const float inner = width - 32.0f;  // 16 px padding on both sides
     draw->AddRectFilled(ImVec2(org.x + width - 1.0f, org.y), ImVec2(org.x + width, org.y + height),
                         theme.color(ThemeField::Border));
 
-    float y = 14.0f;
-    const float x = 14.0f;
+    float y = 16.0f;
+    const float x = 16.0f;
 
     // ---- session card -----------------------------------------------------
     rail_label(theme, x, y, inner, "SESSION", nullptr);
@@ -585,7 +648,7 @@ void App::draw_sidebar() {
                            "s"
                      : std::string();
 
-    const float card_h = 108.0f;
+    const float card_h = 112.0f;
     const ImVec2 card(org.x + x, org.y + y);
     const ImVec2 card_end(card.x + inner, card.y + card_h);
     draw->AddRectFilled(card, card_end, theme.color(ThemeField::SurfaceRaised), 10.0f);
@@ -630,8 +693,10 @@ void App::draw_sidebar() {
                                        : home_only_targets() ? "join a game to attach"
                                        : !attach_status_.empty() ? attach_status_
                                                                   : "pick a process above, then attach";
+            draw->PushClipRect(ImVec2(card.x + 12.0f, card.y + 32.0f), ImVec2(card_end.x - 10.0f, card.y + 54.0f), true);
             draw->AddText(ImVec2(card.x + 14.0f, card.y + 35.0f), theme.color(ThemeField::TextFaint),
                           detail.c_str());
+            draw->PopClipRect();
         }
     }
     // Card buttons: two halves.
@@ -682,8 +747,8 @@ void App::draw_sidebar() {
     }
     y += 38.0f;
 
-    const float rows_bottom = std::max(org.y + y + 120.0f, org.y + height - 262.0f);
-    const float row_h = 30.0f;
+    const float rows_bottom = std::max(org.y + y + 120.0f, org.y + height - 296.0f);
+    const float row_h = 32.0f;
     {
         int visible_tabs = 0;
         for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
@@ -726,18 +791,18 @@ void App::draw_sidebar() {
                                               fade(theme.color(ThemeField::Accent), 0.04f));
             }
             // File glyph: a small page with a folded corner.
-            const ImVec2 gp(pos.x + 16.0f, pos.y + 14.0f);
+            const ImVec2 gp(pos.x + 16.0f, pos.y + 15.0f);
             const ImU32 gink = active ? theme.color(ThemeField::Accent)
                                       : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), e);
             draw->AddRect(ImVec2(gp.x - 5.0f, gp.y - 6.0f), ImVec2(gp.x + 5.0f, gp.y + 6.0f), gink, 2.0f, 0, 1.6f);
             draw->AddLine(ImVec2(gp.x - 2.4f, gp.y - 1.0f), ImVec2(gp.x + 2.4f, gp.y - 1.0f), gink, 1.3f);
             draw->AddLine(ImVec2(gp.x - 2.4f, gp.y + 2.0f), ImVec2(gp.x + 1.0f, gp.y + 2.0f), gink, 1.3f);
             draw->PushClipRect(ImVec2(pos.x + 28.0f, pos.y), ImVec2(pos.x + inner - 22.0f, pos.y + row_h), true);
-            draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f),
+            draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 7.0f),
                           active ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim), tab.name.c_str());
             draw->PopClipRect();
             if (tab.dirty) {
-                draw->AddCircleFilled(ImVec2(pos.x + inner - 14.0f, pos.y + 14.0f), 3.0f,
+                draw->AddCircleFilled(ImVec2(pos.x + inner - 14.0f, pos.y + 15.0f), 3.0f,
                                       theme.color(ThemeField::Accent));
             }
             ImGui::PopID();
@@ -757,7 +822,7 @@ void App::draw_sidebar() {
     {
         bool any = false;
         for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
-            if (org.y + y + 26.0f > rows_bottom) break;
+            if (org.y + y + 28.0f > rows_bottom) break;
             const auto& script = workspace_scripts_[i];
             if (!filter.empty()) {
                 std::string relative = script.relative;
@@ -768,7 +833,7 @@ void App::draw_sidebar() {
             ImGui::PushID(static_cast<int>(1000 + i));
             const ImVec2 pos(org.x + x, org.y + y);
             ImGui::SetCursorScreenPos(pos);
-            ImGui::InvisibleButton("##rail-ws", ImVec2(inner, 26));
+            ImGui::InvisibleButton("##rail-ws", ImVec2(inner, 28));
             const bool hovered = ImGui::IsItemHovered();
             const float e = hover_weight(hovered, reduce_motion_);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) open_path(script.path);
@@ -828,17 +893,17 @@ void App::draw_sidebar() {
                 }
                 ImGui::EndPopup();
             }
-            draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + 24.0f),
-                                mix(0, theme.color(ThemeField::SurfaceHover), e), 6.0f);
-            draw->AddRect(ImVec2(pos.x + 14.0f, pos.y + 4.0f), ImVec2(pos.x + 24.0f, pos.y + 16.0f),
+            draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + 26.0f),
+                                mix(0, theme.color(ThemeField::SurfaceHover), e), 7.0f);
+            draw->AddRect(ImVec2(pos.x + 14.0f, pos.y + 5.0f), ImVec2(pos.x + 24.0f, pos.y + 17.0f),
                           mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Accent), e), 2.0f, 0, 1.5f);
-            draw->PushClipRect(ImVec2(pos.x + 30.0f, pos.y), ImVec2(pos.x + inner - 4.0f, pos.y + 24.0f), true);
-            draw->AddText(ImVec2(pos.x + 32.0f, pos.y + 3.0f),
+            draw->PushClipRect(ImVec2(pos.x + 30.0f, pos.y), ImVec2(pos.x + inner - 4.0f, pos.y + 26.0f), true);
+            draw->AddText(ImVec2(pos.x + 32.0f, pos.y + 5.0f),
                           mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e),
                           script.relative.c_str());
             draw->PopClipRect();
             ImGui::PopID();
-            y += 26.0f;
+            y += 28.0f;
         }
         if (workspace_scripts_.empty() || !any) {
             draw->AddText(ImVec2(org.x + x + 2.0f, org.y + y + 2.0f), theme.color(ThemeField::TextFaint),
@@ -851,8 +916,8 @@ void App::draw_sidebar() {
     float bottom = org.y + height - 14.0f;
     // Filter chips row for the console.
     const float chip_h = 24.0f;
-    const float row_y = bottom - 64.0f;
-    draw_caps_label(draw, ImVec2(org.x + x + 2.0f, bottom - 86.0f), theme.color(ThemeField::TextFaint), "OUTPUT", 1.3f);
+    const float row_y = bottom - 62.0f;
+    draw_caps_label(draw, ImVec2(org.x + x + 2.0f, row_y - 18.0f), theme.color(ThemeField::TextFaint), "OUTPUT", 1.4f);
     auto filter_chip = [&](const char* label, bool& value, ImU32 dot, float at_x) {
         ImGui::PushID(label);
         ImGui::SetCursorScreenPos(ImVec2(org.x + at_x, row_y));
@@ -879,43 +944,33 @@ void App::draw_sidebar() {
         filter_chip("app", filter_app_, theme.color(ThemeField::Accent), x + cw * 3.0f);
     }
 
-    // Tools: three per row, ghost buttons with a hairline.
+    // Tools: three per row, an icon over a short label, ghost tiles.
     {
-        struct Tool {
-            const char* label;
-            std::string text;
-            int action;
-        };
-        const std::string presets = "presets · " + std::to_string(presets_.size());
-        const std::string history = "history · " + std::to_string(history_.size());
-        const std::string runs = "runs · " + std::to_string(queue_history_.size());
-        const std::string autoex = std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off");
-        const std::string autosv = std::string("autosave ") + (autosave_enabled_ ? "on" : "off");
-        const std::string fmt = std::string("fmt on save ") + (format_on_save_ ? "on" : "off");
-        const std::string hub = "script hub";
-        const std::string env = "environment";
-        const std::string upd = "updates";
-        const std::string* items[9] = {&presets, &history, &runs, &hub, &env, &upd, &autoex, &autosv, &fmt};
+        const char* labels[9] = {"presets", "history", "runs", "hub", "env", "updates",
+                                 "autoexec", "autosave", "format"};
         const char* tips[9] = {"save or apply workspace presets", "edit history · size before and after · repeat",
                                "run queue history · duration and retry", "script hub: RoScripts and ScriptBlox",
                                "environment: which executor functions the core provides",
                                "check for a newer release", "auto-execute workspace scripts on attach",
                                "autosave tabs with a file path", "format the tab before save and autosave"};
-        const int action[9] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
-        const float bh = 24.0f;
-        const float bw = (inner - 6.0f) / 2.0f;
-        float ty = bottom - 86.0f - 8.0f - (bh + 5.0f) * 5.0f;
+        const bool lit_state[9] = {false, false, false, false, false, false,
+                                   autoexec_enabled_, autosave_enabled_, format_on_save_};
+        const float bh = 46.0f;
+        const float gap = 6.0f;
+        const float bw = (inner - gap * 2.0f) / 3.0f;
+        const float grid_h = bh * 3.0f + gap * 2.0f;
+        float ty = row_y - 18.0f - 8.0f - grid_h;
         for (int i = 0; i < 9; ++i) {
-            const int col = i % 2;
-            const float bx = org.x + x + col * (bw + 6.0f);
-            ImGui::PushID(2000 + i);
+            const int col = i % 3;
+            const float bx = org.x + x + static_cast<float>(col) * (bw + gap);
+            ImGui::PushID(3000 + i);
             ImGui::SetCursorScreenPos(ImVec2(bx, ty));
             ImGui::InvisibleButton("##tool", ImVec2(bw, bh));
             const bool hovered = ImGui::IsItemHovered();
             const float e = hover_weight(hovered, reduce_motion_);
-            const bool lit = (action[i] >= 6 && items[i]->find("on") != std::string::npos);
+            const bool lit = lit_state[i];
             if (ImGui::IsItemClicked()) {
-                switch (action[i]) {
+                switch (i) {
                 case 0: open_presets(); break;
                 case 1: open_history(); break;
                 case 2: open_queue_history(); break;
@@ -939,29 +994,45 @@ void App::draw_sidebar() {
                     break;
                 }
             }
-            if (hovered) ImGui::SetTooltip("%s", tips[i]);
-            const ImU32 bg = lit ? fade(theme.color(ThemeField::Accent), 0.12f + 0.08f * e)
-                                 : mix(0, theme.color(ThemeField::SurfaceRaised), e);
-            draw->AddRectFilled(ImVec2(bx, ty), ImVec2(bx + bw, ty + bh), bg, 6.0f);
-            if (lit) draw->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + bh), fade(theme.color(ThemeField::Accent), 0.4f), 6.0f, 0, 1.0f);
-            else if (e > 0.02f) draw->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + bh), fade(theme.color(ThemeField::BorderStrong), e), 6.0f, 0, 1.0f);
-            draw->PushClipRect(ImVec2(bx + 2.0f, ty), ImVec2(bx + bw - 2.0f, ty + bh), true);
-            draw->AddText(ImVec2(bx + 8.0f, ty + 3.0f),
-                          lit ? theme.color(ThemeField::Accent)
-                              : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
-                          items[i]->c_str());
-            draw->PopClipRect();
+            if (hovered) {
+                if (i == 6 || i == 7 || i == 8)
+                    ImGui::SetTooltip("%s · %s", tips[i], lit ? "on" : "off");
+                else
+                    ImGui::SetTooltip("%s", tips[i]);
+            }
+            const ImVec2 t0(bx, ty);
+            const ImVec2 t1(bx + bw, ty + bh);
+            const ImU32 bg = lit ? fade(theme.color(ThemeField::Accent), 0.10f + 0.08f * e)
+                                 : mix(theme.color(ThemeField::Surface), theme.color(ThemeField::SurfaceRaised), e);
+            draw->AddRectFilled(t0, t1, bg, 8.0f);
+            if (lit) {
+                draw->AddRectFilledMultiColor(ImVec2(t0.x + 1.0f, t0.y + 1.0f), ImVec2(t1.x - 1.0f, t0.y + bh * 0.55f),
+                                              fade(theme.color(ThemeField::Accent), 0.13f),
+                                              fade(theme.color(ThemeField::Accent), 0.0f),
+                                              fade(theme.color(ThemeField::Accent), 0.0f),
+                                              fade(theme.color(ThemeField::Accent), 0.0f));
+                draw->AddRect(t0, t1, fade(theme.color(ThemeField::Accent), 0.38f), 8.0f, 0, 1.0f);
+            } else if (e > 0.02f) {
+                draw->AddRect(t0, t1, fade(theme.color(ThemeField::BorderStrong), e), 8.0f, 0, 1.0f);
+            }
+            const ImU32 ink = lit ? theme.color(ThemeField::Accent)
+                                  : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Text), 0.35f + 0.65f * e);
+            draw_tool_icon(draw, ImVec2(bx + bw * 0.5f, ty + 16.0f), ink, i);
+            const float lw = ImGui::CalcTextSize(labels[i]).x;
+            draw->AddText(ImVec2(bx + (bw - lw) * 0.5f, ty + 29.0f),
+                          lit ? theme.color(ThemeField::Text) : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
+                          labels[i]);
             ImGui::PopID();
-            if (col == 1) ty += bh + 5.0f;
+            if (col == 2) ty += bh + gap;
         }
     }
 
     // Copy / clear output.
     {
         const float bw = (inner - 6.0f) * 0.5f;
-        ImGui::SetCursorScreenPos(ImVec2(org.x + x, bottom - 28.0f));
+        ImGui::SetCursorScreenPos(ImVec2(org.x + x, bottom - 32.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
-        if (ImGui::Button("copy output", ImVec2(bw, 28))) {
+        if (ImGui::Button("copy output", ImVec2(bw, 30))) {
             std::string text;
             {
                 std::lock_guard lock(console_mutex_);
@@ -971,7 +1042,7 @@ void App::draw_sidebar() {
             push("app", "output copied");
         }
         ImGui::SameLine(0, 6);
-        if (ImGui::Button("clear output", ImVec2(bw, 28))) {
+        if (ImGui::Button("clear output", ImVec2(bw, 30))) {
             std::lock_guard lock(console_mutex_);
             console_.clear();
         }
@@ -1167,18 +1238,61 @@ void App::draw_console() {
         const std::string count_text = std::to_string(total) + (total == 1 ? " line" : " lines");
         draw->AddText(ImVec2(org.x + 122.0f, org.y + 10.0f), theme.color(ThemeField::TextFaint), count_text.c_str());
         float cx = org.x + 122.0f + ImGui::CalcTextSize(count_text.c_str()).x + 10.0f;
-        if (warn_count) {
+        const bool roomy = width >= 620.0f;
+        if (!roomy && width >= 500.0f) {
+            // Compact header: one "N problems" pill instead of two that would overlap the actions.
+            if (warn_count + error_count > 0) {
+                const std::string t = std::to_string(warn_count + error_count) + (warn_count + error_count == 1 ? " problem" : " problems");
+                const ImU32 ink = error_count ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Warning);
+                draw->AddRectFilled(ImVec2(cx, org.y + 9.0f), ImVec2(cx + ImGui::CalcTextSize(t.c_str()).x + 14.0f, org.y + 28.0f),
+                                    fade(ink, 0.15f), 9.0f);
+                draw->AddText(ImVec2(cx + 7.0f, org.y + 10.5f), ink, t.c_str());
+            }
+        }
+        if (roomy && warn_count) {
             const std::string t = std::to_string(warn_count) + " warn";
             draw->AddRectFilled(ImVec2(cx, org.y + 9.0f), ImVec2(cx + ImGui::CalcTextSize(t.c_str()).x + 14.0f, org.y + 28.0f),
                                 fade(theme.color(ThemeField::Warning), 0.14f), 9.0f);
             draw->AddText(ImVec2(cx + 7.0f, org.y + 10.5f), theme.color(ThemeField::Warning), t.c_str());
             cx += ImGui::CalcTextSize(t.c_str()).x + 20.0f;
         }
-        if (error_count) {
+        if (roomy && error_count) {
             const std::string t = std::to_string(error_count) + " error" + (error_count == 1 ? "" : "s");
             draw->AddRectFilled(ImVec2(cx, org.y + 9.0f), ImVec2(cx + ImGui::CalcTextSize(t.c_str()).x + 14.0f, org.y + 28.0f),
                                 fade(theme.color(ThemeField::Danger), 0.16f), 9.0f);
             draw->AddText(ImVec2(cx + 7.0f, org.y + 10.5f), theme.color(ThemeField::Danger), t.c_str());
+        }
+    }
+
+    // Problems chip: show only warnings and errors while lit.
+    static bool problems_only = false;
+    {
+        const size_t problems = warn_count + error_count;
+        const std::string label = "problems " + std::to_string(problems);
+        const float w = ImGui::CalcTextSize(label.c_str()).x + 26.0f;
+        const std::string counts = std::to_string(total) + (total == 1 ? " line" : " lines");
+        float lx = org.x + 122.0f + ImGui::CalcTextSize(counts.c_str()).x + 10.0f;
+        if (warn_count) lx += ImGui::CalcTextSize((std::to_string(warn_count) + " warn").c_str()).x + 20.0f;
+        if (error_count) lx += ImGui::CalcTextSize((std::to_string(error_count) + " error" + (error_count == 1 ? "" : "s")).c_str()).x + 20.0f;
+        lx += 6.0f;
+        if (width > 760.0f && lx + w < org.x + width - 220.0f) {
+            ImGui::PushID("##problems-chip");
+            const ImVec2 pos(lx, org.y + 9.0f);
+            ImGui::SetCursorScreenPos(pos);
+            float e = 0.0f;
+            float bg = 0.0f;
+            if (icon_button("##problems", ImVec2(w, 20), e, reduce_motion_, bg, problems_only)) problems_only = !problems_only;
+            const ImU32 fill = problems_only ? fade(theme.color(ThemeField::Accent), 0.16f)
+                                             : mix(0, theme.color(ThemeField::SurfaceRaised), e);
+            draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 20), fill, 10.0f);
+            if (problems_only) draw->AddRect(pos, ImVec2(pos.x + w, pos.y + 20), fade(theme.color(ThemeField::Accent), 0.5f), 10.0f, 0, 1.0f);
+            draw->AddCircleFilled(ImVec2(pos.x + 11.0f, pos.y + 10.0f), 2.8f,
+                                  problems ? (error_count ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Warning))
+                                           : theme.color(ThemeField::TextFaint), 12);
+            draw->AddText(ImVec2(pos.x + 18.0f, pos.y + 2.5f),
+                          problems_only ? theme.color(ThemeField::Accent) : theme.color(ThemeField::TextDim), label.c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("show only warnings and errors");
+            ImGui::PopID();
         }
     }
 
@@ -1239,6 +1353,7 @@ void App::draw_console() {
                                  (line.level == "error" && filter_error_) ||
                                  (line.level != "print" && line.level != "warn" && line.level != "error" &&
                                   filter_app_);
+            if (problems_only && line.level != "warn" && line.level != "error") continue;
             if (!visible) continue;
             const ImU32 lc = level_color(theme, line.level);
             const ImVec2 lp = ImGui::GetCursorScreenPos();
@@ -1271,6 +1386,11 @@ void App::draw_status_bar() {
     const float bar_width = ImGui::GetWindowWidth();
     const bool compact_status = bar_width < 760.0f;
     draw->AddRectFilled(ImVec2(org.x, org.y), ImVec2(org.x + bar_width, org.y + 1.0f), theme.color(ThemeField::Border));
+    draw->AddRectFilledMultiColor(ImVec2(org.x, org.y), ImVec2(org.x + kRailWidth, org.y + 2.0f),
+                                  fade(theme.color(ThemeField::Accent), 0.55f),
+                                  fade(theme.color(ThemeField::Accent), 0.0f),
+                                  fade(theme.color(ThemeField::Accent), 0.0f),
+                                  fade(theme.color(ThemeField::Accent), 0.45f));
 
     Session copy;
     std::string result;
