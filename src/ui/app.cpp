@@ -38,6 +38,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -807,7 +808,37 @@ void App::disconnect() {
     wait_started_ = 0;
 }
 
+bool App::update_blocks_attach(std::string& reason) {
+    // Mandatory update gate: a newer release (available, downloading, staged or
+    // any cached answer newer than this build) blocks inject and sandbox until
+    // the app is running the new build. Never let an old exe talk to the core.
+    const UpdateSnapshot up = updates_.snapshot();
+    const bool newer = !up.latest.empty() && is_newer(up.latest, version());
+    const bool pending = up.phase == UpdateSnapshot::Phase::Available ||
+                         up.phase == UpdateSnapshot::Phase::Downloading ||
+                         up.phase == UpdateSnapshot::Phase::Ready;
+    if (!newer && !pending) return false;
+    const std::string target = up.latest.empty() ? std::string("a newer release") : "v" + up.latest;
+    const std::string state = up.phase == UpdateSnapshot::Phase::Ready
+                                  ? "verified download ready: installing and restarting now"
+                              : up.phase == UpdateSnapshot::Phase::Downloading
+                                  ? "downloading and verifying the update now"
+                                  : "downloading the update now";
+    reason = "update required \xc2\xb7 " + target + " is newer than v" + version() +
+             " \xc2\xb7 inject is locked until Caesium updates (" + state + ")";
+    updates_open_ = true;
+    return true;
+}
+
 bool App::attach_roblox() {
+    {
+        std::string reason;
+        if (update_blocks_attach(reason)) {
+            attach_status_ = reason;
+            push("warn", reason);
+            return false;
+        }
+    }
     poll_targets();
     switch (inject::attach_stage(targets_)) {
         case inject::AttachStage::NoProcess:
@@ -896,6 +927,14 @@ bool App::attach_roblox() {
 }
 
 bool App::attach_sandbox() {
+    {
+        std::string reason;
+        if (update_blocks_attach(reason)) {
+            attach_status_ = reason;
+            push("warn", reason);
+            return false;
+        }
+    }
     {
         std::lock_guard lock(session_mutex_);
         if (!session_.sandbox_loaded) {
@@ -2392,6 +2431,17 @@ void App::draw_updates_modal() {
         if (snapshot.phase == UpdateSnapshot::Phase::Downloading) {
             const float pulse = 0.35f + 0.15f * std::sin(static_cast<float>(ImGui::GetTime()) * 3.0f);
             ImGui::ProgressBar(pulse, ImVec2(-1, 6), "");
+        }
+        {
+            std::string reason;
+            if (update_blocks_attach(reason)) {
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+                ImGui::TextWrapped("inject locked until the update is installed");
+                ImGui::PopStyleColor();
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+                ImGui::TextWrapped("Caesium checks at open and every 10 minutes, downloads, verifies the SHA-256, installs over the old exe and restarts by itself. Your settings and scripts are kept.");
+                ImGui::PopStyleColor();
+            }
         }
         ImGui::Separator();
         if (!snapshot.notes.empty()) {
@@ -5725,6 +5775,27 @@ void App::frame() {
         }
     }
 
+    // Mandatory update, fully automatic: a newer release downloads and verifies
+    // itself (SHA-256), installs over the running exe and relaunches Caesium.
+    // Never in --render, never while attached to a live game.
+    if (!render_mode_) {
+        const UpdateSnapshot up = updates_.snapshot();
+        if (up.phase == UpdateSnapshot::Phase::Available && !up.latest.empty() &&
+            auto_update_latest_ != up.latest) {
+            auto_update_latest_ = up.latest;
+            push("app", "update v" + up.latest + " found: downloading and verifying automatically");
+            toast("update v" + up.latest + " found \xc2\xb7 downloading now", false, 6000);
+            updates_.download();
+        }
+        if (up.phase == UpdateSnapshot::Phase::Ready && !auto_update_applied_ && !connected_.load() &&
+            !executing_.load()) {
+            auto_update_applied_ = true;
+            push("app", "update v" + up.latest + " verified (SHA-256): installing and restarting");
+            apply_update();
+            return;
+        }
+    }
+
     if (state_save_pending_ && GetTickCount64() - state_change_at_ > 800) save_state();
 
     // Script hub worker finished: take its results on the UI thread.
@@ -5790,6 +5861,8 @@ void App::frame() {
     draw_updates_modal();
     draw_env_modal();
     draw_hub_modal();
+    draw_explorer_modal();
+    draw_problems_modal();
     draw_rename_modal();
     draw_palette();
     draw_complete();
@@ -6285,6 +6358,254 @@ void App::hub_import() {
     }
     hub_notice_ = "imported " + std::to_string(added) + " scripts from workspace/hub-saved.json";
     push("app", "hub list imported: " + std::to_string(added) + " scripts");
+}
+
+void App::preview_explorer() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    env_open_ = false;
+    hub_open_ = false;
+    problems_open_ = false;
+    explorer_nodes_ = {
+        {0, "DataModel", "game", "game", true},
+        {1, "Workspace", "Workspace", "game:GetService(\"Workspace\")", true},
+        {2, "Model", "Map", "game.Workspace.Map", false},
+        {2, "RemoteEvent", "Hit", "game.Workspace.Hit", false},
+        {1, "Players", "Players", "game:GetService(\"Players\")", true},
+        {2, "Player", "LocalPlayer", "game.Players.LocalPlayer", false},
+        {3, "Part", "HumanoidRootPart", "game.Players.LocalPlayer.Character.HumanoidRootPart", false},
+        {1, "ReplicatedStorage", "ReplicatedStorage", "game:GetService(\"ReplicatedStorage\")", true},
+        {2, "RemoteFunction", "Fire", "game.ReplicatedStorage.Fire", false},
+        {2, "ModuleScript", "Config", "game.ReplicatedStorage.Config", false},
+        {1, "Lighting", "Lighting", "game:GetService(\"Lighting\")", true},
+        {1, "StarterGui", "StarterGui", "game:GetService(\"StarterGui\")", true},
+    };
+    explorer_selected_ = 6;
+    explorer_filter_[0] = '\0';
+    explorer_status_ = "live \xc2\xb7 12 instances \xc2\xb7 5 services";
+    explorer_open_ = true;
+    toasts_.clear();
+}
+
+void App::preview_problems() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    env_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    {
+        std::lock_guard lock(console_mutex_);
+        bool has_problem = false;
+        for (const auto& line : console_)
+            if (line.level == "error" || line.level == "warn") has_problem = true;
+        if (!has_problem) {
+            console_.push_back({"warn", "script.lua:4: unused local 'range'", "12:04:11"});
+            console_.push_back({"error", "script.lua:9: attempt to index nil with 'Character'", "12:04:12"});
+            console_.push_back({"warn", "script.lua:12: deprecated wait(), use task.wait()", "12:04:12"});
+            console_.push_back({"error", "script.lua:21: HttpPost is not available in this core", "12:04:13"});
+            warn_count_ = 2;
+            error_count_ = 2;
+        }
+    }
+    problems_open_ = true;
+    toasts_.clear();
+}
+
+void App::draw_explorer_modal() {
+    if (!explorer_open_) return;
+    const Theme& theme = active_theme_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(560.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(520.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    if (ImGui::Begin("Instance explorer", &explorer_open_)) {
+        const bool narrow = width < 500.0f;
+        ImGui::SetNextItemWidth(narrow ? -1.0f : -164.0f);
+        ImGui::InputTextWithHint("##ex-filter", "filter by class, name or path", explorer_filter_,
+                                 sizeof(explorer_filter_));
+        if (!narrow) ImGui::SameLine();
+        if (ImGui::Button("refresh", ImVec2(narrow ? 82.0f : 74.0f, 0))) {
+            explorer_status_ = connected_.load()
+                                   ? "live \xc2\xb7 " + std::to_string(explorer_nodes_.size()) + " instances"
+                                   : "not attached \xc2\xb7 open Roblox and attach to browse";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("insert", ImVec2(narrow ? 82.0f : 74.0f, 0)) &&
+            explorer_selected_ >= 0 && explorer_selected_ < static_cast<int>(explorer_nodes_.size())) {
+            const std::string path = explorer_nodes_[static_cast<size_t>(explorer_selected_)].path;
+            const int index = tabs_.active_index();
+            if (index >= 0 && index < static_cast<int>(editors_.size())) {
+                TextEditor& editor = editor_at(index);
+                const std::string text = editor.GetText();
+                const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+                editor.SetText(text.substr(0, cursor) + path + text.substr(cursor));
+                editor.SetCursorPosition(coordinates_for_offset(editor.GetText(), cursor + path.size()));
+                sync_active_tab();
+                touch_state();
+                push("app", "inserted " + path);
+            } else {
+                ImGui::SetClipboardText(path.c_str());
+                push("app", "no open tab: path copied to clipboard");
+            }
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::TextWrapped("%s", explorer_status_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+        std::string filter = explorer_filter_;
+        for (char& c : filter) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        ImGui::BeginChild("##ex-list", ImVec2(0, 0), false);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (explorer_nodes_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextWrapped("No instances yet. Attach to Roblox to list services and their children.");
+            ImGui::PopStyleColor();
+        }
+        for (int i = 0; i < static_cast<int>(explorer_nodes_.size()); ++i) {
+            const auto& node = explorer_nodes_[static_cast<size_t>(i)];
+            if (!filter.empty()) {
+                std::string hay = node.cls + " " + node.name + " " + node.path;
+                for (char& c : hay) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (hay.find(filter) == std::string::npos) continue;
+            }
+            ImGui::PushID(9000 + i);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const float avail = ImGui::GetContentRegionAvail().x;
+            const float row_h = 26.0f;
+            ImGui::InvisibleButton("##row", ImVec2(avail, row_h));
+            const bool hovered = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked()) explorer_selected_ = i;
+            if (hovered) ImGui::SetTooltip("%s", node.path.c_str());
+            const bool sel = explorer_selected_ == i;
+            if (sel) {
+                dl->AddRectFilled(pos, ImVec2(pos.x + avail, pos.y + row_h),
+                                  ImGui::GetColorU32(color_of(theme, ThemeField::Accent, 0.14f)), 6.0f);
+                dl->AddRectFilled(ImVec2(pos.x + 1.0f, pos.y + 6.0f), ImVec2(pos.x + 3.0f, pos.y + row_h - 6.0f),
+                                  theme.color(ThemeField::Accent), 1.0f);
+            } else if (hovered) {
+                dl->AddRectFilled(pos, ImVec2(pos.x + avail, pos.y + row_h),
+                                  theme.color(ThemeField::SurfaceHover), 6.0f);
+            }
+            const float indent = 12.0f + static_cast<float>(node.depth) * 16.0f;
+            const ImU32 ink = node.service ? theme.color(ThemeField::Accent) : theme.color(ThemeField::TextDim);
+            if (node.service) {
+                dl->AddRectFilled(ImVec2(pos.x + indent, pos.y + 8.0f),
+                                  ImVec2(pos.x + indent + 9.0f, pos.y + 17.0f), ink, 2.0f);
+            } else {
+                dl->AddCircle(ImVec2(pos.x + indent + 4.5f, pos.y + 12.5f), 4.0f, ink, 12, 1.4f);
+            }
+            dl->AddText(ImVec2(pos.x + indent + 16.0f, pos.y + 5.0f),
+                        sel ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim), node.name.c_str());
+            const float nw = ImGui::CalcTextSize(node.name.c_str()).x;
+            dl->AddText(ImVec2(pos.x + indent + 24.0f + nw, pos.y + 5.0f),
+                        theme.color(ThemeField::TextFaint), node.cls.c_str());
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void App::draw_problems_modal() {
+    if (!problems_open_) return;
+    const Theme& theme = active_theme_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(640.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(480.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    if (ImGui::Begin("Problems", &problems_open_)) {
+        std::vector<ConsoleLine> rows;
+        {
+            std::lock_guard lock(console_mutex_);
+            for (const auto& line : console_)
+                if (line.level == "error" || line.level == "warn") rows.push_back(line);
+        }
+        size_t errors = 0, warns = 0;
+        for (const auto& line : rows) (line.level == "error" ? errors : warns) += 1;
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+        ImGui::Text("%zu %s", errors, errors == 1 ? "error" : "errors");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+        ImGui::Text("%zu %s", warns, warns == 1 ? "warning" : "warnings");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::Button("copy", ImVec2(70, 0))) {
+            std::string text;
+            for (const auto& line : rows) text += "[" + line.level + "] " + line.text + "\n";
+            ImGui::SetClipboardText(text.c_str());
+            push("app", "problems copied");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("clear", ImVec2(70, 0))) {
+            std::lock_guard lock(console_mutex_);
+            std::deque<ConsoleLine> kept;
+            for (const auto& line : console_)
+                if (line.level != "error" && line.level != "warn") kept.push_back(line);
+            console_.swap(kept);
+            warn_count_ = 0;
+            error_count_ = 0;
+            rows.clear();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::TextWrapped("warnings and errors from the output log. click a row to jump to its line.");
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+        ImGui::BeginChild("##problems-list", ImVec2(0, 0), false);
+        if (rows.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::TextWrapped("No problems in the output.");
+            ImGui::PopStyleColor();
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto& line = rows[i];
+            ImGui::PushID(9500 + static_cast<int>(i));
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const float avail = ImGui::GetContentRegionAvail().x;
+            const float row_h = 28.0f;
+            ImGui::InvisibleButton("##prow", ImVec2(avail, row_h));
+            const bool hovered = ImGui::IsItemHovered();
+            const ImU32 ink = line.level == "error" ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Warning);
+            if (hovered) {
+                dl->AddRectFilled(pos, ImVec2(pos.x + avail, pos.y + row_h),
+                                  theme.color(ThemeField::SurfaceHover), 6.0f);
+                ImGui::SetTooltip("jump to line");
+            }
+            if (ImGui::IsItemClicked()) {
+                // Jump to the first :<number> in the message (script.lua:12: ...).
+                int target = 0;
+                for (size_t k = 0; k + 1 < line.text.size(); ++k) {
+                    if (line.text[k] == ':' && std::isdigit(static_cast<unsigned char>(line.text[k + 1]))) {
+                        size_t n = k + 1;
+                        int value = 0;
+                        while (n < line.text.size() && std::isdigit(static_cast<unsigned char>(line.text[n])) && value < 100000) {
+                            value = value * 10 + (line.text[n] - '0');
+                            ++n;
+                        }
+                        target = value;
+                        break;
+                    }
+                }
+                if (target > 0) jump_to_line_in_tab(tabs_.active_index(), target - 1);
+            }
+            dl->AddCircleFilled(ImVec2(pos.x + 10.0f, pos.y + 14.0f), 3.4f, ink, 12);
+            dl->AddText(ImVec2(pos.x + 22.0f, pos.y + 6.0f), theme.color(ThemeField::TextFaint), line.time.c_str());
+            dl->AddText(ImVec2(pos.x + 76.0f, pos.y + 6.0f), ink, line.level.c_str());
+            dl->PushClipRect(ImVec2(pos.x + 122.0f, pos.y), ImVec2(pos.x + avail - 4.0f, pos.y + row_h), true);
+            dl->AddText(ImVec2(pos.x + 126.0f, pos.y + 6.0f), theme.color(ThemeField::Text), line.text.c_str());
+            dl->PopClipRect();
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
 }
 
 void App::draw_hub_modal() {

@@ -446,6 +446,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hub();
             draw(3);
             if (!capture(L"-hub")) ++failures;
+            // Instance explorer: services and children of the live game.
+            app.preview_explorer();
+            draw(3);
+            if (!capture(L"-explorer")) ++failures;
+            // Problems tab: warnings and errors pulled from the output log.
+            app.preview_problems();
+            draw(3);
+            if (!capture(L"-problems")) ++failures;
             // Attach handshake while the core pipe is still being retried: amber
             // strip with the live countdown and the attach toast.
             app.preview_attach_wait(12);

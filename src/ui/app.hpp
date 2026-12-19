@@ -122,6 +122,8 @@ public:
     void preview_outline();
     void preview_environment();
     void preview_hub();
+    void preview_explorer();
+    void preview_problems();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -137,6 +139,9 @@ private:
     void draw_updates_modal();
     void draw_env_modal();
     void draw_hub_modal();
+    void draw_explorer_modal();
+    void draw_problems_modal();
+    bool update_blocks_attach(std::string& reason);
     void draw_rename_modal();
     void open_hub();
     void hub_fetch(const std::string& query, bool trending);
@@ -300,6 +305,26 @@ private:
     // the window regains focus (throttled in common/update_schedule.hpp).
     int64_t last_update_check_at_ = 0;
     bool update_focus_was_ = false;
+    // Mandatory update gate: a newer release auto-downloads, auto-installs and
+    // blocks inject/sandbox attach until the app runs the new build.
+    std::string auto_update_latest_;
+    bool auto_update_applied_ = false;
+
+    // Instance explorer: services and children of the attached game.
+    struct InstanceNode {
+        int depth = 0;
+        std::string cls;
+        std::string name;
+        std::string path;
+        bool service = false;
+    };
+    bool explorer_open_ = false;
+    char explorer_filter_[64] = "";
+    int explorer_selected_ = 0;
+    std::vector<InstanceNode> explorer_nodes_;
+    std::string explorer_status_;
+    // Problems tab: warnings and errors pulled from the output log.
+    bool problems_open_ = false;
 
     // Environment modal: list of executor globals the attached core reports
     // from its live global table (Diagnose -> runtime.api / runtime.missing).

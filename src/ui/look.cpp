@@ -269,6 +269,20 @@ void draw_tool_icon(ImDrawList* dl, ImVec2 c, ImU32 ink, int kind) {
     case 7: // autosave: floppy
         draw_save(dl, c, ink);
         break;
+    case 9: // explorer: tree
+        dl->AddRectFilled(ImVec2(c.x - 5.0f, c.y - 5.6f), ImVec2(c.x - 0.6f, c.y - 1.2f), ink, 1.2f);
+        dl->AddLine(ImVec2(c.x - 2.8f, c.y - 1.2f), ImVec2(c.x - 2.8f, c.y + 4.8f), ink, 1.5f);
+        dl->AddLine(ImVec2(c.x - 2.8f, c.y + 1.0f), ImVec2(c.x + 1.4f, c.y + 1.0f), ink, 1.5f);
+        dl->AddRectFilled(ImVec2(c.x + 1.4f, c.y - 1.0f), ImVec2(c.x + 5.4f, c.y + 2.6f), ink, 1.0f);
+        dl->AddRectFilled(ImVec2(c.x + 1.4f, c.y + 3.0f), ImVec2(c.x + 5.4f, c.y + 5.8f), ink, 1.0f);
+        break;
+    case 10: // problems: alert triangle
+        dl->AddLine(ImVec2(c.x, c.y - 5.4f), ImVec2(c.x + 5.6f, c.y + 4.8f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x + 5.6f, c.y + 4.8f), ImVec2(c.x - 5.6f, c.y + 4.8f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x - 5.6f, c.y + 4.8f), ImVec2(c.x, c.y - 5.4f), ink, 1.6f);
+        dl->AddLine(ImVec2(c.x, c.y - 1.4f), ImVec2(c.x, c.y + 1.6f), ink, 1.6f);
+        dl->AddCircleFilled(ImVec2(c.x, c.y + 3.4f), 0.9f, ink, 8);
+        break;
     default: // format: lightning-style spark
         dl->AddLine(ImVec2(c.x + 1.6f, c.y - 5.4f), ImVec2(c.x - 2.6f, c.y + 0.4f), ink, 1.6f);
         dl->AddLine(ImVec2(c.x - 2.6f, c.y + 0.4f), ImVec2(c.x + 1.0f, c.y + 0.4f), ink, 1.6f);
@@ -946,26 +960,31 @@ void App::draw_sidebar() {
 
     // Tools: three per row, an icon over a short label, ghost tiles.
     {
-        const char* labels[9] = {"presets", "history", "runs", "hub", "env", "updates",
-                                 "autoexec", "autosave", "format"};
-        const char* tips[9] = {"save or apply workspace presets", "edit history · size before and after · repeat",
-                               "run queue history · duration and retry", "script hub: RoScripts and ScriptBlox",
-                               "environment: which executor functions the core provides",
-                               "check for a newer release", "auto-execute workspace scripts on attach",
-                               "autosave tabs with a file path", "format the tab before save and autosave"};
-        const bool lit_state[9] = {false, false, false, false, false, false,
-                                   autoexec_enabled_, autosave_enabled_, format_on_save_};
+        const char* labels[11] = {"presets", "history", "runs", "hub", "env", "updates",
+                                  "autoexec", "autosave", "format", "explorer", "problems"};
+        const char* tips[11] = {"save or apply workspace presets", "edit history · size before and after · repeat",
+                                "run queue history · duration and retry", "script hub: RoScripts and ScriptBlox",
+                                "environment: which executor functions the core provides",
+                                "check for a newer release", "auto-execute workspace scripts on attach",
+                                "autosave tabs with a file path", "format the tab before save and autosave",
+                                "instance explorer: services and children of the game",
+                                "problems: warnings and errors in the output"};
+        const bool lit_state[11] = {false, false, false, false, false, false,
+                                    autoexec_enabled_, autosave_enabled_, format_on_save_, false, false};
         const float bh = 46.0f;
         const float gap = 6.0f;
         const float bw = (inner - gap * 2.0f) / 3.0f;
-        const float grid_h = bh * 3.0f + gap * 2.0f;
+        const float bw2 = (inner - gap) * 0.5f;
+        const float grid_h = bh * 4.0f + gap * 3.0f;
         float ty = row_y - 18.0f - 8.0f - grid_h;
-        for (int i = 0; i < 9; ++i) {
-            const int col = i % 3;
-            const float bx = org.x + x + static_cast<float>(col) * (bw + gap);
+        for (int i = 0; i < 11; ++i) {
+            const bool wide = i >= 9;
+            const int col = wide ? (i - 9) : (i % 3);
+            const float tile_w = wide ? bw2 : bw;
+            const float bx = org.x + x + static_cast<float>(col) * (tile_w + gap);
             ImGui::PushID(3000 + i);
             ImGui::SetCursorScreenPos(ImVec2(bx, ty));
-            ImGui::InvisibleButton("##tool", ImVec2(bw, bh));
+            ImGui::InvisibleButton("##tool", ImVec2(tile_w, bh));
             const bool hovered = ImGui::IsItemHovered();
             const float e = hover_weight(hovered, reduce_motion_);
             const bool lit = lit_state[i];
@@ -992,6 +1011,14 @@ void App::draw_sidebar() {
                     touch_state();
                     push("app", std::string("format on save ") + (format_on_save_ ? "on" : "off"));
                     break;
+                case 9:
+                    explorer_open_ = true;
+                    problems_open_ = false;
+                    break;
+                case 10:
+                    problems_open_ = true;
+                    explorer_open_ = false;
+                    break;
                 }
             }
             if (hovered) {
@@ -1001,7 +1028,7 @@ void App::draw_sidebar() {
                     ImGui::SetTooltip("%s", tips[i]);
             }
             const ImVec2 t0(bx, ty);
-            const ImVec2 t1(bx + bw, ty + bh);
+            const ImVec2 t1(bx + tile_w, ty + bh);
             const ImU32 bg = lit ? fade(theme.color(ThemeField::Accent), 0.10f + 0.08f * e)
                                  : mix(theme.color(ThemeField::Surface), theme.color(ThemeField::SurfaceRaised), e);
             draw->AddRectFilled(t0, t1, bg, 8.0f);
@@ -1017,13 +1044,13 @@ void App::draw_sidebar() {
             }
             const ImU32 ink = lit ? theme.color(ThemeField::Accent)
                                   : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Text), 0.35f + 0.65f * e);
-            draw_tool_icon(draw, ImVec2(bx + bw * 0.5f, ty + 16.0f), ink, i);
+            draw_tool_icon(draw, ImVec2(bx + tile_w * 0.5f, ty + 16.0f), ink, i);
             const float lw = ImGui::CalcTextSize(labels[i]).x;
-            draw->AddText(ImVec2(bx + (bw - lw) * 0.5f, ty + 29.0f),
+            draw->AddText(ImVec2(bx + (tile_w - lw) * 0.5f, ty + 29.0f),
                           lit ? theme.color(ThemeField::Text) : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
                           labels[i]);
             ImGui::PopID();
-            if (col == 2) ty += bh + gap;
+            if (i == 2 || i == 5 || i == 8 || i == 10) ty += bh + gap;
         }
     }
 

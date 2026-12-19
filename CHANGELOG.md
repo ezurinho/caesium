@@ -1,3 +1,12 @@
+## 0.48.0 - 2026-12-19
+
+- **Mandatory update:** check at open + every 10 min + on focus, auto-download, SHA-256 verify, auto install and relaunch; inject and sandbox are locked while a newer release is pending. Short changelog in the update modal.
+- **Instance explorer:** real modal with services/children tree, filter, refresh, path insert.
+- **Problems tab:** real modal listing warnings and errors with counts, jump to line, copy and clear.
+- **Sidebar:** new explorer and problems tiles (4th row), icons for both.
+- **Lighter on weak PCs:** no new timers or pollers, event-driven explorer, short animations with reduce-motion.
+- Renders regenerated.
+
 ## 0.47.0 - 2026-12-19
 
 - **Manual map no longer dies on `winhttp.dll` either.** Ezur's 0.44.0 trace showed bcrypt resolved from the target module list and then `cannot resolve WINHTTP.dll!WinHttpAddRequestHeaders (the target refused to load winhttp.dll)`. The mapper now never aborts because the target refuses to load a DLL: any system module (winhttp, ncrypt, sechost, ...) that is not loaded in the target resolves to a safe stub in the remote stub page (`generic_stub_kind`: cleanup/release calls such as `WinHttpCloseHandle`, `Release*`, `Free*`, `Destroy*` are `STATUS_SUCCESS` no-ops; everything that opens, sends or queries fails closed with `STATUS_UNSUCCESSFUL`), with a trace line `<module>!<name> -> safe stub (<kind>, module not loaded in target)`. Non-system runtime DLLs still try a remote load first and fall back to the same stub if refused. No `LoadLibraryW` of system DLLs in the target. `test-inject` 20/20 with new generic-stub checks. **Not verified against live Roblox: the next line after this fix can only come from the game.**

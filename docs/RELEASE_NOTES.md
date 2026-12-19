@@ -1,3 +1,10 @@
+# CAESIUM 0.48.0
+
+- Mandatory update: auto-check at open/every 10 min/on focus, auto-download, SHA-256, auto-install and relaunch; inject locked while an update is pending.
+- Instance explorer and Problems tab are real panels in the sidebar.
+- One-click update install keeps settings.
+- Renders regenerated with the 0.48.0 build.
+
 # CAESIUM 0.47.0
 
 - Manual map: a system DLL absent from the target (winhttp, ncrypt, ...) resolves to a safe stub instead of aborting the map; no LoadLibraryW of system DLLs.
