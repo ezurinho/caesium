@@ -82,17 +82,19 @@ std::vector<Theme> build_themes() {
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Identifier)] = rgb(0xDCE6EA);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = rgb(0x7FD6E8);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = rgb(0x7FD6E8);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x0B0F14);
-        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x16222C, 120);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::Background)] = rgb(0x0A0E13);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineFill)] = rgb(0x111A23, 160);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::LineNumber)] = rgb(0x4E6374);
+        syntax[static_cast<size_t>(TextEditor::PaletteIndex::CurrentLineEdge)] = rgb(0x16222C);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::ErrorMarker)] = rgb(0xF07178);
         syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = rgb(0x35D6C0, 40);
         // Ink dark with a teal accent: the house default, matched to the icon.
         // Ink dark with a teal accent: the house default, matched to the icon.
         // 0.34.0 deepens the well and lifts the accent/hover steps so panels,
         // buttons and focus states separate without extra borders.
-        list.push_back(make_theme("carbon", "carbon", true, 0x0B0F14, 0x10161D, 0x18202A,
-                                  0x1E2833, 0x25313D, 0x35485A, 0xE4EDF2, 0x93A6B2, 0x5C7386,
-                                  0x2EE6C8, 0x66F4DD, 0x041512, 0x1A2530, 0x223240, 0x2B4052,
+        list.push_back(make_theme("carbon", "carbon", true, 0x0A0E13, 0x0F151C, 0x151E28,
+                                  0x1C2733, 0x1F2B36, 0x2E3F4F, 0xE8F1F5, 0x9AAEB9, 0x62798A,
+                                  0x2EE6C8, 0x5CF0D8, 0x03110E, 0x16212B, 0x1E2D3A, 0x283A49,
                                   0x1E4A50, 0x4FD69C, 0xF2C14E, 0xFF6B7D, syntax));
     }
     {
@@ -291,7 +293,7 @@ void apply_theme(const Theme& theme, HWND window) {
     const float s = scale > 0.0f ? scale : 1.0f;
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowPadding = ImVec2(0.0f, 0.0f);
-    style.FramePadding = ImVec2(9.0f * s, 5.0f * s);
+    style.FramePadding = ImVec2(10.0f * s, 6.0f * s);
     style.CellPadding = ImVec2(8.0f * s, 4.0f * s);
     style.ItemSpacing = ImVec2(8.0f * s, 7.0f * s);
     style.ItemInnerSpacing = ImVec2(6.0f * s, 5.0f * s);

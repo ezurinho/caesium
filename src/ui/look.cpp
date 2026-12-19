@@ -1,0 +1,1374 @@
+// Caesium 0.36.0 — the workspace look.
+//
+// One place for how the window is composed: a thin topbar, a script rail with
+// search and sessions, editor tabs, an output console and a status strip.
+// Every hover step is eased over 160 ms (skipped when reduce motion is on) and
+// every colour comes from the active theme, so the RGB skin recolours the
+// whole frame. No bitmap icons: everything is drawn from primitives.
+#include "ui/app.hpp"
+#include "ui/fonts.hpp"
+
+#include "common/color.hpp"
+#include "common/encoding.hpp"
+#include "common/runqueue.hpp"
+#include "common/version.hpp"
+
+#include <TextEditor.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+
+namespace cae::ui {
+
+namespace {
+
+constexpr float kTopbarHeight = 54.0f;
+constexpr float kRailWidth = 270.0f;
+constexpr float kTabsHeight = 42.0f;
+constexpr float kStatusHeight = 30.0f;
+constexpr float kHoverMs = 160.0f;
+
+ImVec4 v4(ImU32 value, float alpha = 1.0f) {
+    return ImVec4(((value >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f,
+                  ((value >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
+                  ((value >> IM_COL32_B_SHIFT) & 0xFF) / 255.0f, alpha);
+}
+
+ImVec4 color_of(const Theme& theme, ThemeField field, float alpha = 1.0f) {
+    return v4(theme.color(field), alpha);
+}
+
+float alpha_of(ImU32 value) { return static_cast<float>((value >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f; }
+
+// Linear blend between two theme colours, alpha included.
+ImU32 mix(ImU32 a, ImU32 b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    int out[4];
+    for (int shift = 0; shift <= 24; shift += 8) {
+        const int ca = static_cast<int>((a >> shift) & 0xFF);
+        const int cb = static_cast<int>((b >> shift) & 0xFF);
+        out[shift / 8] = ca + static_cast<int>(std::lround((cb - ca) * t));
+    }
+    return IM_COL32(out[0], out[1], out[2], out[3]);
+}
+
+ImU32 fade(ImU32 color, float alpha) {
+    const float base = alpha_of(color);
+    return (color & ~IM_COL32_A_MASK) |
+           (static_cast<ImU32>(std::clamp(base * alpha, 0.0f, 1.0f) * 255.0f) << IM_COL32_A_SHIFT);
+}
+
+// Eased 0..1 hover weight, remembered per widget id. Reduce motion (and the
+// off-screen render harness, which draws three frames in a millisecond) snaps
+// straight to the target so a capture never lands mid-fade.
+float hover_weight(bool hovered, bool reduced) {
+    const ImGuiID id = ImGui::GetID("##hover-weight");
+    static std::unordered_map<ImGuiID, float> weights;
+    float& value = weights[id];
+    const float target = hovered ? 1.0f : 0.0f;
+    if (reduced) {
+        value = target;
+        return value;
+    }
+    const float dt = ImGui::GetIO().DeltaTime;
+    const float step = std::clamp(dt * 1000.0f / kHoverMs, 0.0f, 1.0f);
+    value += (target - value) * step;
+    if (std::fabs(target - value) < 0.004f) value = target;
+    return value;
+}
+
+ImU32 lerp_color(ImU32 a, ImU32 b, float t) { return mix(a, b, t); }
+
+// Crisp colour for an icon at rest; accents brighten when hovered.
+void draw_gear(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    for (int tooth = 0; tooth < 8; ++tooth) {
+        const float angle = static_cast<float>(tooth) * 3.14159265f / 4.0f;
+        dl->AddLine(ImVec2(c.x + std::cos(angle) * 4.0f, c.y + std::sin(angle) * 4.0f),
+                    ImVec2(c.x + std::cos(angle) * 6.4f, c.y + std::sin(angle) * 6.4f), ink, 2.2f);
+    }
+    dl->AddCircle(c, 3.9f, ink, 20, 1.9f);
+    dl->AddCircleFilled(c, 1.4f, ink);
+}
+
+void draw_play(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    dl->AddTriangleFilled(ImVec2(c.x - 4.0f, c.y - 5.0f), ImVec2(c.x - 4.0f, c.y + 5.0f),
+                          ImVec2(c.x + 5.5f, c.y), ink);
+}
+
+void draw_search(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    dl->AddCircle(ImVec2(c.x - 1.0f, c.y - 1.0f), 4.6f, ink, 18, 1.8f);
+    dl->AddLine(ImVec2(c.x + 2.4f, c.y + 2.4f), ImVec2(c.x + 5.4f, c.y + 5.4f), ink, 1.9f);
+}
+
+void draw_terminal(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    const float w = 6.0f;
+    dl->AddRect(ImVec2(c.x - w, c.y - 4.6f), ImVec2(c.x + w, c.y + 4.6f), ink, 2.0f, 0, 1.7f);
+    dl->AddLine(ImVec2(c.x - 3.2f, c.y - 1.0f), ImVec2(c.x - 1.0f, c.y + 0.8f), ink, 1.6f);
+    dl->AddLine(ImVec2(c.x - 1.0f, c.y + 0.8f), ImVec2(c.x - 3.2f, c.y + 2.6f), ink, 1.6f);
+    dl->AddLine(ImVec2(c.x + 0.8f, c.y + 2.8f), ImVec2(c.x + 3.4f, c.y + 2.8f), ink, 1.6f);
+}
+
+void draw_close(ImDrawList* dl, ImVec2 c, ImU32 ink, float r = 3.2f) {
+    dl->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ink, 1.7f);
+    dl->AddLine(ImVec2(c.x + r, c.y - r), ImVec2(c.x - r, c.y + r), ink, 1.7f);
+}
+
+void draw_save(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    dl->AddRect(ImVec2(c.x - 5.4f, c.y - 5.4f), ImVec2(c.x + 5.4f, c.y + 5.4f), ink, 1.8f, 0, 1.7f);
+    dl->AddRectFilled(ImVec2(c.x - 2.8f, c.y - 3.4f), ImVec2(c.x + 2.8f, c.y - 0.6f), ink, 1.0f);
+    dl->AddRect(ImVec2(c.x - 2.8f, c.y + 1.0f), ImVec2(c.x + 2.8f, c.y + 4.2f), ink, 1.0f, 0, 1.4f);
+}
+
+void draw_folder(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    dl->AddRect(ImVec2(c.x - 5.6f, c.y - 4.0f), ImVec2(c.x + 5.6f, c.y + 4.4f), ink, 1.8f, 0, 1.7f);
+    dl->AddLine(ImVec2(c.x - 5.0f, c.y - 2.2f), ImVec2(c.x + 5.0f, c.y - 2.2f), ink, 1.5f);
+}
+
+void draw_caps_label(ImDrawList* dl, ImVec2 pos, ImU32 ink, const char* text, float tracking = 1.3f) {
+    float x = pos.x;
+    for (const char* p = text; *p; ++p) {
+        const char ch[2] = {*p, '\0'};
+        dl->AddText(ImVec2(x, pos.y), ink, ch);
+        x += ImGui::CalcTextSize(ch).x + tracking;
+    }
+}
+
+// Small rounded label chip with a fixed palette.
+void draw_pill(ImDrawList* dl, ImVec2 pos, const char* text, ImU32 bg, ImU32 ink, float pad_x = 9.0f,
+               float height = 22.0f) {
+    const float w = ImGui::CalcTextSize(text).x + pad_x * 2.0f;
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + height), bg, height * 0.5f);
+    dl->AddText(ImVec2(pos.x + pad_x, pos.y + (height - ImGui::GetFontSize()) * 0.5f + 1.0f), ink, text);
+}
+
+// Text button with an icon glyph drawn by the caller. Returns true on click.
+bool icon_button(const char* id, ImVec2 size, float& eased, bool reduced, float& out_bg,
+                 bool selected = false) {
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton(id, size);
+    const bool hovered = ImGui::IsItemHovered();
+    const bool held = ImGui::IsItemActive();
+    eased = hover_weight(hovered || held || selected, reduced);
+    out_bg = held ? 1.0f : eased;
+    return ImGui::IsItemClicked();
+}
+
+ImU32 level_color(const Theme& theme, const std::string& level) {
+    if (level == "error") return theme.color(ThemeField::Danger);
+    if (level == "warn") return theme.color(ThemeField::Warning);
+    if (level == "print") return theme.color(ThemeField::Text);
+    return theme.color(ThemeField::Accent);
+}
+
+const char* phase_label(UpdateSnapshot::Phase phase) {
+    switch (phase) {
+    case UpdateSnapshot::Phase::Idle: return "updates";
+    case UpdateSnapshot::Phase::Checking: return "checking";
+    case UpdateSnapshot::Phase::Current: return "up to date";
+    case UpdateSnapshot::Phase::Available: return "update";
+    case UpdateSnapshot::Phase::Downloading: return "downloading";
+    case UpdateSnapshot::Phase::Ready: return "install";
+    case UpdateSnapshot::Phase::Error: return "update error";
+    }
+    return "updates";
+}
+
+ImU32 phase_color(const Theme& theme, UpdateSnapshot::Phase phase) {
+    switch (phase) {
+    case UpdateSnapshot::Phase::Current:
+    case UpdateSnapshot::Phase::Ready: return theme.color(ThemeField::Success);
+    case UpdateSnapshot::Phase::Available: return theme.color(ThemeField::Accent);
+    case UpdateSnapshot::Phase::Error: return theme.color(ThemeField::Danger);
+    case UpdateSnapshot::Phase::Downloading: return theme.color(ThemeField::Warning);
+    default: return theme.color(ThemeField::TextFaint);
+    }
+}
+
+// Caps section label with a short accent tick on the left.
+void rail_label(const Theme& theme, float x, float y, float width, const char* text, const char* meta) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 org = ImGui::GetWindowPos();
+    dl->AddRectFilled(ImVec2(org.x + x, org.y + y + 3.0f), ImVec2(org.x + x + 2.0f, org.y + y + 12.0f),
+                      theme.color(ThemeField::Accent), 1.0f);
+    draw_caps_label(dl, ImVec2(org.x + x + 9.0f, org.y + y), theme.color(ThemeField::TextFaint), text, 1.4f);
+    if (meta && *meta) {
+        const float mw = ImGui::CalcTextSize(meta).x;
+        dl->AddText(ImVec2(org.x + x + width - mw, org.y + y - 1.0f), theme.color(ThemeField::TextFaint),
+                    meta);
+    }
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Topbar
+
+void App::draw_chrome() {
+    const Theme& theme = active_theme_;
+    const UpdateSnapshot update = updates_.snapshot();
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##chrome", ImVec2(0, kTopbarHeight), false, ImGuiWindowFlags_NoScrollbar);
+    const ImVec2 origin = ImGui::GetWindowPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float width = ImGui::GetWindowWidth();
+    const bool compact = width < 860.0f;
+    const float mid = (kTopbarHeight - 30.0f) * 0.5f;
+
+    // Bottom hairline and a short accent segment under the mark.
+    draw->AddRectFilled(ImVec2(origin.x, origin.y + kTopbarHeight - 1.0f),
+                        ImVec2(origin.x + width, origin.y + kTopbarHeight), theme.color(ThemeField::Border));
+    draw->AddRectFilled(ImVec2(origin.x, origin.y + kTopbarHeight - 2.0f),
+                        ImVec2(origin.x + kRailWidth, origin.y + kTopbarHeight),
+                        fade(theme.color(ThemeField::Accent), 0.55f), 0.0f);
+
+    // Mark: dark tile, open accent ring, amber core — the same drawing as the icon.
+    const ImVec2 mark(origin.x + 16.0f, origin.y + (kTopbarHeight - 30.0f) * 0.5f);
+    draw->AddRectFilled(mark, ImVec2(mark.x + 30.0f, mark.y + 30.0f), theme.color(ThemeField::SurfaceRaised),
+                        8.0f);
+    draw->AddRect(mark, ImVec2(mark.x + 30.0f, mark.y + 30.0f),
+                  fade(theme.color(ThemeField::Accent), 0.35f), 8.0f, 0, 1.0f);
+    draw->AddCircle(ImVec2(mark.x + 15.0f, mark.y + 15.0f), 8.2f, theme.color(ThemeField::Accent), 24, 2.8f);
+    draw->AddRectFilled(ImVec2(mark.x + 22.0f, mark.y + 8.0f), ImVec2(mark.x + 30.0f, mark.y + 22.0f),
+                        theme.color(ThemeField::SurfaceRaised), 0.0f);
+    draw->AddCircleFilled(ImVec2(mark.x + 15.0f, mark.y + 15.0f), 2.8f, theme.color(ThemeField::Warning));
+
+    // Wordmark with a little tracking.
+    {
+        float x = origin.x + 56.0f;
+        const ImU32 ink = theme.color(ThemeField::Text);
+        for (const char* p = "CAESIUM"; *p; ++p) {
+            const char ch[2] = {*p, '\0'};
+            draw->AddText(ImVec2(x, origin.y + 19.0f), ink, ch);
+            x += ImGui::CalcTextSize(ch).x + 1.9f;
+        }
+        if (!compact) {
+            const std::string tag = std::string("v") + version();
+            const float tw = ImGui::CalcTextSize(tag.c_str()).x + 16.0f;
+            const ImVec2 tp(x + 8.0f, origin.y + 17.5f);
+            draw->AddRectFilled(tp, ImVec2(tp.x + tw, tp.y + 21.0f),
+                                fade(theme.color(ThemeField::Accent), 0.10f), 10.0f);
+            draw->AddRect(tp, ImVec2(tp.x + tw, tp.y + 21.0f),
+                          fade(theme.color(ThemeField::Accent), 0.38f), 10.0f, 0, 1.0f);
+            draw->AddText(ImVec2(tp.x + 8.0f, tp.y + 3.0f), theme.color(ThemeField::Accent), tag.c_str());
+        }
+    }
+
+    // Right cluster, laid out from the right edge inward.
+    float right = width - 14.0f;
+
+    // Minimise.
+    {
+        ImGui::SetCursorPos(ImVec2(right - 30.0f, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##min", ImVec2(30, 30), e, reduce_motion_, bg)) ShowWindow(window_, SW_MINIMIZE);
+        draw->AddRectFilled(pos, ImVec2(pos.x + 30, pos.y + 30),
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
+        draw->AddLine(ImVec2(pos.x + 10, pos.y + 15.5f), ImVec2(pos.x + 20, pos.y + 15.5f),
+                      mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e), 1.8f);
+        right -= 30.0f + 6.0f;
+    }
+
+    // Settings gear: one entry point to every setting, in Simple and Advanced.
+    {
+        const float w = compact ? 34.0f : 100.0f;
+        ImGui::SetCursorPos(ImVec2(right - w, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##settings-open", ImVec2(w, 30), e, reduce_motion_, bg, settings_open_))
+            settings_open_ = true;
+        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
+        draw_gear(draw, ImVec2(pos.x + 16.0f, pos.y + 15.0f), ink);
+        if (!compact) draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f), ink, "settings");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("settings: theme, RGB, editor, output, session, tools, shortcuts, updates");
+        right -= w + 6.0f;
+    }
+
+    // RGB cycle chip: switches between the base skin and the animated accent.
+    if (!compact) {
+        const bool rgb_on = active_theme_.id == "rgb";
+        const float w = 62.0f;
+        ImGui::SetCursorPos(ImVec2(right - w, mid));
+        ImGui::PushID("##rgb-chip");
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##rgb", ImVec2(w, 30), e, reduce_motion_, bg, rgb_on)) {
+            preview_theme(rgb_on ? "carbon" : "rgb");
+            touch_state();
+            push("app", rgb_on ? "rgb accent off" : "rgb accent on");
+        }
+        ImGui::PopID();
+        const ImU32 fill = mix(theme.color(ThemeField::SurfaceRaised), fade(theme.color(ThemeField::Accent), 0.16f),
+                               rgb_on ? 1.0f : e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30), fill, 8.0f);
+        draw->AddRect(pos, ImVec2(pos.x + w, pos.y + 30),
+                      rgb_on ? fade(theme.color(ThemeField::Accent), 0.55f)
+                             : fade(theme.color(ThemeField::Border), 0.9f),
+                      8.0f, 0, 1.0f);
+        // Hue wheel dot: a small ring painted from the current accent.
+        const ImVec2 c(pos.x + 17.0f, pos.y + 15.0f);
+        draw->AddCircleFilled(c, 5.6f, theme.color(ThemeField::Accent), 18);
+        draw->AddCircleFilled(ImVec2(c.x + 2.0f, c.y - 2.0f), 2.4f, theme.color(ThemeField::Warning), 12);
+        draw->AddText(ImVec2(pos.x + 28.0f, pos.y + 6.0f),
+                      rgb_on ? theme.color(ThemeField::Accent) : theme.color(ThemeField::TextDim), "rgb");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("cycle the accent colour through the whole window");
+        right -= w + 8.0f;
+    }
+
+    // The update chip exists only when a newer release is really there.
+    const bool has_update = update.phase == UpdateSnapshot::Phase::Available ||
+                            update.phase == UpdateSnapshot::Phase::Downloading ||
+                            update.phase == UpdateSnapshot::Phase::Ready;
+    if (has_update) {
+        const std::string label = compact ? std::string(phase_label(update.phase))
+                                          : std::string(phase_label(update.phase)) + " " + update.latest;
+        const float w = compact ? 92.0f : 154.0f;
+        ImGui::SetCursorPos(ImVec2(right - w, mid));
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##update-chip", ImVec2(w, 30));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) updates_open_ = true;
+        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
+                            hovered ? theme.color(ThemeField::AccentHover) : theme.color(ThemeField::Accent),
+                            8.0f);
+        draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 15.0f), 3.2f, phase_color(theme, update.phase));
+        draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 6.0f), theme.color(ThemeField::AccentText), label.c_str());
+        if (hovered) {
+            std::string headline = update.notes;
+            const size_t newline = headline.find('\n');
+            if (newline != std::string::npos) headline.resize(newline);
+            if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+        }
+        right -= w + 8.0f;
+    }
+
+    // Simple / Advanced segmented switch; the choice is saved in settings.json.
+    {
+        const float mode_width = compact ? 58.0f : 170.0f;
+        ImGui::SetCursorPos(ImVec2(right - mode_width, mid));
+        if (compact) {
+            float e = 0.0f;
+            float bg = 0.0f;
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            if (icon_button("##mode", ImVec2(mode_width, 30), e, reduce_motion_, bg)) {
+                simple_mode_ = !simple_mode_;
+                touch_state();
+            }
+            draw->AddRectFilled(pos, ImVec2(pos.x + mode_width, pos.y + 30),
+                                mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e),
+                                8.0f);
+            const char* label = simple_mode_ ? "simple" : "adv";
+            const float lw = ImGui::CalcTextSize(label).x;
+            draw->AddText(ImVec2(pos.x + (mode_width - lw) * 0.5f, pos.y + 6.0f),
+                          simple_mode_ ? theme.color(ThemeField::Text) : theme.color(ThemeField::Accent), label);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(simple_mode_ ? "simple mode: click for the full workspace"
+                                               : "advanced mode: click for the clean view");
+        } else {
+            const float half = (mode_width - 4.0f) * 0.5f;
+            const ImVec2 seg = ImGui::GetCursorScreenPos();
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            draw->AddRectFilled(seg, ImVec2(seg.x + mode_width, seg.y + 30),
+                                theme.color(ThemeField::SurfaceRaised), 15.0f);
+            // Sliding thumb: snapping when the mouse is outside, eased on hover.
+            static float thumb = -1.0f;
+            const float target = simple_mode_ ? 0.0f : 1.0f;
+            const bool over = mouse.x >= seg.x && mouse.x <= seg.x + mode_width && mouse.y >= seg.y &&
+                              mouse.y <= seg.y + 30.0f;
+            if (reduce_motion_ || thumb < 0.0f || !over) {
+                thumb = target;
+            } else {
+                const float dt = ImGui::GetIO().DeltaTime;
+                thumb += (target - thumb) * std::clamp(dt * 1000.0f / 180.0f, 0.0f, 1.0f);
+            }
+            const float tx = seg.x + 2.0f + thumb * half;
+            draw->AddRectFilled(ImVec2(tx, seg.y + 2.0f), ImVec2(tx + half, seg.y + 28.0f),
+                                theme.color(ThemeField::Accent), 13.0f);
+            const ImU32 simple_ink =
+                simple_mode_ ? theme.color(ThemeField::AccentText) : theme.color(ThemeField::TextDim);
+            const ImU32 adv_ink =
+                simple_mode_ ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::AccentText);
+            const float sw = ImGui::CalcTextSize("simple").x;
+            const float aw = ImGui::CalcTextSize("advanced").x;
+            draw->AddText(ImVec2(seg.x + (half - sw) * 0.5f + 2, seg.y + 7), simple_ink, "simple");
+            draw->AddText(ImVec2(seg.x + mode_width - half + (half - aw) * 0.5f - 2, seg.y + 7), adv_ink,
+                          "advanced");
+            ImGui::InvisibleButton("##mode", ImVec2(mode_width, 30));
+            if (ImGui::IsItemClicked()) {
+                const bool want_simple = ImGui::GetIO().MousePos.x < seg.x + mode_width * 0.5f;
+                if (want_simple != simple_mode_) {
+                    simple_mode_ = want_simple;
+                    touch_state();
+                }
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("simple: editor, run, console. advanced: every panel and statistic.");
+        }
+        right -= mode_width + 8.0f;
+    }
+
+    Session copy;
+    {
+        std::lock_guard lock(session_mutex_);
+        copy = session_;
+    }
+
+    if (!compact) {
+        // Hairline divider between the view controls and the session controls.
+        draw->AddRectFilled(ImVec2(origin.x + right - 4.0f, origin.y + 16.0f),
+                            ImVec2(origin.x + right - 3.0f, origin.y + kTopbarHeight - 16.0f),
+                            theme.color(ThemeField::Border), 0.0f);
+        right -= 12.0f;
+
+        if (connected_.load()) {
+            char pill[96];
+            std::snprintf(pill, sizeof(pill), "pid %u · %s", copy.pid,
+                          copy.mode.empty() ? "core" : copy.mode.c_str());
+            const float pill_width = ImGui::CalcTextSize(pill).x + 40.0f;
+            ImGui::SetCursorPos(ImVec2(right - pill_width, mid));
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::PushID("##conn-pill");
+            float e = 0.0f;
+            float bg = 0.0f;
+            if (icon_button("##pill", ImVec2(pill_width, 30), e, reduce_motion_, bg)) disconnect();
+            ImGui::PopID();
+            draw->AddRectFilled(pos, ImVec2(pos.x + pill_width, pos.y + 30),
+                                mix(fade(theme.color(ThemeField::Success), 0.14f), fade(theme.color(ThemeField::Success), 0.26f), e),
+                                15.0f);
+            draw->AddRect(pos, ImVec2(pos.x + pill_width, pos.y + 30),
+                          fade(theme.color(ThemeField::Success), 0.45f), 15.0f, 0, 1.0f);
+            const float pulse = reduce_motion_ ? 0.85f : 0.65f + 0.25f * static_cast<float>(std::sin(ImGui::GetTime() * 3.2));
+            draw->AddCircleFilled(ImVec2(pos.x + 15.0f, pos.y + 15.0f), 4.2f,
+                                  fade(theme.color(ThemeField::Success), pulse), 16);
+            draw->AddText(ImVec2(pos.x + 26.0f, pos.y + 6.0f), theme.color(ThemeField::Text), pill);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("detach from pid %u", copy.pid);
+            right -= pill_width + 8.0f;
+        }
+
+        const float attach_width = 208.0f + 8.0f + 72.0f + 8.0f + 84.0f;
+        float left = std::max(right - attach_width, 250.0f);
+        ImGui::SetCursorPos(ImVec2(left, mid));
+        ImGui::SetNextItemWidth(208);
+        if (targets_.empty() || home_only_targets()) {
+            ImGui::BeginDisabled();
+            int none = 0;
+            const char* placeholder =
+                targets_.empty() ? "Roblox Player is not running" : "Roblox is open at the home screen";
+            ImGui::Combo("##target", &none, &placeholder, 1);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", targets_.empty() ? inject::kNoRobloxHint : inject::kHomeScreenHint);
+        } else {
+            std::vector<std::string> labels;
+            labels.reserve(targets_.size());
+            for (const auto& target : targets_) {
+                const bool home = (target.kind == inject::RobloxKind::Store || target.home) &&
+                                  !target.game_window;
+                std::string title = inject::wide_to_utf8(target.window_title);
+                if (title.size() > 22) {
+                    size_t cut = 22;
+                    while (cut > 0 && (static_cast<unsigned char>(title[cut]) & 0xC0) == 0x80) --cut;
+                    title.resize(cut);
+                    title += "\u2026";
+                }
+                labels.push_back("pid " + std::to_string(target.pid) + " · " +
+                                 inject::wide_to_utf8(target.name) +
+                                 (title.empty() ? "" : " · " + title) +
+                                 (home ? " · home screen" : "") +
+                                 (target.tray ? " · tray" : "") +
+                                 (target.secondary ? " · secondary" : "") +
+                                 (target.kind == inject::RobloxKind::Player && !target.has_window && !target.tray
+                                      ? " · no window"
+                                      : "") +
+                                 (target.accessible ? "" : " · access denied"));
+            }
+            std::vector<const char*> pointers;
+            pointers.reserve(labels.size());
+            for (const auto& label : labels) pointers.push_back(label.c_str());
+            ImGui::Combo("##target", &selected_target_, pointers.data(),
+                         static_cast<int>(pointers.size()));
+        }
+        ImGui::SameLine(0, 8);
+        ImGui::BeginDisabled(connected_.load());
+        if (ImGui::Button("attach", ImVec2(72, 30))) attach_roblox();
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 8);
+        ImGui::BeginDisabled(connected_.load());
+        if (ImGui::Button("sandbox", ImVec2(84, 30))) attach_sandbox();
+        ImGui::EndDisabled();
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Script rail (advanced mode)
+
+void App::draw_sidebar() {
+    const Theme& theme = active_theme_;
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##sidebar", ImVec2(kRailWidth, 0), false, ImGuiWindowFlags_NoScrollbar);
+    const ImVec2 org = ImGui::GetWindowPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float width = ImGui::GetWindowWidth();
+    const float height = ImGui::GetWindowHeight();
+    const float inner = width - 28.0f;  // 14 px padding on both sides
+    draw->AddRectFilled(ImVec2(org.x + width - 1.0f, org.y), ImVec2(org.x + width, org.y + height),
+                        theme.color(ThemeField::Border));
+
+    float y = 14.0f;
+    const float x = 14.0f;
+
+    // ---- session card -----------------------------------------------------
+    rail_label(theme, x, y, inner, "SESSION", nullptr);
+    y += 24.0f;
+
+    Session copy;
+    {
+        std::lock_guard lock(session_mutex_);
+        copy = session_;
+    }
+    const bool is_connected = connected_.load();
+    const bool waiting = wait_started_ != 0 && !is_connected;
+    const bool pending_core = pending_core_pid_ != 0 && !is_connected;
+    const std::string wait_text =
+        waiting ? inject::wait_line(inject::wait_remaining_ms(static_cast<int>(GetTickCount64() - wait_started_)))
+                : std::string();
+    const std::string core_wait_text =
+        pending_core ? "waiting for core · " +
+                           std::to_string(std::max<int>(
+                               0, 45 - static_cast<int>((GetTickCount64() - pending_core_at_) / 1000))) +
+                           "s"
+                     : std::string();
+
+    const float card_h = 108.0f;
+    const ImVec2 card(org.x + x, org.y + y);
+    draw->AddRectFilled(card, ImVec2(card.x + inner, card.y + card_h), theme.color(ThemeField::SurfaceRaised),
+                        10.0f);
+    draw->AddRect(card, ImVec2(card.x + inner, card.y + card_h), fade(theme.color(ThemeField::Border), 0.85f),
+                  10.0f, 0, 1.0f);
+    // State colour: green live, amber while waiting, grey at rest.
+    const ImU32 state = is_connected ? theme.color(ThemeField::Success)
+                                     : (waiting || pending_core) ? theme.color(ThemeField::Warning)
+                                                                 : theme.color(ThemeField::TextFaint);
+    {
+        const float pulse = reduce_motion_ ? 0.9f : 0.62f + 0.3f * static_cast<float>(std::sin(ImGui::GetTime() * 3.4));
+        if (is_connected || waiting || pending_core) {
+            draw->AddCircleFilled(ImVec2(card.x + 19.0f, card.y + 21.0f), 7.5f, fade(state, 0.16f * pulse), 18);
+            draw->AddCircleFilled(ImVec2(card.x + 19.0f, card.y + 21.0f), 4.0f, fade(state, pulse), 16);
+        } else {
+            draw->AddCircleFilled(ImVec2(card.x + 19.0f, card.y + 21.0f), 4.0f, state, 16);
+        }
+        const char* title = is_connected ? "attached" : waiting ? "waiting for game"
+                            : pending_core ? "attaching"
+                                           : "no target";
+        draw->AddText(ImVec2(card.x + 32.0f, card.y + 12.0f), theme.color(ThemeField::Text), title);
+        if (is_connected) {
+            const std::string pid_text = "pid " + std::to_string(copy.pid) + " · " +
+                                         (copy.mode.empty() ? "core" : copy.mode) + " · core " +
+                                         (copy.core_version.empty() ? "?" : copy.core_version);
+            draw->AddText(ImVec2(card.x + 14.0f, card.y + 35.0f), theme.color(ThemeField::TextDim),
+                          pid_text.c_str());
+        } else {
+            const std::string detail = waiting && !wait_text.empty() ? wait_text
+                                       : pending_core ? core_wait_text
+                                       : targets_.empty() ? "open RobloxPlayerBeta.exe first"
+                                       : home_only_targets() ? "join a game to attach"
+                                       : !attach_status_.empty() ? attach_status_
+                                                                  : "pick a process above, then attach";
+            draw->AddText(ImVec2(card.x + 14.0f, card.y + 35.0f), theme.color(ThemeField::TextFaint),
+                          detail.c_str());
+        }
+    }
+    // Card buttons: two halves.
+    {
+        const float half = (inner - 20.0f) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(card.x + 10.0f, card.y + card_h - 38.0f));
+        if (is_connected) {
+            ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::Danger, 0.28f));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+            if (ImGui::Button("disconnect", ImVec2(inner - 20.0f, 28))) disconnect();
+            ImGui::PopStyleColor(3);
+        } else {
+            if (ImGui::Button("sandbox", ImVec2(half, 28))) attach_sandbox();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run scripts in the local sandbox, no game needed");
+            ImGui::SameLine(0, 6);
+            if (waiting) {
+                if (ImGui::Button("stop wait", ImVec2(half, 28))) {
+                    wait_started_ = 0;
+                    push("app", "stopped waiting for the game");
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cancel the wait for a loaded game");
+            } else {
+                if (ImGui::Button("wait game", ImVec2(half, 28))) {
+                    wait_started_ = GetTickCount64();
+                    attach_status_.clear();
+                    push("app", "waiting for the game to load (60 s)");
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach on its own when a place finishes loading (60 s)");
+            }
+        }
+    }
+    y += card_h + 16.0f;
+
+    // ---- scripts ----------------------------------------------------------
+    rail_label(theme, x, y, inner, "SCRIPTS", nullptr);
+    y += 22.0f;
+
+    // New tab + search share one row: a ghost square and a rounded field.
+    {
+        ImGui::SetCursorScreenPos(ImVec2(org.x + x, org.y + y));
+        if (ImGui::Button("+", ImVec2(30, 30))) new_tab();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+T");
+        ImGui::SameLine(0, 6);
+        ImGui::SetNextItemWidth(inner - 36.0f);
+        ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_,
+                                 sizeof(script_filter_));
+    }
+    y += 38.0f;
+
+    const float rows_bottom = std::max(org.y + y + 120.0f, org.y + height - 262.0f);
+    const float row_h = 30.0f;
+    {
+        int visible_tabs = 0;
+        for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
+            if (org.y + y + row_h > rows_bottom) break;
+            EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+            const bool active = i == tabs_.active_index();
+            ImGui::PushID(i);
+            const ImVec2 pos(org.x + x, org.y + y);
+            ImGui::SetCursorScreenPos(pos);
+            ImGui::InvisibleButton("##rail-tab", ImVec2(inner, row_h));
+            const bool hovered = ImGui::IsItemHovered();
+            const float e = hover_weight(hovered && !active, reduce_motion_);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) select_tab(i);
+            if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
+            if (ImGui::BeginPopupContextItem("##tab-menu")) {
+                if (ImGui::MenuItem("close")) close_tab(i);
+                ImGui::EndPopup();
+            }
+            const ImU32 bg = active ? theme.color(ThemeField::SurfaceRaised)
+                                    : mix(0, theme.color(ThemeField::SurfaceHover), e);
+            draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + row_h - 2.0f), bg, 7.0f);
+            if (active) {
+                draw->AddRectFilled(ImVec2(pos.x + 1.0f, pos.y + 7.0f), ImVec2(pos.x + 4.0f, pos.y + row_h - 9.0f),
+                                    theme.color(ThemeField::Accent), 2.0f);
+            }
+            // File glyph: a small page with a folded corner.
+            const ImVec2 gp(pos.x + 16.0f, pos.y + 14.0f);
+            const ImU32 gink = active ? theme.color(ThemeField::Accent)
+                                      : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), e);
+            draw->AddRect(ImVec2(gp.x - 5.0f, gp.y - 6.0f), ImVec2(gp.x + 5.0f, gp.y + 6.0f), gink, 2.0f, 0, 1.6f);
+            draw->AddLine(ImVec2(gp.x - 2.4f, gp.y - 1.0f), ImVec2(gp.x + 2.4f, gp.y - 1.0f), gink, 1.3f);
+            draw->AddLine(ImVec2(gp.x - 2.4f, gp.y + 2.0f), ImVec2(gp.x + 1.0f, gp.y + 2.0f), gink, 1.3f);
+            draw->PushClipRect(ImVec2(pos.x + 28.0f, pos.y), ImVec2(pos.x + inner - 22.0f, pos.y + row_h), true);
+            draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f),
+                          active ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim), tab.name.c_str());
+            draw->PopClipRect();
+            if (tab.dirty) {
+                draw->AddCircleFilled(ImVec2(pos.x + inner - 14.0f, pos.y + 14.0f), 3.0f,
+                                      theme.color(ThemeField::Accent));
+            }
+            ImGui::PopID();
+            y += row_h;
+            ++visible_tabs;
+        }
+        (void)visible_tabs;
+    }
+
+    if (GetTickCount64() - last_scripts_scan_ > 2500) refresh_workspace_scripts();
+    y += 6.0f;
+    rail_label(theme, x, y, inner, "WORKSPACE",
+               std::to_string(workspace_scripts_.size()).c_str());
+    y += 22.0f;
+    std::string filter = script_filter_;
+    for (char& ch : filter) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    {
+        bool any = false;
+        for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
+            if (org.y + y + 26.0f > rows_bottom) break;
+            const auto& script = workspace_scripts_[i];
+            if (!filter.empty()) {
+                std::string relative = script.relative;
+                for (char& ch : relative) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (relative.find(filter) == std::string::npos) continue;
+            }
+            any = true;
+            ImGui::PushID(static_cast<int>(1000 + i));
+            const ImVec2 pos(org.x + x, org.y + y);
+            ImGui::SetCursorScreenPos(pos);
+            ImGui::InvisibleButton("##rail-ws", ImVec2(inner, 26));
+            const bool hovered = ImGui::IsItemHovered();
+            const float e = hover_weight(hovered, reduce_motion_);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) open_path(script.path);
+            if (hovered) ImGui::SetTooltip("open %s · right click to act", script.relative.c_str());
+            if (ImGui::BeginPopupContextItem("##ws-script-menu")) {
+                if (ImGui::MenuItem("open")) open_path(script.path);
+                const std::wstring copy_path = script.path;
+                const std::string copy_name = script.name;
+                if (ImGui::MenuItem("run now")) {
+                    open_path(copy_path);
+                    execute();
+                }
+                if (ImGui::MenuItem("queue for run")) enqueue_script(script);
+                if (ImGui::MenuItem("save")) {
+                    open_path(copy_path);
+                    save_script(false);
+                }
+                if (ImGui::MenuItem("duplicate")) {
+                    std::filesystem::path source(copy_path);
+                    std::filesystem::path target = source.parent_path() /
+                        (source.stem().wstring() + L"-copy" + source.extension().wstring());
+                    for (int n = 2; n < 100 && std::filesystem::exists(target); ++n) {
+                        target = source.parent_path() /
+                            (source.stem().wstring() + L"-copy" + std::to_wstring(n) +
+                             source.extension().wstring());
+                    }
+                    std::error_code copy_error;
+                    if (std::filesystem::copy_file(source, target, copy_error)) {
+                        push("app", "duplicated to " + inject::wide_to_utf8(target.filename().wstring()));
+                        last_scripts_scan_ = 0;
+                    } else {
+                        push("error", "could not duplicate the script");
+                    }
+                }
+                if (ImGui::MenuItem(pending_delete_path_ == copy_path ? "delete (click again to confirm)"
+                                                                      : "delete")) {
+                    if (pending_delete_path_ == copy_path) {
+                        std::error_code remove_error;
+                        if (std::filesystem::remove(copy_path, remove_error)) {
+                            push("app", "deleted " + script.relative);
+                            last_scripts_scan_ = 0;
+                        } else {
+                            push("error", "could not delete " + script.relative);
+                        }
+                        pending_delete_path_.clear();
+                    } else {
+                        pending_delete_path_ = copy_path;
+                        toast("right click > delete again to confirm", false, 3200);
+                    }
+                }
+                if (ImGui::MenuItem("rename...")) {
+                    rename_path_ = copy_path;
+                    rename_buffer_ = copy_name;
+                    rename_status_.clear();
+                    rename_open_ = true;
+                    rename_focus_ = true;
+                }
+                ImGui::EndPopup();
+            }
+            draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + 24.0f),
+                                mix(0, theme.color(ThemeField::SurfaceHover), e), 6.0f);
+            draw->AddRect(ImVec2(pos.x + 14.0f, pos.y + 4.0f), ImVec2(pos.x + 24.0f, pos.y + 16.0f),
+                          mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Accent), e), 2.0f, 0, 1.5f);
+            draw->PushClipRect(ImVec2(pos.x + 30.0f, pos.y), ImVec2(pos.x + inner - 4.0f, pos.y + 24.0f), true);
+            draw->AddText(ImVec2(pos.x + 32.0f, pos.y + 3.0f),
+                          mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e),
+                          script.relative.c_str());
+            draw->PopClipRect();
+            ImGui::PopID();
+            y += 26.0f;
+        }
+        if (workspace_scripts_.empty() || !any) {
+            draw->AddText(ImVec2(org.x + x + 2.0f, org.y + y + 2.0f), theme.color(ThemeField::TextFaint),
+                          workspace_scripts_.empty() ? "no .lua scripts yet" : "no script matches");
+            y += 22.0f;
+        }
+    }
+
+    // ---- tools + toggles, pinned to the bottom ---------------------------
+    float bottom = org.y + height - 14.0f;
+    // Filter chips row for the console.
+    const float chip_h = 24.0f;
+    const float row_y = bottom - 64.0f;
+    draw_caps_label(draw, ImVec2(org.x + x + 2.0f, bottom - 86.0f), theme.color(ThemeField::TextFaint), "OUTPUT", 1.3f);
+    auto filter_chip = [&](const char* label, bool& value, ImU32 dot, float at_x) {
+        ImGui::PushID(label);
+        ImGui::SetCursorScreenPos(ImVec2(org.x + at_x, row_y));
+        ImGui::InvisibleButton("##chip", ImVec2(58.0f, chip_h));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) value = !value;
+        const float e = hover_weight(hovered, reduce_motion_);
+        const ImU32 bg = value ? mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e)
+                               : mix(0, theme.color(ThemeField::SurfaceRaised), 0.5f + 0.5f * e);
+        const ImVec2 p(org.x + at_x, row_y);
+        draw->AddRectFilled(p, ImVec2(p.x + 58.0f, p.y + chip_h), bg, 12.0f);
+        if (value) draw->AddRect(p, ImVec2(p.x + 58.0f, p.y + chip_h), fade(dot, 0.45f), 12.0f, 0, 1.0f);
+        draw->AddCircleFilled(ImVec2(p.x + 12.0f, p.y + 12.0f), 3.2f, value ? dot : fade(dot, 0.35f), 14);
+        draw->AddText(ImVec2(p.x + 19.0f, p.y + 3.0f),
+                      value ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextFaint), label);
+        ImGui::PopID();
+    };
+    {
+        const float gap = 2.0f;
+        const float cw = 58.0f + gap;
+        filter_chip("print", filter_print_, theme.color(ThemeField::TextDim), x);
+        filter_chip("warn", filter_warn_, theme.color(ThemeField::Warning), x + cw);
+        filter_chip("error", filter_error_, theme.color(ThemeField::Danger), x + cw * 2.0f);
+        filter_chip("app", filter_app_, theme.color(ThemeField::Accent), x + cw * 3.0f);
+    }
+
+    // Tools: three per row, ghost buttons with a hairline.
+    {
+        struct Tool {
+            const char* label;
+            std::string text;
+            int action;
+        };
+        const std::string presets = "presets · " + std::to_string(presets_.size());
+        const std::string history = "history · " + std::to_string(history_.size());
+        const std::string runs = "runs · " + std::to_string(queue_history_.size());
+        const std::string autoex = std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off");
+        const std::string autosv = std::string("autosave ") + (autosave_enabled_ ? "on" : "off");
+        const std::string fmt = std::string("fmt on save ") + (format_on_save_ ? "on" : "off");
+        const std::string hub = "script hub";
+        const std::string env = "environment";
+        const std::string upd = "updates";
+        const std::string* items[9] = {&presets, &history, &runs, &hub, &env, &upd, &autoex, &autosv, &fmt};
+        const char* tips[9] = {"save or apply workspace presets", "edit history · size before and after · repeat",
+                               "run queue history · duration and retry", "script hub: RoScripts and ScriptBlox",
+                               "environment: which executor functions the core provides",
+                               "check for a newer release", "auto-execute workspace scripts on attach",
+                               "autosave tabs with a file path", "format the tab before save and autosave"};
+        const int action[9] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+        const float bh = 24.0f;
+        const float bw = (inner - 6.0f) / 2.0f;
+        float ty = bottom - 86.0f - 8.0f - (bh + 5.0f) * 5.0f;
+        for (int i = 0; i < 9; ++i) {
+            const int col = i % 2;
+            const float bx = org.x + x + col * (bw + 6.0f);
+            ImGui::PushID(2000 + i);
+            ImGui::SetCursorScreenPos(ImVec2(bx, ty));
+            ImGui::InvisibleButton("##tool", ImVec2(bw, bh));
+            const bool hovered = ImGui::IsItemHovered();
+            const float e = hover_weight(hovered, reduce_motion_);
+            const bool lit = (action[i] >= 6 && items[i]->find("on") != std::string::npos);
+            if (ImGui::IsItemClicked()) {
+                switch (action[i]) {
+                case 0: open_presets(); break;
+                case 1: open_history(); break;
+                case 2: open_queue_history(); break;
+                case 3: open_hub(); break;
+                case 4: env_open_ = true; break;
+                case 5: updates_open_ = true; break;
+                case 6:
+                    autoexec_enabled_ = !autoexec_enabled_;
+                    touch_state();
+                    push("app", std::string("autoexec ") + (autoexec_enabled_ ? "on" : "off"));
+                    break;
+                case 7:
+                    autosave_enabled_ = !autosave_enabled_;
+                    touch_state();
+                    push("app", std::string("autosave ") + (autosave_enabled_ ? "on" : "off"));
+                    break;
+                case 8:
+                    format_on_save_ = !format_on_save_;
+                    touch_state();
+                    push("app", std::string("format on save ") + (format_on_save_ ? "on" : "off"));
+                    break;
+                }
+            }
+            if (hovered) ImGui::SetTooltip("%s", tips[i]);
+            const ImU32 bg = lit ? fade(theme.color(ThemeField::Accent), 0.12f + 0.08f * e)
+                                 : mix(0, theme.color(ThemeField::SurfaceRaised), e);
+            draw->AddRectFilled(ImVec2(bx, ty), ImVec2(bx + bw, ty + bh), bg, 6.0f);
+            if (lit) draw->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + bh), fade(theme.color(ThemeField::Accent), 0.4f), 6.0f, 0, 1.0f);
+            else if (e > 0.02f) draw->AddRect(ImVec2(bx, ty), ImVec2(bx + bw, ty + bh), fade(theme.color(ThemeField::BorderStrong), e), 6.0f, 0, 1.0f);
+            draw->PushClipRect(ImVec2(bx + 2.0f, ty), ImVec2(bx + bw - 2.0f, ty + bh), true);
+            draw->AddText(ImVec2(bx + 8.0f, ty + 3.0f),
+                          lit ? theme.color(ThemeField::Accent)
+                              : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
+                          items[i]->c_str());
+            draw->PopClipRect();
+            ImGui::PopID();
+            if (col == 1) ty += bh + 5.0f;
+        }
+    }
+
+    // Copy / clear output.
+    {
+        const float bw = (inner - 6.0f) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(org.x + x, bottom - 28.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
+        if (ImGui::Button("copy output", ImVec2(bw, 28))) {
+            std::string text;
+            {
+                std::lock_guard lock(console_mutex_);
+                for (const auto& line : console_) text += "[" + line.level + "] " + line.text + "\n";
+            }
+            ImGui::SetClipboardText(text.c_str());
+            push("app", "output copied");
+        }
+        ImGui::SameLine(0, 6);
+        if (ImGui::Button("clear output", ImVec2(bw, 28))) {
+            std::lock_guard lock(console_mutex_);
+            console_.clear();
+        }
+        ImGui::PopStyleColor();
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Tab strip
+
+void App::draw_tab_strip() {
+    const Theme& theme = active_theme_;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##tabs", ImVec2(0, kTabsHeight), false, ImGuiWindowFlags_NoScrollbar);
+    const ImVec2 org = ImGui::GetWindowPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float width = ImGui::GetWindowWidth();
+    const bool compact = width < 760.0f;
+    const float controls_width = compact ? 190.0f : 258.0f;
+
+    draw->AddRectFilled(ImVec2(org.x, org.y + kTabsHeight - 1.0f), ImVec2(org.x + width, org.y + kTabsHeight),
+                        theme.color(ThemeField::Border));
+
+    float x = 8.0f;
+    const float tab_top = 7.0f;
+    const float tab_h = kTabsHeight - 7.0f;
+    for (int i = 0; i < static_cast<int>(tabs_.count()); ++i) {
+        const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        const bool active = i == tabs_.active_index();
+        const float tab_width = compact
+            ? std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 44.0f, 84.0f, 132.0f)
+            : std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 62.0f, 124.0f, 236.0f);
+        if (x + tab_width > width - controls_width - 40.0f) break;
+        ImGui::PushID(i);
+        const ImVec2 pos(org.x + x, org.y + tab_top);
+        ImGui::SetCursorScreenPos(pos);
+        ImGui::InvisibleButton("##tab", ImVec2(tab_width, tab_h));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            if (ImGui::GetIO().MousePos.x > pos.x + tab_width - 24.0f) {
+                close_tab(i);
+                ImGui::PopID();
+                break;
+            }
+            select_tab(i);
+        }
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
+        if (ImGui::BeginPopupContextItem("##tab-menu")) {
+            if (ImGui::MenuItem("close")) close_tab(i);
+            ImGui::EndPopup();
+        }
+        const float e = hover_weight(hovered && !active, reduce_motion_);
+        if (active) {
+            draw->AddRectFilled(pos, ImVec2(pos.x + tab_width, pos.y + tab_h), theme.color(ThemeField::Background),
+                                8.0f, ImDrawFlags_RoundCornersTop);
+            draw->AddRectFilled(ImVec2(pos.x + 10.0f, pos.y), ImVec2(pos.x + tab_width - 10.0f, pos.y + 2.0f),
+                                theme.color(ThemeField::Accent), 1.0f);
+        } else {
+            draw->AddRectFilled(pos, ImVec2(pos.x + tab_width, pos.y + tab_h - 4.0f),
+                                mix(0, theme.color(ThemeField::SurfaceRaised), e), 7.0f);
+        }
+        draw->PushClipRect(pos, ImVec2(pos.x + tab_width - 32.0f, pos.y + tab_h), true);
+        draw->AddText(ImVec2(pos.x + 13.0f, pos.y + (tab_h - ImGui::GetFontSize()) * 0.5f),
+                      active ? theme.color(ThemeField::Text)
+                             : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
+                      tab.name.c_str());
+        draw->PopClipRect();
+        if (tab.dirty) {
+            draw->AddCircleFilled(ImVec2(pos.x + tab_width - 31.0f, pos.y + tab_h * 0.5f), 3.0f,
+                                  theme.color(ThemeField::Accent));
+        }
+        if (hovered || active) {
+            const ImVec2 cc(pos.x + tab_width - 15.0f, pos.y + tab_h * 0.5f);
+            draw->AddCircleFilled(cc, 9.0f, hovered ? theme.color(ThemeField::SurfaceHover) : 0);
+            draw_close(draw, cc, active ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::TextFaint));
+        }
+        ImGui::PopID();
+        x += tab_width + 4.0f;
+    }
+
+    // "+" new tab.
+    {
+        ImGui::SetCursorScreenPos(ImVec2(org.x + x, org.y + tab_top));
+        ImGui::PushID("##newtab");
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##plus", ImVec2(30, tab_h - 2.0f), e, reduce_motion_, bg)) new_tab();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+T");
+        draw->AddRectFilled(pos, ImVec2(pos.x + 30, pos.y + tab_h - 2.0f),
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 7.0f);
+        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Accent), e);
+        draw->AddLine(ImVec2(pos.x + 10.0f, pos.y + (tab_h - 2.0f) * 0.5f),
+                      ImVec2(pos.x + 20.0f, pos.y + (tab_h - 2.0f) * 0.5f), ink, 1.9f);
+        draw->AddLine(ImVec2(pos.x + 15.0f, pos.y + (tab_h - 2.0f) * 0.5f - 5.0f),
+                      ImVec2(pos.x + 15.0f, pos.y + (tab_h - 2.0f) * 0.5f + 5.0f), ink, 1.9f);
+        ImGui::PopID();
+        x += 40.0f;
+    }
+    if (!compact && width > 980.0f) {
+        draw->AddText(ImVec2(org.x + x, org.y + 15.0f), theme.color(ThemeField::TextFaint),
+                      "ctrl+t new · ctrl+w close · ctrl+p files");
+    }
+
+    // Right cluster: run (primary), open, save.
+    const float btn_y = 8.0f;
+    const float run_w = compact ? 62.0f : 92.0f;
+    const float file_w = compact ? 54.0f : 70.0f;
+    {
+        const float rx = width - controls_width + 12.0f;
+        const ImVec2 pos(org.x + rx, org.y + btn_y);
+        ImGui::SetCursorScreenPos(pos);
+        const bool disabled = executing_.load();
+        ImGui::PushID("##run");
+        ImGui::BeginDisabled(disabled);
+        ImGui::InvisibleButton("##run-btn", ImVec2(run_w, 28));
+        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        const bool held = ImGui::IsItemActive();
+        if (ImGui::IsItemClicked() && !disabled) execute();
+        ImGui::EndDisabled();
+        const ImU32 base = disabled ? fade(theme.color(ThemeField::Accent), 0.35f) : theme.color(ThemeField::Accent);
+        const ImU32 fill = held ? fade(base, 0.82f) : hovered ? theme.color(ThemeField::AccentHover) : base;
+        draw->AddRectFilled(pos, ImVec2(pos.x + run_w, pos.y + 28), fill, 8.0f);
+        const ImU32 ink = theme.color(ThemeField::AccentText);
+        draw_play(draw, ImVec2(pos.x + 15.0f, pos.y + 14.0f), ink);
+        const std::string label = executing_.load() ? "run..." : (compact ? "run" : "run  F5");
+        draw->AddText(ImVec2(pos.x + 25.0f, pos.y + 5.0f), ink, label.c_str());
+        if (hovered && !disabled) ImGui::SetTooltip("run the active script (F5)");
+        ImGui::PopID();
+    }
+    auto ghost = [&](const char* id, const char* label, float w, float dx, int icon) -> bool {
+        ImGui::PushID(id);
+        const ImVec2 pos(org.x + dx, org.y + btn_y);
+        ImGui::SetCursorScreenPos(pos);
+        float e = 0.0f;
+        float bg = 0.0f;
+        const bool clicked = icon_button(id, ImVec2(w, 28), e, reduce_motion_, bg);
+        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 28),
+                            mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e), 8.0f);
+        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        if (icon == 1) draw_folder(draw, ImVec2(pos.x + 15.0f, pos.y + 14.0f), ink);
+        if (icon == 2) draw_save(draw, ImVec2(pos.x + 15.0f, pos.y + 14.0f), ink);
+        if (icon != 0 && !compact) draw->AddText(ImVec2(pos.x + 26.0f, pos.y + 5.0f), ink, label);
+        if (icon == 0) {
+            const float lw = ImGui::CalcTextSize(label).x;
+            draw->AddText(ImVec2(pos.x + (w - lw) * 0.5f, pos.y + 5.0f), ink, label);
+        }
+        ImGui::PopID();
+        return clicked;
+    };
+    const float rx = width - controls_width + 12.0f;
+    if (ghost("##open", "open", file_w, rx + run_w + 6.0f, 1)) open_script();
+    if (ghost("##save", "save", file_w, rx + run_w + 6.0f + file_w + 6.0f, 2)) save_script(false);
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Output console
+
+void App::draw_console() {
+    const Theme& theme = active_theme_;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##console", ImVec2(0, console_height_), false, ImGuiWindowFlags_NoScrollbar);
+    const ImVec2 org = ImGui::GetWindowPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float width = ImGui::GetWindowWidth();
+    const float height = ImGui::GetWindowHeight();
+
+    draw->AddRectFilled(ImVec2(org.x, org.y), ImVec2(org.x + width, org.y + 1.0f), theme.color(ThemeField::Border));
+    // Accent tick on the left edge of the console header.
+    draw->AddRectFilled(ImVec2(org.x + 14.0f, org.y + 13.0f), ImVec2(org.x + 17.0f, org.y + 24.0f),
+                        theme.color(ThemeField::Accent), 1.5f);
+    draw_terminal(draw, ImVec2(org.x + 30.0f, org.y + 18.5f), theme.color(ThemeField::Accent));
+    draw_caps_label(draw, ImVec2(org.x + 43.0f, org.y + 11.0f), theme.color(ThemeField::TextDim), "OUTPUT", 1.4f);
+
+    size_t total = 0;
+    size_t warn_count = 0;
+    size_t error_count = 0;
+    {
+        std::lock_guard lock(console_mutex_);
+        for (const auto& line : console_) {
+            ++total;
+            if (line.level == "warn") ++warn_count;
+            if (line.level == "error") ++error_count;
+        }
+    }
+    {
+        const std::string count_text = std::to_string(total) + (total == 1 ? " line" : " lines");
+        draw->AddText(ImVec2(org.x + 122.0f, org.y + 10.0f), theme.color(ThemeField::TextFaint), count_text.c_str());
+        float cx = org.x + 122.0f + ImGui::CalcTextSize(count_text.c_str()).x + 10.0f;
+        if (warn_count) {
+            const std::string t = std::to_string(warn_count) + " warn";
+            draw->AddRectFilled(ImVec2(cx, org.y + 9.0f), ImVec2(cx + ImGui::CalcTextSize(t.c_str()).x + 14.0f, org.y + 28.0f),
+                                fade(theme.color(ThemeField::Warning), 0.14f), 9.0f);
+            draw->AddText(ImVec2(cx + 7.0f, org.y + 10.5f), theme.color(ThemeField::Warning), t.c_str());
+            cx += ImGui::CalcTextSize(t.c_str()).x + 20.0f;
+        }
+        if (error_count) {
+            const std::string t = std::to_string(error_count) + " error" + (error_count == 1 ? "" : "s");
+            draw->AddRectFilled(ImVec2(cx, org.y + 9.0f), ImVec2(cx + ImGui::CalcTextSize(t.c_str()).x + 14.0f, org.y + 28.0f),
+                                fade(theme.color(ThemeField::Danger), 0.16f), 9.0f);
+            draw->AddText(ImVec2(cx + 7.0f, org.y + 10.5f), theme.color(ThemeField::Danger), t.c_str());
+        }
+    }
+
+    // Header actions, right aligned: follow chip, save, clear.
+    auto header_btn = [&](const char* id, const char* label, float w, float right_edge, bool lit) -> bool {
+        ImGui::PushID(id);
+        const ImVec2 pos(org.x + right_edge - w, org.y + 9.0f);
+        ImGui::SetCursorScreenPos(pos);
+        float e = 0.0f;
+        float bg = 0.0f;
+        const bool clicked = icon_button(id, ImVec2(w, 22), e, reduce_motion_, bg, lit);
+        const ImU32 fill = lit ? fade(theme.color(ThemeField::Accent), 0.14f)
+                               : mix(0, theme.color(ThemeField::SurfaceRaised), e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 22), fill, 7.0f);
+        const ImU32 ink = lit ? theme.color(ThemeField::Accent)
+                              : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Text), e);
+        if (lit) {
+            draw->AddLine(ImVec2(pos.x + 7.0f, pos.y + 11.0f), ImVec2(pos.x + 10.0f, pos.y + 14.0f), ink, 1.8f);
+            draw->AddLine(ImVec2(pos.x + 10.0f, pos.y + 14.0f), ImVec2(pos.x + 15.0f, pos.y + 7.0f), ink, 1.8f);
+            draw->AddText(ImVec2(pos.x + 19.0f, pos.y + 3.0f), ink, label);
+        } else {
+            const float lw = ImGui::CalcTextSize(label).x;
+            draw->AddText(ImVec2(pos.x + (w - lw) * 0.5f, pos.y + 3.0f), ink, label);
+        }
+        ImGui::PopID();
+        return clicked;
+    };
+    {
+        float rx = width - 10.0f;
+        if (header_btn("##clear", "clear", 52.0f, rx, false)) {
+            std::lock_guard lock(console_mutex_);
+            console_.clear();
+        }
+        rx -= 58.0f;
+        if (header_btn("##save", "save", 46.0f, rx, false)) save_console_output();
+        rx -= 52.0f;
+        if (header_btn("##follow", "follow", 68.0f, rx, follow_)) follow_ = !follow_;
+    }
+
+    // Log well.
+    const float well_top = 36.0f;
+    const ImVec2 well(org.x + 10.0f, org.y + well_top);
+    const ImVec2 well_max(org.x + width - 10.0f, org.y + height - 8.0f);
+    if (well_max.y > well.y + 10.0f) {
+        draw->AddRectFilled(well, well_max, theme.color(ThemeField::Background), 8.0f);
+        draw->AddRect(well, well_max, fade(theme.color(ThemeField::Border), 0.7f), 8.0f, 0, 1.0f);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(well.x + 1.0f, well.y + 6.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::BeginChild("##log", ImVec2(std::max(10.0f, well_max.x - well.x - 10.0f), std::max(10.0f, well_max.y - well.y - 8.0f)),
+                      false);
+    if (mono) ImGui::PushFont(mono, 0.0f);
+    {
+        std::lock_guard lock(console_mutex_);
+        for (const auto& line : console_) {
+            const bool visible = (line.level == "print" && filter_print_) ||
+                                 (line.level == "warn" && filter_warn_) ||
+                                 (line.level == "error" && filter_error_) ||
+                                 (line.level != "print" && line.level != "warn" && line.level != "error" &&
+                                  filter_app_);
+            if (!visible) continue;
+            const ImU32 lc = level_color(theme, line.level);
+            const ImVec2 lp = ImGui::GetCursorScreenPos();
+            ImDrawList* ld = ImGui::GetWindowDrawList();
+            ld->AddCircleFilled(ImVec2(lp.x + 5.0f, lp.y + 9.0f), 2.6f, lc, 12);
+            ld->AddText(ImVec2(lp.x + 14.0f, lp.y), theme.color(ThemeField::TextFaint), line.time.c_str());
+            const float tw = ImGui::CalcTextSize(line.time.c_str()).x;
+            ld->AddText(ImVec2(lp.x + 14.0f + tw + 12.0f, lp.y), lc, line.text.c_str());
+            ImGui::Dummy(ImVec2(4.0f, ImGui::GetTextLineHeight() + 2.0f));
+        }
+    }
+    if (follow_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f) ImGui::SetScrollHereY(1.0f);
+    if (mono) ImGui::PopFont();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Status strip
+
+void App::draw_status_bar() {
+    const Theme& theme = active_theme_;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    ImGui::BeginChild("##status", ImVec2(0, kStatusHeight), false, ImGuiWindowFlags_NoScrollbar);
+    const ImVec2 org = ImGui::GetWindowPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float bar_width = ImGui::GetWindowWidth();
+    const bool compact_status = bar_width < 760.0f;
+    draw->AddRectFilled(ImVec2(org.x, org.y), ImVec2(org.x + bar_width, org.y + 1.0f), theme.color(ThemeField::Border));
+
+    Session copy;
+    std::string result;
+    {
+        std::lock_guard lock(session_mutex_);
+        copy = session_;
+        result = last_result_;
+    }
+    const bool live = connected_.load();
+    const ImU32 state = live ? theme.color(ThemeField::Success) : theme.color(ThemeField::TextFaint);
+    float x = 14.0f;
+    const float cy = org.y + kStatusHeight * 0.5f;
+    draw->AddCircleFilled(ImVec2(org.x + x + 3.0f, cy), 3.8f, state, 14);
+    if (live) draw->AddCircle(ImVec2(org.x + x + 3.0f, cy), 6.2f, fade(state, 0.35f), 16, 1.4f);
+    x += 14.0f;
+
+    auto text_w = [](const std::string& t) { return ImGui::CalcTextSize(t.c_str()).x; };
+    auto put = [&](const std::string& t, ImU32 ink) {
+        draw->AddText(ImVec2(org.x + x, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f), ink, t.c_str());
+        x += text_w(t);
+    };
+    auto sep = [&]() {
+        x += 9.0f;
+        draw->AddRectFilled(ImVec2(org.x + x, org.y + 9.0f), ImVec2(org.x + x + 1.0f, org.y + kStatusHeight - 9.0f),
+                            theme.color(ThemeField::Border), 0.0f);
+        x += 10.0f;
+    };
+
+    if (live) {
+        put("attached · pid " + std::to_string(copy.pid) + " · " + (copy.mode.empty() ? "core" : copy.mode),
+            theme.color(ThemeField::TextDim));
+    } else {
+        put("disconnected", theme.color(ThemeField::TextFaint));
+        if (!compact_status) {
+            x += 6.0f;
+            put("F5 runs in the sandbox", theme.color(ThemeField::TextFaint));
+        }
+    }
+
+    if (!compact_status) {
+        if (!result.empty()) {
+            sep();
+            put(result, theme.color(ThemeField::TextDim));
+        }
+        const int active = tabs_.active_index();
+        if (active >= 0 && active < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(active);
+            const TextEditor::Coordinates cursor = editor.GetCursorPosition();
+            sep();
+            put("ln " + std::to_string(cursor.mLine + 1) + ", col " + std::to_string(cursor.mColumn + 1),
+                theme.color(ThemeField::TextFaint));
+            if (editor.HasSelection()) {
+                x += 6.0f;
+                put("sel " + std::to_string(editor.GetSelectedText().size()), theme.color(ThemeField::TextFaint));
+            }
+            const std::string document = editor.GetText();
+            x += 6.0f;
+            put(document.find("\r\n") != std::string::npos ? "crlf" : "lf", theme.color(ThemeField::TextFaint));
+            const std::string encoding_badge = encoding::status_badge(document);
+            if (!encoding_badge.empty()) {
+                x += 6.0f;
+                put(encoding_badge, theme.color(ThemeField::Accent));
+            }
+            const EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
+            const size_t marks = cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines()).size();
+            if (marks > 0) {
+                x += 6.0f;
+                put("bm " + std::to_string(marks), theme.color(ThemeField::Accent));
+            }
+        }
+        const std::string queue_text = cae::runqueue::progress_text(run_queue_);
+        if (!queue_text.empty()) {
+            sep();
+            put(queue_text, theme.color(ThemeField::Accent));
+        }
+    }
+
+    // Right: shortcuts hint and version pill (opens the updates panel).
+    {
+        const std::string ver = std::string("v") + version();
+        const float vw = ImGui::CalcTextSize(ver.c_str()).x + 16.0f;
+        const float vx = bar_width - vw - 10.0f;
+        ImGui::PushID("##status-version");
+        const ImVec2 pos(org.x + vx, org.y + 4.0f);
+        ImGui::SetCursorScreenPos(pos);
+        float e = 0.0f;
+        float bg = 0.0f;
+        if (icon_button("##ver", ImVec2(vw, 22), e, reduce_motion_, bg)) updates_open_ = true;
+        draw->AddRectFilled(pos, ImVec2(pos.x + vw, pos.y + 22),
+                            mix(fade(theme.color(ThemeField::Accent), 0.08f), fade(theme.color(ThemeField::Accent), 0.22f), e),
+                            8.0f);
+        draw->AddText(ImVec2(pos.x + 8.0f, pos.y + 3.0f), theme.color(ThemeField::Accent), ver.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for updates");
+        ImGui::PopID();
+
+        if (!compact_status) {
+            const char* hint = bar_width >= 1340.0f
+                                   ? "F5 run · Ctrl+S save · Ctrl+G line · Ctrl+P files · Ctrl+Space complete · Ctrl+= zoom"
+                                   : bar_width >= 1160.0f ? "F5 run · Ctrl+P files · Ctrl+Space complete"
+                                                          : "F5 run · Ctrl+P files";
+            const float hw = ImGui::CalcTextSize(hint).x;
+            const float hx = vx - hw - 16.0f;
+            if (hx > x + 12.0f) {
+                draw->AddText(ImVec2(org.x + hx, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
+                              theme.color(ThemeField::TextFaint), hint);
+            }
+        }
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+// ---------------------------------------------------------------------------
+// Toasts
+
+void App::draw_toasts() {
+    if (toasts_.empty()) return;
+    const Theme& theme = active_theme_;
+    const ULONGLONG now = GetTickCount64();
+    toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(),
+                                 [now](const Toast& toast) { return toast.until <= now; }),
+                  toasts_.end());
+    if (toasts_.empty()) return;
+
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImVec2 base(viewport->WorkPos.x + viewport->WorkSize.x - 24.0f,
+                      viewport->WorkPos.y + viewport->WorkSize.y - 42.0f);
+    for (size_t i = 0; i < toasts_.size(); ++i) {
+        const Toast& toast = toasts_[toasts_.size() - 1 - i];
+        ImGui::SetNextWindowPos(ImVec2(base.x, base.y - static_cast<float>(i) * 46.0f), ImGuiCond_Always,
+                                ImVec2(1.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::SurfaceRaised, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border,
+                              toast.error ? fade(theme.color(ThemeField::Danger), 0.7f)
+                                          : fade(theme.color(ThemeField::Accent), 0.45f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28, 11));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+        ImGui::Begin("##toast", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+        const ImVec2 tp = ImGui::GetWindowPos();
+        const float th = ImGui::GetWindowHeight();
+        const ImU32 tick = toast.error ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Accent);
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(tp.x + 5.0f, tp.y + 10.0f),
+                                                  ImVec2(tp.x + 7.5f, tp.y + th - 10.0f), tick, 1.25f);
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(tp.x + 15.0f, tp.y + th * 0.5f), 2.8f, tick, 12);
+        ImGui::TextUnformatted(toast.text.c_str());
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
+}
+
+} // namespace cae::ui

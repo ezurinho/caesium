@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.36.0 - 2026-12-19
+
+- **Workspace redesign (`src/ui/look.cpp`).** The window is rebuilt from one place: a thin topbar (mark, tracked wordmark, version pill, target picker, attach/sandbox, Simple/Advanced segmented switch, RGB chip, settings gear, minimise, update pill only when newer); an advanced script rail with a live status card (pulsing dot for attached, amber while waiting for the core, live countdown), script search, tab rows with accent bar and dirty dot, workspace scripts with the full right-click menu (Open, Run now, Queue, Save, Rename, Duplicate, Delete), a two-column tools grid and output filter chips; editor tabs with accent underline and ghost open/save icons; a clean output console with line/warn/error chips, follow/save/clear header controls and a log well with per-level colour dots; a status strip with attach dot, result, cursor, encoding, bookmarks, queue and version.
+- **Real icons, hover motion, reduction.** All icons are vector-drawn (no glyph fonts). Hover steps ease over 160 ms (skipped with reduce motion); the Simple/Advanced thumb slides over 180 ms; the RGB chip switches the animated accent on and off and recolours the whole frame (two captures at 0 ms and 4500 ms differ). The carbon palette was retuned (`#0A0E13` well, `#2EE6C8` accent) with brighter editor line numbers.
+- **Renders.** All `docs/renders` frames regenerated at six sizes; 1920/1440/390 checked for base, advanced, settings, rgb, attach-wait and attach-timeout.
+- **Not verified here:** attach against a live Roblox session and the official sUNC test still need Roblox on this PC.
+
 ## 0.35.0 - 2026-12-19
 
 - **Attach/connection feedback that never goes silent (0.35.0).** A strip under the header now shows the live attach handshake while the core pipe is being retried (`waiting for core pipe · 12 s of 45 s`, amber) and the final red state at the timeout (`core pipe timeout for pid 7040`). Toasts mark the real transitions: `attached to pid N`, `attach failed: <hint>`, `core did not open its pipe in 45 s; press attach again or use sandbox`, `disconnected`. The strip clears on attach, disconnect and every preview.

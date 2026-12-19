@@ -171,11 +171,11 @@ bool setup_imgui(HWND window) {
     const std::wstring fonts = std::wstring(windows_dir) + L"\\Fonts\\";
     if (GetFileAttributesW((fonts + L"segoeui.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
         const std::string path = utf8_path(fonts + L"segoeui.ttf");
-        io.Fonts->AddFontFromFileTTF(path.c_str(), 17.0f * scale);
+        io.Fonts->AddFontFromFileTTF(path.c_str(), 18.0f * scale);
     }
     if (GetFileAttributesW((fonts + L"CascadiaMono.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
         const std::string path = utf8_path(fonts + L"CascadiaMono.ttf");
-        g_mono = io.Fonts->AddFontFromFileTTF(path.c_str(), 16.0f * scale);
+        g_mono = io.Fonts->AddFontFromFileTTF(path.c_str(), 17.0f * scale);
     }
     if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
     cae::ui::mono = g_mono;

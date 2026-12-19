@@ -1077,6 +1077,7 @@ void App::execute() {
 // ---------------------------------------------------------------------------
 // Chrome
 
+#if 0 // 0.36.0 look: replaced by src/ui/look.cpp
 void App::draw_chrome() {
     const Theme& theme = active_theme_;
     const UpdateSnapshot update = updates_.snapshot();
@@ -1324,6 +1325,7 @@ void App::draw_chrome() {
     ImGui::PopStyleColor();
 }
 
+#endif
 void App::draw_theme_popup() {
     const Theme& theme = active_theme_;
     ImGui::SetNextWindowSize(ImVec2(230, 0));
@@ -1531,6 +1533,7 @@ void App::draw_settings_modal() {
 // ---------------------------------------------------------------------------
 // Sidebar
 
+#if 0 // 0.36.0 look: replaced by src/ui/look.cpp
 void App::draw_sidebar() {
     const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
@@ -1819,6 +1822,7 @@ void App::draw_sidebar() {
 // ---------------------------------------------------------------------------
 // Workspace
 
+#endif
 void App::draw_workspace() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(active_theme_, ThemeField::Background));
     ImGui::BeginChild("##editor-console", ImVec2(0, 0), false);
@@ -1828,6 +1832,7 @@ void App::draw_workspace() {
     ImGui::PopStyleColor();
 }
 
+#if 0 // 0.36.0 look: replaced by src/ui/look.cpp
 void App::draw_tab_strip() {
     const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
@@ -1923,6 +1928,7 @@ void App::draw_tab_strip() {
     ImGui::PopStyleColor();
 }
 
+#endif
 void App::draw_editor() {
     const Theme& theme = active_theme_;
     sync_active_tab();
@@ -2038,6 +2044,7 @@ void App::draw_editor() {
                                               grip, 1.0f);
 }
 
+#if 0 // 0.36.0 look: replaced by src/ui/look.cpp
 void App::draw_console() {
     const Theme& theme = active_theme_;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
@@ -2247,6 +2254,7 @@ void App::draw_status_bar() {
 // ---------------------------------------------------------------------------
 // Updates
 
+#endif
 void App::draw_updates_modal() {
     if (!updates_open_) return;
     const Theme& theme = active_theme_;
@@ -2373,6 +2381,7 @@ void App::apply_update() {
     quit_ = true;
 }
 
+#if 0 // 0.36.0 look: replaced by src/ui/look.cpp
 void App::draw_toasts() {
     if (toasts_.empty()) return;
     const Theme& theme = active_theme_;
@@ -2408,6 +2417,7 @@ void App::draw_toasts() {
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
+#endif
 // Find bar
 
 namespace {

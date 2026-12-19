@@ -2,6 +2,7 @@ add_executable(caesium WIN32
     caesium.rc
     main.cpp
     app.cpp
+    look.cpp
     theme.cpp
     tabs.cpp
     updates.cpp)
