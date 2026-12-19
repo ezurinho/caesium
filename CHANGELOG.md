@@ -1,3 +1,8 @@
+## 0.38.0 - 2026-12-19
+
+- **One name, one logo.** The inner topbar no longer repeats the logo tile and the big `CAESIUM` wordmark: the Windows title bar already shows the icon and "Caesium". The topbar now starts with a small version pill (`v0.38.0`) with a soft glass sheen; target picker, attach, Simple/Advanced, RGB, settings and the update chip stay on the right.
+- **Renders regenerated** with the 0.38.0 build.
+
 ## 0.37.0 - 2026-12-19
 
 - **Game-aware status bar (`src/ui/look.cpp`).** Disconnected no longer always reads `F5 runs in the sandbox`: with a loaded game the bar says `game detected - press attach`, and during the attach handshake it shows the amber wait line (`attaching ...` or `attaching · waiting for core Ns`). The sandbox hint remains only when no game is loaded.

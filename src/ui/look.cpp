@@ -228,36 +228,21 @@ void App::draw_chrome() {
                         ImVec2(origin.x + kRailWidth, origin.y + kTopbarHeight),
                         fade(theme.color(ThemeField::Accent), 0.55f), 0.0f);
 
-    // Mark: dark tile, open accent ring, amber core — the same drawing as the icon.
-    const ImVec2 mark(origin.x + 16.0f, origin.y + (kTopbarHeight - 30.0f) * 0.5f);
-    draw->AddRectFilled(mark, ImVec2(mark.x + 30.0f, mark.y + 30.0f), theme.color(ThemeField::SurfaceRaised),
-                        8.0f);
-    draw->AddRect(mark, ImVec2(mark.x + 30.0f, mark.y + 30.0f),
-                  fade(theme.color(ThemeField::Accent), 0.35f), 8.0f, 0, 1.0f);
-    draw->AddCircle(ImVec2(mark.x + 15.0f, mark.y + 15.0f), 8.2f, theme.color(ThemeField::Accent), 24, 2.8f);
-    draw->AddRectFilled(ImVec2(mark.x + 22.0f, mark.y + 8.0f), ImVec2(mark.x + 30.0f, mark.y + 22.0f),
-                        theme.color(ThemeField::SurfaceRaised), 0.0f);
-    draw->AddCircleFilled(ImVec2(mark.x + 15.0f, mark.y + 15.0f), 2.8f, theme.color(ThemeField::Warning));
-
-    // Wordmark with a little tracking.
+    // No inner logo or wordmark: the Windows title bar already shows the
+    // icon and "Caesium". Just a small version pill at the left edge, with
+    // a soft glass sheen so the bar still reads as part of the skin.
     {
-        float x = origin.x + 56.0f;
-        const ImU32 ink = theme.color(ThemeField::Text);
-        for (const char* p = "CAESIUM"; *p; ++p) {
-            const char ch[2] = {*p, '\0'};
-            draw->AddText(ImVec2(x, origin.y + 19.0f), ink, ch);
-            x += ImGui::CalcTextSize(ch).x + 1.9f;
-        }
-        if (!compact) {
-            const std::string tag = std::string("v") + version();
-            const float tw = ImGui::CalcTextSize(tag.c_str()).x + 16.0f;
-            const ImVec2 tp(x + 8.0f, origin.y + 17.5f);
-            draw->AddRectFilled(tp, ImVec2(tp.x + tw, tp.y + 21.0f),
-                                fade(theme.color(ThemeField::Accent), 0.10f), 10.0f);
-            draw->AddRect(tp, ImVec2(tp.x + tw, tp.y + 21.0f),
-                          fade(theme.color(ThemeField::Accent), 0.38f), 10.0f, 0, 1.0f);
-            draw->AddText(ImVec2(tp.x + 8.0f, tp.y + 3.0f), theme.color(ThemeField::Accent), tag.c_str());
-        }
+        const std::string tag = std::string("v") + version();
+        const float tw = ImGui::CalcTextSize(tag.c_str()).x + 18.0f;
+        const ImVec2 tp(origin.x + 16.0f, origin.y + (kTopbarHeight - 22.0f) * 0.5f);
+        const ImVec2 tq(tp.x + tw, tp.y + 22.0f);
+        draw->AddRectFilled(tp, tq, fade(theme.color(ThemeField::Accent), 0.10f), 11.0f);
+        draw->AddRectFilledMultiColor(tp, tq, fade(theme.color(ThemeField::Text), 0.05f),
+                                      fade(theme.color(ThemeField::Text), 0.0f),
+                                      fade(theme.color(ThemeField::Text), 0.0f),
+                                      fade(theme.color(ThemeField::Text), 0.05f));
+        draw->AddRect(tp, tq, fade(theme.color(ThemeField::Accent), 0.38f), 11.0f, 0, 1.0f);
+        draw->AddText(ImVec2(tp.x + 9.0f, tp.y + 3.5f), theme.color(ThemeField::Accent), tag.c_str());
     }
 
     // Right cluster, laid out from the right edge inward.
