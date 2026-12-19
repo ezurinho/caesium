@@ -337,6 +337,7 @@ bool is_map_candidate(const std::string& module) {
     static const char* const kCandidates[] = {
         "winhttp.dll", "advapi32.dll", "sechost.dll", "rpcrt4.dll", "bcrypt.dll",
         "bcryptprimitives.dll", "ncrypt.dll", "crypt32.dll", "sspicli.dll", "wintrust.dll",
+        "msvcrt.dll",
     };
     const std::string name = module_name_lower(module);
     for (const char* entry : kCandidates) {
