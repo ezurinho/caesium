@@ -1,5 +1,6 @@
 # CAESIUM 0.48.0
 
+- Manual map maps system DLLs missing from the target (winhttp, advapi32, sechost, rpcrt4, msvcrt, ...) from their System32 PE with real exports by RVA; safe stub only as last resort. `CAESIUM_MAP_TRACE=1` prints the per-import trace.
 - Mandatory update: auto-check at open/every 10 min/on focus, auto-download, SHA-256, auto-install and relaunch; inject locked while an update is pending.
 - Instance explorer and Problems tab are real panels in the sidebar.
 - One-click update install keeps settings.

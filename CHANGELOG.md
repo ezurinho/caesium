@@ -1,5 +1,6 @@
 ## 0.48.0 - 2026-12-19
 
+- **Manual map maps missing system DLLs from System32.** When the target does not have a DLL loaded (`winhttp.dll`, `advapi32.dll`, `sechost.dll`, `rpcrt4.dll`, `msvcrt.dll`, ...), the mapper no longer aborts and no longer asks the game to load it: it parses the System32 PE, relocates it, resolves its imports (recursively mapping other missing modules, up to depth 3), writes the image and runs its DllMain. Exports of a mapped module resolve by RVA from a local instance (forwarders included). UI stacks (`user32`, `gdi32`, ...) and anything that cannot be mapped fall back to a safe stub. A per-import trace is printed with `CAESIUM_MAP_TRACE=1` and carried in the attach error; the live whitelist check (`NO_ACCESS after DllMain`) still reports the next real line.
 - **Mandatory update:** check at open + every 10 min + on focus, auto-download, SHA-256 verify, auto install and relaunch; inject and sandbox are locked while a newer release is pending. Short changelog in the update modal.
 - **Instance explorer:** real modal with services/children tree, filter, refresh, path insert.
 - **Problems tab:** real modal listing warnings and errors with counts, jump to line, copy and clear.

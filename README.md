@@ -32,6 +32,7 @@ The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, t
 
 ## What 0.48.0 changes
 
+- **Manual map never aborts on a missing DLL and never asks the game to load it.** `winhttp.dll`, `advapi32.dll`, `sechost.dll`, `rpcrt4.dll`, `msvcrt.dll` and the other system DLLs missing from the target are mapped from their System32 PE (relocations, imports resolved recursively, DllMain run); their exports resolve by RVA from a local instance. `bcrypt.dll` keeps safe CNG stubs; UI stacks (`user32`, `gdi32`) and any module that cannot be mapped keep a safe stub. `CAESIUM_MAP_TRACE=1` prints how every import resolved, and the same trace rides in the attach error so the next real line is visible.
 - **Mandatory update.** Caesium checks at open and every 10 minutes, on focus regain, downloads the newer release, verifies its SHA-256, installs over the running exe and restarts by itself. If a newer version exists (or the cached answer is newer than this build), inject and sandbox are locked until the update is installed, and the short changelog shows in the update modal.
 - **Instance explorer** (sidebar `explorer`): services and children of the attached game with class names, a live filter, refresh, selection path and `insert` (inserts the path into the active tab, or copies it if no tab is open).
 - **Problems tab** (sidebar `problems`): dedicated list of warnings and errors from the output log with counts, timestamp, level, click a row to jump to that line, copy and clear. The console `problems N` chip stays as the quick filter.
