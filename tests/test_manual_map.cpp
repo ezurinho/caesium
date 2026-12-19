@@ -351,3 +351,45 @@ TEST(manual_map_injects_the_core_and_serves_the_pipe) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     pipe::close(pipe);
 }
+
+TEST(module_list_lookup_and_bcrypt_stubs) {
+    CHECK(inject::module_name_lower("C:\\Windows\\System32\\BCrypt.dll") == "bcrypt.dll");
+    CHECK(inject::module_name_lower("KERNEL32.DLL") == "kernel32.dll");
+    CHECK(inject::module_name_lower("api-ms-win-crt-runtime-l1-1-0.dll") ==
+          "api-ms-win-crt-runtime-l1-1-0.dll");
+
+    // System DLLs that must never be loaded with LoadLibraryW in the target.
+    CHECK(inject::is_protected_system_module("bcrypt.dll"));
+    CHECK(inject::is_protected_system_module("C:\\Windows\\System32\\BCRYPT.DLL"));
+    CHECK(inject::is_protected_system_module("kernel32.dll"));
+    CHECK(inject::is_protected_system_module("api-ms-win-crt-runtime-l1-1-0.dll"));
+    CHECK(inject::is_protected_system_module("winhttp.dll"));
+    CHECK(!inject::is_protected_system_module("MSVCP140.dll"));
+    CHECK(!inject::is_protected_system_module("VCRUNTIME140.dll"));
+
+    // bcrypt stubs: cleanup calls are valid no-ops, hashing calls fail closed.
+    CHECK(inject::bcrypt_stub_kind("BCryptDestroyHash") == 1);
+    CHECK(inject::bcrypt_stub_kind("BCryptCloseAlgorithmProvider") == 1);
+    CHECK(inject::bcrypt_stub_kind("BCryptFreeBuffer") == 1);
+    CHECK(inject::bcrypt_stub_kind("BCryptOpenAlgorithmProvider") == 2);
+    CHECK(inject::bcrypt_stub_kind("BCryptCreateHash") == 2);
+    CHECK(inject::bcrypt_stub_kind("BCryptHashData") == 2);
+    CHECK(inject::bcrypt_stub_kind("BCryptFinishHash") == 2);
+    CHECK(inject::bcrypt_stub_kind("CreateFileW") == 0);
+
+    // The target module lookup works on a live process (our own): a loaded
+    // module resolves to its real base and an absent one returns 0, without
+    // loading anything.
+    const uint64_t kernel = reinterpret_cast<uint64_t>(GetModuleHandleW(L"kernel32.dll"));
+    CHECK(kernel != 0);
+    CHECK(inject::remote_module_base(GetCurrentProcess(), GetCurrentProcessId(), "KERNEL32.dll") ==
+          kernel);
+    const uint64_t ntdll = reinterpret_cast<uint64_t>(GetModuleHandleW(L"ntdll.dll"));
+    CHECK(inject::remote_module_base(GetCurrentProcess(), GetCurrentProcessId(), "ntdll.dll") ==
+          ntdll);
+    const HMODULE bcrypt_now = GetModuleHandleW(L"bcrypt.dll");
+    const uint64_t bcrypt_base =
+        inject::remote_module_base(GetCurrentProcess(), GetCurrentProcessId(), "bcrypt.dll");
+    CHECK(bcrypt_now ? bcrypt_base == reinterpret_cast<uint64_t>(bcrypt_now) : bcrypt_base == 0);
+    CHECK(inject::remote_module_base(GetCurrentProcess(), GetCurrentProcessId(), "no-such-module.dll") == 0);
+}

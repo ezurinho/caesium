@@ -4,7 +4,10 @@
 #include "inject/pe_map.hpp"
 
 #include <windows.h>
+#include <tlhelp32.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +15,7 @@
 #include <fstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace cae::inject {
@@ -134,22 +138,49 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
 
 struct ImportContext {
     HANDLE process = nullptr;
+    uint32_t pid = 0;
     void* stub = nullptr;
     std::unordered_map<std::string, HMODULE> local_modules;
-    std::unordered_map<std::string, int64_t> base_delta;  // remote base - local base
+    std::unordered_map<std::string, uint64_t> remote_bases;  // module -> base in target
+    std::unordered_map<std::string, uint64_t> stub_addresses;  // module!name -> remote stub
+    std::unordered_set<std::string> reported;
+    std::vector<std::string> trace;
     std::string error;
 };
+
+constexpr size_t kImportStubOffset = 0x800;  // no-op / fail stubs live after the call stub
 
 std::wstring widen(const std::string& text) {
     return std::wstring(text.begin(), text.end());
 }
 
-// Makes sure `module` is loaded in the target as well: a CRT DLL such as
-// MSVCP140.dll may be absent from a small host process even though the
-// workspace has it, and an address resolved only locally would point into an
-// unmapped page there. LoadLibraryW runs in the target through a stub; when
-// the DLL lands at the same base in both processes (shared sections), local
-// GetProcAddress is valid. If ASLR gave a different base, the delta is applied.
+std::string hex64(uint64_t value) {
+    char text[32] = {};
+    std::snprintf(text, sizeof(text), "%llx", static_cast<unsigned long long>(value));
+    return std::string(text);
+}
+
+std::string narrow_lower(const wchar_t* text) {
+    std::string out;
+    if (!text) return out;
+    for (const wchar_t* p = text; *p && out.size() < 260; ++p) {
+        const wchar_t c = *p;
+        out.push_back(c < 0x80 ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '?');
+    }
+    return out;
+}
+
+bool read_remote(HANDLE process, uint64_t address, void* out, size_t size) {
+    if (address == 0 || size == 0) return false;
+    SIZE_T got = 0;
+    return ReadProcessMemory(process, reinterpret_cast<const void*>(address), out, size, &got) &&
+           got == size;
+}
+
+// Loads `module` in the target through a remote LoadLibraryW. Only used for
+// non-system DLLs (CRT, C++ runtime) that are absent from the target: system
+// DLLs go through remote_module_base() or a safe stub, because Hyperion hooks
+// LdrLoadDll and refuses them.
 bool remote_load_library(ImportContext& ctx, uint64_t load_library, const std::wstring& name,
                          uint64_t& handle, std::string& error) {
     const SIZE_T bytes = (name.size() + 1) * sizeof(wchar_t);
@@ -175,7 +206,7 @@ bool remote_load_library(ImportContext& ctx, uint64_t load_library, const std::w
 }
 
 bool ensure_remote_module(ImportContext& ctx, const std::string& module, HMODULE local) {
-    if (ctx.base_delta.count(module)) return true;
+    if (ctx.remote_bases.count(module)) return true;
     const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     const auto load_library =
         reinterpret_cast<uint64_t>(GetProcAddress(kernel, "LoadLibraryW"));
@@ -212,34 +243,147 @@ bool ensure_remote_module(ImportContext& ctx, const std::string& module, HMODULE
         if (remote_handle != 0) break;
         last_error = "the target refused to load " + module;
     }
-    const uint64_t local_base = reinterpret_cast<uint64_t>(local);
     if (remote_handle == 0) {
         ctx.error = last_error.empty() ? "the target refused to load " + module : last_error;
         return false;
     }
-    ctx.base_delta[module] = static_cast<int64_t>(remote_handle) - static_cast<int64_t>(local_base);
+    ctx.remote_bases[module] = remote_handle;
+    ctx.trace.push_back(module + " loaded in target through remote LoadLibraryW");
     return true;
 }
 
-uint64_t resolve_in_target(void* raw, const std::string& module, const std::string& name,
+void note_trace(ImportContext& ctx, const std::string& module, const std::string& line) {
+    if (!ctx.reported.insert(module).second) return;
+    if (ctx.trace.size() < 12) ctx.trace.push_back(line);
+}
+
+uint64_t write_import_stub(ImportContext& ctx, const std::string& module, const std::string& name,
+                           int kind) {
+    const std::string key = module + "!" + name;
+    auto it = ctx.stub_addresses.find(key);
+    if (it != ctx.stub_addresses.end()) return it->second;
+    const size_t index = ctx.stub_addresses.size();
+    if (index >= 96) return 0;
+    uint8_t code[8] = {};
+    if (kind == 1) {
+        // xor eax, eax; ret -> STATUS_SUCCESS
+        code[0] = 0x31;
+        code[1] = 0xC0;
+        code[2] = 0xC3;
+    } else {
+        // mov eax, 0xC0000001; ret -> STATUS_UNSUCCESSFUL
+        code[0] = 0xB8;
+        code[1] = 0x01;
+        code[2] = 0x00;
+        code[3] = 0x00;
+        code[4] = 0xC0;
+        code[5] = 0xC3;
+    }
+    auto* at = static_cast<uint8_t*>(ctx.stub) + kImportStubOffset + index * 8;
+    SIZE_T written = 0;
+    if (!WriteProcessMemory(ctx.process, at, code, sizeof(code), &written) || written != sizeof(code)) {
+        return 0;
+    }
+    FlushInstructionCache(ctx.process, at, sizeof(code));
+    const uint64_t address = reinterpret_cast<uint64_t>(at);
+    ctx.stub_addresses.emplace(key, address);
+    note_trace(ctx, module + "!stub",
+               key + " -> safe stub (" + (kind == 1 ? "no-op" : "fail closed") +
+                   ", bcrypt not loaded in target)");
+    return address;
+}
+
+HMODULE local_module(ImportContext& ctx, const std::string& module) {
+    auto it = ctx.local_modules.find(module);
+    if (it != ctx.local_modules.end()) return it->second;
+    HMODULE local = LoadLibraryW(widen(module).c_str());
+    if (local) ctx.local_modules.emplace(module, local);
+    return local;
+}
+
+uint64_t target_module_base(ImportContext& ctx, const std::string& module) {
+    auto it = ctx.remote_bases.find(module);
+    if (it != ctx.remote_bases.end()) return it->second;
+    const uint64_t base = remote_module_base(ctx.process, ctx.pid, module);
+    if (base) ctx.remote_bases.emplace(module, base);
+    return base;
+}
+
+uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::string& name,
                            bool by_ordinal, uint16_t ordinal) {
     auto* ctx = static_cast<ImportContext*>(raw);
-    HMODULE local = nullptr;
-    auto it = ctx->local_modules.find(module);
-    if (it != ctx->local_modules.end()) {
-        local = it->second;
-    } else {
-        local = LoadLibraryW(widen(module).c_str());
-        if (!local) return 0;
-        ctx->local_modules.emplace(module, local);
+    const std::string module = module_name_lower(raw_module);
+    HMODULE local = local_module(*ctx, module);
+
+    // API-set CRT imports (api-ms-win-crt-*) resolve to the host ucrtbase.dll,
+    // which every game process has loaded. Use the loaded host, never a
+    // LoadLibraryW of the API-set name in the target.
+    if (module.rfind("api-ms-win-crt-", 0) == 0) {
+        HMODULE local_ucrt = local_module(*ctx, "ucrtbase.dll");
+        const uint64_t remote_ucrt = target_module_base(*ctx, "ucrtbase.dll");
+        if (local_ucrt && remote_ucrt) {
+            const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
+                local_ucrt, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal))
+                                       : name.c_str()));
+            if (!address) return 0;
+            note_trace(*ctx, module,
+                       module + " resolved in target ucrtbase.dll at base 0x" + hex64(remote_ucrt));
+            return static_cast<uint64_t>(static_cast<int64_t>(address) +
+                                         (static_cast<int64_t>(remote_ucrt) -
+                                          static_cast<int64_t>(reinterpret_cast<uint64_t>(local_ucrt))));
+        }
+        ctx->error = module + " cannot be resolved: ucrtbase.dll is not loaded in the target";
+        return 0;
     }
+
+    // 1. The target already has the module (PEB loader list or module
+    // snapshot): apply the base delta to the local export. No LoadLibraryW.
+    const uint64_t remote = target_module_base(*ctx, module);
+    if (remote != 0 && local) {
+        const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
+            local, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal))
+                              : name.c_str()));
+        if (!address) return 0;
+        note_trace(*ctx, module,
+                   module + " from target module list, base 0x" + hex64(remote));
+        return static_cast<uint64_t>(static_cast<int64_t>(address) +
+                                     (static_cast<int64_t>(remote) -
+                                      static_cast<int64_t>(reinterpret_cast<uint64_t>(local))));
+    }
+
+    // 2. bcrypt.dll is not loaded in the target. Hyperion refuses
+    // LoadLibraryW("bcrypt.dll") through its LdrLoadDll hook, so the CNG
+    // imports get safe stubs: cleanup calls are no-ops that return
+    // STATUS_SUCCESS, hashing calls fail closed with STATUS_UNSUCCESSFUL so
+    // the Luau caller reports an error instead of hashing zeros.
+    if (module == "bcrypt.dll") {
+        const int kind = by_ordinal ? 0 : bcrypt_stub_kind(name);
+        if (kind != 0) {
+            const uint64_t stub = write_import_stub(*ctx, module, name, kind);
+            if (stub == 0) ctx->error = "cannot write a bcrypt stub for " + name + " in the target";
+            return stub;
+        }
+        ctx->error = "bcrypt.dll!" + name + " is not loaded in the target and has no safe stub";
+        return 0;
+    }
+
+    // 3. ncrypt.dll (key storage) is never loaded through LoadLibraryW either.
+    if (module == "ncrypt.dll") {
+        ctx->error = "ncrypt.dll is not loaded in the target and is never loaded with LoadLibraryW";
+        return 0;
+    }
+
+    // 4. Non-system runtime DLLs (MSVCP140, VCRUNTIME140...): load them in the
+    // target through the stub, then apply the base delta as before.
+    if (!local) return 0;
     if (!ensure_remote_module(*ctx, module, local)) return 0;
-    const auto address = reinterpret_cast<uint64_t>(
-        GetProcAddress(local, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal))
-                                         : name.c_str()));
+    const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
+        local, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal)) : name.c_str()));
     if (!address) return 0;
-    const int64_t delta = ctx->base_delta[module];
-    return static_cast<uint64_t>(static_cast<int64_t>(address) + delta);
+    const uint64_t remote_base = ctx->remote_bases[module];
+    return static_cast<uint64_t>(static_cast<int64_t>(address) +
+                                 (static_cast<int64_t>(remote_base) -
+                                  static_cast<int64_t>(reinterpret_cast<uint64_t>(local))));
 }
 
 DWORD section_protection(uint32_t characteristics) {
@@ -257,6 +401,115 @@ DWORD section_protection(uint32_t characteristics) {
 }
 
 }  // namespace
+
+std::string module_name_lower(const std::string& path) {
+    const size_t cut = path.find_last_of("\\/");
+    std::string name = cut == std::string::npos ? path : path.substr(cut + 1);
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return name;
+}
+
+bool is_protected_system_module(const std::string& module) {
+    static const char* const kProtected[] = {
+        "bcrypt.dll", "ncrypt.dll", "ntdll.dll", "kernel32.dll", "kernelbase.dll",
+        "user32.dll", "gdi32.dll", "advapi32.dll", "winhttp.dll", "ucrtbase.dll",
+        "sechost.dll", "rpcrt4.dll", "ole32.dll", "oleaut32.dll", "combase.dll",
+        "shlwapi.dll", "shell32.dll", "ws2_32.dll", "crypt32.dll", "msvcrt.dll",
+        "bcryptprimitives.dll", "win32u.dll", "wldp.dll",
+    };
+    const std::string name = module_name_lower(module);
+    if (name.rfind("api-ms-win-crt-", 0) == 0) return true;
+    for (const char* entry : kProtected) {
+        if (name == entry) return true;
+    }
+    return false;
+}
+
+int bcrypt_stub_kind(const std::string& name) {
+    // Cleanup calls: success no-op is a valid implementation.
+    static const char* const kNoOp[] = {
+        "BCryptDestroyHash", "BCryptCloseAlgorithmProvider", "BCryptFreeBuffer",
+        "BCryptDestroyKey", "BCryptDestroySecret",
+    };
+    for (const char* entry : kNoOp) {
+        if (name == entry) return 1;
+    }
+    // Everything else under BCrypt* fails closed: the caller sees an error
+    // instead of a silently wrong hash or key.
+    if (name.rfind("BCrypt", 0) == 0) return 2;
+    return 0;
+}
+
+uint64_t remote_module_base(void* process, uint32_t pid, const std::string& module) {
+    const std::string want = module_name_lower(module);
+    if (!process || want.empty()) return 0;
+    // 1. Toolhelp module snapshot (works for any process of the same or lower
+    // privilege; a protected game may refuse it, then the PEB walk runs).
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        MODULEENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        if (Module32FirstW(snapshot, &entry)) {
+            do {
+                if (narrow_lower(entry.szModule) == want) {
+                    const uint64_t base = reinterpret_cast<uint64_t>(entry.modBaseAddr);
+                    CloseHandle(snapshot);
+                    return base;
+                }
+            } while (Module32NextW(snapshot, &entry));
+        }
+        CloseHandle(snapshot);
+    }
+    // 2. PEB loader list walk with ReadProcessMemory.
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query = ntdll ? reinterpret_cast<LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG)>(
+                                   GetProcAddress(ntdll, "NtQueryInformationProcess"))
+                             : nullptr;
+    if (!query) return 0;
+    struct ProcessBasicInformation {
+        LONG exit_status;
+        uint64_t peb_base;
+        uint64_t affinity_mask;
+        LONG base_priority;
+        uint64_t unique_process_id;
+        uint64_t inherited_from;
+    } basic{};
+    ULONG returned = 0;
+    if (query(process, 0 /*ProcessBasicInformation*/, &basic, sizeof(basic), &returned) < 0 ||
+        basic.peb_base == 0) {
+        return 0;
+    }
+    uint64_t ldr = 0;
+    if (!read_remote(process, basic.peb_base + PebOffsets::kPebLdr, &ldr, sizeof(ldr)) || !ldr) return 0;
+    struct ListEntry {
+        uint64_t flink;
+        uint64_t blink;
+    } head{};
+    if (!read_remote(process, ldr + PebOffsets::kLdrInLoadOrder, &head, sizeof(head)) || !head.flink) {
+        return 0;
+    }
+    const uint64_t head_address = ldr + PebOffsets::kLdrInLoadOrder;
+    uint64_t current = head.flink;
+    for (int index = 0; index < 2048 && current != 0 && current != head_address; ++index) {
+        ListEntry links{};
+        if (!read_remote(process, current, &links, sizeof(links)) || !links.flink) break;
+        uint64_t dll_base = 0;
+        uint16_t length = 0;
+        uint64_t buffer = 0;
+        if (read_remote(process, current + PebOffsets::kEntryDllBase, &dll_base, sizeof(dll_base)) &&
+            read_remote(process, current + PebOffsets::kEntryBaseName, &length, sizeof(length)) &&
+            read_remote(process, current + PebOffsets::kEntryBaseName + PebOffsets::kUnicodeBuffer,
+                        &buffer, sizeof(buffer)) &&
+            length > 0 && length <= 520 && buffer != 0) {
+            wchar_t name[261] = {};
+            if (read_remote(process, buffer, name, length)) {
+                if (narrow_lower(name) == want) return dll_base;
+            }
+        }
+        current = links.flink;
+    }
+    return 0;
+}
 
 bool manual_map_allowed() {
     char value[32] = {};
@@ -326,7 +579,7 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         return false;
     }
 
-    void* stub = VirtualAllocEx(process.get(), nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE,
+    void* stub = VirtualAllocEx(process.get(), nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE,
                                 PAGE_EXECUTE_READWRITE);
     if (!stub) {
         error = step_error("VirtualAllocEx(stub)");
@@ -337,9 +590,18 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
 
     ImportContext context;
     context.process = process.get();
+    context.pid = pid;
     context.stub = stub;
     if (!pe::resolve_imports(image, imports, &resolve_in_target, &context, error)) {
         if (!context.error.empty()) error += " (" + context.error + ")";
+        if (!context.trace.empty()) {
+            std::string joined;
+            for (const auto& line : context.trace) {
+                if (!joined.empty()) joined += "; ";
+                joined += line;
+            }
+            error += " [" + joined + "]";
+        }
         release_stub();
         release();
         return false;

@@ -442,14 +442,15 @@ void App::poll_targets() {
         } else if (inject::pick_target(targets_) >= 0) {
             wait_started_ = 0;
             push("app", "game window found - attaching");
-            if (!preview_hold_pending_core_) attach_roblox();
+            if (!preview_hold_pending_core_ && !render_mode_) attach_roblox();
         }
     }
     // Auto-attach: a loaded place is detected and nobody is attached. The
     // session starts without the user pressing anything, and the 15 s gap plus
     // the detach pid keep a failed or detached session from looping.
     if (!connected_.load() && pending_core_pid_ == 0 && auto_attach_enabled_ &&
-        !preview_hold_pending_core_ && inject::attach_stage(targets_) == inject::AttachStage::Ready) {
+        !preview_hold_pending_core_ && !render_mode_ &&
+        inject::attach_stage(targets_) == inject::AttachStage::Ready) {
         const int pick = inject::pick_target(targets_);
         if (pick >= 0) {
             const uint32_t pid = targets_[static_cast<size_t>(pick)].pid;
@@ -2449,24 +2450,31 @@ void App::apply_update() {
     const std::wstring current = current_executable();
     const std::wstring script = paths::join(paths::temp_directory(), L"caesium-install.cmd");
 
+    // One-click install: waits for this process to exit, copies the verified
+    // staged caesium.exe over the running executable with retries (the file is
+    // released a moment after the process ends), starts the new build and
+    // deletes itself. ping is the delay: timeout.exe fails without a console.
+    const std::wstring pid = std::to_wstring(GetCurrentProcessId());
     const std::wstring body =
         L"@echo off\r\n"
         L"setlocal\r\n"
-        L"timeout /t 2 /nobreak >nul\r\n"
+        L"ping -n 2 127.0.0.1 >nul\r\n"
         L":wait\r\n"
-        L"tasklist /FI \"PID eq " +
-        std::to_wstring(GetCurrentProcessId()) +
-        L"\" 2>nul | find \"" + std::to_wstring(GetCurrentProcessId()) +
-        L"\" >nul\r\n"
+        L"tasklist /FI \"PID eq " + pid + L"\" 2>nul | find \"" + pid + L"\" >nul\r\n"
         L"if not errorlevel 1 (\r\n"
-        L"  timeout /t 1 /nobreak >nul\r\n"
+        L"  ping -n 2 127.0.0.1 >nul\r\n"
         L"  goto wait\r\n"
         L")\r\n"
-        L"copy /Y \"" +
-        staged + L"\" \"" + current +
-        L"\" >nul\r\n"
-        L"start \"\" \"" +
-        current + L"\"\r\n"
+        L"set tries=0\r\n"
+        L":copy\r\n"
+        L"copy /Y \"" + staged + L"\" \"" + current + L"\" >nul 2>nul\r\n"
+        L"if not errorlevel 1 goto done\r\n"
+        L"set /a tries+=1\r\n"
+        L"if %tries% GEQ 25 goto done\r\n"
+        L"ping -n 2 127.0.0.1 >nul\r\n"
+        L"goto copy\r\n"
+        L":done\r\n"
+        L"start \"\" \"" + current + L"\"\r\n"
         L"del \"%~f0\"\r\n";
 
     std::string error;

@@ -1,3 +1,10 @@
+# CAESIUM 0.46.0
+
+- Manual map resolves `bcrypt.dll` (and other already-loaded modules) from the target module list / PEB loader list; no `LoadLibraryW("bcrypt.dll")` in the target. Safe CNG stubs when `bcrypt.dll` is absent (cleanup no-op, hashing fail closed). Failure trace in the attach status.
+- One-click update install retries the copy over the running exe and restarts; settings kept.
+- `--render` never attaches to a live game.
+- Renders regenerated with the 0.46.0 build.
+
 # CAESIUM 0.45.0
 
 - Editor: `go to matching bracket` jumps between a `()`, `[]` or `{}` pair from the bracket at or before the caret, in both directions. `Ctrl+B`, the editor right-click menu and the command palette all trigger it; F1 lists it. It is Lua-aware: brackets inside single/double-quoted strings (with backslash escapes), long strings (`[[...]]`, `[=[...]=]`), line comments (`--`) and long comments (`--[[...]]`) never count. Unmatched or mismatched pairs report an English toast (`unmatched '('`, `mismatched ')' against '('`) instead of moving.

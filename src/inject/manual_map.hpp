@@ -8,8 +8,9 @@ namespace cae::inject {
 // Manual mapping: maps the DLL into another process without LoadLibrary, so
 // the module never appears in the loader's module list (the client's
 // anti-tamper unloads LoadLibrary'd modules and kills the load thread).
-// x64 only. Imports are resolved against modules loaded in the target through
-// LoadLibraryW/GetProcAddress of the target (loaded on demand), relocations
+// x64 only. Imports are resolved against modules already loaded in the target
+// (module snapshot / PEB loader lists; never LoadLibraryW for bcrypt.dll or
+// ncrypt.dll, safe stubs when bcrypt.dll is absent), relocations
 // are applied to the real base, TLS callbacks run before DllMain, and the
 // image entry point is called with (base, DLL_PROCESS_ATTACH, nullptr).
 // Bounded: PE size, section count and import counts are capped, unsupported
@@ -27,5 +28,39 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
 bool manual_map_allowed();
 // True when CAESIUM_INJECT_MODE=manual asks for manual mapping first.
 bool manual_map_forced();
+
+// Lowercased file name of a module path: "C:\\Windows\\System32\\BCrypt.dll" ->
+// "bcrypt.dll". Accepts both slash kinds. Used to match module names against
+// the target's module list and the protected-DLL table.
+std::string module_name_lower(const std::string& path);
+
+// True for DLLs the injector must never ask the target to load through
+// LoadLibraryW: Hyperion hooks LdrLoadDll and refuses them. When one of these
+// is missing from the target the mapper resolves the exports from the module
+// the target already has, uses a safe stub, or fails with a clear error.
+// bcrypt.dll (CNG) and ncrypt.dll are handled this way, as are core system
+// modules a game process already maps (ntdll, kernel32, kernelbase, user32,
+// advapi32, winhttp, ucrtbase and the API-set CRT names).
+bool is_protected_system_module(const std::string& module);
+
+// Base address of `module` (name only, case-insensitive) already loaded in the
+// target, or 0. Walks the snapshot module list first, then the target PEB
+// loader lists (PEB->Ldr) with ReadProcessMemory. Never loads anything.
+uint64_t remote_module_base(void* process, uint32_t pid, const std::string& module);
+
+// Safe import stub for bcrypt.dll when it is not loaded in the target.
+// 1 = success no-op (STATUS_SUCCESS), 2 = fail closed (STATUS_UNSUCCESSFUL),
+// 0 = no stub, the import must resolve to a real export.
+int bcrypt_stub_kind(const std::string& name);
+
+// Offsets used to read the x64 PEB loader list from another process; exposed
+// for tests (all relative to PebBaseAddress or an LDR_DATA_TABLE_ENTRY).
+struct PebOffsets {
+    static constexpr uint64_t kPebLdr = 0x18;
+    static constexpr uint64_t kLdrInLoadOrder = 0x10;
+    static constexpr uint64_t kEntryDllBase = 0x30;
+    static constexpr uint64_t kEntryBaseName = 0x58;
+    static constexpr uint64_t kUnicodeBuffer = 0x08;
+};
 
 }  // namespace cae::inject

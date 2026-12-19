@@ -70,6 +70,7 @@ public:
     void set_data_root(std::wstring root) { data_root_ = std::move(root); }
     void preview_theme(const std::string& id);
     void preview_mode(bool simple) { simple_mode_ = simple; }
+    void set_render_mode(bool on) { render_mode_ = on; }
     void preview_settings() { settings_open_ = true; clear_session_banner(); }
     void preview_shortcuts() { settings_open_ = false; shortcuts_open_ = true; clear_session_banner(); }
     void preview_completion() { complete_open_at_cursor(); }
@@ -260,6 +261,8 @@ private:
     bool session_banner_error_ = false;
     // --render only: keep the pending core handshake on screen for the capture.
     bool preview_hold_pending_core_ = false;
+    // --render: never attach to a live game during offscreen frame capture.
+    bool render_mode_ = false;
     void set_session_banner(std::string text, bool error = false);
     void clear_session_banner();
 

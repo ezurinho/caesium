@@ -288,6 +288,7 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             std::filesystem::remove_all(root, cleanup);
             CreateDirectoryW(root.c_str(), nullptr);
             app.set_data_root(root);
+            app.set_render_mode(true);
         }
         std::string error;
         auto draw = [&](int frames) {
