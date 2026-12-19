@@ -294,6 +294,9 @@ private:
     std::vector<std::string> env_api_;
     std::vector<std::string> env_missing_;
     std::string env_identity_;
+    // One-line offsets state from Diagnose -> runtime.offsets (live Roblox build).
+    std::string offsets_line_;
+    ULONGLONG diag_requested_at_ = 0;
 
     // Script hub: RoScripts + ScriptBlox results fetched off the UI thread.
     bool hub_open_ = false;

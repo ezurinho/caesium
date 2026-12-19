@@ -607,6 +607,7 @@ void App::reader_loop() {
                 env_api_.clear();
                 env_missing_.clear();
                 env_identity_.clear();
+                offsets_line_.clear();
                 if (body) {
                     if (const auto* runtime = body->find("runtime"); runtime && runtime->is_object()) {
                         const auto read_list = [runtime](const char* key, std::vector<std::string>& out) {
@@ -620,6 +621,9 @@ void App::reader_loop() {
                         read_list("missing", env_missing_);
                         if (const auto* idn = runtime->find("identity"); idn && idn->is_number()) {
                             env_identity_ = std::to_string(static_cast<int>(idn->as_number()));
+                        }
+                        if (const auto* off = runtime->find("offsets"); off && off->is_string()) {
+                            offsets_line_ = off->as_string();
                         }
                     }
                 }
@@ -679,6 +683,11 @@ void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
     if (!quiet) toast("attached to pid " + std::to_string(pid), false, 2600);
 
     env_requested_ = false;
+    diag_requested_at_ = 0;
+    {
+        std::lock_guard lock(console_mutex_);
+        offsets_line_.clear();
+    }
     {
         std::lock_guard lock(session_mutex_);
         session_.connected = true;
@@ -759,6 +768,10 @@ void App::disconnect() {
     {
         std::lock_guard lock(session_mutex_);
         session_.connected = false;
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        offsets_line_.clear();
     }
     wait_started_ = 0;
 }
@@ -5538,6 +5551,12 @@ void App::frame() {
     poll_targets();
     drain_actions();
     retry_pending_core();
+    // Keep the offsets line for the status bar fresh without opening the
+    // Environment panel: ask the core for diagnostics every 5 s while attached.
+    if (connected_.load() && GetTickCount64() - diag_requested_at_ > 5000) {
+        diag_requested_at_ = GetTickCount64();
+        write_frame(proto::encode(proto::MessageType::Diagnose, ""));
+    }
     if (queue_advance_pending_.exchange(false) && run_queue_.active) {
         const cae::runqueue::Job* done = cae::runqueue::current_job(run_queue_);
         const std::string done_name = done ? done->name : std::string();

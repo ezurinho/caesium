@@ -228,6 +228,48 @@ std::string sha256_hex(std::string_view bytes) {
     return hash ? *hash : std::string();
 }
 
+std::string select_player_fields(std::string_view offsets_json, std::string& error) {
+    error.clear();
+    std::string parse_error;
+    const auto root = json::parse(offsets_json, parse_error);
+    if (!root || !root->is_object()) {
+        error = "offsets table is not valid JSON";
+        return {};
+    }
+    struct Need {
+        const char* cls;
+        const char* field;
+    };
+    // The fields the player bridge reads to walk DataModel -> PlaceId/GameId and
+    // the instance tree (Instance.Name/Parent/ChildrenStart/ChildrenEnd,
+    // Player.LocalPlayer, Workspace.CurrentCamera).
+    static const Need needs[] = {
+        {"DataModel", "PlaceId"},       {"DataModel", "GameId"},
+        {"Player", "LocalPlayer"},      {"Instance", "ChildrenStart"},
+        {"Instance", "ChildrenEnd"},    {"Instance", "Parent"},
+        {"Instance", "Name"},           {"Workspace", "CurrentCamera"},
+        {"FakeDataModel", "RealDataModel"},
+    };
+    json::Value out = json::Value::object();
+    std::string missing;
+    for (const auto& need : needs) {
+        const auto* cls = root->find(need.cls);
+        const auto* field = (cls && cls->is_object()) ? cls->find(need.field) : nullptr;
+        const double value = field && field->is_number() ? field->as_number(-1.0) : -1.0;
+        if (value < 0.0 || value > 65536.0) {
+            if (!missing.empty()) missing += ", ";
+            missing += std::string(need.cls) + "." + need.field;
+            continue;
+        }
+        out[std::string(need.cls) + "." + need.field] = static_cast<int>(value);
+    }
+    if (!missing.empty()) {
+        error = "missing " + missing;
+        return {};
+    }
+    return json::dump(out);
+}
+
 Fetcher win_http_fetch() {
     return [](const std::string& url) {
         Fetched out;
@@ -398,6 +440,7 @@ EnsureResult ensure(const std::wstring& cache_path, const std::string& expect_ha
         cached && cache_fresh(*cached, now, max_age_seconds)) {
         out.ok = true;
         out.from_cache = true;
+        out.offsets_json = cached->offsets_json;
         out.source = cached->source;
         out.display_version = cached->display_version;
         out.count = cached->count;
@@ -417,6 +460,7 @@ EnsureResult ensure(const std::wstring& cache_path, const std::string& expect_ha
     }
     out.ok = true;
     out.from_cache = false;
+    out.offsets_json = fetched.offsets_json;
     out.source = fetched.source;
     out.display_version = fetched.display_version;
     out.count = fetched.count;

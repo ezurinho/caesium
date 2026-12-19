@@ -1,3 +1,9 @@
+## 0.40.0 - 2026-12-19
+
+- **Build offsets are used, not just fetched.** `offsets::select_player_fields` picks the nine instance fields the player bridge reads (`DataModel.PlaceId`, `DataModel.GameId`, `Player.LocalPlayer`, `Instance.ChildrenStart/ChildrenEnd/Parent/Name`, `Workspace.CurrentCamera`, `FakeDataModel.RealDataModel`) out of the live offsets table (real values today: PlaceId 424, GameId 416, LocalPlayer 280, ChildrenStart 112, ChildrenEnd 8, Parent 96, Name 0, CurrentCamera 1232, RealDataModel 504). A table missing any of them is refused with `offsets for version-<hash> are incomplete (missing ...) - not attaching`; `runtime.offsets_table` lists count, used fields and their offsets, and RUN reports how many build offsets were loaded.
+- **Offsets state in the status bar.** The UI asks the core for diagnostics every 5 s while attached and shows the offsets line (`offsets: version-<hash> from rbxoffsets (1520)`) in the status strip, amber when the build has no offsets / is incomplete / unknown (compact bar shows `no offsets`).
+- **Tests.** Two new `test-common` cases (real captured fields fixture, fail-closed on missing/non-numeric fields, `ensure` returns the table from fetch and cache).
+
 ## 0.39.0 - 2026-12-19
 
 - **Real in-game detection for every launcher.** The Roblox client's command line is only the exe path (no switches), which the old check read as a home launch, and Fishstrap/Bloxstrap/installer logs in the same folder could win as the newest log and flip the state to home/unknown. A bare launch is no longer home; only player logs count (`_player_` in the name); `Client:Disconnect` / `Replicator destroyed` during a teleport no longer return to home. Live proof on the PC: `caesium.exe --probe-state` prints `log=InGame stage=Ready game_loaded=1 ... home=0 in_game_log=1 boot=fishstrap`.

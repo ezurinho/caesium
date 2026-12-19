@@ -1209,6 +1209,14 @@ void App::draw_status_bar() {
         copy = session_;
         result = last_result_;
     }
+    std::string offsets_line;
+    {
+        std::lock_guard lock(console_mutex_);
+        offsets_line = offsets_line_;
+    }
+    const bool offsets_bad = offsets_line.find("not attaching") != std::string::npos ||
+                             offsets_line.find("unknown") != std::string::npos ||
+                             offsets_line.find("incomplete") != std::string::npos;
     const bool live = connected_.load();
     const ImU32 state = live ? theme.color(ThemeField::Success) : theme.color(ThemeField::TextFaint);
     float x = 14.0f;
@@ -1257,11 +1265,19 @@ void App::draw_status_bar() {
                 } else {
                     put("F5 runs in the sandbox", theme.color(ThemeField::TextFaint));
                 }
+            } else if (offsets_bad) {
+                x += 6.0f;
+                put("no offsets", theme.color(ThemeField::Warning));
             }
         }
     }
 
     if (!compact_status) {
+        if (!offsets_line.empty()) {
+            sep();
+            put(offsets_line, offsets_bad ? theme.color(ThemeField::Warning)
+                                          : theme.color(ThemeField::TextDim));
+        }
         if (!result.empty()) {
             sep();
             put(result, theme.color(ThemeField::TextDim));

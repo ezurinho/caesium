@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cae {
@@ -18,6 +20,12 @@ public:
     ExecResult execute(std::string_view source);
     std::string describe() const;
     bool available() const;
+
+    // Build offsets resolved from the live offsets table (for the running
+    // Roblox version). Keys are "Class.Field"; -1 means absent.
+    int field_offset(std::string_view key) const;
+    int offsets_count() const { return offsets_count_; }
+    const std::string& offsets_status() const { return offsets_status_; }
 
 private:
     struct SymbolState {
@@ -37,6 +45,9 @@ private:
     std::string config_error_;
     // One-line offsets state for the live Roblox build; empty until initialize runs.
     std::string offsets_status_;
+    // Fields read from the live offsets table ("Class.Field" -> offset).
+    std::vector<std::pair<std::string, int>> offset_fields_;
+    int offsets_count_ = 0;
 };
 
 } // namespace cae

@@ -105,6 +105,7 @@ struct EnsureResult {
     std::string display_version;
     std::string source;
     int count = 0;
+    std::string offsets_json; // canonical object: class -> field -> integer (empty when !ok)
     std::string cache_path; // narrow for logging
     std::string error;      // ready for the UI when !ok
     std::string status;     // short one-line status for the sidebar
@@ -115,5 +116,11 @@ struct EnsureResult {
 // cache for the same hash short-circuits the network; a stale one is replaced.
 EnsureResult ensure(const std::wstring& cache_path, const std::string& expect_hash,
                     const Fetcher& fetch, long long now, long long max_age_seconds = 24 * 3600);
+
+// Picks the Roblox instance fields the player bridge needs from a canonical
+// offsets table and returns them as `{"Class.Field": offset}`. Fails closed:
+// when any required field is absent or out of range, error names every missing
+// key and the result is empty (the bridge then refuses to attach).
+std::string select_player_fields(std::string_view offsets_json, std::string& error);
 
 } // namespace cae::offsets

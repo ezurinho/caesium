@@ -92,9 +92,43 @@ bool PlayerBridge::initialize(std::string& error) {
         offsets::default_cache_path(hash), hash, offsets::win_http_fetch(),
         static_cast<long long>(std::time(nullptr)));
     offsets_status_ = live.status;
+    offsets_count_ = live.count;
+    offset_fields_.clear();
     if (!live.ok) {
         error = live.error + " - not attaching";
         return false;
+    }
+    // Use the feed: pick the instance fields this bridge reads out of the live
+    // offsets table. A table without them is refused instead of falling back to
+    // older numbers; the signature scan below is only a fallback for symbols
+    // the table does not describe.
+    {
+        std::string field_error;
+        const std::string picked = offsets::select_player_fields(live.offsets_json, field_error);
+        if (picked.empty()) {
+            offsets_status_ =
+                "offsets: version-" + live.hash + " incomplete - not attaching";
+            error = "offsets for version-" + live.hash + " are incomplete (" + field_error +
+                    ") - not attaching";
+            return false;
+        }
+        std::string parse_error;
+        const auto fields = json::parse(picked, parse_error);
+        if (!fields || !fields->is_object()) {
+            offsets_status_ = "offsets: version-" + live.hash + " unreadable - not attaching";
+            error = "offsets table for version-" + live.hash + " could not be read - not attaching";
+            return false;
+        }
+        for (const auto& [key, value] : fields->fields()) {
+            if (value.is_number()) {
+                offset_fields_.emplace_back(key, static_cast<int>(value.as_number()));
+            }
+        }
+        if (offset_fields_.empty()) {
+            offsets_status_ = "offsets: version-" + live.hash + " empty - not attaching";
+            error = "offsets table for version-" + live.hash + " has no fields - not attaching";
+            return false;
+        }
     }
 
     const std::wstring config_path =
@@ -195,9 +229,11 @@ ExecResult PlayerBridge::execute(std::string_view source) {
             return result;
         }
     }
-    result.error =
-        "signatures resolved, but calling Roblox's script context is not implemented in this "
-        "build; use --sandbox-attach for the offline Luau target and read docs/limitations.md";
+    result.error = "signatures resolved and " + std::to_string(offset_fields_.size()) +
+                   " build offsets loaded (" + std::to_string(offsets_count_) +
+                   " in table), but calling Roblox's script context is not implemented in this "
+                   "build; use --sandbox-attach for the offline Luau target and read "
+                   "docs/limitations.md";
     return result;
 }
 
@@ -210,6 +246,15 @@ std::string PlayerBridge::describe() const {
     root["size"] = static_cast<double>(size_);
     if (!config_error_.empty()) root["config_error"] = config_error_;
     if (!offsets_status_.empty()) root["offsets"] = offsets_status_;
+    {
+        json::Value table = json::Value::object();
+        table["count"] = offsets_count_;
+        table["used"] = static_cast<int>(offset_fields_.size());
+        json::Value fields = json::Value::object();
+        for (const auto& [key, value] : offset_fields_) fields[key] = value;
+        table["fields"] = std::move(fields);
+        root["offsets_table"] = std::move(table);
+    }
     json::Value symbols = json::Value::array();
     for (const auto& symbol : symbols_) {
         json::Value entry = json::Value::object();
@@ -222,6 +267,13 @@ std::string PlayerBridge::describe() const {
     }
     root["symbols"] = std::move(symbols);
     return json::dump(root, true);
+}
+
+int PlayerBridge::field_offset(std::string_view key) const {
+    for (const auto& [name, value] : offset_fields_) {
+        if (name == key) return value;
+    }
+    return -1;
 }
 
 bool PlayerBridge::available() const { return module_found_; }

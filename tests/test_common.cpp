@@ -1227,6 +1227,78 @@ TEST(offsets_parse_real_captured_documents) {
     CHECK(!offsets::parse_offsets_document("<html>nope</html>", "c1f9d027352b4852").ok);
 }
 
+TEST(offsets_player_fields_are_used_and_missing_ones_refuse) {
+    namespace fs = std::filesystem;
+    const auto base = fs::path(CAESIUM_SOURCE_DIR) / "tests" / "fixtures";
+    const auto fields_text = paths::read_text((base / "offsets_live_fields.json").wstring());
+    CHECK(fields_text.has_value());
+    if (!fields_text) return;
+    const auto doc = offsets::parse_offsets_document(*fields_text, "c1f9d027352b4852");
+    CHECK(doc.ok);
+    CHECK(doc.count > 50);
+
+    std::string error = "stale";
+    const std::string picked = offsets::select_player_fields(doc.offsets_json, error);
+    CHECK(error.empty());
+    std::string parse_error;
+    const auto fields = json::parse(picked, parse_error);
+    CHECK(fields.has_value());
+    if (!fields || !fields->is_object()) return;
+    // Real values from rbxoffsets for version-c1f9d027352b4852.
+    CHECK(fields->fields().size() == 9);
+    CHECK(fields->find("DataModel.PlaceId")->as_number() == 424.0);
+    CHECK(fields->find("DataModel.GameId")->as_number() == 416.0);
+    CHECK(fields->find("Player.LocalPlayer")->as_number() == 280.0);
+    CHECK(fields->find("Instance.ChildrenStart")->as_number() == 112.0);
+    CHECK(fields->find("Instance.ChildrenEnd")->as_number() == 8.0);
+    CHECK(fields->find("Instance.Parent")->as_number() == 96.0);
+    CHECK(fields->find("Workspace.CurrentCamera")->as_number() == 1232.0);
+    CHECK(fields->find("FakeDataModel.RealDataModel")->as_number() == 504.0);
+
+    // A table without DataModel (or with a non-numeric value) fails closed and
+    // names every missing field instead of reusing older numbers.
+    const std::string empty_table = "{\"Player\":{\"LocalPlayer\":280},\"DataModel\":{\"PlaceId\":\"x\"}}";
+    std::string missing_error;
+    const std::string none = offsets::select_player_fields(empty_table, missing_error);
+    CHECK(none.empty());
+    CHECK(missing_error.find("DataModel.PlaceId") != std::string::npos);
+    CHECK(missing_error.find("DataModel.GameId") != std::string::npos);
+    CHECK(missing_error.find("Workspace.CurrentCamera") != std::string::npos);
+    CHECK(missing_error.find("Player.LocalPlayer") == std::string::npos);
+
+    std::string bad_error;
+    CHECK(offsets::select_player_fields("<html>", bad_error).empty());
+    CHECK(!bad_error.empty());
+}
+
+TEST(offsets_ensure_returns_the_table_for_the_bridge) {
+    namespace fs = std::filesystem;
+    const auto base = fs::path(CAESIUM_SOURCE_DIR) / "tests" / "fixtures";
+    const auto version_text = *paths::read_text((base / "offsets_version_live.json").wstring());
+    const auto sample_text = *paths::read_text((base / "offsets_live_sample.json").wstring());
+    const std::string hash = "c1f9d027352b4852";
+    const auto cache = fs::temp_directory_path() / "caesium-offsets-ensure-table";
+    std::error_code code;
+    fs::remove_all(cache, code);
+    const offsets::Fetcher fetch = [&](const std::string& url) {
+        if (url.find("/api/v1/windows/version") != std::string::npos) return offsets::Fetched{200, version_text};
+        if (url.find("rbxoffsets.com/api/v1/windows/offsets") != std::string::npos) return offsets::Fetched{200, sample_text};
+        return offsets::Fetched{404, ""};
+    };
+    const auto path = offsets::default_cache_path(hash);
+    const std::wstring local_cache = (cache / (L"version-" + std::wstring(hash.begin(), hash.end()) + L".json")).wstring();
+    (void)path;
+    const auto live = offsets::ensure(local_cache, hash, fetch, 1000000);
+    CHECK(live.ok);
+    CHECK(live.count == 12);
+    CHECK(live.offsets_json.find("AccessoryDescription") != std::string::npos);
+    // Second call comes from the cache and still carries the table.
+    const auto cached = offsets::ensure(local_cache, hash, fetch, 1000100);
+    CHECK(cached.ok && cached.from_cache);
+    CHECK(cached.offsets_json == live.offsets_json);
+    fs::remove_all(cache, code);
+}
+
 TEST(offsets_fetch_falls_back_and_caches_per_version) {
     namespace fs = std::filesystem;
     const auto base = fs::path(CAESIUM_SOURCE_DIR) / "tests" / "fixtures";
