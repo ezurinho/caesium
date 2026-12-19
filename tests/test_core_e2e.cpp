@@ -479,6 +479,28 @@ print("install", type(getconnections), type(firesignal), type(cloneref), type(ge
     CHECK(contains(sunc.logs, "rawmt table true"));
     CHECK(contains(sunc.logs, "install function function function function"));
 
+    // HttpPost / rconsole* and the sUNC report entry: names scripts expect on
+    // real executors; the report is a presence probe, never the official test.
+    const auto extra = run_script(
+        pipe, reader,
+        R"LUA_HOOK(
+print("http", type(HttpPost), type(game.HttpPost), type(game.HttpPostAsync), type(HttpPostAsync))
+print("rcon", type(rconsolecreate), type(rconsoleshow), type(rconsolehide), type(rconsolename), type(rconsoledestroy), type(rconsoleinput))
+rconsolecreate(); rconsoleshow(); rconsolename("caesium"); rconsolehide(); rconsoledestroy()
+print("rconinput", "[" .. rconsoleinput() .. "]")
+local report, summary = __caesium_sunc_report()
+print("sunc", type(report), type(summary))
+print("sunc_has", report:find("game:HttpGet") ~= nil, summary:find("documented names callable") ~= nil)
+print("place", game.PlaceId, game.JobId)
+)LUA_HOOK", 8000);
+    CHECK(extra.got_result);
+    CHECK(contains(extra.logs, "http function function function function"));
+    CHECK(contains(extra.logs, "rcon function function function function function function"));
+    CHECK(contains(extra.logs, "rconinput []"));
+    CHECK(contains(extra.logs, "sunc string string"));
+    CHECK(contains(extra.logs, "sunc_has true true"));
+    CHECK(contains(extra.logs, "place 0 caesium-sandbox"));
+
     // The sUNC test hooks a function and the hook stays linked through the
     // cached original/real closures (Luau then keeps them alive with barriers
     // this static VM does not emit). A later collector would walk those edges
@@ -649,8 +671,22 @@ print("second", target(9, 4))
                 for (const char* required : {"game:HttpGet", "game:HttpGetAsync", "HttpGet", "request",
                                             "http_request", "syn.request", "syn", "getgenv", "getrenv",
                                             "loadstring", "hookfunction", "getgc", "getreg", "task.spawn",
-                                            "setclipboard", "writefile", "readfile", "Drawing"}) {
+                                            "setclipboard", "writefile", "readfile", "Drawing", "HttpPost",
+                                            "rconsolecreate", "rconsolename", "rconsoleinput"}) {
                     CHECK(has(required));
+                }
+                const auto* sunc_report = runtime->find("sunc");
+                CHECK(sunc_report && sunc_report->is_object());
+                if (sunc_report && sunc_report->is_object()) {
+                    const auto* total = sunc_report->find("total");
+                    CHECK(total && total->as_number() == 81);
+                    const auto* line = sunc_report->find("line");
+                    CHECK(line && line->as_string().find("documented names callable in the sandbox") !=
+                                      std::string::npos);
+                    const auto* passed = sunc_report->find("pass");
+                    // Most of the documented table is implemented in the sandbox; any
+                    // regression below 70 means names were dropped.
+                    CHECK(passed && passed->as_number() >= 70);
                 }
             }
         }

@@ -5,6 +5,7 @@
 #include "common/http.hpp"
 #include "common/json.hpp"
 #include "common/paths.hpp"
+#include "common/sunc.hpp"
 
 #include <windows.h>
 
@@ -320,6 +321,15 @@ end
 game.HttpGet = function(_, url, headers, nocache)
     return HttpGet(url, headers, nocache)
 end
+function game:HttpPost(url, body, headers, nocache)
+    return HttpPost(url, body, headers, nocache)
+end
+function game:HttpPostAsync(url, body, headers, nocache)
+    return HttpPost(url, body, headers, nocache)
+end
+game.HttpPost = function(_, url, body, headers, nocache)
+    return HttpPost(url, body, headers, nocache)
+end
 
 -- Common executor API shims. `syn.request` is the same table request() takes;
 -- protect_gui/unprotect_gui only return the instance in the sandbox.
@@ -335,6 +345,8 @@ _G.syn = syn
 _G.http_request = request
 _G.http_get = function(url, headers) return HttpGet(url, headers) end
 _G.HttpGetAsync = game.HttpGetAsync
+_G.HttpPost = HttpPost
+_G.HttpPostAsync = game.HttpPostAsync
 
 workspace = service("Workspace")
 Workspace = workspace
@@ -559,6 +571,7 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     set_global(state_, "print", &SandboxRuntime::l_print);
     set_global(state_, "warn", &SandboxRuntime::l_warn);
     set_global(state_, "HttpGet", &SandboxRuntime::l_http_get);
+    set_global(state_, "HttpPost", &SandboxRuntime::l_http_post);
     set_global(state_, "request", &SandboxRuntime::l_request);
     set_global(state_, "loadstring", &SandboxRuntime::l_loadstring);
     set_global(state_, "getgenv", &SandboxRuntime::l_getgenv);
@@ -597,6 +610,13 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     set_global(state_, "rconsoleerr", &SandboxRuntime::l_rconsoleerr);
     set_global(state_, "rconsoleclear", &SandboxRuntime::l_rconsoleclear);
     set_global(state_, "consoleclear", &SandboxRuntime::l_rconsoleclear);
+    set_global(state_, "rconsolecreate", &SandboxRuntime::l_rconsolecreate);
+    set_global(state_, "rconsoleshow", &SandboxRuntime::l_rconsoleshow);
+    set_global(state_, "rconsolehide", &SandboxRuntime::l_rconsolehide);
+    set_global(state_, "rconsoledestroy", &SandboxRuntime::l_rconsoledestroy);
+    set_global(state_, "rconsolename", &SandboxRuntime::l_rconsolename);
+    set_global(state_, "rconsoleinput", &SandboxRuntime::l_rconsoleinput);
+    set_global(state_, "__caesium_sunc_report", &SandboxRuntime::l_sunc_report);
 
     lua_createtable(state_, 0, 4);
     lua_pushcfunction(state_, &SandboxRuntime::l_task_wait, "wait");
@@ -741,6 +761,22 @@ std::string SandboxRuntime::describe() const {
     }
     root["api"] = std::move(api);
     root["missing"] = std::move(missing);
+    {
+        // Honest sUNC probe: `pass` = the documented name exists and is callable
+        // (function/table) in this sandbox; missing = not implemented. This is
+        // NOT the official test, which must run in Roblox (r.sunc.io).
+        const SuncProbe probe = probe_sunc(nullptr);
+        json::Value sunc = json::Value::object();
+        sunc["pass"] = probe.pass;
+        sunc["total"] = probe.total;
+        sunc["missing"] = static_cast<int>(probe.missing.size());
+        sunc["line"] = "sUNC: " + std::to_string(probe.pass) + " of " +
+                       std::to_string(probe.total) +
+                       " documented names callable in the sandbox; official test must run in "
+                       "Roblox (r.sunc.io)";
+        root["sunc"] = std::move(sunc);
+    }
+    root["player_context"] = player_context_;
     return json::dump(root, true);
 }
 
@@ -854,6 +890,51 @@ int SandboxRuntime::l_http_get(lua_State* state) {
         return 2;
     }
     const auto response = http::get(wide);
+    if (!response.ok) {
+        lua_pushnil(state);
+        lua_pushlstring(state, response.error.data(), response.error.size());
+        return 2;
+    }
+    lua_pushlstring(state, response.body.data(), response.body.size());
+    return 1;
+}
+
+int SandboxRuntime::l_http_post(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    if (g_runtime->identity_ < 7) {
+        luaL_error(state,
+                   "HttpPost requires identity 7 or higher (current %d); call setidentity(7)",
+                   g_runtime->identity_);
+    }
+    size_t url_length = 0;
+    const char* url = luaL_checklstring(state, 1, &url_length);
+    size_t body_length = 0;
+    const char* body = luaL_optlstring(state, 2, "", &body_length);
+    std::vector<std::wstring> headers;
+    if (lua_istable(state, 3)) {
+        lua_pushnil(state);
+        while (lua_next(state, 3) != 0) {
+            if (lua_isstring(state, -2) && lua_isstring(state, -1)) {
+                size_t key_length = 0, value_length = 0;
+                const char* key = lua_tolstring(state, -2, &key_length);
+                const char* value = lua_tolstring(state, -1, &value_length);
+                if (key && value) {
+                    std::wstring line = utf8_to_wide(std::string_view(key, key_length));
+                    line += L": ";
+                    line += utf8_to_wide(std::string_view(value, value_length));
+                    headers.push_back(std::move(line));
+                }
+            }
+            lua_pop(state, 1);
+        }
+    }
+    const std::wstring wide = utf8_to_wide(std::string_view(url, url_length));
+    if (wide.empty()) {
+        lua_pushnil(state);
+        lua_pushstring(state, "URL is not valid UTF-8");
+        return 2;
+    }
+    const auto response = http::post(wide, std::string(body ? body : "", body_length), headers);
     if (!response.ok) {
         lua_pushnil(state);
         lua_pushlstring(state, response.error.data(), response.error.size());
@@ -1400,10 +1481,12 @@ int SandboxRuntime::l_request(lua_State* state) {
     lua_pushstring(state, "");
     lua_setfield(state, response, "Body");
 
-    // Only GET is wired: the shared HTTP client has no POST path yet, and a
-    // silent fallback to GET would corrupt state-changing requests.
-    if (method != "GET" && method != "get") {
-        const char* message = "request: only GET is supported in this build";
+    std::string upper = method;
+    for (char& c : upper) {
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    }
+    if (upper != "GET" && upper != "POST") {
+        const char* message = "request: only GET and POST are supported in this build";
         lua_pushstring(state, message);
         lua_setfield(state, response, "StatusMessage");
         return 1;
@@ -1415,7 +1498,37 @@ int SandboxRuntime::l_request(lua_State* state) {
         lua_setfield(state, response, "StatusMessage");
         return 1;
     }
-    const http::Response result = http::get(wide);
+    http::Response result;
+    if (upper == "POST") {
+        lua_getfield(state, 1, "Body");
+        size_t body_length = 0;
+        const char* body_text = lua_isstring(state, -1) ? lua_tolstring(state, -1, &body_length) : nullptr;
+        std::string body(body_text ? body_text : "", body_text ? body_length : 0);
+        lua_pop(state, 1);
+        std::vector<std::wstring> headers;
+        lua_getfield(state, 1, "Headers");
+        if (lua_istable(state, -1)) {
+            lua_pushnil(state);
+            while (lua_next(state, -2) != 0) {
+                if (lua_isstring(state, -2) && lua_isstring(state, -1)) {
+                    size_t key_length = 0, value_length = 0;
+                    const char* key = lua_tolstring(state, -2, &key_length);
+                    const char* value = lua_tolstring(state, -1, &value_length);
+                    if (key && value) {
+                        std::wstring line = utf8_to_wide(std::string_view(key, key_length));
+                        line += L": ";
+                        line += utf8_to_wide(std::string_view(value, value_length));
+                        headers.push_back(std::move(line));
+                    }
+                }
+                lua_pop(state, 1);
+            }
+        }
+        lua_pop(state, 1);
+        result = http::post(wide, body, headers);
+    } else {
+        result = http::get(wide);
+    }
     lua_pushboolean(state, result.ok ? 1 : 0);
     lua_setfield(state, response, "Success");
     lua_pushinteger(state, result.status);
@@ -1451,6 +1564,141 @@ int SandboxRuntime::l_rconsoleerr(lua_State* state) {
 int SandboxRuntime::l_rconsoleclear(lua_State*) {
     if (g_runtime) g_runtime->emit("clear", "");
     return 0;
+}
+
+int SandboxRuntime::l_rconsolecreate(lua_State*) {
+    if (g_runtime) {
+        g_runtime->console_created_ = true;
+        g_runtime->console_visible_ = true;
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_rconsoleshow(lua_State*) {
+    if (g_runtime) {
+        g_runtime->console_created_ = true;
+        g_runtime->console_visible_ = true;
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_rconsolehide(lua_State*) {
+    if (g_runtime) g_runtime->console_visible_ = false;
+    return 0;
+}
+
+int SandboxRuntime::l_rconsoledestroy(lua_State*) {
+    if (g_runtime) {
+        g_runtime->console_created_ = false;
+        g_runtime->console_visible_ = false;
+        g_runtime->console_name_ = "caesium";
+    }
+    return 0;
+}
+
+int SandboxRuntime::l_rconsolename(lua_State* state) {
+    const char* name = luaL_optstring(state, 1, "caesium");
+    if (g_runtime && name) g_runtime->console_name_ = name;
+    return 0;
+}
+
+int SandboxRuntime::l_rconsoleinput(lua_State* state) {
+    // The sandbox console has no interactive input: return an empty string so a
+    // script that reads a line does not block; functions that need typed input
+    // must run in the real executor console.
+    lua_pushstring(state, "");
+    return 1;
+}
+
+SandboxRuntime::SuncProbe SandboxRuntime::probe_sunc(std::string* report_path) const {
+    SuncProbe probe;
+    const auto& names = cae::sunc::names();
+    probe.total = static_cast<int>(names.size());
+    const std::string nl(1, (char)10);
+    std::string report = "sUNC sandbox probe (documented names: " + std::to_string(probe.total) + ")" + nl;
+    report += "pass = callable in the sandbox (function or table); missing = not implemented." + nl;
+    report += "This is NOT the official sUNC test: the official script (https://script.sunc.io/) must run in Roblox and report to r.sunc.io." + nl + nl;
+    for (const auto& name : names) {
+        bool ok = false;
+        if (state_) {
+            const size_t split = name.find_first_of(":.");
+            if (split == std::string::npos) {
+                lua_getglobal(state_, name.c_str());
+                const int type = lua_type(state_, -1);
+                ok = type == LUA_TFUNCTION || type == LUA_TTABLE;
+                lua_pop(state_, 1);
+            } else {
+                const std::string base = name.substr(0, split);
+                const std::string field = name.substr(split + 1);
+                lua_getglobal(state_, base.c_str());
+                if (lua_istable(state_, -1)) {
+                    lua_getfield(state_, -1, field.c_str());
+                    const int type = lua_type(state_, -1);
+                    ok = type == LUA_TFUNCTION || type == LUA_TTABLE;
+                    lua_pop(state_, 1);
+                }
+                lua_pop(state_, 1);
+            }
+        }
+        if (ok) {
+            ++probe.pass;
+            report += "[pass] " + name + nl;
+        } else {
+            probe.missing.push_back(name);
+            report += "[missing] " + name + nl;
+        }
+    }
+    report += nl + "summary: " + std::to_string(probe.pass) + " of " + std::to_string(probe.total) + " callable in the sandbox, " + std::to_string(probe.missing.size()) + " missing" + nl;
+    if (report_path) {
+        std::wstring path = paths::join(paths::app_data_directory(), L"sunc_report.txt");
+        if (!report_path->empty()) path = utf8_to_wide(*report_path);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (out) out << report;
+    }
+    probe.report = std::move(report);
+    return probe;
+}
+
+int SandboxRuntime::l_sunc_report(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    std::string write_flag;
+    const SuncProbe probe = g_runtime->probe_sunc(&write_flag);
+    const std::string summary = "sUNC: " + std::to_string(probe.pass) + " of " +
+                                std::to_string(probe.total) + " documented names callable in the "
+                                "sandbox; official test must run in Roblox (r.sunc.io)";
+    lua_pushlstring(state, probe.report.data(), probe.report.size());
+    lua_pushlstring(state, summary.data(), summary.size());
+    return 2;
+}
+
+void SandboxRuntime::apply_player_context(long long place_id, long long game_id,
+                                          const std::string& player_name, long long user_id) {
+    std::lock_guard lock(mutex_);
+    if (!state_) return;
+    lua_getglobal(state_, "game");
+    if (lua_istable(state_, -1)) {
+        lua_pushnumber(state_, static_cast<double>(place_id));
+        lua_setfield(state_, -2, "PlaceId");
+        lua_pushnumber(state_, static_cast<double>(game_id));
+        lua_setfield(state_, -2, "GameId");
+    }
+    lua_pop(state_, 1);
+    lua_getglobal(state_, "Players");
+    if (lua_istable(state_, -1)) {
+        lua_getfield(state_, -1, "LocalPlayer");
+        if (lua_istable(state_, -1)) {
+            const std::string label = player_name.empty() ? "Player" : player_name;
+            lua_pushlstring(state_, label.data(), label.size());
+            lua_setfield(state_, -2, "Name");
+            lua_pushlstring(state_, label.data(), label.size());
+            lua_setfield(state_, -2, "DisplayName");
+            lua_pushnumber(state_, static_cast<double>(user_id));
+            lua_setfield(state_, -2, "UserId");
+        }
+        lua_pop(state_, 1);
+    }
+    lua_pop(state_, 1);
+    player_context_ = true;
 }
 
 } // namespace cae

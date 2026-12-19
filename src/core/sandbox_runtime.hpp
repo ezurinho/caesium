@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 struct lua_State;
 
@@ -28,6 +29,22 @@ public:
     std::string describe() const;
     void close();
 
+    // Runs the documented sUNC names against the live global table and returns
+    // the honest report: `pass` = callable here, `missing` = not implemented.
+    // Writes the report to %APPDATA%\Caesium\sunc_report.txt when `path` is set.
+    struct SuncProbe {
+        int pass = 0;
+        int total = 0;
+        std::vector<std::string> missing;
+        std::string report;
+    };
+    SuncProbe probe_sunc(std::string* report_path) const;
+
+    // Seeds the sandbox DataModel with values read from the live player so a
+    // script's game.PlaceId / game.GameId / LocalPlayer match the real game.
+    void apply_player_context(long long place_id, long long game_id, const std::string& player_name,
+                              long long user_id);
+
     int identity() const;
     void emit(std::string_view level, std::string_view text);
 
@@ -37,6 +54,8 @@ private:
     static int l_print(lua_State* state);
     static int l_warn(lua_State* state);
     static int l_http_get(lua_State* state);
+    static int l_http_post(lua_State* state);
+    static int l_sunc_report(lua_State* state);
     static int l_loadstring(lua_State* state);
     static int l_getgenv(lua_State* state);
     static int l_getrenv(lua_State* state);
@@ -74,6 +93,12 @@ private:
     static int l_rconsolewarn(lua_State* state);
     static int l_rconsoleerr(lua_State* state);
     static int l_rconsoleclear(lua_State* state);
+    static int l_rconsolecreate(lua_State* state);
+    static int l_rconsoleshow(lua_State* state);
+    static int l_rconsolehide(lua_State* state);
+    static int l_rconsoledestroy(lua_State* state);
+    static int l_rconsolename(lua_State* state);
+    static int l_rconsoleinput(lua_State* state);
 
     bool run_chunk(std::string_view source, std::string& error);
     void flush_tasks();
@@ -91,6 +116,12 @@ private:
     int identity_ = 7;
     bool tasks_ready_ = false;
     std::wstring workspace_root_;
+    // rconsole* window state: the sandbox console shares the workspace output,
+    // so create/show/hide/destroy only track state and never open a window.
+    std::string console_name_ = "caesium";
+    bool console_created_ = false;
+    bool console_visible_ = false;
+    bool player_context_ = false;
 };
 
 } // namespace cae

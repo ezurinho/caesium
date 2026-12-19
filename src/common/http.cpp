@@ -50,7 +50,8 @@ struct HandleCloser {
 using Internet = std::unique_ptr<void, HandleCloser>;
 
 Response request(const std::wstring& url, const std::vector<std::wstring>& headers,
-                 size_t max_bytes) {
+                 size_t max_bytes, const wchar_t* method = L"GET",
+                 const std::string* payload = nullptr) {
     Response response;
     if (url.empty()) {
         response.error = "empty URL";
@@ -104,7 +105,7 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
         return response;
     }
 
-    Internet handle(WinHttpOpenRequest(connection.get(), L"GET", path.c_str(), nullptr,
+    Internet handle(WinHttpOpenRequest(connection.get(), method, path.c_str(), nullptr,
                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                        secure ? WINHTTP_FLAG_SECURE : 0));
     if (!handle) {
@@ -117,8 +118,14 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
                                  WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
     }
 
+    LPVOID body_data = WINHTTP_NO_REQUEST_DATA;
+    DWORD body_size = 0;
+    if (payload && !payload->empty()) {
+        body_data = const_cast<char*>(payload->data());
+        body_size = static_cast<DWORD>(payload->size());
+    }
     if (!WinHttpSendRequest(handle.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                            WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+                            body_data, body_size, body_size, 0)) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
@@ -189,6 +196,27 @@ Response get(const std::wstring& url, const std::vector<std::wstring>& headers,
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (attempt > 0) Sleep(static_cast<DWORD>(300 * attempt));
         response = request(url, headers, max_bytes);
+        if (response.ok || !transient(response)) return response;
+    }
+    return response;
+}
+
+Response post(const std::wstring& url, const std::string& body,
+              const std::vector<std::wstring>& headers, size_t max_bytes) {
+    bool has_content_type = false;
+    for (const auto& header : headers) {
+        std::wstring lower = header;
+        for (wchar_t& c : lower) {
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        }
+        if (lower.rfind(L"content-type:", 0) == 0) has_content_type = true;
+    }
+    std::vector<std::wstring> all = headers;
+    if (!has_content_type) all.push_back(L"Content-Type: text/plain; charset=utf-8");
+    Response response;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt > 0) Sleep(static_cast<DWORD>(300 * attempt));
+        response = request(url, all, max_bytes, L"POST", &body);
         if (response.ok || !transient(response)) return response;
     }
     return response;

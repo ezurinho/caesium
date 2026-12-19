@@ -249,6 +249,18 @@ std::string Engine::diagnostics_json() {
 
     std::string runtime_text =
         mode_ == CoreMode::Sandbox ? sandbox_.describe() : bridge_.describe();
+    if (mode_ == CoreMode::Player) {
+        // No Lua VM runs inside the game process yet: the player bridge reads
+        // the DataModel but cannot call Roblox's script context (see
+        // docs/limitations.md). Say so instead of reporting sandbox numbers.
+        json::Value sunc = json::Value::object();
+        sunc["pass"] = 0;
+        sunc["total"] = 81;
+        sunc["line"] = "sUNC: player mode has no script context in this build; official test must "
+                       "run in Roblox (r.sunc.io)";
+        root["sunc"] = std::move(sunc);
+        root["player_context"] = bridge_.player_info().in_game;
+    }
     std::string parse_error;
     if (const auto runtime = json::parse(runtime_text, parse_error); runtime) {
         root["runtime"] = *runtime;

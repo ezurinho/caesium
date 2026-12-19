@@ -29,6 +29,7 @@
 #include "common/version.hpp"
 
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -988,6 +989,8 @@ struct LocalServer {
     std::atomic<int> requests{0};
     std::atomic<int> range_requests{0};
     std::atomic<bool> stop{false};
+    std::mutex last_mutex;
+    std::string last_request;
     int port = 0;
 
     bool start() {
@@ -1027,9 +1030,40 @@ struct LocalServer {
         while (!stop.load()) {
             SOCKET client = accept(listener, nullptr, nullptr);
             if (client == INVALID_SOCKET) break;
+            // Read headers plus the Content-Length body: WinHTTP may send the
+            // body in a second packet, and the POST test inspects it.
+            DWORD timeout_ms = 2000;
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms),
+                       sizeof(timeout_ms));
+            std::string request;
             char buffer[4096] = {};
-            const int got = recv(client, buffer, sizeof(buffer) - 1, 0);
-            const std::string request = got > 0 ? std::string(buffer, static_cast<size_t>(got)) : std::string();
+            for (;;) {
+                const int got = recv(client, buffer, sizeof(buffer), 0);
+                if (got <= 0) break;
+                request.append(buffer, static_cast<size_t>(got));
+                if (request.size() > 65536) break;
+                const std::string sep = std::string(1, (char)13) + std::string(1, (char)10) + std::string(1, (char)13) + std::string(1, (char)10);
+                const size_t header_end = request.find(sep);
+                if (header_end == std::string::npos) continue;
+                std::string head = request.substr(0, header_end);
+                for (char& c : head) {
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                }
+                size_t content_length = 0;
+                const size_t at = head.find("content-length:");
+                if (at != std::string::npos) {
+                    try {
+                        content_length = static_cast<size_t>(std::stoul(head.substr(at + 15)));
+                    } catch (...) {
+                        content_length = 0;
+                    }
+                }
+                if (request.size() >= header_end + 4 + content_length) break;
+            }
+            {
+                std::lock_guard lock(last_mutex);
+                last_request = request;
+            }
             handle(client, request);
             closesocket(client);
         }
@@ -1158,6 +1192,47 @@ TEST(http_download_retries_resumes_and_verifies) {
 
     server.shutdown();
     fs::remove_all(dir, code);
+}
+
+TEST(http_post_sends_body_and_content_type) {
+    LocalServer server;
+    server.body = "posted-ok";
+    CHECK(server.start());
+    CHECK(server.port != 0);
+    const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(server.port) + L"/echo";
+    const http::Response first = http::post(url, "hello=world");
+    CHECK(first.ok);
+    CHECK(first.body == "posted-ok");
+    {
+        std::lock_guard lock(server.last_mutex);
+        CHECK(server.last_request.rfind("POST /echo HTTP/", 0) == 0);
+        CHECK(server.last_request.find("hello=world") != std::string::npos);
+        std::string lower = server.last_request;
+        for (char& c : lower) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        CHECK(lower.find("content-type: text/plain") != std::string::npos);
+    }
+    server.requests.store(0);
+    const http::Response second = http::post(url, "a=1", {L"Content-Type: application/json"});
+    CHECK(second.ok);
+    {
+        std::lock_guard lock(server.last_mutex);
+        CHECK(server.last_request.find("application/json") != std::string::npos);
+    }
+    // 503 twice then 200: the POST retry rule matches GET.
+    server.failures_left.store(2);
+    server.requests.store(0);
+    const http::Response third = http::post(url, "retry=1");
+    CHECK(third.ok);
+    CHECK(server.requests.load() == 3);
+    // 404 is an answer: one request, no retry.
+    server.requests.store(0);
+    const std::wstring missing = L"http://127.0.0.1:" + std::to_wstring(server.port) + L"/missing";
+    const http::Response fourth = http::post(missing, "x");
+    CHECK(!fourth.ok);
+    CHECK(server.requests.load() == 1);
+    server.shutdown();
 }
 
 TEST(offsets_hash_normalization_and_client_paths) {
