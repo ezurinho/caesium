@@ -35,6 +35,8 @@ private:
     bool module_found_ = false;
     std::vector<SymbolState> symbols_;
     std::string config_error_;
+    // One-line offsets state for the live Roblox build; empty until initialize runs.
+    std::string offsets_status_;
 };
 
 } // namespace cae

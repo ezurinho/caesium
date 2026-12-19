@@ -1,0 +1,30 @@
+{
+  "platform": "windows",
+  "label": "Windows",
+  "version": "version-c1f9d027352b4852",
+  "displayVersion": "0.751.0.7511602",
+  "versionCode": null,
+  "releasedAt": "2026-12-19T00:47:33.000Z",
+  "releasedAtEpochMs": 1797641253000,
+  "ageSeconds": 35745,
+  "firstSeenAt": "2026-12-19T00:44:12.339Z",
+  "previousVersion": "version-43c2aca1168645f1",
+  "upcoming": null,
+  "installable": true,
+  "abis": [],
+  "newestTracked": "version-c1f9d027352b4852",
+  "stored": true,
+  "download": "https://rbxoffsets.com/download/windows/version-c1f9d027352b4852",
+  "sha256": "cd6956f9ce7d1d6932b590dfbb4cea14e52957309fa54d5b27524ee5c8c63a4d",
+  "sizeBytes": 144372333,
+  "offsets": {
+    "supported": true,
+    "versions": 25,
+    "liveTiers": [
+      "verified"
+    ],
+    "liveBestTier": "verified",
+    "url": "https://rbxoffsets.com/api/v1/windows/offsets"
+  },
+  "checkedAt": "2026-12-19T10:43:18.710Z"
+}

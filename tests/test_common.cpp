@@ -17,6 +17,7 @@
 #include "common/lint.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
+#include "common/offsets_feed.hpp"
 #include "common/outfmt.hpp"
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
@@ -1155,6 +1156,203 @@ TEST(http_download_retries_resumes_and_verifies) {
     CHECK(server.requests.load() == 1);
 
     server.shutdown();
+    fs::remove_all(dir, code);
+}
+
+TEST(offsets_hash_normalization_and_client_paths) {
+    namespace fs = std::filesystem;
+    CHECK(offsets::normalize_hash("version-c1f9d027352b4852") == "c1f9d027352b4852");
+    CHECK(offsets::normalize_hash("C1F9D027352B4852") == "c1f9d027352b4852");
+    CHECK(offsets::normalize_hash("version-43c2aca1168645f1") == "43c2aca1168645f1");
+    CHECK(offsets::normalize_hash("version-..\\evil").empty());
+    CHECK(offsets::normalize_hash("c1f9d027352b485").empty());
+    CHECK(offsets::normalize_hash("zzzzzzzzzzzzzzzz").empty());
+    CHECK(offsets::version_from_path(
+              L"C:\\Users\\x\\AppData\\Local\\Roblox\\Versions\\version-c1f9d027352b4852\\RobloxPlayerBeta.exe") ==
+          "c1f9d027352b4852");
+    CHECK(offsets::version_from_path(L"C:\\Program Files\\Roblox\\RobloxPlayerBeta.exe").empty());
+
+    // Newest version-* folder wins; other folders are ignored.
+    std::error_code code;
+    const auto root = fs::temp_directory_path() / "caesium-offsets-versions";
+    fs::remove_all(root, code);
+    fs::create_directories(root / "version-43c2aca1168645f1", code);
+    fs::create_directories(root / "version-c1f9d027352b4852", code);
+    fs::create_directories(root / "not-a-version", code);
+    fs::last_write_time(root / "version-43c2aca1168645f1",
+                        fs::file_time_type::clock::now() - std::chrono::hours(48), code);
+    CHECK(offsets::newest_installed_hash(root.wstring()) == "c1f9d027352b4852");
+    fs::remove_all(root, code);
+    CHECK(offsets::newest_installed_hash(root.wstring()).empty());
+}
+
+TEST(offsets_parse_real_captured_documents) {
+    namespace fs = std::filesystem;
+    const auto base = fs::path(CAESIUM_SOURCE_DIR) / "tests" / "fixtures";
+    const auto version_text = paths::read_text((base / "offsets_version_live.json").wstring());
+    const auto sample_text = paths::read_text((base / "offsets_live_sample.json").wstring());
+    CHECK(version_text.has_value());
+    CHECK(sample_text.has_value());
+    if (!version_text || !sample_text) return;
+
+    const auto version = offsets::parse_version_response(*version_text, "version-c1f9d027352b4852");
+    CHECK(version.ok);
+    CHECK(version.hash == "c1f9d027352b4852");
+    CHECK(version.display_version == "0.751.0.7511602");
+    CHECK(version.previous == "43c2aca1168645f1");
+    CHECK(version.supported && version.stored);
+    CHECK(version.sha256.size() == 64);
+    // A response about a different build is refused, never treated as ours.
+    const auto other = offsets::parse_version_response(*version_text, "version-43c2aca1168645f1");
+    CHECK(!other.ok);
+    CHECK(other.error.find("installed build is") != std::string::npos);
+
+    const auto doc = offsets::parse_offsets_document(*sample_text, "c1f9d027352b4852");
+    CHECK(doc.ok);
+    CHECK(doc.hash == "c1f9d027352b4852");
+    CHECK(doc.display_version == "0.751.0.7511602");
+    CHECK(doc.source == "rbxoffsets");
+    CHECK(doc.count == 12);
+    CHECK(doc.offsets_json.find("\"AccessoryDescription\":{\"AssetId\":168") != std::string::npos);
+    CHECK(offsets::sha256_hex(doc.offsets_json).size() == 64);
+
+    // Wrong build, an error body and a document with no table all fail closed.
+    CHECK(!offsets::parse_offsets_document(*sample_text, "43c2aca1168645f1").ok);
+    const auto refused = offsets::parse_offsets_document(
+        R"({"error":"This version is not publicly accessible, please provide auth token"})", "c1f9d027352b4852");
+    CHECK(!refused.ok);
+    CHECK(refused.error.find("refused") != std::string::npos);
+    CHECK(!offsets::parse_offsets_document(R"({"Roblox Version":"version-c1f9d027352b4852"})",
+                                           "c1f9d027352b4852").ok);
+    CHECK(!offsets::parse_offsets_document("<html>nope</html>", "c1f9d027352b4852").ok);
+}
+
+TEST(offsets_fetch_falls_back_and_caches_per_version) {
+    namespace fs = std::filesystem;
+    const auto base = fs::path(CAESIUM_SOURCE_DIR) / "tests" / "fixtures";
+    const auto version_text = *paths::read_text((base / "offsets_version_live.json").wstring());
+    const auto sample_text = *paths::read_text((base / "offsets_live_sample.json").wstring());
+    const std::string hash = "c1f9d027352b4852";
+
+    // rbxoffsets times out, exopanda answers: the mirror wins and the source is recorded.
+    std::vector<std::string> calls;
+    const offsets::Fetcher fetch = [&](const std::string& url) {
+        calls.push_back(url);
+        if (url.find("/api/v1/windows/version") != std::string::npos) return offsets::Fetched{200, version_text};
+        if (url.find("rbxoffsets.com/api/v1/windows/offsets") != std::string::npos) return offsets::Fetched{502, ""};
+        if (url.find("exopanda.com/api/version/c1f9d027352b4852") != std::string::npos) {
+            return offsets::Fetched{200, sample_text};
+        }
+        return offsets::Fetched{404, "{\"error\":\"not found\"}"};
+    };
+    const auto outcome = offsets::fetch_offsets("version-" + hash, fetch);
+    CHECK(outcome.ok);
+    CHECK(outcome.source == "exopanda (rbxoffsets)");
+    CHECK(outcome.display_version == "0.751.0.7511602");
+    CHECK(outcome.count == 12);
+    CHECK(outcome.sha256 == offsets::sha256_hex(outcome.offsets_json));
+    CHECK(calls.size() == 3);
+    CHECK(calls[1].find("rbxoffsets.com/api/v1/windows/offsets/version-c1f9d027352b4852/json") != std::string::npos);
+
+    // No endpoint has this build: clear error naming every failure, nothing cached.
+    const offsets::Fetcher empty = [&](const std::string& url) {
+        if (url.find("/api/v1/windows/version") != std::string::npos) return offsets::Fetched{200, version_text};
+        if (url.find("imtheo") != std::string::npos) return offsets::Fetched{403, R"({"error":"auth token"})"};
+        return offsets::Fetched{404, R"({"error":"not yet"})"};
+    };
+    const auto missing = offsets::fetch_offsets("43c2aca1168645f1", empty);
+    CHECK(!missing.ok);
+    CHECK(missing.error.find("no offsets published yet for version-43c2aca1168645f1") != std::string::npos);
+    CHECK(missing.error.find("rbxoffsets HTTP 404") != std::string::npos);
+    CHECK(missing.error.find("imtheo HTTP 403") != std::string::npos);
+
+    // ensure(): first call fetches and writes the cache; second call is served
+    // from disk without any network; a different build never reuses it.
+    std::error_code code;
+    const auto dir = fs::temp_directory_path() / "caesium-offsets-ensure";
+    fs::remove_all(dir, code);
+    const auto cache = (dir / "version-c1f9d027352b4852.json").wstring();
+    const long long now = 1797667200;
+    int network_calls = 0;
+    const offsets::Fetcher counting = [&](const std::string& url) {
+        ++network_calls;
+        if (url.find("/api/v1/windows/version") != std::string::npos) return offsets::Fetched{200, version_text};
+        if (url.find("rbxoffsets.com/api/v1/windows/offsets") != std::string::npos) {
+            return offsets::Fetched{200, sample_text};
+        }
+        return offsets::Fetched{404, ""};
+    };
+    const auto first = offsets::ensure(cache, hash, counting, now);
+    CHECK(first.ok && !first.from_cache);
+    CHECK(first.count == 12);
+    CHECK(paths::file_exists(cache));
+    const int after_first = network_calls;
+    const auto second = offsets::ensure(cache, hash, counting, now + 3600);
+    CHECK(second.ok && second.from_cache);
+    CHECK(second.count == 12);
+    CHECK(network_calls == after_first);
+
+    // A tampered cache fails its checksum and forces a fresh fetch.
+    const auto cached_text = *paths::read_text(cache);
+    auto tampered = cached_text;
+    const size_t at = tampered.find("168");
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos) tampered.replace(at, 3, "999");
+    std::string write_error;
+    CHECK(paths::write_text(cache, tampered, write_error));
+    std::string load_error;
+    CHECK(!offsets::load_cache(cache, hash, load_error).has_value());
+    CHECK(load_error == "cache checksum mismatch");
+    const auto third = offsets::ensure(cache, hash, counting, now + 7200);
+    CHECK(third.ok && !third.from_cache);
+    CHECK(network_calls > after_first);
+
+    // Stale cache (older than max age) is refreshed, not trusted forever.
+    const int before_stale = network_calls;
+    const auto stale = offsets::ensure(cache, hash, counting, now + 10 * 24 * 3600, 24 * 3600);
+    CHECK(stale.ok && !stale.from_cache);
+    CHECK(network_calls > before_stale);
+
+    // Unknown build: refusal text the UI can show, and nothing written for it.
+    const auto unknown_cache = (dir / "version-43c2aca1168645f1.json").wstring();
+    const auto refused = offsets::ensure(unknown_cache, "43c2aca1168645f1", counting, now);
+    CHECK(!refused.ok);
+    CHECK(refused.error.find("version-43c2aca1168645f1") != std::string::npos);
+    CHECK(refused.status.find("not available yet - not attaching") != std::string::npos);
+    CHECK(!paths::file_exists(unknown_cache));
+    CHECK(!offsets::ensure(unknown_cache, "../evil", counting, now).ok);
+    fs::remove_all(dir, code);
+}
+
+// Opt-in live check: CAESIUM_LIVE_OFFSETS=1 test-common.exe runs the real
+// WinHTTP path against the public endpoints for the build named in the env (or
+// the current live hash). Kept out of the default run so CI stays offline.
+TEST(offsets_live_fetch_opt_in) {
+    namespace fs = std::filesystem;
+    const char* live = std::getenv("CAESIUM_LIVE_OFFSETS");
+    if (!live || std::string(live) != "1") return;
+    const char* wanted = std::getenv("CAESIUM_LIVE_HASH");
+    const std::string hash = offsets::normalize_hash(wanted ? wanted : "c1f9d027352b4852");
+    CHECK(!hash.empty());
+    const auto dir = fs::temp_directory_path() /
+                     (L"caesium-offsets-live-" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code code;
+    fs::remove_all(dir, code);
+    const auto cache = (dir / ("version-" + hash + ".json")).wstring();
+    const long long now = static_cast<long long>(std::time(nullptr));
+    const auto first = offsets::ensure(cache, hash, offsets::win_http_fetch(), now);
+    std::cout << "live offsets: " << (first.ok ? first.status : first.error) << "\n";
+    CHECK(first.ok);
+    CHECK(!first.from_cache);
+    CHECK(first.count > 100);
+    CHECK(paths::file_exists(cache));
+    std::string load_error;
+    const auto loaded = offsets::load_cache(cache, hash, load_error);
+    CHECK(loaded.has_value());
+    if (loaded) CHECK(loaded->count == first.count);
+    const auto second = offsets::ensure(cache, hash, offsets::Fetcher{}, now + 60);
+    CHECK(second.ok && second.from_cache);
+    CHECK(second.count == first.count);
     fs::remove_all(dir, code);
 }
 #endif

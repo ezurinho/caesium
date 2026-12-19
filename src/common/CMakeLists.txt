@@ -31,6 +31,7 @@ add_library(caesium-common STATIC
     queue_history.cpp
     scripthub.cpp
     sunc.cpp
+    offsets_feed.cpp
     luau_format.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)

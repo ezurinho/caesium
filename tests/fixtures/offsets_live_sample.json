@@ -1,0 +1,28 @@
+{
+ "Source": "rbxoffsets",
+ "Roblox Version": "version-c1f9d027352b4852",
+ "Client Version": "0.751.0.7511602",
+ "Total Offsets": 1521,
+ "Offsets": {
+  "AccessoryDescription": {
+   "AssetId": 168,
+   "IsLayered": 224,
+   "Order": 216,
+   "Position": 176,
+   "Puffiness": 220,
+   "Rotation": 188,
+   "Scale": 200
+  },
+  "Accoutrement": {
+   "AttachmentPoint": 160,
+   "BackendAccoutrementState": 208
+  },
+  "AdPlacement": {
+   "PlacementId": 280,
+   "Visible": 292
+  },
+  "AdPortal": {
+   "PortalVersion": 192
+  }
+ }
+}

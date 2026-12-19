@@ -1,8 +1,11 @@
 #include "core/player_bridge.hpp"
 
 #include "common/json.hpp"
+#include "common/offsets_feed.hpp"
 #include "common/paths.hpp"
 #include "common/signature.hpp"
+
+#include <ctime>
 
 #include <windows.h>
 #include <psapi.h>
@@ -75,6 +78,24 @@ bool PlayerBridge::initialize(std::string& error) {
     base_ = reinterpret_cast<uintptr_t>(info.lpBaseOfDll);
     size_ = info.SizeOfImage;
     module_found_ = true;
+
+    // Offsets must match the build that is running right now. The hash comes from
+    // the client's own folder (Host exe sits in Versions\version-<hash>\); when
+    // the host path does not carry it, the newest installed build is used. A build
+    // without published offsets is refused instead of running with older numbers.
+    wchar_t host_path[MAX_PATH * 2] = {};
+    const DWORD host_size = GetModuleFileNameW(
+        nullptr, host_path, static_cast<DWORD>(sizeof(host_path) / sizeof(host_path[0])));
+    std::string hash = offsets::version_from_path(std::wstring(host_size ? host_path : L""));
+    if (hash.empty()) hash = offsets::newest_installed_hash(offsets::default_versions_root());
+    const offsets::EnsureResult live = offsets::ensure(
+        offsets::default_cache_path(hash), hash, offsets::win_http_fetch(),
+        static_cast<long long>(std::time(nullptr)));
+    offsets_status_ = live.status;
+    if (!live.ok) {
+        error = live.error + " - not attaching";
+        return false;
+    }
 
     const std::wstring config_path =
         paths::join(paths::module_directory(nullptr), L"caesium-signatures.json");
@@ -188,6 +209,7 @@ std::string PlayerBridge::describe() const {
     root["base"] = static_cast<double>(base_);
     root["size"] = static_cast<double>(size_);
     if (!config_error_.empty()) root["config_error"] = config_error_;
+    if (!offsets_status_.empty()) root["offsets"] = offsets_status_;
     json::Value symbols = json::Value::array();
     for (const auto& symbol : symbols_) {
         json::Value entry = json::Value::object();
