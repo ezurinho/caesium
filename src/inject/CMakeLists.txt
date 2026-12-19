@@ -1,3 +1,3 @@
-add_library(caesium-inject STATIC inject.cpp)
+add_library(caesium-inject STATIC inject.cpp pe_map.cpp manual_map.cpp)
 target_include_directories(caesium-inject PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(caesium-inject PUBLIC psapi)

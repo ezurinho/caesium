@@ -1,0 +1,353 @@
+#include "harness.hpp"
+
+#include "common/frame.hpp"
+#include "common/json.hpp"
+#include "common/pipe.hpp"
+#include "inject/inject.hpp"
+#include "inject/manual_map.hpp"
+#include "inject/pe_map.hpp"
+
+#include <windows.h>
+
+#include <chrono>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace cae;
+namespace pe = cae::inject::pe;
+
+namespace {
+
+void w16(std::vector<uint8_t>& b, size_t at, uint16_t v) {
+    b[at] = static_cast<uint8_t>(v & 0xff);
+    b[at + 1] = static_cast<uint8_t>(v >> 8);
+}
+void w32(std::vector<uint8_t>& b, size_t at, uint32_t v) {
+    for (int i = 0; i < 4; ++i) b[at + i] = static_cast<uint8_t>((v >> (8 * i)) & 0xff);
+}
+void w64(std::vector<uint8_t>& b, size_t at, uint64_t v) {
+    for (int i = 0; i < 8; ++i) b[at + i] = static_cast<uint8_t>((v >> (8 * i)) & 0xff);
+}
+
+// Minimal PE32+ image: one .text section (RVA 0x1000, raw 0x400), optional
+// extra directory data placed at RVA 0x2000 inside that section.
+std::vector<uint8_t> make_pe(uint32_t size_of_image, std::vector<pe::DataDir> dirs = {}) {
+    std::vector<uint8_t> b(0x600, 0);
+    b[0] = 'M';
+    b[1] = 'Z';
+    w32(b, 0x3c, 0x80);
+    const size_t nt = 0x80;
+    std::memcpy(&b[nt], "PE\0\0", 4);
+    w16(b, nt + 4, 0x8664);
+    w16(b, nt + 6, 1);
+    w16(b, nt + 20, 240);
+    w16(b, nt + 22, 0x2022);
+    const size_t opt = nt + 24;
+    w16(b, opt, 0x20b);
+    w32(b, opt + 16, 0x1000);       // entry
+    w64(b, opt + 24, 0x180000000);  // image base
+    w32(b, opt + 32, 0x1000);       // section alignment
+    w32(b, opt + 36, 0x200);        // file alignment
+    w32(b, opt + 56, size_of_image);
+    w32(b, opt + 60, 0x400);
+    w32(b, opt + 108, 16);
+    for (size_t i = 0; i < dirs.size() && i < 16; ++i) {
+        w32(b, opt + 112 + i * 8, dirs[i].rva);
+        w32(b, opt + 116 + i * 8, dirs[i].size);
+    }
+    const size_t sec = opt + 240;
+    std::memcpy(&b[sec], ".text\0\0\0", 8);
+    w32(b, sec + 8, 0x1000);   // virtual size
+    w32(b, sec + 12, 0x1000);  // virtual address
+    w32(b, sec + 16, 0x200);   // raw size
+    w32(b, sec + 20, 0x400);   // raw offset
+    w32(b, sec + 36, 0x60000020);
+    return b;
+}
+
+}  // namespace
+
+TEST(pe_parse_layout_and_relocate_dir64) {
+    std::vector<uint8_t> pe = make_pe(0x3000, {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}, {0x1180, 12}});
+    // Relocation block at RVA 0x1180 (raw 0x400 + 0x180) inside .text.
+    const size_t rel = 0x400 + (0x1180 - 0x1000);
+    // One DIR64 entry at page 0x1000 offset 0x10, one padding entry, then a
+    // terminating zero-size block is not required if the directory ends there.
+    w32(pe, rel, 0x1000);
+    w32(pe, rel + 4, 12);
+    w16(pe, rel + 8, 0xA010);  // DIR64 | 0x10
+    w16(pe, rel + 10, 0x0000);
+    const size_t slot = 0x400 + (0x1010 - 0x1000);  // raw .text offset of RVA 0x1010
+    w64(pe, slot, 0x180000000ull + 0x1234);
+
+    pe::Image info;
+    std::string error;
+    CHECK(pe::parse(pe.data(), pe.size(), info, error));
+    CHECK(error.empty());
+    CHECK(info.machine == 0x8664);
+    CHECK(info.size_of_image == 0x3000);
+    CHECK(info.sections.size() == 1);
+    std::vector<uint8_t> image;
+    CHECK(pe::layout(pe.data(), pe.size(), info, image, error));
+    CHECK(pe::rd64(image.data() + 0x1010) == 0x180001234ull);
+
+    int fixed = 0;
+    CHECK(pe::relocate(image, info, 0x200000000ull, fixed, error));
+    CHECK(fixed == 1);
+    CHECK(pe::rd64(image.data() + 0x1010) == 0x200001234ull);
+
+    // Mapped at its preferred base: delta zero, value unchanged.
+    std::vector<uint8_t> same;
+    CHECK(pe::layout(pe.data(), pe.size(), info, same, error));
+    CHECK(pe::relocate(same, info, 0x180000000ull, fixed, error));
+    CHECK(pe::rd64(same.data() + 0x1010) == 0x180001234ull);
+
+    // A non-DIR64 entry fails closed.
+    std::vector<uint8_t> bad;
+    CHECK(pe::layout(pe.data(), pe.size(), info, bad, error));
+    w16(pe, rel + 8, 0x3010);  // HIGHLOW
+    pe::Image info2;
+    CHECK(pe::parse(pe.data(), pe.size(), info2, error));
+    CHECK(pe::layout(pe.data(), pe.size(), info2, bad, error));
+    CHECK(!pe::relocate(bad, info2, 0x200000000ull, fixed, error));
+    CHECK(error.find("unsupported relocation") != std::string::npos);
+}
+
+TEST(pe_rejects_non_x64_and_out_of_range) {
+    std::vector<uint8_t> pe = make_pe(0x3000);
+    pe::Image info;
+    std::string error;
+    std::vector<uint8_t> arm = pe;
+    w16(arm, 0x80 + 4, 0xaa64);
+    CHECK(!pe::parse(arm.data(), arm.size(), info, error));
+    CHECK(error.find("not an x64") != std::string::npos);
+
+    std::vector<uint8_t> tiny = {0x4d, 0x5a};
+    CHECK(!pe::parse(tiny.data(), tiny.size(), info, error));
+
+    std::vector<uint8_t> huge = pe;
+    w32(huge, 0x80 + 24 + 56, 0x7fffffff);  // SizeOfImage absurd
+    CHECK(!pe::parse(huge.data(), huge.size(), info, error));
+
+    std::vector<uint8_t> overlap = make_pe(0x3000);
+    // Second section overlapping .text.
+    w16(overlap, 0x80 + 6, 2);
+    const size_t sec2 = 0x80 + 24 + 240 + 40;
+    std::memcpy(&overlap[sec2], ".data\0\0\0", 8);
+    w32(overlap, sec2 + 8, 0x1000);
+    w32(overlap, sec2 + 12, 0x1800);
+    w32(overlap, sec2 + 16, 0);
+    w32(overlap, sec2 + 20, 0);
+    CHECK(!pe::parse(overlap.data(), overlap.size(), info, error));
+    CHECK(error.find("overlap") != std::string::npos);
+}
+
+TEST(pe_collects_and_resolves_imports_by_name_and_ordinal) {
+    // Import directory at RVA 0x2000 (raw 0x1400? .text raw is only 0x200 ->
+    // RVA 0x2000 maps to raw 0x400 + 0x1000 = 0x1400, so grow the file).
+    std::vector<uint8_t> pe = make_pe(0x3000, {{0, 0}, {0x1040, 40}});
+    // Inside .text (RVA 0x1000..0x1200): descriptor 0x1040, OFT 0x1080,
+    // FT 0x10a0, name 0x10c0, hint/name 0x10e0.
+    const size_t imp = 0x400 + (0x1040 - 0x1000);
+    w32(pe, imp + 0, 0x1080);
+    w32(pe, imp + 12, 0x10c0);
+    w32(pe, imp + 16, 0x10a0);
+    const size_t oft = 0x400 + (0x1080 - 0x1000);
+    const size_t ft = 0x400 + (0x10a0 - 0x1000);
+    const size_t dll = 0x400 + (0x10c0 - 0x1000);
+    std::memcpy(&pe[dll], "KERNEL32.dll", 13);
+    const size_t hiname = 0x400 + (0x10e0 - 0x1000);
+    w16(pe, hiname, 0);
+    std::memcpy(&pe[hiname + 2], "ExitProcess", 12);
+    w64(pe, oft, 0x10e0);                         // by name
+    w64(pe, oft + 8, 0x8000000000000007ull);      // ordinal 7
+    w64(pe, oft + 16, 0);
+    w64(pe, ft, 0x10e0);
+    w64(pe, ft + 8, 0x8000000000000007ull);
+    w64(pe, ft + 16, 0);
+
+    pe::Image info;
+    std::string error;
+    CHECK(pe::parse(pe.data(), pe.size(), info, error));
+    std::vector<uint8_t> image;
+    CHECK(pe::layout(pe.data(), pe.size(), info, image, error));
+    std::vector<pe::ImportRef> refs;
+    CHECK(pe::collect_imports(image, info, refs, error));
+    CHECK(refs.size() == 2);
+    CHECK(refs[0].module == "KERNEL32.dll");
+    CHECK(refs[0].name == "ExitProcess");
+    CHECK(!refs[0].by_ordinal);
+    CHECK(refs[0].iat_rva == 0x10a0);
+    CHECK(refs[1].by_ordinal);
+    CHECK(refs[1].ordinal == 7);
+    CHECK(refs[1].iat_rva == 0x10a8);
+
+    struct Ctx {
+        int calls = 0;
+        bool fail = false;
+    } ctx;
+    const auto resolver = [](void* raw, const std::string& module, const std::string& name,
+                             bool by_ordinal, uint16_t ordinal) -> uint64_t {
+        auto* c = static_cast<Ctx*>(raw);
+        ++c->calls;
+        if (c->fail) return 0;
+        if (module != "KERNEL32.dll") return 0;
+        if (by_ordinal) return 0x1000 + ordinal;
+        if (name == "ExitProcess") return 0x7ff000001234ull;
+        return 0;
+    };
+    CHECK(pe::resolve_imports(image, refs, resolver, &ctx, error));
+    CHECK(ctx.calls == 2);
+    CHECK(pe::rd64(image.data() + 0x10a0) == 0x7ff000001234ull);
+    CHECK(pe::rd64(image.data() + 0x10a8) == 0x1007);
+
+    ctx.fail = true;
+    CHECK(!pe::resolve_imports(image, refs, resolver, &ctx, error));
+    CHECK(error.find("KERNEL32.dll") != std::string::npos);
+}
+
+TEST(real_core_dll_parses_and_lists_its_imports) {
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring path(directory);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    path += L"caesium-core.dll";
+    std::ifstream file(path, std::ios::binary);
+    CHECK(file.good());
+    if (!file) return;
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    CHECK(data.size() > 100000);
+    pe::Image info;
+    std::string error;
+    CHECK(pe::parse(data.data(), data.size(), info, error));
+    CHECK(error.empty());
+    std::vector<uint8_t> image;
+    CHECK(pe::layout(data.data(), data.size(), info, image, error));
+    std::vector<pe::ImportRef> refs;
+    CHECK(pe::collect_imports(image, info, refs, error));
+    CHECK(refs.size() > 50);
+    int fixed = 0;
+    CHECK(pe::relocate(image, info, info.image_base + 0x100000ull, fixed, error));
+    CHECK(fixed > 0);
+    CHECK(error.empty());
+}
+
+namespace {
+
+struct ManualProcess {
+    HANDLE handle = nullptr;
+    DWORD pid = 0;
+    ~ManualProcess() {
+        if (handle) {
+            TerminateProcess(handle, 0);
+            WaitForSingleObject(handle, 5000);
+            CloseHandle(handle);
+        }
+    }
+};
+
+ManualProcess launch_inject_target() {
+    ManualProcess process;
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring path(directory);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    path += L"inject-target.exe";
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
+    PROCESS_INFORMATION created{};
+    std::wstring command = L"\"" + path + L"\"";
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &info, &created)) {
+        return process;
+    }
+    process.handle = created.hProcess;
+    process.pid = created.dwProcessId;
+    CloseHandle(created.hThread);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    return process;
+}
+
+std::wstring core_file() {
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring path(directory);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    path += L"caesium-core.dll";
+    return path;
+}
+
+}  // namespace
+
+TEST(manual_map_injects_the_core_and_serves_the_pipe) {
+    ManualProcess target = launch_inject_target();
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, core_file(), error);
+    if (!mapped) std::fprintf(stderr, "manual map error: %s\n", error.c_str());
+    CHECK(mapped);
+    if (!mapped) return;
+    // By design the module has no loader entry: module_loaded must be false.
+    std::string module_error;
+    CHECK(!inject::module_loaded(target.pid, core_file(), module_error));
+
+    const std::wstring name = pipe::name_for(L"workspace", target.pid);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 120 && !pipe::valid(pipe); ++attempt) {
+        DWORD connect_error = 0;
+        pipe = pipe::connect(name, 250, &connect_error);
+        if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(pipe::valid(pipe));
+    if (!pipe::valid(pipe)) return;
+
+    proto::Reader reader;
+    std::vector<char> buffer(8192);
+    std::string read_error;
+    bool got_hello = false;
+    bool got_result = false;
+    bool printed = false;
+    json::Value result;
+    CHECK(pipe::write_all(pipe, proto::encode(proto::MessageType::Execute, "print('manual map hello')")));
+    const auto deadline = GetTickCount64() + 8000;
+    while (GetTickCount64() < deadline && !got_result) {
+        DWORD available = 0;
+        if (PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
+            DWORD read = 0;
+            if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) break;
+            CHECK(reader.feed(buffer.data(), read, read_error));
+            while (const auto frame = reader.next()) {
+                if (frame->type == proto::MessageType::Hello) got_hello = true;
+                if (frame->type == proto::MessageType::Log) {
+                    std::string parse_error;
+                    const auto body = json::parse(frame->body, parse_error);
+                    if (body && body->find("text") && body->find("text")->as_string() == "manual map hello") {
+                        printed = true;
+                    }
+                }
+                if (frame->type == proto::MessageType::Result) {
+                    std::string parse_error;
+                    const auto body = json::parse(frame->body, parse_error);
+                    if (body) result = *body;
+                    got_result = true;
+                }
+            }
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    CHECK(got_hello);
+    CHECK(got_result);
+    CHECK(result.find("ok") && result.find("ok")->as_bool());
+    CHECK(printed);
+    pipe::write_all(pipe, proto::encode(proto::MessageType::Shutdown, ""));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    pipe::close(pipe);
+}

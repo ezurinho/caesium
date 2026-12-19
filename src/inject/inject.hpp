@@ -189,10 +189,13 @@ std::string last_error_hint(const char* step, unsigned long code);
 // say why, so the workspace can explain the problem instead of an empty list.
 std::vector<Target> find_roblox();
 
-// Standard LoadLibraryW remote thread. The DLL path must be absolute and the
-// caller needs PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE
-// on the target. Returns false with a readable error on any failed step and
-// releases every handle it opened.
+// Standard LoadLibraryW remote thread, then manual mapping when the client
+// unloads the loaded module immediately (Hyperion) or when
+// CAESIUM_INJECT_MODE=manual. The DLL path must be absolute and the caller
+// needs PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE on the
+// target. Returns false with a readable error on any failed step and releases
+// every handle it opened. A manually mapped core is not listed by
+// module_loaded (no loader entry by design).
 bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error);
 
 bool module_loaded(uint32_t pid, const std::wstring& dll_path, std::string& error);

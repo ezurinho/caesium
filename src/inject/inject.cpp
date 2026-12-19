@@ -1,6 +1,7 @@
 #include "inject/inject.hpp"
 
 #include "common/paths.hpp"
+#include "inject/manual_map.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -689,6 +690,18 @@ static bool inject_once(uint32_t pid, const std::wstring& dll_path, std::string&
 }
 
 bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
+    // CAESIUM_INJECT_MODE=manual maps the DLL without LoadLibrary first: the
+    // only path that does not leave a loader entry for the anti-tamper to
+    // unload. A manually mapped core is not listed by module_loaded.
+    if (manual_map_forced() && manual_map_allowed()) {
+        std::string manual_error;
+        if (manual_inject(pid, dll_path, manual_error)) {
+            error.clear();
+            return true;
+        }
+        error = "manual map failed: " + manual_error;
+        return false;
+    }
     // Hyperion (the client's anti-tamper) often unloads a just-loaded module or
     // kills the remote LoadLibrary thread while the game is still warming up.
     // A second try a moment later is the cheapest recovery; access denied and a
@@ -708,6 +721,18 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
             attempt_error.find("OpenProcess failed") != std::string::npos;
         if (!retryable) break;
         Sleep(250);
+    }
+    // The client accepted the module and threw it away: LoadLibraryW is
+    // watched. Map the image by hand instead, with no loader entry.
+    if (manual_map_allowed() &&
+        last_error.find("the DLL was accepted then unloaded immediately") != std::string::npos) {
+        std::string manual_error;
+        if (manual_inject(pid, dll_path, manual_error)) {
+            error.clear();
+            return true;
+        }
+        error = last_error + "; manual map failed: " + manual_error;
+        return false;
     }
     error = last_error;
     return false;

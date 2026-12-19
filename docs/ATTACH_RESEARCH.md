@@ -89,9 +89,22 @@ children walk is capped at 8192 entries. A null FakeDataModel reads as
 - Calling Roblox's script context from the injected module is not implemented;
   `PlayerBridge::execute` still refuses with a clear message. sUNC in a real
   game cannot pass until that exists.
-- A manual-mapping injector (map the DLL into the target without
-  `LoadLibraryW`, resolve imports/relocations ourselves, run an entry stub) is
-  the next real step for protected builds; it was not written in this pass.
+- Manual mapping is now implemented (`src/inject/pe_map.*`,
+  `src/inject/manual_map.*`): PE32+ headers/sections are laid out by hand,
+  DIR64 relocations applied to the real base, imports resolved against the
+  target (every imported DLL is loaded in the target through a remote
+  `LoadLibraryW` stub first, so CRT DLLs missing from a small host process are
+  present; a differing ASLR base is corrected by the base delta), TLS callbacks
+  run before `DllMain(base, DLL_PROCESS_ATTACH, nullptr)`. The mapped module has
+  no loader entry (`module_loaded` is false by design). Policy:
+  `CAESIUM_INJECT_MODE=manual` forces it; the auto path tries `LoadLibraryW`
+  first and switches to manual mapping only when the client reports "the DLL
+  was accepted then unloaded immediately" (Hyperion); `loadlibrary` disables it.
+  `test-inject` proves a manual-mapped core answers the pipe and runs a script
+  in `inject-target.exe` (a host that does not even have MSVCP140 loaded), plus
+  unit tests for PE parsing, relocations, imports and fail-closed cases. The
+  core still has no `__declspec(thread)` variables of its own; a module with
+  TLS data would need loader TLS registration (not implemented).
 - The offsets table also has `Workspace.CurrentCamera`, `Parent` and
   `CurrentCamera` values loaded but not yet consumed.
 - None of this was exercised against a live Roblox client in this session.

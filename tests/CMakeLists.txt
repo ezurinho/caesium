@@ -15,7 +15,7 @@ if(TARGET caesium-core)
 endif()
 
 if(TARGET caesium-inject)
-    add_executable(test-inject main.cpp test_inject.cpp)
+    add_executable(test-inject main.cpp test_inject.cpp test_manual_map.cpp)
     target_link_libraries(test-inject PRIVATE caesium-common caesium-inject)
     add_dependencies(test-inject caesium-core)
     add_executable(inject-target inject_target.cpp)
