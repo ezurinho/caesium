@@ -289,6 +289,8 @@ TEST(manual_map_injects_the_core_and_serves_the_pipe) {
     ManualProcess target = launch_inject_target();
     CHECK(target.pid != 0);
     if (target.pid == 0) return;
+    // Print how every import resolved (stderr shows up in ctest --output-on-failure).
+    SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
     std::string error;
     const bool mapped = inject::manual_inject(target.pid, core_file(), error);
     if (!mapped) std::fprintf(stderr, "manual map error: %s\n", error.c_str());
@@ -306,7 +308,14 @@ TEST(manual_map_injects_the_core_and_serves_the_pipe) {
         if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     CHECK(pipe::valid(pipe));
-    if (!pipe::valid(pipe)) return;
+    if (!pipe::valid(pipe)) {
+        DWORD code = 0;
+        const bool alive = GetExitCodeProcess(target.handle, &code) && code == STILL_ACTIVE;
+        std::fprintf(stderr, "pipe never appeared: target_alive=%d exit_code=%lu
+", alive ? 1 : 0,
+                     static_cast<unsigned long>(code));
+        return;
+    }
 
     proto::Reader reader;
     std::vector<char> buffer(8192);

@@ -255,6 +255,13 @@ bool ensure_remote_module(ImportContext& ctx, const std::string& module, HMODULE
 void note_trace(ImportContext& ctx, const std::string& module, const std::string& line) {
     if (!ctx.reported.insert(module).second) return;
     if (ctx.trace.size() < 12) ctx.trace.push_back(line);
+    // Opt-in diagnostics: CAESIUM_MAP_TRACE=1 prints how each module resolved.
+    static const bool trace_on = [] {
+        char value[8] = {};
+        const DWORD n = GetEnvironmentVariableA("CAESIUM_MAP_TRACE", value, sizeof(value));
+        return n > 0 && value[0] == '1';
+    }();
+    if (trace_on) std::fprintf(stderr, "[map] %s\n", line.c_str());
 }
 
 uint64_t write_import_stub(ImportContext& ctx, const std::string& module, const std::string& name,
