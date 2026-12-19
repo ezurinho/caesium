@@ -15,7 +15,10 @@ namespace cae::inject {
 // Bounded: PE size, section count and import counts are capped, unsupported
 // relocation types and unresolved imports fail closed with a readable error.
 // A manually mapped module is not visible to module_loaded().
-bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error);
+// `mapped_base_out` (optional) receives the remote base of the mapped image so
+// the caller can check afterwards that the anti-tamper did not wipe it.
+bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error,
+                   uint64_t* mapped_base_out = nullptr);
 
 // True when manual mapping is allowed for this process. Reads
 // CAESIUM_INJECT_MODE: "loadlibrary" disables it, "manual" forces it,

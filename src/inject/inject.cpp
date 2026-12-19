@@ -1,6 +1,7 @@
 #include "inject/inject.hpp"
 
 #include "common/paths.hpp"
+#include "inject/hyperion_guard.hpp"
 #include "inject/manual_map.hpp"
 
 #include <windows.h>
@@ -8,6 +9,7 @@
 #include <tlhelp32.h>
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 
 namespace cae::inject {
@@ -286,6 +288,8 @@ bool is_retryable_inject_error(const std::string& error) {
            error.find("CreateRemoteThread failed") != std::string::npos ||
            error.find("LoadLibraryW timed out") != std::string::npos ||
            error.find("LoadLibraryW returned NULL") != std::string::npos ||
+           error.find("the DLL was accepted then unloaded immediately") != std::string::npos ||
+           error.find("NO_ACCESS") != std::string::npos ||
            error.find("WaitForSingleObject failed") != std::string::npos ||
            error.find("VirtualAllocEx failed") != std::string::npos ||
            error.find("WriteProcessMemory failed") != std::string::npos;
@@ -689,31 +693,22 @@ static bool inject_once(uint32_t pid, const std::wstring& dll_path, std::string&
     return ok;
 }
 
-bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
-    // CAESIUM_INJECT_MODE=manual maps the DLL without LoadLibrary first: the
-    // only path that does not leave a loader entry for the anti-tamper to
-    // unload. A manually mapped core is not listed by module_loaded.
-    if (manual_map_forced() && manual_map_allowed()) {
-        std::string manual_error;
-        if (manual_inject(pid, dll_path, manual_error)) {
-            error.clear();
-            return true;
-        }
-        error = "manual map failed: " + manual_error;
-        return false;
-    }
-    // Hyperion (the client's anti-tamper) often unloads a just-loaded module or
-    // kills the remote LoadLibrary thread while the game is still warming up.
-    // A second try a moment later is the cheapest recovery; access denied and a
-    // missing DLL are final and are not retried here.
-    std::string last_error;
+namespace {
+
+std::string inject_mode_env() {
+    char value[64] = {};
+    const DWORD n = GetEnvironmentVariableA("CAESIUM_INJECT_MODE", value, sizeof(value));
+    if (n == 0 || n >= sizeof(value)) return {};
+    return std::string(value, n);
+}
+
+// LoadLibrary path with the small retry loop for the Hyperion unload race.
+std::string try_load_library(uint32_t pid, const std::wstring& dll_path) {
+    std::string last;
     for (int attempt = 0; attempt < 3; ++attempt) {
         std::string attempt_error;
-        if (inject_once(pid, dll_path, attempt_error)) {
-            error.clear();
-            return true;
-        }
-        last_error = attempt_error;
+        if (inject_once(pid, dll_path, attempt_error)) return {};
+        last = attempt_error;
         const bool retryable =
             attempt_error.find("the DLL was accepted then unloaded immediately") != std::string::npos ||
             attempt_error.find("CreateRemoteThread failed") != std::string::npos ||
@@ -722,17 +717,88 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
         if (!retryable) break;
         Sleep(250);
     }
-    // The client accepted the module and threw it away: LoadLibraryW is
-    // watched. Map the image by hand instead, with no loader entry.
-    if (manual_map_allowed() &&
-        last_error.find("the DLL was accepted then unloaded immediately") != std::string::npos) {
+    return last;
+}
+
+}  // namespace
+
+bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
+    if (pid == 0 || pid == GetCurrentProcessId()) {
+        error = "refusing to inject into pid 0 or the workspace itself";
+        return false;
+    }
+    if (dll_path.empty() || !std::filesystem::path(dll_path).is_absolute()) {
+        error = "the DLL path must be absolute";
+        return false;
+    }
+    if (GetFileAttributesW(dll_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = "the DLL does not exist: " + wide_to_utf8(dll_path);
+        return false;
+    }
+    std::string module_error;
+    if (module_loaded(pid, dll_path, module_error)) {
+        error = "the core is already loaded in the target";
+        return false;
+    }
+
+    // Strategy chain from CAESIUM_INJECT_MODE. Auto: LoadLibraryW (with the
+    // unload retry), then manual map, then manual map with the client's
+    // anti-tamper threads paused (the Charon/thorioum race). Every strategy
+    // maps the same core; the first one that survives wins.
+    const std::vector<InjectStrategy> chain = inject_strategy_chain(inject_mode_env());
+    std::string last_error;
+    for (const InjectStrategy strategy : chain) {
+        if (strategy == InjectStrategy::LoadLibraryThread) {
+            const std::string load_error = try_load_library(pid, dll_path);
+            if (load_error.empty()) {
+                error.clear();
+                return true;
+            }
+            last_error = load_error;
+            // Access denied / missing file fail the same way for every later
+            // strategy: stop with the readable hint instead of repeating it.
+            if (load_error.find("access denied") != std::string::npos ||
+                load_error.find("does not exist") != std::string::npos) {
+                error = last_error;
+                return false;
+            }
+            continue;
+        }
+        SuspendedThreads paused;
+        if (strategy == InjectStrategy::ManualMapPaused) {
+            paused = suspend_watcher_threads(pid);
+        }
+        uint64_t base = 0;
         std::string manual_error;
-        if (manual_inject(pid, dll_path, manual_error)) {
+        bool ok = manual_inject(pid, dll_path, manual_error, &base);
+        if (ok) {
+            // Hyperion hashes executable pages and turns non-whitelisted ones
+            // to PAGE_NOACCESS (thorioum.net/blog/robloxhyp1). Give it a
+            // moment after DllMain and verify the image is still readable; a
+            // wiped page is a failure with a precise reason, not a success.
+            Sleep(strategy == InjectStrategy::ManualMapPaused ? 60 : 180);
+            uint32_t protect = 0;
+            if (!image_still_readable(pid, base, &protect)) {
+                char code[32] = {};
+                std::snprintf(code, sizeof(code), "0x%03x", protect);
+                manual_error = std::string("the mapped image was marked NO_ACCESS by the game after DllMain (guard ") +
+                               code + ", Hyperion page guard)";
+                ok = false;
+            }
+        }
+        resume_watcher_threads(paused);
+        if (ok) {
             error.clear();
             return true;
         }
-        error = last_error + "; manual map failed: " + manual_error;
-        return false;
+        last_error = std::string("manual map (") + strategy_name(strategy) + ") failed: " + manual_error;
+        // A hard manual-map error (bad file, unsupported PE, refused pid) is
+        // not fixed by pausing watcher threads; stop there.
+        if (manual_error.find("NO_ACCESS") == std::string::npos &&
+            manual_error.find("unloaded") == std::string::npos &&
+            strategy == InjectStrategy::ManualMapImage) {
+            break;
+        }
     }
     error = last_error;
     return false;

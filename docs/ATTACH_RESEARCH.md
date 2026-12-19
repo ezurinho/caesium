@@ -118,3 +118,22 @@ children walk is capped at 8192 entries. A null FakeDataModel reads as
 - https://nexusguard.fr/en/guides/detection-executor-roblox
 - https://yub-x.org/changelog.html
 - https://rbxoffsets.com/api/v1/windows/offsets/version-c1f9d027352b4852/json
+
+## 6. Update 2026-12-19: Hyperion guard helpers (0.44.0)
+
+See `docs/AC_RESEARCH.md` for the full research. Added:
+
+- `src/inject/hyperion_guard.*`: memory scan (`VirtualQueryEx`, counts private
+  executable, `NO_ACCESS` and guard regions), post-map check that the mapped
+  image was not turned `NO_ACCESS` by the game, and watcher-thread pause
+  (threads starting inside `RobloxPlayerBeta.dll`/Hyperion are suspended
+  during the map, resumed after).
+- `inject()` now runs a strategy chain from `CAESIUM_INJECT_MODE`: auto =
+  LoadLibraryW -> manual map -> manual map with watchers paused;
+  `manual-suspend` runs only the paused manual map. A wiped image fails with
+  `the mapped image was marked NO_ACCESS by the game after DllMain (guard
+  0x001, Hyperion page guard)`; `is_retryable_inject_error` retries it.
+- `tests/test_hyperion_guard.cpp` (5 tests): classification, summary line,
+  watcher module names, strategy chain, live scan + guard refusal.
+- Still not done: script context (`luau_load`/`lua_pcall` anchors, senator
+  pattern), PoolParty `TP_DIRECT` trigger, kernel work.

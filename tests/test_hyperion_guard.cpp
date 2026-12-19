@@ -1,0 +1,123 @@
+#include "harness.hpp"
+
+#include "inject/hyperion_guard.hpp"
+
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+using namespace cae;
+
+namespace {
+cae::inject::RegionFacts region(uint32_t protect, uint32_t type, uint64_t size = 0x1000) {
+    cae::inject::RegionFacts facts;
+    facts.base = 0x10000;
+    facts.size = size;
+    facts.protect = protect;
+    facts.type = type;
+    return facts;
+}
+}  // namespace
+
+TEST(hyperion_region_classification) {
+    using namespace cae::inject;
+    CHECK(classify_region(region(0x20, kMemImage, 0x10000)) == RegionKind::Image);
+    CHECK(classify_region(region(0x40, kMemPrivate)) == RegionKind::PrivateExec);
+    CHECK(classify_region(region(0x04, kMemPrivate)) == RegionKind::PrivateReadWrite);
+    CHECK(classify_region(region(0x02, kMemMapped)) == RegionKind::MappedData);
+    // Hyperion turns a detected page to PAGE_NOACCESS (MEM_PRIVATE): NoAccess.
+    CHECK(classify_region(region(kProtNoAccess, kMemPrivate)) == RegionKind::NoAccess);
+    // PAGE_NOACCESS with type 0 is plain free memory, not a guard.
+    CHECK(classify_region(region(kProtNoAccess, 0)) == RegionKind::Free);
+    CHECK(classify_region(region(0x04 | kProtGuard, kMemPrivate)) == RegionKind::GuardPage);
+    CHECK(classify_region(region(0x20, kMemImage, 0)) == RegionKind::Free);
+}
+
+TEST(hyperion_scan_summary_line) {
+    using namespace cae::inject;
+    ScanSummary summary;
+    add_region(summary, region(0x20, kMemImage, 0x20000));
+    add_region(summary, region(0x40, kMemPrivate));
+    add_region(summary, region(0x04 | kProtGuard, kMemPrivate));
+    add_region(summary, region(kProtNoAccess, kMemPrivate));
+    add_region(summary, region(kProtNoAccess, 0, 0x8000));
+    CHECK(summary.regions == 4);
+    CHECK(summary.images == 1);
+    CHECK(summary.private_exec == 1);
+    CHECK(summary.exec_bytes == 0x1000);
+    CHECK(summary.guard_pages == 1);
+    CHECK(summary.no_access == 1);
+    CHECK(summary.guard_bytes == 0x2000);
+    const std::string line = scan_line(summary);
+    CHECK(line.find("4 regions") != std::string::npos);
+    CHECK(line.find("1 private exec (4 KB)") != std::string::npos);
+    CHECK(line.find("1 no-access") != std::string::npos);
+    CHECK(line.find("1 images") != std::string::npos);
+}
+
+TEST(hyperion_watcher_module_names) {
+    using namespace cae::inject;
+    CHECK(watcher_module_matches(L"C:\\Users\\x\\AppData\\Local\\Roblox\\Versions\\version-c1f9d027352b4852\\RobloxPlayerBeta.dll"));
+    CHECK(watcher_module_matches(L"ROBLOXPLAYERBETA.EXE"));
+    CHECK(watcher_module_matches(L"C:\\x\\Hyperion.dll"));
+    CHECK(!watcher_module_matches(L"C:\\Windows\\System32\\ntdll.dll"));
+    CHECK(!watcher_module_matches(L"C:\\x\\RobloxPlayerBeta.exe.bak"));
+    CHECK(!watcher_module_matches(L""));
+}
+
+TEST(hyperion_strategy_chain) {
+    using namespace cae::inject;
+    using S = InjectStrategy;
+    auto auto_chain = inject_strategy_chain("");
+    CHECK(auto_chain.size() == 3);
+    CHECK(auto_chain[0] == S::LoadLibraryThread);
+    CHECK(auto_chain[1] == S::ManualMapImage);
+    CHECK(auto_chain[2] == S::ManualMapPaused);
+    CHECK(inject_strategy_chain("auto") == auto_chain);
+    CHECK(inject_strategy_chain("nonsense") == auto_chain);
+    const auto load = inject_strategy_chain("loadlibrary");
+    CHECK(load.size() == 1 && load[0] == S::LoadLibraryThread);
+    const auto manual = inject_strategy_chain("manual");
+    CHECK(manual.size() == 1 && manual[0] == S::ManualMapImage);
+    const auto manual_suspend = inject_strategy_chain("  Manual-Suspend ");
+    CHECK(manual_suspend.size() == 1 && manual_suspend[0] == S::ManualMapPaused);
+    CHECK(std::string(strategy_name(S::LoadLibraryThread)) == "loadlibrary");
+    CHECK(std::string(strategy_name(S::ManualMapImage)) == "manual");
+    CHECK(std::string(strategy_name(S::ManualMapPaused)) == "manual-suspend");
+}
+
+TEST(hyperion_memory_scan_and_guard_check) {
+    using namespace cae::inject;
+    // A private executable page of our own shows up as private exec.
+    void* page = VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    CHECK(page != nullptr);
+    const ScanSummary before = scan_process_memory(GetCurrentProcessId());
+    CHECK(before.regions > 0);
+    CHECK(before.private_exec >= 1);
+    CHECK(before.images >= 1);
+    CHECK(image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page)));
+
+    // Turn it into the Hyperion wipe state: the guard check must refuse it.
+    DWORD old = 0;
+    CHECK(VirtualProtect(page, 0x1000, PAGE_NOACCESS, &old) != 0);
+    uint32_t protect = 0;
+    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page), &protect));
+    CHECK((protect & 0xffu) == kProtNoAccess);
+    const ScanSummary after = scan_process_memory(GetCurrentProcessId());
+    CHECK(after.no_access >= 1);
+
+    // A freed page and address 0 are never readable.
+    VirtualFree(page, 0, MEM_RELEASE);
+    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page)));
+    CHECK(!image_still_readable(GetCurrentProcessId(), 0));
+
+    // Suspending watchers in a process with no anti-tamper module is a no-op.
+    SuspendedThreads none = suspend_watcher_threads(GetCurrentProcessId());
+    CHECK(none.count == 0);
+    CHECK(none.handles.empty());
+    SuspendedThreads zero = suspend_watcher_threads(0);
+    CHECK(zero.count == 0);
+    resume_watcher_threads(none);
+    CHECK(none.count == 0);
+}

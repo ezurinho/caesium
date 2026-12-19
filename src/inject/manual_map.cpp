@@ -242,8 +242,10 @@ bool manual_map_forced() {
     return _stricmp(value, "manual") == 0;
 }
 
-bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
+bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error,
+                   uint64_t* mapped_base_out) {
     error.clear();
+    if (mapped_base_out) *mapped_base_out = 0;
     if (pid == 0 || pid == GetCurrentProcessId()) {
         error = "refusing to inject into pid 0 or the workspace itself";
         return false;
@@ -380,6 +382,7 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         release();
         return false;
     }
+    if (mapped_base_out) *mapped_base_out = mapped_base;
     return true;
 }
 
