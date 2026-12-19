@@ -316,6 +316,145 @@ uint64_t target_module_base(ImportContext& ctx, const std::string& module) {
     return base;
 }
 
+// ---------------------------------------------------------------------------
+// Missing system modules: map the DLL from System32 into the target.
+//
+// Hyperion refuses LdrLoadDll for system DLLs, so a module that is not loaded
+// in the target (winhttp, advapi32, ...) cannot be brought in with
+// LoadLibraryW. Instead the PE is mapped here like the main image: parse,
+// layout, relocate, resolve its imports (recursively mapping any other missing
+// module, up to a small depth), write the image, run its DllMain. Exports of a
+// mapped module resolve by RVA from a local instance (base delta), so the
+// mapped DLL behaves like a real loaded module.
+
+uint64_t remote_export(ImportContext& ctx, const std::string& module, const std::string& name,
+                       bool by_ordinal, uint16_t ordinal, int depth);
+
+// Only DLLs whose DllMain is safe to run inside another process are mapped
+// from System32. UI stacks (user32, gdi32, win32u, ole32) can block or attach
+// to the window station in DllMain, so they keep the safe stub path.
+bool is_map_candidate(const std::string& module) {
+    static const char* const kCandidates[] = {
+        "winhttp.dll", "advapi32.dll", "sechost.dll", "rpcrt4.dll", "bcrypt.dll",
+        "bcryptprimitives.dll", "ncrypt.dll", "crypt32.dll", "sspicli.dll", "wintrust.dll",
+    };
+    const std::string name = module_name_lower(module);
+    for (const char* entry : kCandidates) {
+        if (name == entry) return true;
+    }
+    return false;
+}
+
+uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int depth) {
+    const std::string want = module_name_lower(module);
+    if (!is_map_candidate(want)) return 0;
+    auto known = ctx.remote_bases.find(want);
+    if (known != ctx.remote_bases.end()) return known->second;
+    if (depth > 3) return 0;
+    HMODULE local = local_module(ctx, want);
+    if (!local) return 0;
+    wchar_t file_path[MAX_PATH] = {};
+    if (GetModuleFileNameW(local, file_path, MAX_PATH) == 0) return 0;
+    std::vector<uint8_t> file;
+    std::string read_error = read_file(file_path, file);
+    if (!read_error.empty()) return 0;
+    pe::Image info;
+    std::string error;
+    if (!pe::parse(file.data(), file.size(), info, error)) return 0;
+    std::vector<uint8_t> image;
+    if (!pe::layout(file.data(), file.size(), info, image, error)) return 0;
+    std::vector<pe::ImportRef> imports;
+    if (!pe::collect_imports(image, info, imports, error)) return 0;
+    const uint64_t preferred = info.image_base;
+    void* base = VirtualAllocEx(ctx.process, reinterpret_cast<void*>(preferred), info.size_of_image,
+                                MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!base) {
+        base = VirtualAllocEx(ctx.process, nullptr, info.size_of_image, MEM_COMMIT | MEM_RESERVE,
+                              PAGE_EXECUTE_READWRITE);
+    }
+    if (!base) return 0;
+    const uint64_t remote_base = reinterpret_cast<uint64_t>(base);
+    auto release = [&]() { VirtualFreeEx(ctx.process, base, 0, MEM_RELEASE); };
+    int relocated = 0;
+    if (!pe::relocate(image, info, remote_base, relocated, error)) {
+        release();
+        return 0;
+    }
+    struct ChildResolver {
+        ImportContext* ctx = nullptr;
+        int depth = 0;
+    } child{&ctx, depth};
+    const auto resolver = [](void* raw, const std::string& mod, const std::string& name,
+                             bool by_ord, uint16_t ord) -> uint64_t {
+        ChildResolver* self = static_cast<ChildResolver*>(raw);
+        uint64_t address = remote_export(*self->ctx, mod, name, by_ord, ord, self->depth + 1);
+        if (address != 0) return address;
+        if (by_ord) return 0;
+        return write_import_stub(*self->ctx, mod, name, generic_stub_kind(name));
+    };
+    if (!pe::resolve_imports(image, imports, resolver, &child, error)) {
+        release();
+        return 0;
+    }
+    SIZE_T written = 0;
+    if (!WriteProcessMemory(ctx.process, base, image.data(), image.size(), &written) ||
+        written != image.size()) {
+        release();
+        return 0;
+    }
+    FlushInstructionCache(ctx.process, base, image.size());
+    // Run DllMain(base, DLL_PROCESS_ATTACH, nullptr) the same way the main
+    // image is started. A DLL whose DllMain refuses is not usable.
+    if (info.entry_rva != 0) {
+        DWORD exit_code = 0;
+        std::string call_error;
+        if (!remote_call(ctx.process, ctx.stub, remote_base + info.entry_rva, remote_base, 1, 0,
+                         nullptr, &exit_code, call_error) ||
+            exit_code != 1) {
+            release();
+            return 0;
+        }
+    }
+    ctx.remote_bases[want] = remote_base;
+    note_trace(ctx, want, want + " mapped from System32 in target at base 0x" + hex64(remote_base));
+    return remote_base;
+}
+
+uint64_t remote_export(ImportContext& ctx, const std::string& raw_module, const std::string& name,
+                       bool by_ordinal, uint16_t ordinal, int depth) {
+    const std::string module = module_name_lower(raw_module);
+    HMODULE local = local_module(ctx, module);
+    if (!local) return 0;
+    const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
+        local, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal)) : name.c_str()));
+    if (!address) return 0;
+    // Forwarded exports live in another module: find the owner of the address
+    // and correlate that module with the target instead of the module we asked.
+    std::string owner_name = module;
+    uint64_t owner_local = reinterpret_cast<uint64_t>(local);
+    HMODULE owner = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(address), &owner) &&
+        owner) {
+        wchar_t owner_path[MAX_PATH] = {};
+        if (GetModuleFileNameW(owner, owner_path, MAX_PATH) > 0) {
+            std::wstring path(owner_path);
+            const size_t slash = path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) path = path.substr(slash + 1);
+            const std::string lower = narrow_lower(path.c_str());
+            if (!lower.empty()) {
+                owner_name = lower;
+                owner_local = reinterpret_cast<uint64_t>(owner);
+            }
+        }
+    }
+    uint64_t remote_base = target_module_base(ctx, owner_name);
+    if (remote_base == 0 && is_map_candidate(owner_name)) remote_base = map_missing_module(ctx, owner_name, depth);
+    if (remote_base == 0) return 0;
+    return address - owner_local + remote_base;
+}
+
 uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::string& name,
                            bool by_ordinal, uint16_t ordinal) {
     auto* ctx = static_cast<ImportContext*>(raw);
@@ -347,15 +486,11 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
     // snapshot): apply the base delta to the local export. No LoadLibraryW.
     const uint64_t remote = target_module_base(*ctx, module);
     if (remote != 0 && local) {
-        const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
-            local, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal))
-                              : name.c_str()));
-        if (!address) return 0;
+        const uint64_t resolved = remote_export(*ctx, module, name, by_ordinal, ordinal, 1);
+        if (resolved == 0) return 0;
         note_trace(*ctx, module,
                    module + " from target module list, base 0x" + hex64(remote));
-        return static_cast<uint64_t>(static_cast<int64_t>(address) +
-                                     (static_cast<int64_t>(remote) -
-                                      static_cast<int64_t>(reinterpret_cast<uint64_t>(local))));
+        return resolved;
     }
 
     // 2. bcrypt.dll is not loaded in the target. Hyperion refuses
@@ -381,6 +516,14 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
     // and hand back a safe stub (no-op for cleanup calls, fail closed for
     // everything else) so the map completes and reports the next real error.
     if (is_protected_system_module(module)) {
+        // Map the DLL from System32 into the target first (real exports, by
+        // RVA from a local instance). If that fails (the target refuses the
+        // mapping or its DllMain), fall back to a safe stub instead of
+        // aborting.
+        if (local != nullptr && map_missing_module(*ctx, module, 0) != 0) {
+            const uint64_t resolved = remote_export(*ctx, module, name, by_ordinal, ordinal, 1);
+            if (resolved != 0) return resolved;
+        }
         const int kind = by_ordinal ? 2 : generic_stub_kind(name);
         const uint64_t stub = write_import_stub(*ctx, module, name, kind);
         if (stub == 0) ctx->error = "cannot write a stub for " + module + "!" + name + " in the target";
