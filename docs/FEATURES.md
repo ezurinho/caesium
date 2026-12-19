@@ -8,8 +8,8 @@ number is unknown it says unknown. The honest limits of the attach path live in
 
 ## Workspace (UI, editor, tools)
 
-- One dark carbon + teal skin, RGB accent that really cycles, five preview
-  themes, reduce-motion switch, 160–180 ms eased hover/selection/tab motion.
+- One dark carbon + teal skin, RGB accent that really cycles, ten colour themes (caesium, carbon,
+  midnight, light, catppuccin, tokyo, gruvbox, sakura, plus rgb), reduce-motion switch, 160–180 ms eased hover/selection/tab motion.
 - Glass surfaces (0.41.0): accent wash and top highlight on the top bar, the
   session card and the shortcuts sheet; active script row sheen; rotating
   spinner while waiting for a game or the core pipe (held still with reduce
@@ -92,7 +92,7 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
 - `pthom/imgui_bundle` — command palette and markdown ideas; the palette is
   already there (Ctrl+P).
 - `Patitotective/ImThemes`, `Madam-Herta/Moonlight`, `UntitledImGuiTheme` —
-  palette direction for the carbon + teal default and the five preview themes.
+  palette direction for the carbon + teal default and the ten colour themes.
 - `dawnpetal/VelocityUI` — the dark-first workspace hierarchy used as the
   reference for the rail + tabs + editor + console layout.
 
