@@ -1,3 +1,9 @@
+## 0.39.0 - 2026-12-19
+
+- **Real in-game detection for every launcher.** The Roblox client's command line is only the exe path (no switches), which the old check read as a home launch, and Fishstrap/Bloxstrap/installer logs in the same folder could win as the newest log and flip the state to home/unknown. A bare launch is no longer home; only player logs count (`_player_` in the name); `Client:Disconnect` / `Replicator destroyed` during a teleport no longer return to home. Live proof on the PC: `caesium.exe --probe-state` prints `log=InGame stage=Ready game_loaded=1 ... home=0 in_game_log=1 boot=fishstrap`.
+- **Offsets always match the live Roblox build.** New `offset_feed` reads the installed `Versionsersion-<hash>` folder, asks rbxoffsets.com (`/api/v1/windows/version`, `/api/v1/windows/offsets/version-<hash>/json`) with exopanda.com fallback, caches per version in `%APPDATA%\Caesium\offsets\` with a SHA-256 of the payload and a 24 h freshness, and refuses to attach when no offsets are published for that build (`... not available yet - not attaching`). Live today: `version-c1f9d027352b4852` -> 1520 offsets, `version-43c2aca1168645f1` -> 1503.
+- **Renders regenerated** with the 0.39.0 build.
+
 ## 0.38.0 - 2026-12-19
 
 - **One name, one logo.** The inner topbar no longer repeats the logo tile and the big `CAESIUM` wordmark: the Windows title bar already shows the icon and "Caesium". The topbar now starts with a small version pill (`v0.38.0`) with a soft glass sheen; target picker, attach, Simple/Advanced, RGB, settings and the update chip stay on the right.
