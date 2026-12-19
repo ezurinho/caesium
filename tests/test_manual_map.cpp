@@ -311,8 +311,7 @@ TEST(manual_map_injects_the_core_and_serves_the_pipe) {
     if (!pipe::valid(pipe)) {
         DWORD code = 0;
         const bool alive = GetExitCodeProcess(target.handle, &code) && code == STILL_ACTIVE;
-        std::fprintf(stderr, "pipe never appeared: target_alive=%d exit_code=%lu
-", alive ? 1 : 0,
+        std::fprintf(stderr, "pipe never appeared: target_alive=%d exit_code=%lu\n", alive ? 1 : 0,
                      static_cast<unsigned long>(code));
         return;
     }
