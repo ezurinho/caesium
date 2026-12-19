@@ -281,6 +281,9 @@ void App::load_state() {
             if (const auto* autoexec = settings->find("autoexec"); autoexec && autoexec->is_bool()) {
                 autoexec_enabled_ = autoexec->as_bool();
             }
+            if (const auto* autoattach = settings->find("auto_attach"); autoattach && autoattach->is_bool()) {
+                auto_attach_enabled_ = autoattach->as_bool();
+            }
             if (const auto* autosave = settings->find("autosave"); autosave && autosave->is_bool()) {
                 autosave_enabled_ = autosave->as_bool();
             }
@@ -331,6 +334,7 @@ void App::save_state() {
     settings.set("recent", std::move(recent));
     settings.set("font_size", json::Value(static_cast<double>(font_size_)));
     settings.set("autoexec", json::Value(autoexec_enabled_));
+    settings.set("auto_attach", json::Value(auto_attach_enabled_));
     settings.set("autosave", json::Value(autosave_enabled_));
     settings.set("format_on_save", json::Value(format_on_save_));
     settings.set("format_indent", json::Value(static_cast<double>(format_indent_width_)));
@@ -411,6 +415,28 @@ void App::poll_targets() {
             if (!preview_hold_pending_core_) attach_roblox();
         }
     }
+    // Auto-attach: a loaded place is detected and nobody is attached. The
+    // session starts without the user pressing anything, and the 15 s gap plus
+    // the detach pid keep a failed or detached session from looping.
+    if (!connected_.load() && pending_core_pid_ == 0 && auto_attach_enabled_ &&
+        !preview_hold_pending_core_ && inject::attach_stage(targets_) == inject::AttachStage::Ready) {
+        const int pick = inject::pick_target(targets_);
+        if (pick >= 0) {
+            const uint32_t pid = targets_[static_cast<size_t>(pick)].pid;
+            if (pid != manual_detach_pid_ &&
+                (pid != last_auto_attach_pid_ || now - last_auto_attach_tick_ >= 15000)) {
+                last_auto_attach_pid_ = pid;
+                last_auto_attach_tick_ = now;
+                push("app", "game detected (pid " + std::to_string(pid) + ") - attaching automatically");
+                attach_roblox();
+            }
+        }
+    } else if (inject::attach_stage(targets_) != inject::AttachStage::Ready) {
+        // The game closed or went back to the loading screen: forget the old
+        // pid so the next place loads and attaches on its own.
+        last_auto_attach_pid_ = 0;
+        manual_detach_pid_ = 0;
+    }
 }
 
 bool App::home_only_targets() const {
@@ -422,9 +448,10 @@ bool App::home_only_targets() const {
             continue;
         }
         if (target.kind != inject::RobloxKind::Player || target.tray || target.secondary) continue;
-        // A join command line or a window titled with the place name means a
-        // game is loaded, even when the command line could not be read.
-        if (!target.home || target.game_window) return false;
+        // A join command line, an experience title or the client log saying a
+        // place loaded all mean a game is running, even when the command line
+        // could not be read or a transient log stop left home set.
+        if (!target.home || target.game_window || target.in_game_log) return false;
         any_home = true;
     }
     return any_home;
@@ -718,13 +745,21 @@ bool App::write_frame(std::string frame) {
 
 void App::disconnect() {
     const bool was = connected_.load();
+    if (was) {
+        std::lock_guard lock(session_mutex_);
+        // Remember which pid the user detached from so auto-attach does not
+        // immediately grab the same game again.
+        if (session_.pid != 0 && session_.pid != GetCurrentProcessId()) manual_detach_pid_ = session_.pid;
+    }
     pending_core_pid_ = 0;
     clear_session_banner();
     stop_reader();
     if (was) toast("disconnected", false, 1800);
     if (!run_queue_.jobs.empty()) queue_clear();
-    std::lock_guard lock(session_mutex_);
-    session_.connected = false;
+    {
+        std::lock_guard lock(session_mutex_);
+        session_.connected = false;
+    }
     wait_started_ = 0;
 }
 
@@ -1447,6 +1482,8 @@ void App::draw_settings_modal() {
         wrap(150.0f);
         if (ImGui::Checkbox("autosave", &autosave_enabled_)) touch_state();
         wrap(180.0f);
+        if (ImGui::Checkbox("auto-attach", &auto_attach_enabled_)) touch_state();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach on its own when Roblox loads a place");
         if (ImGui::Checkbox("auto-execute", &autoexec_enabled_)) touch_state();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run %%APPDATA%%\\Caesium\\autoexec scripts when a session attaches");
 
@@ -2173,8 +2210,10 @@ void App::draw_status_bar() {
     }
     if (connected_.load()) {
         ImGui::Text("attached · pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
+    } else if (inject::game_loaded(targets_)) {
+        ImGui::TextUnformatted("disconnected · game detected - press attach");
     } else {
-        ImGui::TextUnformatted("disconnected · run a script in the sandbox with F5");
+        ImGui::TextUnformatted("disconnected · F5 runs in the sandbox");
     }
     mark_left_end();
     if (!result.empty()) {

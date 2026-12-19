@@ -152,21 +152,39 @@ LogGameState parse_log_state(std::string_view log_text) {
         size_t end = log_text.find('\n', pos);
         if (end == std::string_view::npos) end = log_text.size();
         const std::string_view line = log_text.substr(pos, end - pos);
-        // In-game markers: a DataModel started or a join request was sent.
+        // In-game markers: a DataModel started, a join request was sent, a
+        // join load report was written, or the client started a teleport.
         if (line.find("initialized DataModel(") != std::string_view::npos ||
             line.find("::start dataModel(") != std::string_view::npos ||
-            line.find("Joining game '") != std::string_view::npos) {
+            line.find("Joining game '") != std::string_view::npos ||
+            line.find("Report game_join_loadtime") != std::string_view::npos ||
+            line.find("UgcExperienceController: doTeleport") != std::string_view::npos) {
             state = LogGameState::InGame;
-        } else if (line.find("::stop") != std::string_view::npos ||
-                   line.find("::pause dataModel(") != std::string_view::npos ||
-                   line.find("returnToLuaApp") != std::string_view::npos ||
+        } else if (line.find("returnToLuaApp") != std::string_view::npos ||
                    line.find("Sending disconnect with reason") != std::string_view::npos) {
+            // Explicit return to the home screen or a full disconnect.
             state = LogGameState::Home;
+        } else if (line.find("::stop") != std::string_view::npos ||
+                   line.find("] stop") != std::string_view::npos ||
+                   line.find("::pause dataModel(") != std::string_view::npos) {
+            // Surface pause/stop. The client emits these between places while
+            // it teleports or re-joins a server, so once a place is loaded they
+            // do not mean the user is back on the home screen. A stop seen
+            // before any join (fresh log) still reads as home.
+            if (state != LogGameState::InGame) state = LogGameState::Home;
         }
         if (end >= log_text.size()) break;
         pos = end + 1;
     }
     return state;
+}
+
+bool is_player_log_name(const std::wstring& name) {
+    const std::wstring lower = lower_ascii_w(name);
+    if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, L".log") != 0) return false;
+    // Crash handler logs share the folder and carry no DataModel events.
+    if (lower.find(L"crashhandler") != std::wstring::npos) return false;
+    return true;
 }
 
 LogGameState read_roblox_log_state() {
@@ -186,9 +204,12 @@ LogGameState read_roblox_log_state() {
         if (!std::filesystem::exists(folder, code)) continue;
         for (const auto& entry : std::filesystem::directory_iterator(folder, code)) {
             if (code || !entry.is_regular_file(code)) continue;
-            const std::wstring name = lower_ascii_w(entry.path().filename().wstring());
-            if (name.size() < 4 || name.compare(name.size() - 4, 4, L".log") != 0) continue;
-            // Prefer the client's own _last.log; any recent .log is a fallback.
+            const std::wstring name = entry.path().filename().wstring();
+            if (!is_player_log_name(name)) continue;
+            // An empty or truncated file (rotated right now) has no state.
+            const auto size = entry.file_size(code);
+            if (code || size < 64) continue;
+            // Any recent player log counts; the newest one is the live client.
             const auto stamp = entry.last_write_time(code);
             if (code) continue;
             if (newest.empty() || stamp > newest_at) {
@@ -291,6 +312,14 @@ AttachStage attach_stage(const std::vector<Target>& targets) {
     if (home) return AttachStage::HomeOnly;
     if (assistant && !denied) return AttachStage::SecondaryOnly;
     return AttachStage::AccessDenied;
+}
+
+bool game_loaded(const std::vector<Target>& targets) {
+    for (const auto& t : targets) {
+        if (t.kind != RobloxKind::Player || t.tray || t.secondary) continue;
+        if (!t.home || t.game_window || t.in_game_log) return true;
+    }
+    return false;
 }
 
 int retry_delay_ms(int attempt) {
@@ -498,9 +527,10 @@ std::vector<Target> find_roblox() {
             if (log_state == LogGameState::InGame) {
                 target.home = false;
                 target.in_game_log = true;
-            } else if (log_state == LogGameState::Home && !target.game_window) {
-                target.home = true;
             }
+            // A Home log state never turns a join command line into a home
+            // copy: the log can lag the launch by seconds, and calling a
+            // loading game "home screen" is the false positive to avoid.
             target.bootstrapper = bootstrapper_kind(target.path);
         }
         targets.push_back(std::move(target));

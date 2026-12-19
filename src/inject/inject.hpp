@@ -119,6 +119,17 @@ bool is_retryable_inject_error(const std::string& error);
 enum class AttachStage { NoProcess, HomeOnly, SecondaryOnly, AccessDenied, Ready };
 AttachStage attach_stage(const std::vector<Target>& targets);
 
+// True when at least one player copy (not a tray or secondary helper) is in a
+// loaded place: join command line, experience title, or the client log saying
+// a DataModel started. Used by the UI so a stale home flag never wins over a
+// running game.
+bool game_loaded(const std::vector<Target>& targets);
+
+// True when a log file name belongs to the Roblox player itself. Crash handler
+// logs live in the same folder and are written on a crash; they carry no
+// state and must never be chosen as the newest log.
+bool is_player_log_name(const std::wstring& name);
+
 // Delay before retry `attempt` (1-based, the attempt that just failed):
 // 350, 700, 1200 then 1800 ms for later attempts.
 int retry_delay_ms(int attempt);

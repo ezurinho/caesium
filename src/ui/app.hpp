@@ -468,6 +468,13 @@ private:
     void toast(std::string text, bool error = false, ULONGLONG ms = 2200);
     int font_size_ = settings_io::kDefaultFontSize;
     bool autoexec_enabled_ = false;
+    // Attach on its own as soon as a loaded place is detected (on by default).
+    bool auto_attach_enabled_ = true;
+    ULONGLONG last_auto_attach_tick_ = 0;
+    uint32_t last_auto_attach_pid_ = 0;
+    // Pid the user detached from by hand: auto-attach leaves it alone until
+    // the game closes, returns home or a new place loads.
+    uint32_t manual_detach_pid_ = 0;
     std::vector<autoexec::ScriptEntry> workspace_scripts_;
     ULONGLONG last_scripts_scan_ = 0;
 

@@ -464,3 +464,55 @@ TEST(log_state_detects_loaded_place_with_roblox_and_bootstrapper_titles) {
     CHECK(pick_target(list) == 1);
     CHECK(attach_stage(list) == AttachStage::Ready);
 }
+
+TEST(a_running_game_is_never_read_as_home_from_a_real_client_log) {
+    using namespace cae::inject;
+    // Lines copied from a real Fishstrap/Roblox 0.751 player log while a place
+    // was loaded and the client hopped servers every few minutes.
+    const std::string line_home = "2026-12-19T02:33:57.571Z,0.571535,87b4,6 [FLog::SingleSurfaceApp] returnToLuaApp: (stage:InitializedLuaApp).";
+    const std::string line_start = "2026-12-19T05:55:11.752Z,12074.752930,87b4,6 [FLog::SurfaceController] SurfaceController[_:1]::start dataModel(000002A9AC5167D0)";
+    const std::string line_pause_view = "2026-12-19T05:55:11.568Z,12074.568359,87b4,6,Warning [FLog::SurfaceController] SurfaceController[_:1]::pause destroyView:false.";
+    const std::string line_stop_plain = "2026-12-19T05:55:20.558Z,12083.558594,87b4,6 [FLog::SurfaceController] stop";
+    const std::string line_join = "2026-12-19T05:55:20.905Z,12083.905273,7b24,6 [FLog::Output] ! Joining game 'd4af518c-0b9a-45e2-895e-6a557d4ab5b5' place 88690722238020 at 10.37.0.227";
+    const std::string line_loadtime = "2026-12-19T05:20:56.770Z,10019.770508,2234,6 [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:88690722238020, join_time:0, universeid:10772569320";
+    const std::string line_teleport = "2026-12-19T05:20:56.515Z,10019.515625,87b4,6,Info [FLog::UgcExperienceController] UgcExperienceController: doTeleport: joinScriptUrl https://assetgame.roblox.com/Game/Join.ashx";
+    const std::string line_pause_dm = "2026-12-18T10:05:00.000Z,0.0,0000,0000 [FLog::SurfaceController] SurfaceController[_:1]::pause dataModel(1a2b3c), view(x), destroyView:1.";
+    const std::string line_disc = "2026-12-18T10:05:00.000Z,0.0,0000,0000 [FLog::Network] Sending disconnect with reason: 0";
+
+    const std::string hop = line_start + "\n" + line_pause_view + "\n" + line_stop_plain + "\n" + line_start + "\n" + line_join + "\n";
+    CHECK(parse_log_state(line_home + "\n" + hop) == LogGameState::InGame);
+    CHECK(parse_log_state(hop + hop) == LogGameState::InGame);
+    // A pause/stop between places does not send a loaded game back home.
+    CHECK(parse_log_state(line_join + "\n" + line_pause_dm) == LogGameState::InGame);
+    CHECK(parse_log_state(line_join + "\n" + "SurfaceController[_:1]::stop") == LogGameState::InGame);
+    // Only an explicit return to the Lua app or a disconnect ends the game.
+    CHECK(parse_log_state(line_join + "\n" + line_home) == LogGameState::Home);
+    CHECK(parse_log_state(line_join + "\n" + line_disc) == LogGameState::Home);
+    CHECK(parse_log_state(line_home + "\n" + line_join + "\n" + line_home) == LogGameState::Home);
+    CHECK(parse_log_state(line_loadtime) == LogGameState::InGame);
+    CHECK(parse_log_state(line_teleport) == LogGameState::InGame);
+    // A stop before any join in a fresh log still means the home screen.
+    CHECK(parse_log_state(line_stop_plain) == LogGameState::Home);
+
+    // Crash handler logs are never the player state.
+    CHECK(is_player_log_name(L"0.751.315.7511926_20261219T023357Z_Player_EA78F_last.log"));
+    CHECK(!is_player_log_name(L"0.751.315.7511926_20261219T023357Z_Player_756DE_CrashHandler_last.log"));
+    CHECK(!is_player_log_name(L"notes.txt"));
+
+    // game_loaded: any player copy in a place counts, even if a stale home
+    // flag is still set; tray/secondary copies and a real home screen do not.
+    std::vector<Target> list;
+    Target home;
+    home.pid = 50; home.kind = RobloxKind::Player; home.home = true; home.has_window = true;
+    list.push_back(home);
+    CHECK(!game_loaded(list));
+    list[0].in_game_log = true;
+    CHECK(game_loaded(list));
+    CHECK(attach_stage(list) == AttachStage::Ready);
+    list[0].in_game_log = false; list[0].home = false;
+    CHECK(game_loaded(list));
+    Target tray;
+    tray.pid = 51; tray.kind = RobloxKind::Player; tray.home = false; tray.tray = true; tray.in_game_log = true;
+    std::vector<Target> only_tray = {tray};
+    CHECK(!game_loaded(only_tray));
+}
