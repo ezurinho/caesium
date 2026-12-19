@@ -9,8 +9,10 @@ namespace cae::inject {
 // the module never appears in the loader's module list (the client's
 // anti-tamper unloads LoadLibrary'd modules and kills the load thread).
 // x64 only. Imports are resolved against modules already loaded in the target
-// (module snapshot / PEB loader lists; never LoadLibraryW for bcrypt.dll or
-// ncrypt.dll, safe stubs when bcrypt.dll is absent), relocations
+// (module snapshot / PEB loader lists). A module that is absent from the target
+// is never loaded through LoadLibraryW for system DLLs: the import gets a safe
+// stub (no-op for cleanup calls, fail closed otherwise) so the map completes
+// and reports the next real error. Relocations
 // are applied to the real base, TLS callbacks run before DllMain, and the
 // image entry point is called with (base, DLL_PROCESS_ATTACH, nullptr).
 // Bounded: PE size, section count and import counts are capped, unsupported
@@ -52,6 +54,12 @@ uint64_t remote_module_base(void* process, uint32_t pid, const std::string& modu
 // 1 = success no-op (STATUS_SUCCESS), 2 = fail closed (STATUS_UNSUCCESSFUL),
 // 0 = no stub, the import must resolve to a real export.
 int bcrypt_stub_kind(const std::string& name);
+
+// Safe import stub for any other module that is absent from the target (e.g.
+// winhttp.dll): 1 = success no-op for cleanup/release calls (Destroy*, Free*,
+// Close*, Release*, Delete*, ...), 2 = fail closed for everything else. The
+// mapper never aborts because the target refused to load a DLL.
+int generic_stub_kind(const std::string& name);
 
 // Offsets used to read the x64 PEB loader list from another process; exposed
 // for tests (all relative to PebBaseAddress or an LDR_DATA_TABLE_ENTRY).

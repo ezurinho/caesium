@@ -377,6 +377,18 @@ TEST(module_list_lookup_and_bcrypt_stubs) {
     CHECK(inject::bcrypt_stub_kind("BCryptFinishHash") == 2);
     CHECK(inject::bcrypt_stub_kind("CreateFileW") == 0);
 
+    // Generic stubs for any other module absent from the target (winhttp, ...):
+    // cleanup/release calls are valid no-ops, everything else fails closed.
+    CHECK(inject::generic_stub_kind("WinHttpCloseHandle") == 1);
+    CHECK(inject::generic_stub_kind("WinHttpAddRequestHeaders") == 2);
+    CHECK(inject::generic_stub_kind("WinHttpConnect") == 2);
+    CHECK(inject::generic_stub_kind("WinHttpOpen") == 2);
+    CHECK(inject::generic_stub_kind("WinHttpSendRequest") == 2);
+    CHECK(inject::generic_stub_kind("WinHttpReadData") == 2);
+    CHECK(inject::generic_stub_kind("ReleaseMutex") == 1);
+    CHECK(inject::generic_stub_kind("FreeLibrary") == 1);
+    CHECK(inject::generic_stub_kind("InitializeCriticalSection") == 2);
+
     // The target module lookup works on a live process (our own): a loaded
     // module resolves to its real base and an absent one returns 0, without
     // loading anything.

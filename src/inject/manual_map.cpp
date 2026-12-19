@@ -289,7 +289,7 @@ uint64_t write_import_stub(ImportContext& ctx, const std::string& module, const 
     ctx.stub_addresses.emplace(key, address);
     note_trace(ctx, module + "!stub",
                key + " -> safe stub (" + (kind == 1 ? "no-op" : "fail closed") +
-                   ", bcrypt not loaded in target)");
+                   ", module not loaded in target)");
     return address;
 }
 
@@ -367,16 +367,33 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
         return 0;
     }
 
-    // 3. ncrypt.dll (key storage) is never loaded through LoadLibraryW either.
-    if (module == "ncrypt.dll") {
-        ctx->error = "ncrypt.dll is not loaded in the target and is never loaded with LoadLibraryW";
-        return 0;
+    // 3. Any other module that is not loaded in the target: system DLLs
+    // (winhttp, ncrypt, sechost, ...) are NEVER loaded through LoadLibraryW
+    // because Hyperion hooks LdrLoadDll and refuses them. The mapper must
+    // not abort for a refused load: resolve the export from the local copy
+    // and hand back a safe stub (no-op for cleanup calls, fail closed for
+    // everything else) so the map completes and reports the next real error.
+    if (is_protected_system_module(module)) {
+        const int kind = by_ordinal ? 2 : generic_stub_kind(name);
+        const uint64_t stub = write_import_stub(*ctx, module, name, kind);
+        if (stub == 0) ctx->error = "cannot write a stub for " + module + "!" + name + " in the target";
+        return stub;
     }
 
-    // 4. Non-system runtime DLLs (MSVCP140, VCRUNTIME140...): load them in the
-    // target through the stub, then apply the base delta as before.
-    if (!local) return 0;
-    if (!ensure_remote_module(*ctx, module, local)) return 0;
+    // 4. Non-system runtime DLLs (MSVCP140, VCRUNTIME140...): try a remote
+    // load in the target; if the target refuses it, use a safe stub instead
+    // of aborting the whole map.
+    if (!local) {
+        const uint64_t stub = write_import_stub(*ctx, module, name, by_ordinal ? 2 : generic_stub_kind(name));
+        if (stub == 0) ctx->error = "cannot resolve " + module + "!" + name + " and cannot write a stub";
+        return stub;
+    }
+    if (!ensure_remote_module(*ctx, module, local)) {
+        ctx->error.clear();
+        const uint64_t stub = write_import_stub(*ctx, module, name, by_ordinal ? 2 : generic_stub_kind(name));
+        if (stub == 0) ctx->error = "cannot resolve " + module + "!" + name + " and cannot write a stub";
+        return stub;
+    }
     const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
         local, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal)) : name.c_str()));
     if (!address) return 0;
@@ -438,6 +455,21 @@ int bcrypt_stub_kind(const std::string& name) {
     // instead of a silently wrong hash or key.
     if (name.rfind("BCrypt", 0) == 0) return 2;
     return 0;
+}
+
+int generic_stub_kind(const std::string& name) {
+    // Cleanup / release calls: a success no-op is a valid implementation.
+    static const char* const kNoOpPrefix[] = {
+        "Destroy", "Free", "Close", "Release", "Delete", "Uninitialize", "Remove",
+        "Reset", "Unlock", "Clear",
+    };
+    for (const char* prefix : kNoOpPrefix) {
+        if (name.rfind(prefix, 0) == 0) return 1;
+    }
+    // WinHttpCloseHandle and friends: a handle release, success no-op.
+    if (name.size() > 11 && name.compare(name.size() - 11, 11, "CloseHandle") == 0) return 1;
+    // Anything that opens, sends, queries or allocates fails closed.
+    return 2;
 }
 
 uint64_t remote_module_base(void* process, uint32_t pid, const std::string& module) {

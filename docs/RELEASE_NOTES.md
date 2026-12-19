@@ -1,3 +1,7 @@
+# CAESIUM 0.47.0
+
+- Manual map: a system DLL absent from the target (winhttp, ncrypt, ...) resolves to a safe stub instead of aborting the map; no LoadLibraryW of system DLLs.
+- Renders regenerated with the 0.47.0 build.
 # CAESIUM 0.46.0
 
 - Manual map resolves `bcrypt.dll` (and other already-loaded modules) from the target module list / PEB loader list; no `LoadLibraryW("bcrypt.dll")` in the target. Safe CNG stubs when `bcrypt.dll` is absent (cleanup no-op, hashing fail closed). Failure trace in the attach status.
