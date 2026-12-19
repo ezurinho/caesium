@@ -199,9 +199,13 @@ TEST(roblox_kind_classifies_player_store_and_home_launch) {
     CHECK(inject::roblox_kind(L"RobloxPlayerInstaller.exe", L"C:\\Program Files\\Roblox\\Versions\\version-dd\\RobloxPlayerInstaller.exe") == RobloxKind::None);
     CHECK(inject::roblox_kind(L"notepad.exe", L"C:\\Windows\\notepad.exe") == RobloxKind::None);
     CHECK(inject::roblox_kind(L"", L"") == RobloxKind::None);
-    // Home screen: the desktop app starts the exe with no arguments (seen on
-    // the live process). Joining an experience adds -j / -t / --deeplink.
-    CHECK(inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" "));
+    // Home screen: the desktop app starts the exe with --app; joining adds
+    // -j / -t / --deeplink. A bare exe path carries no launch intent: Fishstrap
+    // starts a loading game exactly like that (live 0.751 session), so it is
+    // not a home launch and the client log decides.
+    CHECK(!inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" "));
+    CHECK(inject::looks_like_bare_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" "));
+    CHECK(inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" --app --rloc en_us"));
     CHECK(!inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" --play -a https://roblox.com/Login/Negotiate.ashx -t ticket -j https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame&placeId=1"));
     CHECK(!inject::looks_like_home_launch(L"\"C:\\Program Files\\Roblox\\Versions\\version-dd5930ab197f4590\\RobloxPlayerBeta.exe\" --app --deeplink roblox://experiences/start?placeId=1"));
     CHECK(!inject::looks_like_home_launch(L"RobloxPlayerBeta.exe -j https://example.test/join"));
@@ -392,7 +396,11 @@ TEST(bootstrappers_and_loaded_game_detection) {
     CHECK(bootstrapper_kind(L"") == "roblox");
     CHECK(!looks_like_home_launch(L"RobloxPlayerBeta.exe roblox-player:1+launchmode:play+gameinfo:abc+placelauncherurl:https://example"));
     CHECK(!looks_like_home_launch(L"RobloxPlayerBeta.exe +placelaunchid 12"));
-    CHECK(looks_like_home_launch(L"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\v\\RobloxPlayerBeta.exe"));
+    // A bare path from a bootstrapper is ambiguous (real Fishstrap launches
+    // look like this), not home.
+    CHECK(!looks_like_home_launch(L"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\v\\RobloxPlayerBeta.exe"));
+    CHECK(looks_like_bare_launch(L"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\v\\RobloxPlayerBeta.exe"));
+    CHECK(!looks_like_bare_launch(L"C:\\Users\\me\\AppData\\Local\\Bloxstrap\\Versions\\v\\RobloxPlayerBeta.exe --app"));
 
     std::vector<Target> list;
     Target home;
@@ -515,4 +523,58 @@ TEST(a_running_game_is_never_read_as_home_from_a_real_client_log) {
     tray.pid = 51; tray.kind = RobloxKind::Player; tray.home = false; tray.tray = true; tray.in_game_log = true;
     std::vector<Target> only_tray = {tray};
     CHECK(!game_loaded(only_tray));
+}
+
+TEST(live_fishstrap_session_with_bare_command_line_and_teleports_reads_in_game) {
+    using namespace cae::inject;
+    // Copied from the live Fishstrap 0.751.0.7511602 session on this PC
+    // (2026-12-19, paths shortened). The process command line was ONLY the exe
+    // path, and the client teleported servers every ~17 minutes.
+    const std::wstring live_cmd =
+        L"\"C:\\Users\\Administrator\\AppData\\Local\\Fishstrap\\Versions\\version-c1f9d027352b4852\\RobloxPlayerBeta.exe\"";
+    CHECK(looks_like_bare_launch(live_cmd));
+    CHECK(!looks_like_home_launch(live_cmd));
+    // The same exe opened at home by the desktop app carries --app.
+    CHECK(!looks_like_bare_launch(live_cmd + L" --app --rloc en_us --gloc en_us"));
+    CHECK(looks_like_home_launch(live_cmd + L" --app --rloc en_us --gloc en_us"));
+
+    const std::string home =
+        "2026-12-19T09:29:53.071Z,1.071430,1768,6 [FLog::SingleSurfaceApp] returnToLuaApp: (stage:InitializedLuaApp).";
+    const std::string hop =
+        "2026-12-19T10:32:06.459Z,3734.459473,1768,6,Info [FLog::UgcExperienceController] UgcExperienceController: doTeleport: joinScriptUrl https://assetgame.roblox.com/Game/Join.ashx?ticketVersion=2\n"
+        "2026-12-19T10:32:06.459Z,3734.459473,1768,6,Warning [FLog::SurfaceController] SurfaceController[_:1]::pause destroyView:false.\n"
+        "2026-12-19T10:32:06.459Z,3734.459473,1768,6 [FLog::SurfaceController] stop\n"
+        "2026-12-19T10:32:06.485Z,3734.485596,8308,7 [FLog::Network] Time to disconnect replication data: 0.018800\n"
+        "2026-12-19T10:32:06.502Z,3734.502686,1768,6 [FLog::SurfaceController] SurfaceController[_:1]::start dataModel(00000193AAF935D0)\n"
+        "2026-12-19T10:32:06.647Z,3734.647461,8034,6 [FLog::Output] ! Joining game '9de0e348-d292-4616-8639-1c668e9b8265' place 110299964561316 at 10.8.4.219\n"
+        "2026-12-19T10:32:06.647Z,3734.647461,8034,6 [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:110299964561316, join_time:0, universeid:10776386215\n"
+        "2026-12-19T10:32:06.780Z,3734.780518,3cec,6 [FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...\n"
+        "2026-12-19T10:32:06.834Z,3734.834473,24f4,6,Info [DFLog::NetworkClient] Client:Disconnect\n"
+        "2026-12-19T10:32:06.893Z,3734.893555,8308,7 [FLog::Network] NetworkClient:Remove\n"
+        "2026-12-19T10:32:07.283Z,3735.283936,4374,6 [FLog::Output] Server RobloxGitHash: a9eee1b1c513425fb8a6740f1bc3a95315a0b55a\n"
+        "2026-12-19T10:32:08.211Z,3736.211670,2020,6,Info [FLog::CreatorOutput] [Teach AI to Drive] client ready\n"
+        "2026-12-19T10:34:58.961Z,3906.961426,87f4,6,Info [DFLog::RbxTransportStunPopProbe] burst: 27 sent, 0 failed\n";
+    // Home at startup, then a teleport hop and quiet gameplay: still in game.
+    CHECK(parse_log_state(home + "\n" + hop) == LogGameState::InGame);
+    CHECK(log_state_in_game(parse_log_state(home + "\n" + hop)));
+    // A second hop (the live client does this every ~17 min) changes nothing.
+    CHECK(parse_log_state(home + "\n" + hop + hop) == LogGameState::InGame);
+    // Only the explicit return to the Lua app ends the place.
+    CHECK(parse_log_state(home + "\n" + hop + home + "\n") == LogGameState::Home);
+
+    // Only the player client's own logs count as the live state. Fishstrap's
+    // own log and the installer share the folder and end in .log too.
+    CHECK(is_player_log_name(L"0.751.0.7511602_20261219T092952Z_Player_9DC9E_last.log"));
+    CHECK(!is_player_log_name(L"Fishstrap_20261219T092956Z.log"));
+    CHECK(!is_player_log_name(L"RobloxPlayerInstaller_CD2ED.log"));
+    CHECK(!is_player_log_name(L"0.751.315.7511926_20261219T023357Z_Player_756DE_CrashHandler_last.log"));
+
+    // A bare Fishstrap launch with an Unknown log keeps the copy eligible
+    // (home=false) so auto-attach never says "home screen" in a game.
+    Target bare;
+    bare.pid = 5644; bare.kind = RobloxKind::Player; bare.home = false;
+    bare.bootstrapper = "fishstrap"; bare.has_window = true;
+    std::vector<Target> only = {bare};
+    CHECK(game_loaded(only));
+    CHECK(attach_stage(only) == AttachStage::Ready);
 }

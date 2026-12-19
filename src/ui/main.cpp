@@ -1,5 +1,6 @@
 #include "ui/app.hpp"
 #include "ui/fonts.hpp"
+#include "inject/inject.hpp"
 
 #include <d3d11.h>
 #include <dwmapi.h>
@@ -472,15 +473,44 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
     return failures == 0 ? 0 : 1;
 }
 
+int probe_state() {
+    using namespace cae::inject;
+    const LogGameState log = read_roblox_log_state();
+    const char* log_name = log == LogGameState::InGame ? "InGame"
+                           : log == LogGameState::Home ? "Home" : "Unknown";
+    const std::vector<Target> targets = find_roblox();
+    const AttachStage stage = attach_stage(targets);
+    const char* stage_name = stage == AttachStage::Ready ? "Ready"
+                             : stage == AttachStage::HomeOnly ? "HomeOnly"
+                             : stage == AttachStage::SecondaryOnly ? "SecondaryOnly"
+                             : stage == AttachStage::AccessDenied ? "AccessDenied" : "NoProcess";
+    std::printf("log=%s stage=%s game_loaded=%d targets=%zu\n", log_name, stage_name,
+                game_loaded(targets) ? 1 : 0, targets.size());
+    for (const Target& t : targets) {
+        std::printf("pid=%u kind=%s home=%d game_window=%d in_game_log=%d window=%d title=\"%s\" boot=%s\n",
+                    t.pid, t.kind == RobloxKind::Player ? "player" : t.kind == RobloxKind::Store ? "store" : "none",
+                    t.home ? 1 : 0, t.game_window ? 1 : 0, t.in_game_log ? 1 : 0, t.has_window ? 1 : 0,
+                    wide_to_utf8(t.window_title).c_str(), t.bootstrapper.c_str());
+    }
+    std::fflush(stdout);
+    return 0;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     std::wstring render_directory;
+    // Headless state dump for support: prints every Roblox copy the injector
+    // sees (pid, kind, home, game window, log state) and exits. No window.
     if (int count = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count)) {
-        for (int i = 1; i + 1 < count; ++i) {
-            if (std::wstring(argv[i]) == L"--render") render_directory = argv[++i];
+        for (int i = 1; i < count; ++i) {
+            if (std::wstring(argv[i]) == L"--render" && i + 1 < count) render_directory = argv[++i];
+            if (std::wstring(argv[i]) == L"--probe-state") {
+                LocalFree(argv);
+                return probe_state();
+            }
         }
         LocalFree(argv);
     }

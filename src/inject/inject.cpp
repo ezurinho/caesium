@@ -184,6 +184,11 @@ bool is_player_log_name(const std::wstring& name) {
     if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, L".log") != 0) return false;
     // Crash handler logs share the folder and carry no DataModel events.
     if (lower.find(L"crashhandler") != std::wstring::npos) return false;
+    // Only the player client's own logs: "<ver>_<stamp>_Player_<id>[_last].log".
+    // Bootstrapper logs (Fishstrap_*.log, Bloxstrap*.log) and installers share
+    // these folders and end in .log too; picking one of those as the live
+    // client log returned Unknown and made a loaded game look like home.
+    if (lower.find(L"_player_") == std::wstring::npos) return false;
     return true;
 }
 
@@ -347,8 +352,7 @@ bool looks_like_home_launch(const std::wstring& command_line) {
     const std::wstring lower = lower_ascii_w(command_line);
     // Joining an experience passes a join script (-j), a ticket (-t), --play or
     // a deeplink to an experience. The home screen in the new desktop app
-    // starts the exe with no arguments (verified on the player process while it
-    // sits on the home screen).
+    // starts the exe with --app, or launchmode:app in the roblox-player URI.
     static const wchar_t* const kJoinTokens[] = {
         L"-j ",          L"-j\"",        L"--joinscripturl", L"--deeplink",
         L"roblox://",    L"placeid=",    L" -t ",            L"--authenticationticket",
@@ -368,7 +372,29 @@ bool looks_like_home_launch(const std::wstring& command_line) {
     for (const wchar_t* token : kJoinTokens) {
         if (lower.find(token) != std::wstring::npos) return false;
     }
+    // A bare executable path carries no launch intent at all. Fishstrap and
+    // some launchers start RobloxPlayerBeta.exe exactly like that while a
+    // place loads (verified on a live Fishstrap session: the command line was
+    // only the quoted path). Calling it home made the UI say "home screen" in
+    // the middle of a game. The client log decides for a bare launch.
+    if (looks_like_bare_launch(lower)) return false;
     return true;
+}
+
+bool looks_like_bare_launch(const std::wstring& command_line) {
+    size_t i = 0;
+    const size_t n = command_line.size();
+    while (i < n && (command_line[i] == L' ' || command_line[i] == L'\t')) ++i;
+    if (i >= n) return true;  // empty command line: no intent
+    if (command_line[i] == L'"') {
+        const size_t close = command_line.find(L'"', i + 1);
+        if (close == std::wstring::npos) return false;
+        i = close + 1;
+    } else {
+        while (i < n && command_line[i] != L' ' && command_line[i] != L'\t') ++i;
+    }
+    while (i < n && (command_line[i] == L' ' || command_line[i] == L'\t')) ++i;
+    return i >= n;
 }
 
 std::string last_error_hint(const char* step, unsigned long code) {
@@ -510,6 +536,14 @@ std::vector<Target> find_roblox() {
             bool command_ok = false;
             const std::wstring command_line = process_command_line(entry.th32ProcessID, command_ok);
             target.home = command_ok && looks_like_home_launch(command_line);
+            // A bare exe path has no launch intent; only an explicit Home log
+            // state (returnToLuaApp / disconnect, no join after it) makes it a
+            // home-screen copy. Unknown or stale logs keep it eligible so a
+            // running game is never mislabelled home.
+            if (command_ok && looks_like_bare_launch(command_line) &&
+                log_state == LogGameState::Home) {
+                target.home = true;
+            }
             target.tray = command_ok && looks_like_tray_launch(command_line);
             target.secondary = command_ok && is_secondary_launch(command_line);
             target.started_at = process_start_time(entry.th32ProcessID);

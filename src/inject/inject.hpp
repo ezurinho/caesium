@@ -130,6 +130,11 @@ bool game_loaded(const std::vector<Target>& targets);
 // state and must never be chosen as the newest log.
 bool is_player_log_name(const std::wstring& name);
 
+// True when a parsed log state means a place is loaded right now.
+// Home is only returned for an explicit returnToLuaApp / disconnect line; a
+// stop/pause seen between server hops does not end a loaded place.
+inline bool log_state_in_game(LogGameState state) { return state == LogGameState::InGame; }
+
 // Delay before retry `attempt` (1-based, the attempt that just failed):
 // 350, 700, 1200 then 1800 ms for later attempts.
 int retry_delay_ms(int attempt);
@@ -151,7 +156,19 @@ RobloxKind roblox_kind(const std::wstring& name, const std::wstring& path);
 // Recognises the join forms used by the classic launcher and by Bloxstrap /
 // Fishstrap / Rbxstrap (roblox-player:1+launchmode:play+gameinfo:..., -j, -t,
 // roblox://, placeId=, --deeplink, --play).
+// A bare executable path (no switches at all) is NOT a home launch: Fishstrap
+// and some launchers start RobloxPlayerBeta.exe with no arguments even when a
+// place is loading, so the log decides (see looks_like_bare_launch).
 bool looks_like_home_launch(const std::wstring& command_line);
+
+// True when the command line only names the executable: no switches after the
+// (quoted or unquoted) program path. Fishstrap launches the client this way.
+bool looks_like_bare_launch(const std::wstring& command_line);
+
+// True when a log file name belongs to the Roblox player client itself:
+// "<version>_<stamp>_Player_<id>[_last].log". Bootstrapper logs
+// (Fishstrap_*.log, Bloxstrap*.log) and installers share the folders and are
+// rejected here so they can never be chosen as the live client log.
 
 // True when the executable name is a Roblox Player client. Both the classic
 // RobloxPlayerBeta.exe and the shorter RobloxPlayer.exe name match, without
