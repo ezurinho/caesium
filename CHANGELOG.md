@@ -1,3 +1,9 @@
+## 0.44.0 - 2026-12-19
+
+- **Injector Hyperion guard chain.** Auto mode tries `LoadLibraryW` (unload retry) → manual map → manual map with watcher threads suspended (`CAESIUM_INJECT_MODE=manual-suspend` selects the last; `hyperion_guard.*`). Post-map check 180 ms after `DllMain` with `VirtualQueryEx`: a mapped image marked `NO_ACCESS`/`PAGE_GUARD` (Hyperion page guard) fails with a clear error and is retryable. Bounded memory scan (images, private executable, no-access, guard pages) for diagnostics; watcher thread suspend/resume by module name (`RobloxPlayerBeta.dll/.exe`/Hyperion). Import resolution now also tries the full path of the local module and `System32\<module>` when the target refuses a bare `LoadLibraryW` (seen with `bcrypt.dll` on the live client). `test-inject` 19/19; `docs/AC_RESEARCH.md` new (sources and next steps). Not verified against live Roblox.
+- **UI redesign.** Deep ink palette with three surface steps and electric mint accent, 58 px topbar with accent glass wash, 284 px rail, 3x3 tool tile grid with vector icons and lit toggles, `problems` chip in the console header, clipped session card text. Single version pill. 186 renders regenerated.
+- **Renders regenerated** with the 0.44.0 build.
+
 ## 0.43.0 - 2026-12-19
 
 - **Auto-update fixed.** The updater checked once at launch and then reused a 6-hour cache; with no periodic or focus re-check a release published while 0.40.0 stayed open was never seen. `UpdateService` now gets a background check every 10 minutes and a throttled re-check (at most once a minute) when the window regains focus (`src/common/update_schedule.hpp`, test in `test-portable`); the cache TTL equals the check interval. A failed check keeps the update chip visible (`update error`) so `check now` is reachable, and the cache parser tolerates a missing `checked_at`.

@@ -150,6 +150,30 @@ std::wstring widen(const std::string& text) {
 // unmapped page there. LoadLibraryW runs in the target through a stub; when
 // the DLL lands at the same base in both processes (shared sections), local
 // GetProcAddress is valid. If ASLR gave a different base, the delta is applied.
+bool remote_load_library(ImportContext& ctx, uint64_t load_library, const std::wstring& name,
+                         uint64_t& handle, std::string& error) {
+    const SIZE_T bytes = (name.size() + 1) * sizeof(wchar_t);
+    void* remote_name = VirtualAllocEx(ctx.process, nullptr, bytes, MEM_COMMIT | MEM_RESERVE,
+                                       PAGE_READWRITE);
+    if (!remote_name) {
+        error = step_error("VirtualAllocEx(module name)");
+        return false;
+    }
+    SIZE_T written = 0;
+    bool ok = WriteProcessMemory(ctx.process, remote_name, name.c_str(), bytes, &written) &&
+              written == bytes;
+    handle = 0;
+    if (ok) {
+        ok = remote_call(ctx.process, ctx.stub, load_library,
+                         reinterpret_cast<uint64_t>(remote_name), 0, 0, &handle, nullptr, error);
+        if (!ok) error = "remote LoadLibraryW: " + error;
+    } else {
+        error = step_error("WriteProcessMemory(module name)");
+    }
+    VirtualFreeEx(ctx.process, remote_name, 0, MEM_RELEASE);
+    return ok;
+}
+
 bool ensure_remote_module(ImportContext& ctx, const std::string& module, HMODULE local) {
     if (ctx.base_delta.count(module)) return true;
     const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
@@ -159,32 +183,38 @@ bool ensure_remote_module(ImportContext& ctx, const std::string& module, HMODULE
         ctx.error = "GetProcAddress(LoadLibraryW) failed";
         return false;
     }
-    const SIZE_T bytes = (module.size() + 1) * sizeof(wchar_t);
-    void* remote_name = VirtualAllocEx(ctx.process, nullptr, bytes, MEM_COMMIT | MEM_RESERVE,
-                                       PAGE_READWRITE);
-    if (!remote_name) {
-        ctx.error = step_error("VirtualAllocEx(module name)");
-        return false;
+    // Try the bare name first, then the exact path the workspace loaded
+    // (System32crypt.dll and friends): some protected targets refuse a bare
+    // LoadLibraryW of a system DLL because the search path is restricted.
+    std::vector<std::wstring> candidates;
+    candidates.push_back(widen(module));
+    wchar_t full[MAX_PATH] = {};
+    if (local && GetModuleFileNameW(local, full, MAX_PATH) > 0 &&
+        std::wstring(full) != candidates.front()) {
+        candidates.insert(candidates.begin() + 1, std::wstring(full));
     }
-    std::wstring wide = widen(module);
-    SIZE_T written = 0;
-    bool ok = WriteProcessMemory(ctx.process, remote_name, wide.c_str(), bytes, &written) &&
-              written == bytes;
+    wchar_t sysdir[MAX_PATH] = {};
+    const UINT sys_len = GetSystemDirectoryW(sysdir, MAX_PATH);
+    if (sys_len > 0 && sys_len < MAX_PATH) {
+        std::wstring sys_path = std::wstring(sysdir) + L"\\" + widen(module);
+        bool known = false;
+        for (const auto& existing : candidates) known = known || existing == sys_path;
+        if (!known) candidates.push_back(sys_path);
+    }
     uint64_t remote_handle = 0;
-    if (ok) {
+    std::string last_error;
+    for (const auto& name : candidates) {
         std::string error;
-        ok = remote_call(ctx.process, ctx.stub, load_library,
-                         reinterpret_cast<uint64_t>(remote_name), 0, 0, &remote_handle, nullptr,
-                         error);
-        if (!ok) ctx.error = "remote LoadLibraryW(" + module + "): " + error;
-    } else {
-        ctx.error = step_error("WriteProcessMemory(module name)");
+        if (!remote_load_library(ctx, load_library, name, remote_handle, error)) {
+            ctx.error = error;
+            return false;
+        }
+        if (remote_handle != 0) break;
+        last_error = "the target refused to load " + module;
     }
-    VirtualFreeEx(ctx.process, remote_name, 0, MEM_RELEASE);
-    if (!ok) return false;
     const uint64_t local_base = reinterpret_cast<uint64_t>(local);
     if (remote_handle == 0) {
-        ctx.error = "the target refused to load " + module;
+        ctx.error = last_error.empty() ? "the target refused to load " + module : last_error;
         return false;
     }
     ctx.base_delta[module] = static_cast<int64_t>(remote_handle) - static_cast<int64_t>(local_base);
