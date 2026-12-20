@@ -5,6 +5,8 @@
 #include "common/update_schedule.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/first_run.hpp"
+#include "ui/focus_mode.hpp"
+#include "ui/font_zoom.hpp"
 #include "ui/session_stats.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/settings_transfer.hpp"
@@ -300,7 +302,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.61.0";
+    healthy.version = "0.62.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -310,7 +312,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.61.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.62.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -651,4 +653,50 @@ TEST(first_run_tips_pins_the_three_chords) {
     CHECK(std::string(tips[2].chord) == "Ctrl+Alt+T");
     // Every tip carries a human description.
     for (const FirstRunTip& tip : tips) CHECK(tip.text != nullptr && tip.text[0] != '\0');
+}
+
+TEST(font_size_step_walks_the_ladder) {
+    CHECK(font_size_step(12, 1) == 13);
+    CHECK(font_size_step(16, 1) == 18);
+    CHECK(font_size_step(16, -1) == 14);
+    CHECK(font_size_step(13, -1) == 12);
+    // Direction zero is a no-op.
+    CHECK(font_size_step(16, 0) == 16);
+}
+
+TEST(font_size_step_clamps_at_both_ends) {
+    // Top and bottom rungs stay put so the caller can show its limit toast.
+    CHECK(font_size_step(28, 1) == 28);
+    CHECK(font_size_step(12, -1) == 12);
+    // Sizes outside the ladder window clamp in first.
+    CHECK(font_size_step(40, 1) == 28);
+    CHECK(font_size_step(4, -1) == 12);
+}
+
+TEST(font_size_step_snaps_off_ladder_sizes) {
+    // The free-step slider can land between rungs (15, 17, ...): the next
+    // chord walks to the nearest rung in the walking direction.
+    CHECK(font_size_step(15, 1) == 16);
+    CHECK(font_size_step(15, -1) == 14);
+    CHECK(font_size_step(17, 1) == 18);
+    CHECK(font_size_step(17, -1) == 16);
+    CHECK(font_size_step(27, 1) == 28);
+    CHECK(font_size_step(27, -1) == 26);
+}
+
+TEST(focus_chrome_visibility_follows_mode_and_editor) {
+    // Off, or on but not typing: the chrome stays.
+    CHECK(focus_chrome_visible(false, false));
+    CHECK(focus_chrome_visible(false, true));
+    CHECK(focus_chrome_visible(true, false));
+    // On and typing: the hideable chrome steps aside.
+    CHECK(!focus_chrome_visible(true, true));
+}
+
+TEST(focus_chrome_alpha_dims_banners_only_while_typing) {
+    CHECK(focus_chrome_alpha(false, true) == 1.0f);
+    CHECK(focus_chrome_alpha(true, false) == 1.0f);
+    CHECK(focus_chrome_alpha(true, true) == kFocusDimAlpha);
+    // Dimmed but still legible, never zero.
+    CHECK(kFocusDimAlpha > 0.0f && kFocusDimAlpha < 1.0f);
 }

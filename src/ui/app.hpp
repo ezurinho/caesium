@@ -88,6 +88,19 @@ public:
         clear_session_banner();
     }
     void preview_shortcuts() { settings_open_ = false; shortcuts_open_ = true; clear_session_banner(); }
+    // --render: focus mode while typing — sidebar tool tiles hidden, banner
+    // strip dimmed, editor front and centre. Advanced layout so the sidebar is
+    // in the shot; the activity log modal from an earlier capture is closed.
+    void preview_focus() {
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        tips_open_ = false;
+        log_open_ = false;
+        simple_mode_ = false;
+        focus_mode_ = true;
+        editor_focused_ = true;
+        set_session_banner("attached to the sandbox \xc2\xb7 focus mode dims the chrome", false);
+    }
     // --render: the first-run tips strip with its three chord rows.
     void preview_tips() {
         settings_open_ = false;
@@ -363,6 +376,13 @@ private:
     float last_rgb_hue_ = -1.0f;
     // Appearance -> reduce motion: freezes the RGB hue and skips entrance motion.
     bool reduce_motion_ = false;
+    // Focus mode (Ctrl+Alt+F): with the main editor focused, the sidebar tool
+    // tiles hide and the banner strips dim so the script is the only thing on
+    // screen. Saved in settings.json as "focus_mode".
+    bool focus_mode_ = false;
+    // Set every frame in draw_editor: the editor child window owns keyboard
+    // focus. Drives the focus-mode chrome visibility (ui/focus_mode.hpp).
+    bool editor_focused_ = false;
     // Appearance -> window opacity (0.55..1.0), applied with WS_EX_LAYERED.
     float window_opacity_ = 1.0f;
     // Appearance -> overlay opacity (0.50..1.0), the alpha of everything the
@@ -611,7 +631,9 @@ private:
     // Editor font zoom, autoexec folder, settings export/import and the
     // workspace scripts list in the sidebar.
     void zoom_font(int delta);
+    void zoom_font_ladder(int direction);
     void reset_font();
+    void toggle_focus_mode();
     void refresh_workspace_scripts();
     void run_autoexec();
     void open_presets();

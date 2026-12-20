@@ -6,6 +6,7 @@
 // every colour comes from the active theme, so the RGB skin recolours the
 // whole frame. No bitmap icons: everything is drawn from primitives.
 #include "ui/app.hpp"
+#include "ui/focus_mode.hpp"
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
 
@@ -1017,7 +1018,9 @@ void App::draw_sidebar() {
     }
 
     // Tools: three per row, an icon over a short label, ghost tiles.
-    {
+    // Focus mode while typing hides the tiles entirely; the output chips and
+    // copy/clear stay, they are part of the working surface.
+    if (fx::focus_chrome_visible(focus_mode_, editor_focused_)) {
         const char* labels[11] = {"presets", "history", "runs", "hub", "env", "updates",
                                   "autoexec", "autosave", "format", "explorer", "problems"};
         const char* tips[11] = {"save or apply workspace presets", "edit history · size before and after · repeat",

@@ -502,6 +502,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_tips();
             draw(4);
             if (!capture(L"-tips")) ++failures;
+            // Focus mode while typing: sidebar tool tiles hidden, the session
+            // banner dimmed, the editor front and centre.
+            app.preview_focus();
+            draw(3);
+            if (!capture(L"-focus")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

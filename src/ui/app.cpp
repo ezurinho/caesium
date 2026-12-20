@@ -30,6 +30,8 @@
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
 #include "ui/first_run.hpp"
+#include "ui/focus_mode.hpp"
+#include "ui/font_zoom.hpp"
 #include "ui/settings_transfer.hpp"
 
 #include <TextEditor.h>
@@ -279,6 +281,9 @@ void App::load_state() {
             if (const auto* motion = settings->find("reduce_motion"); motion && motion->is_bool()) {
                 reduce_motion_ = motion->as_bool();
             }
+            if (const auto* focus = settings->find("focus_mode"); focus && focus->is_bool()) {
+                focus_mode_ = focus->as_bool();
+            }
             if (const auto* mode = settings->find("mode"); mode && mode->is_string()) {
                 simple_mode_ = mode->as_string() != "advanced";
             }
@@ -372,6 +377,7 @@ void App::save_state() {
     settings.set("rgb", json::Value(rgb_cycle_));
     settings.set("follow", json::Value(follow_));
     settings.set("reduce_motion", json::Value(reduce_motion_));
+    settings.set("focus_mode", json::Value(focus_mode_));
     settings.set("mode", json::Value(simple_mode_ ? "simple" : "advanced"));
     settings.set("console_height", json::Value(static_cast<double>(console_height_)));
     json::Value recent = json::Value::array();
@@ -1845,6 +1851,15 @@ void App::draw_settings_modal() {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Simple hides the sidebar; Advanced shows the full workspace");
         }
+        if (shown({"focus mode", "focus", "distraction", "chrome"})) {
+            if (ImGui::Checkbox("focus mode", &focus_mode_)) {
+                saved();
+                log_action("app", focus_mode_ ? "focus mode on" : "focus mode off");
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Ctrl+Alt+F: while you type in the editor, hide the sidebar tools and dim the banners");
+        }
         if (shown({"window opacity", "opacity", "transparent", "fade", "window"})) {
             int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
             ImGui::SetNextItemWidth(180.0f);
@@ -2033,6 +2048,7 @@ void App::draw_settings_modal() {
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
+            {"Ctrl+Alt+F", "toggle focus mode"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
             {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"},
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
@@ -2471,6 +2487,9 @@ void App::draw_editor() {
         if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
         editor.Render("##text");
         if (mono) ImGui::PopFont();
+        // Focus mode reads this: the editor child owning keyboard focus is the
+        // "typing in the main editor" state that hides the chrome.
+        editor_focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
             apply_typing_helpers(editor, before_text, before_offset);
         }
@@ -3608,6 +3627,26 @@ void App::zoom_font(int delta) {
     toast("font " + std::to_string(font_size_) + " px");
 }
 
+void App::zoom_font_ladder(int direction) {
+    const int next = fx::font_size_step(font_size_, direction);
+    if (next == font_size_) {
+        toast("font " + std::to_string(font_size_) + " px · limit");
+        return;
+    }
+    font_size_ = next;
+    touch_state();
+    // Muted and short: naming the new size is the whole message.
+    toast("font " + std::to_string(font_size_) + " px", fx::ToastKind::Info, 2000);
+}
+
+void App::toggle_focus_mode() {
+    focus_mode_ = !focus_mode_;
+    log_action("app", focus_mode_ ? "focus mode on" : "focus mode off");
+    toast(focus_mode_ ? "focus mode on · chrome hides while you type"
+                      : "focus mode off",
+          fx::ToastKind::Info, 2600);
+}
+
 void App::reset_font() {
     font_size_ = settings_io::kDefaultFontSize;
     touch_state();
@@ -4050,6 +4089,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"cycle accent preset", "Ctrl+T", {}, "cycle_accent"});
     palette_entries_.push_back({"cycle theme", "Ctrl+Alt+T", {}, "cycle_theme"});
     palette_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", {}, "toggle_rgb"});
+    palette_entries_.push_back({"toggle focus mode", "Ctrl+Alt+F", {}, "toggle_focus"});
     palette_entries_.push_back({"disconnect", "", {}, "disconnect"});
     palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
     palette_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", {}, "find_tabs"});
@@ -4334,6 +4374,8 @@ void App::palette_activate(int match_index) {
         zoom_font(2);
     } else if (chosen.command == "zoom_out") {
         zoom_font(-2);
+    } else if (chosen.command == "toggle_focus") {
+        toggle_focus_mode();
     } else if (chosen.command == "zoom_reset") {
         reset_font();
     } else if (chosen.command == "toggle_autosave") {
@@ -4488,6 +4530,7 @@ void App::command_refresh() {
     command_entries_.push_back({"cycle accent preset", "Ctrl+T", "cycle_accent"});
     command_entries_.push_back({"cycle theme", "Ctrl+Alt+T", "cycle_theme"});
     command_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", "toggle_rgb"});
+    command_entries_.push_back({"toggle focus mode", "Ctrl+Alt+F", "toggle_focus"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
     for (size_t i = 0; i < tabs_.count(); ++i) {
@@ -4530,6 +4573,8 @@ void App::command_activate(int match_index) {
         cycle_theme();
     } else if (chosen.command == "toggle_rgb") {
         toggle_rgb_cycle();
+    } else if (chosen.command == "toggle_focus") {
+        toggle_focus_mode();
     } else if (chosen.command == "open_theme_panel") {
         theme_panel_open_ = true;
     } else if (chosen.command.rfind("tab:", 0) == 0) {
@@ -6025,7 +6070,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.61.0";
+        diag_snapshot_.version = "0.62.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6531,9 +6576,15 @@ void App::frame() {
 
     draw_chrome();
 
+    // Focus mode: while typing in the editor the banner strips stay but dim,
+    // so a degraded-core warning is still faintly legible (ui/focus_mode.hpp).
+    const float banner_alpha = fx::focus_chrome_alpha(focus_mode_, editor_focused_);
+
     // Degraded-core strip first so it pushes the whole body down instead of
     // covering the tab strip.
+    if (banner_alpha < 1.0f) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, banner_alpha);
     draw_degraded_banner();
+    if (banner_alpha < 1.0f) ImGui::PopStyleVar();
 
     if (!session_banner_.empty()) {
         const Theme& theme = active_theme_;
@@ -6542,6 +6593,7 @@ void App::frame() {
         ImGui::PushStyleColor(ImGuiCol_Border, edge);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 7));
+        if (banner_alpha < 1.0f) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, banner_alpha);
         const float bw = std::min(620.0f, ImGui::GetWindowWidth() - 24.0f);
         ImGui::SetCursorPosX((ImGui::GetWindowWidth() - bw) * 0.5f);
         if (ImGui::BeginChild("##session-banner", ImVec2(bw, 34.0f), true,
@@ -6551,6 +6603,7 @@ void App::frame() {
             ImGui::PopStyleColor();
         }
         ImGui::EndChild();
+        if (banner_alpha < 1.0f) ImGui::PopStyleVar();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
     }
@@ -6638,6 +6691,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space)) complete_open_at_cursor();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) attach_sandbox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) toggle_rgb_cycle();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_F)) toggle_focus_mode();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_R)) attach_roblox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) cycle_accent_preset();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_T)) cycle_theme();
@@ -6679,11 +6733,11 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_LeftBracket)) indent_current(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Equal) ||
         ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadAdd)) {
-        zoom_font(2);
+        zoom_font_ladder(1);
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Minus) ||
         ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadSubtract)) {
-        zoom_font(-2);
+        zoom_font_ladder(-1);
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0)) reset_font();
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);

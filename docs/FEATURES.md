@@ -28,6 +28,12 @@ number is unknown it says unknown. The honest limits of the attach path live in
   an error toast and never applies.
 - First-run tips (0.61.0): a three-tips strip (Ctrl+P, Ctrl+K, Ctrl+Alt+T) on
   the very first run, dismissed for good by a `tips_seen.txt` marker.
+- Font size ladder (0.62.0): Ctrl+= / Ctrl+- step the console/editor font
+  through a readable preset ladder (12–28 px) with a muted size toast;
+  pure walk/clamp logic in `src/ui/font_zoom.hpp`.
+- Focus mode (0.62.0): Ctrl+Alt+F — while the editor owns keyboard focus,
+  the sidebar tool tiles hide and the banner strips dim to 55%; saved as
+  settings.json `focus_mode`; pure helpers in `src/ui/focus_mode.hpp`.
 - Session stats footer (0.60.0): the activity log footer sums the ring into
   one compact line — total events, error/warn counts and the
   oldest-to-newest span ("14 events · 2 errors · 6m span"); never persisted.
