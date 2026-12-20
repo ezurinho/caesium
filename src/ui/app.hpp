@@ -22,10 +22,12 @@
 #include "ui/action_log.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/diagnostics.hpp"
+#include "ui/session_stats.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
+#include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
 #include "ui/updates.hpp"
 
@@ -259,6 +261,7 @@ private:
     void draw_settings_modal();
     void draw_degraded_banner();
     void cycle_accent_preset();
+    void cycle_theme();
     void toggle_rgb_cycle();
     void reader_loop();
     void stop_reader();

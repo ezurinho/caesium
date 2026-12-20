@@ -22,6 +22,11 @@ number is unknown it says unknown. The honest limits of the attach path live in
   attach/disconnect, warn/error lines) with a viewer — timestamped newest-first
   rows, a palette-scored filter box, copy-to-clipboard and clear; never
   persisted.
+- Session stats footer (0.60.0): the activity log footer sums the ring into
+  one compact line — total events, error/warn counts and the
+  oldest-to-newest span ("14 events · 2 errors · 6m span"); never persisted.
+- Quick theme cycling (0.60.0): Ctrl+Alt+T cycles to the next skin in the
+  themes panel list live (wrapping back to the first), with a theme toast.
 - Update check schedule (0.59.0): the version pill tooltip and the updates
   panel show when the next automatic check fires ("next check: in 9m 41s" or
   "next check: due now").

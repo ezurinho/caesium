@@ -438,6 +438,13 @@ void App::cycle_accent_preset() {
     toast("accent · " + name);
 }
 
+void App::cycle_theme() {
+    theme_index_ = fx::theme_cycle_next(theme_index_, static_cast<int>(themes().size()));
+    apply_current_theme();
+    touch_state();
+    toast("theme · " + theme_at(theme_index_).name, fx::ToastKind::Success);
+}
+
 void App::toggle_rgb_cycle() {
     rgb_cycle_ = !rgb_cycle_;
     apply_current_theme();
@@ -2006,7 +2013,7 @@ void App::draw_settings_modal() {
             {"Ctrl+W", "close tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
-            {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
+            {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
             {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"},
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
@@ -3948,6 +3955,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"attach sandbox", "Ctrl+Shift+S", {}, "sandbox"});
     palette_entries_.push_back({"attach to roblox", "Ctrl+Alt+R", {}, "roblox"});
     palette_entries_.push_back({"cycle accent preset", "Ctrl+T", {}, "cycle_accent"});
+    palette_entries_.push_back({"cycle theme", "Ctrl+Alt+T", {}, "cycle_theme"});
     palette_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", {}, "toggle_rgb"});
     palette_entries_.push_back({"disconnect", "", {}, "disconnect"});
     palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
@@ -4123,6 +4131,7 @@ void App::palette_activate(int match_index) {
     palette_is_open_ = false;
     if (chosen.command == "new") new_tab();
     else if (chosen.command == "cycle_accent") cycle_accent_preset();
+    else if (chosen.command == "cycle_theme") cycle_theme();
     else if (chosen.command == "toggle_rgb") toggle_rgb_cycle();
     else if (chosen.command == "open") open_script();
     else if (chosen.command == "save") save_script(false);
@@ -4378,6 +4387,7 @@ void App::command_refresh() {
                                     "theme:" + skin.id});
     }
     command_entries_.push_back({"cycle accent preset", "Ctrl+T", "cycle_accent"});
+    command_entries_.push_back({"cycle theme", "Ctrl+Alt+T", "cycle_theme"});
     command_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", "toggle_rgb"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
@@ -4417,6 +4427,8 @@ void App::command_activate(int match_index) {
         toast("theme · " + active_theme_.name, fx::ToastKind::Success);
     } else if (chosen.command == "cycle_accent") {
         cycle_accent_preset();
+    } else if (chosen.command == "cycle_theme") {
+        cycle_theme();
     } else if (chosen.command == "toggle_rgb") {
         toggle_rgb_cycle();
     } else if (chosen.command == "open_theme_panel") {
@@ -5914,7 +5926,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.59.0";
+        diag_snapshot_.version = "0.60.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -5937,13 +5949,16 @@ void App::preview_action_log() {
     clear_session_banner();
     toasts_.clear();
     // A seeded session of recent events so the capture shows real rows.
+    // Chronological order, oldest first: the ring keeps insertion order and
+    // the viewer reverses it, so the stats span walks the same way the live
+    // ring does.
     action_log_.clear();
-    action_log_.push("12:04:18", "update", "checked for updates");
-    action_log_.push("12:03:57", "success", "settings saved");
-    action_log_.push("12:03:41", "info", "theme \xc2\xb7 carbon");
-    action_log_.push("12:03:02", "success", "attached to pid 7040");
-    action_log_.push("12:02:48", "warn", "core pipe timeout \xc2\xb7 retrying");
     action_log_.push("12:02:31", "error", "run failed: attempt to index nil");
+    action_log_.push("12:02:48", "warn", "core pipe timeout \xc2\xb7 retrying");
+    action_log_.push("12:03:02", "success", "attached to pid 7040");
+    action_log_.push("12:03:41", "info", "theme \xc2\xb7 carbon");
+    action_log_.push("12:03:57", "success", "settings saved");
+    action_log_.push("12:04:18", "update", "checked for updates");
     log_filter_[0] = '\0';
     log_open_ = true;
 }
@@ -6525,6 +6540,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) toggle_rgb_cycle();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_R)) attach_roblox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) cycle_accent_preset();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_T)) cycle_theme();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) new_tab();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_K)) command_open();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) palette_open();
@@ -6873,6 +6889,7 @@ void App::draw_log_modal() {
         // Newest first, then filtered with the palette scoring over kind and
         // text (the time is the detail column).
         std::vector<fx::ActionLogEntry> rows = action_log_.snapshot();
+        const std::string stats_line = fx::session_stats_line(rows);
         std::reverse(rows.begin(), rows.end());
         const std::vector<int> visible =
             fx::action_log_visible(rows, log_filter_, static_cast<int>(rows.size()));
@@ -6903,9 +6920,14 @@ void App::draw_log_modal() {
         ImGui::BeginChild("##logfooter", ImVec2(0, 0), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-        ImGui::Text(visible.empty() ? "%zu events · nothing matches the filter"
-                                    : "%zu events · %zu shown",
-                    action_log_.size(), visible.size());
+        if (log_filter_[0] == '\0') {
+            ImGui::TextUnformatted(stats_line.c_str());
+        } else {
+            std::string footer = stats_line + " · ";
+            footer += visible.empty() ? "nothing matches the filter"
+                                      : std::to_string(visible.size()) + " shown";
+            ImGui::TextUnformatted(footer.c_str());
+        }
         ImGui::PopStyleColor();
         ImGui::SameLine(ImGui::GetWindowWidth() - 214.0f);
         if (ImGui::Button("copy", ImVec2(64, 0))) {

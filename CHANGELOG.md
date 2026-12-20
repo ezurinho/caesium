@@ -1,3 +1,9 @@
+## 0.60.0 - 2026-12-20
+
+- **Session stats footer.** The activity log footer now sums the ring into one compact line: total events, error and warn counts, and the oldest-to-newest span formatted human (`14 events · 2 errors · 6m span`; `0 events` on an empty ring, error/warn segments appear only when nonzero, a ring crossing midnight adds a day to the span). With an active filter the line keeps the ` · N shown` / ` · nothing matches the filter` tail. Parsing, span formatting and the line assembly are pure logic in `src/ui/session_stats.hpp` with test-ui coverage.
+- **Quick theme cycling.** `Ctrl+Alt+T` cycles to the next skin in the themes panel list live (wrapping from the last skin back to the first), with the same `theme · <name>` toast the panel rows fire; the chord and the command are also in the Ctrl+P palette, the Ctrl+K command list and the F1 shortcuts sheet. The wrap/clamp logic is pure (`theme_cycle_next` in `src/ui/theme_cycle.hpp`) with test-ui coverage.
+- Version bumped to 0.60.0 everywhere; renders regenerated at all six sizes with the refreshed `-actionlog` capture showing the stats footer.
+
 ## 0.59.0 - 2026-12-20
 
 - **Activity log.** A session-only ring of the last 200 user-relevant events (toasts fired, settings saved, theme changes, update checks, attach/disconnect, warn and error console lines) with a viewer: timestamped rows newest first, kind tinted, a filter box reusing the palette scoring, copy-to-clipboard and clear. Open from the sidebar `Activity` button or the Ctrl+K command list. Ring, clock formatting and filtering live in `src/ui/action_log.hpp` with test-ui coverage; nothing is persisted.

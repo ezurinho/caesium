@@ -2,8 +2,10 @@
 
 #include "common/update_schedule.hpp"
 #include "ui/command_palette.hpp"
+#include "ui/session_stats.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
+#include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
 
 using namespace cae::ui::fx;
@@ -294,7 +296,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.59.0";
+    healthy.version = "0.60.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -304,7 +306,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.59.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.60.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -433,4 +435,106 @@ TEST(next_check_line_reads_due_now_or_a_countdown) {
     CHECK(next_check_line(1000, 418) == "next check: in 18s");
     CHECK(next_check_line(1000, 981) == "next check: in 9m 41s");
     CHECK(next_check_line(1000, 460) == "next check: in 1m 0s");
+}
+
+// ---------------------------------------------------------------------------
+// Session stats footer
+
+TEST(parse_log_time_reads_stamps_and_refuses_junk) {
+    CHECK(parse_log_time("09:07:03") == 9 * 3600 + 7 * 60 + 3);
+    CHECK(parse_log_time("23:59:59") == 86399);
+    CHECK(parse_log_time("00:00:00") == 0);
+    CHECK(parse_log_time("24:00:00") == -1);
+    CHECK(parse_log_time("12:60:00") == -1);
+    CHECK(parse_log_time("12:00:60") == -1);
+    CHECK(parse_log_time("1200:00") == -1);
+    CHECK(parse_log_time("12-00-00") == -1);
+    CHECK(parse_log_time("ab:cd:ef") == -1);
+    CHECK(parse_log_time("") == -1);
+}
+
+TEST(format_log_span_stays_human) {
+    CHECK(format_log_span(0) == "0s");
+    CHECK(format_log_span(45) == "45s");
+    CHECK(format_log_span(59) == "59s");
+    // Rounding into minutes never rounds down to "0m".
+    CHECK(format_log_span(60) == "1m");
+    CHECK(format_log_span(89) == "1m");
+    CHECK(format_log_span(91) == "2m");
+    CHECK(format_log_span(360) == "6m");
+    CHECK(format_log_span(3599) == "60m");
+    // Hours carry zero-padded minutes; a rounded 60m rolls into the hour.
+    CHECK(format_log_span(3600) == "1h 00m");
+    CHECK(format_log_span(5400) == "1h 30m");
+    CHECK(format_log_span(7199) == "2h 00m");
+    // Days and a clamped hour roll.
+    CHECK(format_log_span(86400) == "1d 00h");
+    CHECK(format_log_span(172799) == "1d 23h");
+    CHECK(format_log_span(172800) == "2d 00h");
+    // Junk stamps never push the span negative.
+    CHECK(format_log_span(-5) == "0s");
+}
+
+TEST(session_stats_counts_and_spans_the_ring) {
+    std::vector<ActionLogEntry> ring = {
+        {"09:00:00", "info", "started"},
+        {"09:02:30", "error", "attach failed"},
+        {"09:04:00", "warn", "slow pipe"},
+        {"09:06:00", "success", "saved"},
+        {"09:06:00", "error", "lint failed"},
+    };
+    const SessionStats stats = session_stats(ring);
+    CHECK(stats.events == 5);
+    CHECK(stats.errors == 2);
+    CHECK(stats.warnings == 1);
+    CHECK(stats.span_seconds == 360);
+    CHECK(session_stats_line(ring) == "5 events · 2 errors · 1 warn · 6m span");
+}
+
+TEST(session_stats_line_handles_edges) {
+    CHECK(session_stats_line({}) == "0 events");
+    // A single event has no span to show.
+    std::vector<ActionLogEntry> single = {{"10:00:00", "info", "hello"}};
+    CHECK(session_stats_line(single) == "1 event");
+    // No errors or warnings: those segments stay off the line.
+    std::vector<ActionLogEntry> clean = {
+        {"10:00:00", "info", "a"}, {"10:00:45", "success", "b"},
+    };
+    CHECK(session_stats_line(clean) == "2 events · 45s span");
+    // Junk stamps count as events but never invent a span.
+    std::vector<ActionLogEntry> junk = {
+        {"garbage", "info", "a"}, {"10:00:00", "info", "b"},
+    };
+    CHECK(session_stats_line(junk) == "2 events");
+    // The ring crossing midnight adds a day to the span.
+    std::vector<ActionLogEntry> night = {
+        {"23:58:00", "info", "a"}, {"00:03:00", "info", "b"},
+    };
+    CHECK(session_stats_line(night) == "2 events · 5m span");
+    // The ring keeps insertion (chronological) order; the viewer reverses it.
+    std::vector<ActionLogEntry> chronological = {
+        {"12:02:31", "info", "a"}, {"12:03:57", "info", "b"},
+        {"12:04:18", "info", "c"},
+    };
+    CHECK(session_stats_line(chronological) == "3 events · 2m span");
+}
+
+// ---------------------------------------------------------------------------
+// Quick theme cycling
+
+TEST(theme_cycle_next_wraps_forward) {
+    CHECK(theme_cycle_next(0, 10) == 1);
+    CHECK(theme_cycle_next(5, 10) == 6);
+    // The last skin wraps back to the first.
+    CHECK(theme_cycle_next(9, 10) == 0);
+    CHECK(theme_cycle_next(0, 1) == 0);
+}
+
+TEST(theme_cycle_next_clamps_corrupt_state) {
+    // A corrupted or empty count and a stale index fall back to the first skin.
+    CHECK(theme_cycle_next(0, 0) == 0);
+    CHECK(theme_cycle_next(3, -2) == 0);
+    CHECK(theme_cycle_next(-1, 10) == 0);
+    CHECK(theme_cycle_next(10, 10) == 0);
+    CHECK(theme_cycle_next(99, 10) == 0);
 }
