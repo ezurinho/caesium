@@ -1,3 +1,10 @@
+## 0.49.0 - 2026-12-20
+
+- **Manual map maps `msvcrt.dll`, `advapi32.dll` and `winhttp.dll` from System32** when the target lacks them (relocations, recursive imports resolved the same way up to depth 3, DllMain run), with real exports by RVA from a local instance. Safe stubs remain only for UI stacks and anything that cannot be mapped. No `LoadLibraryW`/`LdrLoadDll` request is ever made to the game.
+- **Import trace:** `CAESIUM_MAP_TRACE=1` (opt-in, zero cost when unset) prints how each import resolved; the same trace rides in the attach error, so the next real line (whitelist `NO_ACCESS`, dead thread) is visible.
+- **Pipe diagnostics:** a clear line when the manual-mapped core pipe does not appear; newline escape fixed.
+- **Tests:** `inject-target` loads `advapi32` and `msvcrt` like a normal desktop process; manual-map test maps `winhttp` from System32 (test-inject 22/22).
+
 ## 0.48.0 - 2026-12-19
 
 - **Manual map maps missing system DLLs from System32.** When the target does not have a DLL loaded (`winhttp.dll`, `advapi32.dll`, `sechost.dll`, `rpcrt4.dll`, `msvcrt.dll`, ...), the mapper no longer aborts and no longer asks the game to load it: it parses the System32 PE, relocates it, resolves its imports (recursively mapping other missing modules, up to depth 3), writes the image and runs its DllMain. Exports of a mapped module resolve by RVA from a local instance (forwarders included). UI stacks (`user32`, `gdi32`, ...) and anything that cannot be mapped fall back to a safe stub. A per-import trace is printed with `CAESIUM_MAP_TRACE=1` and carried in the attach error; the live whitelist check (`NO_ACCESS after DllMain`) still reports the next real line.
