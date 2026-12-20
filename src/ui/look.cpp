@@ -6,6 +6,7 @@
 // every colour comes from the active theme, so the RGB skin recolours the
 // whole frame. No bitmap icons: everything is drawn from primitives.
 #include "ui/app.hpp"
+#include "ui/backup_now.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
@@ -1618,11 +1619,27 @@ void App::draw_status_bar() {
             theme.color(ThemeField::TextFaint));
     }
 
-    // Right: shortcuts hint and version pill (opens the updates panel).
+    // Right: backup-now pill, shortcuts hint and version pill (opens the
+    // updates panel).
     {
         const std::string ver = std::string("v") + version();
         const float vw = ImGui::CalcTextSize(ver.c_str()).x + 16.0f;
+        const char* backup_label = fx::backup_now_button_text();
+        const float bw = ImGui::CalcTextSize(backup_label).x + 16.0f;
         const float vx = bar_width - vw - 10.0f;
+        const float bx = vx - bw - 8.0f;
+        ImGui::PushID("##status-backup");
+        const ImVec2 bpos(org.x + bx, org.y + 4.0f);
+        ImGui::SetCursorScreenPos(bpos);
+        float be = 0.0f;
+        float bbg = 0.0f;
+        if (icon_button("##backup-now", ImVec2(bw, 22), be, reduce_motion_, bbg)) backup_now();
+        draw->AddRectFilled(bpos, ImVec2(bpos.x + bw, bpos.y + 22),
+                            mix(fade(theme.color(ThemeField::Accent), 0.08f), fade(theme.color(ThemeField::Accent), 0.22f), be),
+                            8.0f);
+        draw->AddText(ImVec2(bpos.x + 8.0f, bpos.y + 3.0f), theme.color(ThemeField::Text), backup_label);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("save the active buffer now, like ctrl+s");
+        ImGui::PopID();
         ImGui::PushID("##status-version");
         const ImVec2 pos(org.x + vx, org.y + 4.0f);
         ImGui::SetCursorScreenPos(pos);
@@ -1642,7 +1659,7 @@ void App::draw_status_bar() {
                                    : bar_width >= 1160.0f ? "F5 run · Ctrl+P files · Ctrl+Space complete"
                                                           : "F5 run · Ctrl+P files";
             const float hw = ImGui::CalcTextSize(hint).x;
-            const float hx = vx - hw - 16.0f;
+            const float hx = bx - hw - 16.0f;
             if (hx > x + 12.0f) {
                 draw->AddText(ImVec2(org.x + hx, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
                               theme.color(ThemeField::TextFaint), hint);

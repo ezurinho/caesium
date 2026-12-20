@@ -183,6 +183,8 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   mutex-guarded append + cap ring (`src/ui/toast_history.hpp`); the Activity
   log viewer shows a `recent toasts (N)` section at the bottom (time, tinted
   kind, text, newest first) with its own `clear` button.
+- Hub list import/export (0.70.0): `export lists` / `import lists` next to the saved-list exchange carry the persisted favorites, recently-run history and per-listing run counters to `workspace/caesium-hub-lists.json` and back (the hub.json schema plus a `"schema":"caesium-hub-1"` mark); import merges run counters as the max of the two sides, unions favorites and leaves unknown source keys intact (`fx::hub_lists_export_json` / `hub_lists_import_json` / merge helpers in `src/ui/hub_transfer.hpp`).
+- Backup now (0.70.0): a `backup now` status-bar button fires the same save the backup reminder points at, with a success toast naming the written path; a pure 60 s gate (`fx::backup_can_run_again` in `src/ui/backup_now.hpp`) skips a second run within a minute of the last one.
 - Session summary export (0.69.0): a `summary` button in the Activity log
   footer and a Ctrl+K `copy session summary` command put one compact JSON
   line on the clipboard (version, uptime, session events/errors/warns/span,

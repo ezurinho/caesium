@@ -29,6 +29,7 @@
 #include "common/scripthub.hpp"
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
+#include "ui/backup_now.hpp"
 #include "ui/backup_remind.hpp"
 #include "ui/close_guard.hpp"
 #include "ui/first_run.hpp"
@@ -36,6 +37,7 @@
 #include "ui/font_zoom.hpp"
 #include "ui/hub_search.hpp"
 #include "ui/hub_sort.hpp"
+#include "ui/hub_transfer.hpp"
 #include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/word_count.hpp"
@@ -1316,6 +1318,27 @@ void App::save_script(bool save_as) {
     tab->dirty = false;
     touch_state();
     push("app", "saved " + tab->path);
+}
+
+// The backup reminder's remedy on demand: the same save Ctrl+S does, with a
+// toast naming the written path. The 60 s gate keeps button mashing from
+// stacking Save-As dialogs or rewrite storms; a cancelled dialog stamps
+// nothing, so the next press opens the dialog again.
+void App::backup_now() {
+    EditorTab* tab = active_tab();
+    if (!tab) return;
+    const unsigned long long now = GetTickCount64();
+    if (!fx::backup_can_run_again(backup_now_last_ms_, now)) {
+        toast(fx::backup_now_cooling_text(), fx::ToastKind::Info);
+        return;
+    }
+    save_script(false);
+    // Only a confirmed write confirms the toast: still dirty (failed write)
+    // or no path (dialog cancelled) reads as no backup.
+    if (tab->dirty || tab->path.empty()) return;
+    backup_now_last_ms_ = now;
+    toast("backup saved \xc2\xb7 " + tab->path, fx::ToastKind::Success);
+    push("app", "backup now: saved " + tab->path);
 }
 
 void App::mark_error_line(const std::string& error) {
@@ -6248,7 +6271,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.69.0";
+        diag_snapshot_.version = "0.70.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -7579,6 +7602,55 @@ void App::hub_import() {
     push("app", "hub list imported: " + std::to_string(added) + " scripts");
 }
 
+// Lists exchange (0.70.0): favorites + recently-run + run counters to one
+// JSON file, same schema as hub.json plus a "schema" mark. Merge on the way
+// back: counts take the max, favorites union, keys only one side knows stay.
+void App::hub_export_lists() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(folder), code);
+    fx::HubLists lists;
+    lists.favorites = hub_favorites_;
+    lists.recent = hub_recent_;
+    lists.runs = hub_runs_;
+    std::string error;
+    if (!paths::write_text(paths::join(folder, L"caesium-hub-lists.json"),
+                           fx::hub_lists_export_json(lists), error)) {
+        hub_notice_ = "lists export failed: " + error;
+        return;
+    }
+    hub_notice_ = "exported lists to workspace/caesium-hub-lists.json";
+    push("app", "hub lists exported: workspace/caesium-hub-lists.json");
+    toast("hub lists exported", fx::ToastKind::Success);
+}
+
+void App::hub_import_lists() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const auto text = paths::read_text(
+        paths::join(paths::join(root, L"workspace"), L"caesium-hub-lists.json"));
+    if (!text) {
+        hub_notice_ = "no workspace/caesium-hub-lists.json to import yet";
+        return;
+    }
+    fx::HubLists incoming;
+    std::string error;
+    if (!fx::hub_lists_import_json(*text, incoming, error)) {
+        hub_notice_ = "lists import failed: " + error;
+        return;
+    }
+    const size_t favorites_before = hub_favorites_.size();
+    fx::hub_lists_merge_favorites(hub_favorites_, incoming.favorites);
+    fx::hub_lists_merge_recent(hub_recent_, incoming.recent);
+    fx::hub_lists_merge_runs(hub_runs_, incoming.runs);
+    hub_save_meta();
+    hub_notice_ = "imported lists: " +
+                  std::to_string(hub_favorites_.size() - favorites_before) +
+                  " new favorites \xc2\xb7 run counters merged";
+    push("app", "hub lists imported: workspace/caesium-hub-lists.json");
+    toast("hub lists imported", fx::ToastKind::Success);
+}
+
 void App::preview_explorer() {
     format_preview_open_ = false;
     clear_session_banner();
@@ -7886,6 +7958,19 @@ void App::draw_hub_modal() {
         ImGui::SameLine();
         ImGui::Checkbox("Sort by runs", &hub_sort_runs_);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("order the rows by the run counter, most run first");
+        // Lists exchange (0.70.0): the persisted favorites, recent history and
+        // run counters to workspace/caesium-hub-lists.json and back (merge).
+        // Own row slot after the toggles so the filter row never overflows.
+        ImGui::SameLine();
+        if (ImGui::Button(narrow ? "lists out" : "export lists", ImVec2(narrow ? 64.0f : 88.0f, 0)))
+            hub_export_lists();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("write the star, history and run counters to workspace/caesium-hub-lists.json");
+        ImGui::SameLine();
+        if (ImGui::Button(narrow ? "lists in" : "import lists", ImVec2(narrow ? 54.0f : 88.0f, 0)))
+            hub_import_lists();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("merge counters (max) and stars from workspace/caesium-hub-lists.json");
         ImGui::SameLine();
         ImGui::TextDisabled("%d starred \xc2\xb7 %d recent", static_cast<int>(hub_favorites_.size()),
                             static_cast<int>(hub_recent_.size()));

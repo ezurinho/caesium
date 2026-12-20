@@ -1,3 +1,9 @@
+## 0.70.0 - 2026-12-20
+
+- **Hub list import/export.** `Export lists` / `Import lists` in the hub modal write/read `workspace/caesium-hub-lists.json`: favorites, recent history and run counters in the hub.json schema plus a `"schema":"caesium-hub-1"` mark. Import merges run counters as the max of the two sides, unions favorites (local order first), caps the merged recent history at 20 and leaves every unknown source key intact. Pure helpers `hub_lists_export_json`, `hub_lists_import_json`, `hub_lists_merge_runs` / `_favorites` / `_recent` in `src/ui/hub_transfer.hpp`; a foreign schema key is a refused order, a missing one (plain hub.json) is accepted. Round-trip, merge-max, union, unknown-source and junk-body tests.
+- **Backup now.** A `backup now` status-bar button triggers the same save the backup reminder points at, with a success toast naming the written path and a cooldown toast inside the 60 s gate. Pure gate `backup_can_run_again` in `src/ui/backup_now.hpp`: free after exactly 60 s, never-run is free, a clock reading behind the last stamp is not. Gate tests.
+- Version bumped to 0.70.0 everywhere; all renders regenerated at six sizes with the diagnostics capture showing the new version, the hub capture showing the lists-exchange buttons and a new `-backupnow` capture showing the status-bar button with its toast.
+
 ## 0.69.0 - 2026-12-20
 
 - **Session summary export.** A `summary` button in the Activity log footer and a `copy session summary` command in the Ctrl+K palette put one compact JSON line on the clipboard: `{"version":...,"uptime_seconds":...,"session":{"events":...,"errors":...,"warnings":...,"span_seconds":...},"toasts":{"info":...,"success":...,"error":...}}`. Key order is fixed by the builder (`fx::session_export_json` in `src/ui/session_export.hpp`), a negative uptime or span reads as zero, and the toast counts come from the same toast ring the viewer shows. Pure builder with stable-key-order and zero-case tests.

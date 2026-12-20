@@ -19,6 +19,8 @@
 #include "ui/close_guard.hpp"
 #include "ui/hub_search.hpp"
 #include "ui/hub_sort.hpp"
+#include "ui/hub_transfer.hpp"
+#include "ui/backup_now.hpp"
 #include "ui/session_export.hpp"
 #include "ui/toast_history.hpp"
 #include "ui/word_count.hpp"
@@ -1093,4 +1095,144 @@ TEST(hub_rows_by_runs_ties_keep_the_listing_order) {
     CHECK(hub_rows_by_runs(entries, runs, {0, 1, 2}) == (std::vector<int>{1, 2, 0}));
     // An empty visible list stays empty.
     CHECK(hub_rows_by_runs(entries, runs, {}).empty());
+}
+
+// --- 0.70.0: hub list import/export (ui/hub_transfer.hpp) --------------------
+
+TEST(hub_lists_export_json_has_the_schema_key_and_fixed_order) {
+    const HubLists lists;
+    // Empty lists still carry the schema mark, the arrays and the runs object.
+    CHECK(hub_lists_export_json(lists) ==
+          "{\"schema\":\"caesium-hub-1\",\"favorites\":[],\"history\":[],\"runs\":{}}");
+    HubLists filled;
+    filled.favorites = {"roscripts:a", "scriptblox:b"};
+    filled.recent = {"roscripts:a"};
+    filled.runs = {{"roscripts:a", 3}, {"zero:ed", 0}};
+    // Key order is fixed; a zero counter is skipped like hub.json does.
+    CHECK(hub_lists_export_json(filled) ==
+          "{\"schema\":\"caesium-hub-1\",\"favorites\":[\"roscripts:a\",\"scriptblox:b\"],"
+          "\"history\":[\"roscripts:a\"],\"runs\":{\"roscripts:a\":3}}");
+    // Same lists, same bytes: the builder never reorders keys.
+    CHECK(hub_lists_export_json(filled) == hub_lists_export_json(filled));
+}
+
+TEST(hub_lists_merge_runs_takes_the_max_and_keeps_unknown_sources) {
+    HubRunCounts local{{"roscripts:a", 3}, {"roscripts:c", 1}};
+    const HubRunCounts incoming{{"roscripts:a", 7}, {"scriptblox:b", 2}, {"roscripts:c", 1}};
+    hub_lists_merge_runs(local, incoming);
+    // Shared keys take the max, never the sum, never the lower value.
+    CHECK(local.at("roscripts:a") == 7);
+    // A key only the import knows is added untouched.
+    CHECK(local.at("scriptblox:b") == 2);
+    // A key only the local side knows survives the merge.
+    CHECK(local.at("roscripts:c") == 1);
+    CHECK(local.size() == 3);
+}
+
+TEST(hub_lists_merge_favorites_unions_keeping_the_local_order) {
+    std::vector<std::string> local{"roscripts:a", "roscripts:c"};
+    const std::vector<std::string> incoming{"roscripts:a", "scriptblox:b", "roscripts:d"};
+    hub_lists_merge_favorites(local, incoming);
+    // Shared stars keep their place; new ones land at the back.
+    CHECK(local == (std::vector<std::string>{"roscripts:a", "roscripts:c",
+                                             "scriptblox:b", "roscripts:d"}));
+    // A second import of the same list changes nothing.
+    hub_lists_merge_favorites(local, incoming);
+    CHECK(local.size() == 4);
+}
+
+TEST(hub_lists_round_trip_export_import_merge) {
+    HubLists source;
+    source.favorites = {"roscripts:a", "scriptblox:b"};
+    source.recent = {"scriptblox:b", "roscripts:a"};
+    source.runs = {{"roscripts:a", 3}, {"scriptblox:b", 5}};
+    const std::string body = hub_lists_export_json(source);
+    HubLists imported;
+    std::string error;
+    CHECK(hub_lists_import_json(body, imported, error));
+    CHECK(error.empty());
+    CHECK(imported.favorites == source.favorites);
+    CHECK(imported.recent == source.recent);
+    CHECK(imported.runs == source.runs);
+    // Merging into empty locals is the identity: nothing is invented, nothing
+    // is lost, and the counters ride over at their exported values.
+    HubLists locals;
+    hub_lists_merge_favorites(locals.favorites, imported.favorites);
+    hub_lists_merge_recent(locals.recent, imported.recent);
+    hub_lists_merge_runs(locals.runs, imported.runs);
+    CHECK(locals.favorites == source.favorites);
+    CHECK(locals.recent == source.recent);
+    CHECK(locals.runs == source.runs);
+}
+
+TEST(hub_lists_import_accepts_plain_hub_json_and_refuses_foreign_schemas) {
+    // A bare hub.json body (no schema key) imports fine.
+    const std::string plain =
+        "{\"favorites\":[\"roscripts:a\"],\"history\":[],\"runs\":{\"roscripts:a\":2}}";
+    HubLists imported;
+    std::string error;
+    CHECK(hub_lists_import_json(plain, imported, error));
+    CHECK(error.empty());
+    CHECK(imported.favorites == std::vector<std::string>{"roscripts:a"});
+    CHECK(imported.runs.at("roscripts:a") == 2);
+    // A schema key from another writer is a refused order, not a silent merge.
+    const std::string foreign = "{\"schema\":\"other-tool-9\",\"favorites\":[\"x\"]}";
+    CHECK(!hub_lists_import_json(foreign, imported, error));
+    CHECK(error == "unknown schema: other-tool-9");
+    // Junk bodies refuse too.
+    CHECK(!hub_lists_import_json("not json", imported, error));
+    CHECK(!hub_lists_import_json("[1,2,3]", imported, error));
+    // Junk keys and junk counters are skipped, not clamped, like hub.json.
+    const std::string junk =
+        "{\"favorites\":[\"\", \"ok:a\", 5],\"runs\":{\"bad:x\":1.5,\"ok:y\":-2,\"good:z\":4}}";
+    CHECK(hub_lists_import_json(junk, imported, error));
+    CHECK(imported.favorites == std::vector<std::string>{"ok:a"});
+    CHECK(imported.runs.size() == 1 && imported.runs.at("good:z") == 4);
+}
+
+TEST(hub_lists_merge_recent_unions_and_caps_at_twenty) {
+    // Room left: the import lands at the back, order kept.
+    std::vector<std::string> local{"s:0", "s:1"};
+    hub_lists_merge_recent(local, {"s:new"});
+    CHECK(local == (std::vector<std::string>{"s:0", "s:1", "s:new"}));
+    // A full history keeps the local order first; an import beyond the cap
+    // is dropped from the back, never inserted over a local key.
+    std::vector<std::string> full(20);
+    for (size_t i = 0; i < full.size(); ++i) full[i] = "s:" + std::to_string(i);
+    hub_lists_merge_recent(full, {"s:new", "s:newer"});
+    CHECK(full.size() == 20);
+    CHECK(full.front() == "s:0");
+    CHECK(std::find(full.begin(), full.end(), "s:new") == full.end());
+}
+
+// --- 0.70.0: backup now gate (ui/backup_now.hpp) -----------------------------
+
+TEST(backup_now_first_run_is_always_free) {
+    CHECK(backup_can_run_again(0, 1000));
+    CHECK(backup_can_run_again(0, 0));
+}
+
+TEST(backup_now_cools_down_for_sixty_seconds) {
+    const unsigned long long last = 1000000ull;
+    // Just ran: nothing yet, not even a millisecond early.
+    CHECK(!backup_can_run_again(last, last));
+    CHECK(!backup_can_run_again(last, last + 59999));
+    // Exactly the interval is free again.
+    CHECK(backup_can_run_again(last, last + 60000));
+    CHECK(backup_can_run_again(last, last + 120000));
+    // The interval is configurable for tests.
+    CHECK(backup_can_run_again(last, last + 500, 500));
+    CHECK(!backup_can_run_again(last, last + 499, 500));
+}
+
+TEST(backup_now_clock_behind_the_stamp_reads_as_just_ran) {
+    // A clock that reads behind the last stamp never gets a free pass.
+    CHECK(!backup_can_run_again(2000000ull, 1000000ull));
+    CHECK(!backup_can_run_again(1000000ull, 1000000ull));
+}
+
+TEST(backup_now_wording_is_pinned) {
+    CHECK(std::string(backup_now_button_text()) == "backup now");
+    CHECK(std::string(backup_now_cooling_text()) ==
+          "backup just ran \xc2\xb7 wait a minute for the next one");
 }

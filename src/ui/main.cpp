@@ -526,6 +526,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_backup_remind();
             draw(3);
             if (!capture(L"-backup")) ++failures;
+            // Backup now: the status-bar button and its confirmation toast.
+            app.preview_backup_now();
+            draw(3);
+            if (!capture(L"-backupnow")) ++failures;
             // Close safeguard: the confirm strip behind the window X while a
             // buffer is dirty.
             app.preview_close_confirm();

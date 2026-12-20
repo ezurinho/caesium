@@ -143,6 +143,16 @@ public:
             tab->dirty_since_ms = GetTickCount64() - 60ull * 1000ull * 31ull;
         }
     }
+    // --render: the status-bar "backup now" button with its path toast.
+    void preview_backup_now() {
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        const ULONGLONG now = GetTickCount64();
+        toasts_.push_back(Toast{"backup saved \xc2\xb7 C:\\scripts\\farm.lua",
+                                now, now + 8000, fx::ToastKind::Success});
+    }
     // --render: the close-confirm strip over a dirty buffer born well past
     // the threshold, as if the X had just been clicked.
     void preview_close_confirm() {
@@ -281,6 +291,8 @@ private:
     void hub_save(int index);
     void hub_export();
     void hub_import();
+    void hub_export_lists();
+    void hub_import_lists();
     void hub_load_meta();
     void hub_save_meta();
     void hub_toggle_favorite(int index);
@@ -325,6 +337,7 @@ private:
     void sync_active_tab();
     void open_script();
     void save_script(bool save_as);
+    void backup_now();
     void mark_error_line(const std::string& error);
     void update_tab_name(EditorTab& tab, const std::wstring& path);
 
@@ -548,6 +561,9 @@ private:
     // been dirty for a while with no durable snapshot. Session-dismissed.
     bool backup_remind_dismissed_ = false;
     bool backup_remind_active_ = false;
+    // Backup now: the last run's ms tick, 0 until the first one. Only the
+    // 60 s gate in ui/backup_now.hpp reads it; never persisted.
+    unsigned long long backup_now_last_ms_ = 0;
     // Close safeguard: the confirm strip behind the window X while any buffer
     // is dirty. Confirming starts a five-minute grace window (session-only,
     // never persisted); within it a second close just closes.
