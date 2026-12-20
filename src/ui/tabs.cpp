@@ -23,8 +23,22 @@ void Tabs::set_active(int index) {
     active_ = index;
 }
 
-int Tabs::add(const std::string& name, const std::string& path, const std::string& text) {
-    if (tabs_.size() >= kMaxTabs) return -1;
+int Tabs::add(const std::string& name, const std::string& path, const std::string& text,
+              int* evicted) {
+    if (evicted) *evicted = -1;
+    if (tabs_.size() >= kMaxTabs) {
+        // Tab-limit eviction: the oldest unpinned tab makes room; pinned tabs
+        // never drop out and a bar of nothing but pins refuses the new tab.
+        std::vector<bool> pinned;
+        pinned.reserve(tabs_.size());
+        for (const EditorTab& tab : tabs_) pinned.push_back(tab.pinned);
+        const int victim = pins::first_unpinned_index(pinned);
+        if (victim < 0) return -1;
+        if (active_ == victim) active_ = -1;
+        tabs_.erase(tabs_.begin() + victim);
+        if (active_ > victim) --active_;
+        if (evicted) *evicted = victim;
+    }
     EditorTab tab;
     tab.name = name.empty() ? scratch_name(scratch_counter_++) : name;
     tab.path = path;
@@ -58,6 +72,57 @@ void Tabs::close(int index) {
     } else if (active_ == index) {
         active_ = std::min(index, static_cast<int>(tabs_.size()) - 1);
     }
+}
+
+void Tabs::apply_order(const std::vector<int>& order) {
+    if (order.size() != tabs_.size()) return;
+    const int was_active = active_;
+    std::vector<EditorTab> ordered;
+    ordered.reserve(tabs_.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+        ordered.push_back(std::move(tabs_[static_cast<size_t>(order[i])]));
+        if (order[i] == was_active) active_ = static_cast<int>(i);
+    }
+    tabs_ = std::move(ordered);
+}
+
+std::vector<int> Tabs::pin(int index, int* moved_to) {
+    if (moved_to) *moved_to = index;
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return {};
+    tabs_[static_cast<size_t>(index)].pinned = true;
+    std::vector<bool> flags;
+    flags.reserve(tabs_.size());
+    for (const EditorTab& tab : tabs_) flags.push_back(tab.pinned);
+    const std::vector<int> order = pins::pinned_first_order(flags);
+    apply_order(order);
+    if (moved_to) {
+        for (size_t i = 0; i < order.size(); ++i) {
+            if (order[i] == index) *moved_to = static_cast<int>(i);
+        }
+    }
+    return order;
+}
+
+std::vector<int> Tabs::unpin(int index, int* moved_to) {
+    if (moved_to) *moved_to = index;
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return {};
+    tabs_[static_cast<size_t>(index)].pinned = false;
+    std::vector<bool> flags;
+    flags.reserve(tabs_.size());
+    for (const EditorTab& tab : tabs_) flags.push_back(tab.pinned);
+    const std::vector<int> order = pins::pinned_first_order(flags);
+    apply_order(order);
+    if (moved_to) {
+        for (size_t i = 0; i < order.size(); ++i) {
+            if (order[i] == index) *moved_to = static_cast<int>(i);
+        }
+    }
+    return order;
+}
+
+bool Tabs::pinned(int index) const {
+    return index >= 0 && index < static_cast<int>(tabs_.size()) &&
+           tabs_[static_cast<size_t>(index)].pinned;
 }
 
 TabsState Tabs::snapshot() const {
@@ -119,6 +184,9 @@ bool load_tabs(const std::wstring& file, TabsState& state) {
         tab.name = name->as_string();
         tab.path = path && path->is_string() ? path->as_string() : std::string();
         tab.text = std::move(tab_text);
+        if (const json::Value* pin = item.find("pinned"); pin && pin->is_bool()) {
+            tab.pinned = pin->as_bool();
+        }
         if (const json::Value* marks = item.find("bookmarks"); marks && marks->is_array()) {
             for (const auto& mark : marks->items()) {
                 if (!mark.is_number()) continue;
@@ -146,6 +214,7 @@ bool save_tabs(const std::wstring& file, const TabsState& state, std::string& er
         item.set("name", json::Value(tab.name));
         item.set("path", json::Value(tab.path));
         item.set("text", json::Value(tab.text));
+        item.set("pinned", json::Value(tab.pinned));
         json::Value marks = json::Value::array();
         for (int line : tab.bookmarks) marks.push_back(json::Value(static_cast<double>(line)));
         item.set("bookmarks", std::move(marks));

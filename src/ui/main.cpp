@@ -507,6 +507,16 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_focus();
             draw(3);
             if (!capture(L"-focus")) ++failures;
+            // Tab pinning: two scratch tabs pinned to the front of the strip
+            // (accent bar on the left edge), focus mode off again.
+            app.preview_tab_pins();
+            draw(3);
+            if (!capture(L"-pins")) ++failures;
+            // Backup reminder strip: a dirty buffer past the threshold with
+            // no autosave snapshot covering it.
+            app.preview_backup_remind();
+            draw(3);
+            if (!capture(L"-backup")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

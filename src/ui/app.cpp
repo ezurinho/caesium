@@ -29,6 +29,7 @@
 #include "common/scripthub.hpp"
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
+#include "ui/backup_remind.hpp"
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/font_zoom.hpp"
@@ -1096,15 +1097,42 @@ void App::sync_active_tab() {
         tab.dirty = true;
         touch_state();
     }
+    // Backup reminder clock: stamp the tick the tab went dirty, clear it the
+    // moment the buffer matches its durable snapshot again (saved or
+    // autosaved). Session-only, never persisted.
+    if (tab.dirty) {
+        if (tab.dirty_since_ms == 0) tab.dirty_since_ms = GetTickCount64();
+    } else {
+        tab.dirty_since_ms = 0;
+    }
+}
+
+void App::pin_tab(int index, bool pin) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
+    int moved_to = index;
+    const std::vector<int> order =
+        pin ? tabs_.pin(index, &moved_to) : tabs_.unpin(index, &moved_to);
+    if (order.empty()) return;
+    // The editors vector is index-parallel to the tabs: apply the same
+    // permutation so every tab keeps its editor.
+    std::vector<std::unique_ptr<TextEditor>> ordered;
+    ordered.reserve(editors_.size());
+    for (size_t i = 0; i < order.size() && i < editors_.size(); ++i) {
+        ordered.push_back(std::move(editors_[static_cast<size_t>(order[i])]));
+    }
+    editors_ = std::move(ordered);
+    select_tab(moved_to);
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(moved_to)];
+    push("app", std::string(tab.pinned ? "pinned " : "unpinned ") + tab.name);
+    toast(std::string(tab.pinned ? "pinned " : "unpinned ") + tab.name);
 }
 
 void App::new_tab() {
-    if (static_cast<int>(tabs_.count()) >= static_cast<int>(Tabs::kMaxTabs)) {
+    const int index = tabs_.add_scratch();
+    if (index < 0) {
         push("warn", "tab limit reached");
         return;
     }
-    const int index = tabs_.add_scratch();
-    if (index < 0) return;
     auto editor = std::make_unique<TextEditor>();
     apply_editor_palette(*editor, active_theme_);
     editors_.insert(editors_.begin() + index, std::move(editor));
@@ -1168,11 +1196,20 @@ void App::open_path(const std::wstring& file) {
         push("error", path_utf8 + " exceeds the 1 MiB editor cap");
         return;
     }
-    if (static_cast<int>(tabs_.count()) >= static_cast<int>(Tabs::kMaxTabs)) {
+    // Tab-limit eviction happens inside Tabs::add (pinned tabs never drop
+    // out); the evicted editor leaves the parallel storage here.
+    int evicted = -1;
+    const int index = tabs_.add(file_name_utf8(file), path_utf8, *text, &evicted);
+    if (index < 0) {
         push("warn", "tab limit reached");
         return;
     }
-    const int index = tabs_.add(file_name_utf8(file), path_utf8, *text);
+    if (evicted >= 0) {
+        if (evicted < static_cast<int>(editors_.size())) {
+            editors_.erase(editors_.begin() + evicted);
+        }
+        push("warn", "evicted the oldest unpinned tab to make room");
+    }
     auto editor = std::make_unique<TextEditor>();
     apply_editor_palette(*editor, active_theme_);
     editor->SetText(*text);
@@ -2196,6 +2233,7 @@ void App::draw_sidebar() {
             select_tab(i);
         }
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
+            if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
@@ -2405,6 +2443,7 @@ void App::draw_tab_strip() {
         }
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
+            if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
@@ -2413,6 +2452,12 @@ void App::draw_tab_strip() {
                                 : hovered ? theme.color(ThemeField::SurfaceHover)
                                           : theme.color(ThemeField::Background);
         draw->AddRectFilled(pos, ImVec2(pos.x + tab_width, pos.y + 30), bg, 6.0f);
+        if (tab.pinned) {
+            // Pinned marker: an accent bar on the left edge, the strip-order
+            // anchor the right-click menu put there.
+            draw->AddRectFilled(pos, ImVec2(pos.x + 3, pos.y + 30),
+                                theme.color(ThemeField::Accent), 2.0f);
+        }
         if (active) {
             draw->AddRectFilled(ImVec2(pos.x + 10, pos.y + 27),
                                 ImVec2(pos.x + tab_width - 10, pos.y + 30),
@@ -2467,10 +2512,55 @@ void App::draw_tab_strip() {
 }
 
 #endif
+// Muted one-time backup reminder: while the active buffer has been dirty for
+// at least kBackupRemindMinutes with no durable snapshot of its current text
+// — not saved, not autosaved, nothing in the edit-history store covering it —
+// a quiet strip points at Ctrl+S. Dismissal holds for the rest of the session
+// and is never persisted, so a fresh run may ask again.
+void App::draw_backup_remind() {
+    const Theme& theme = active_theme_;
+    EditorTab* tab = active_tab();
+    if (!tab || !tab->dirty) {
+        backup_remind_active_ = false;
+        return;
+    }
+    // A snapshot exists only when autosave has already copied this exact text
+    // to disk; a manual save clears dirty and takes the early out above.
+    const bool has_snapshot =
+        !tab->path.empty() && autosave_enabled_ && autosave_snapshot_ == tab->text;
+    const double dirty_min = fx::dirty_minutes(GetTickCount64(), tab->dirty_since_ms);
+    if (!fx::should_remind(has_snapshot, dirty_min, backup_remind_dismissed_)) {
+        backup_remind_active_ = false;
+        return;
+    }
+    if (!backup_remind_active_) {
+        backup_remind_active_ = true;
+        push("warn", "backup reminder: edits unsaved for over 20 minutes");
+    }
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    if (ImGui::BeginChild("##backup-remind", ImVec2(0, 26), false,
+                          ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::SetCursorPosY(6);
+        ImGui::TextUnformatted(fx::backup_remind_text());
+        ImGui::PopStyleColor();
+        ImGui::SameLine(ImGui::GetWindowWidth() - 92.0f);
+        if (ImGui::SmallButton("dismiss")) {
+            backup_remind_dismissed_ = true;
+            backup_remind_active_ = false;
+            push("app", "backup reminder dismissed for this session");
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+}
+
 void App::draw_editor() {
     const Theme& theme = active_theme_;
     sync_active_tab();
     maybe_autosave();
+    draw_backup_remind();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Background));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
@@ -6070,7 +6160,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.62.0";
+        diag_snapshot_.version = "0.63.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

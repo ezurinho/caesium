@@ -3,6 +3,7 @@
 #include "common/json.hpp"
 #include "common/settings_io.hpp"
 #include "common/update_schedule.hpp"
+#include "ui/backup_remind.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
@@ -11,10 +12,12 @@
 #include "ui/settings_search.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/status_banner.hpp"
+#include "ui/tab_pins.hpp"
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
 
 using namespace cae::ui::fx;
+using namespace cae::ui::pins;
 
 TEST(toast_full_opacity_for_most_of_the_life) {
     CHECK(toast_opacity(0, 100, 4000, false) == 1.0f);
@@ -302,7 +305,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.62.0";
+    healthy.version = "0.63.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -312,7 +315,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.62.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.63.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -699,4 +702,82 @@ TEST(focus_chrome_alpha_dims_banners_only_while_typing) {
     CHECK(focus_chrome_alpha(true, true) == kFocusDimAlpha);
     // Dimmed but still legible, never zero.
     CHECK(kFocusDimAlpha > 0.0f && kFocusDimAlpha < 1.0f);
+}
+
+// --- 0.63.0: tab pinning (ui/tab_pins.hpp) --------------------------------
+
+TEST(pinned_first_order_puts_pins_in_front_stably) {
+    // Pins first, relative order kept inside each group.
+    const std::vector<bool> flags = {false, true, false, true, false};
+    const std::vector<int> order = pinned_first_order(flags);
+    CHECK(order == (std::vector<int>{1, 3, 0, 2, 4}));
+}
+
+TEST(pinned_first_order_degenerate_inputs) {
+    CHECK(pinned_first_order({}) == std::vector<int>{});
+    // All pinned: the identity order, nothing left to sort around.
+    CHECK(pinned_first_order({true, true, true}) == (std::vector<int>{0, 1, 2}));
+    // None pinned: identity too.
+    CHECK(pinned_first_order({false, false}) == (std::vector<int>{0, 1}));
+}
+
+TEST(pinned_first_order_is_a_new_to_old_index_map) {
+    // order[new] == old: applying it moves parallel per-tab storage the same
+    // way. Pin the last of four and it lands at slot 0.
+    const std::vector<int> order = pinned_first_order({false, false, false, true});
+    CHECK(order == (std::vector<int>{3, 0, 1, 2}));
+}
+
+TEST(first_unpinned_index_skips_pinned_tabs) {
+    // The eviction takes the oldest unpinned tab, never a pinned one.
+    CHECK(first_unpinned_index({true, true, false, true}) == 2);
+    CHECK(first_unpinned_index({true, false, false}) == 1);
+    CHECK(first_unpinned_index({false}) == 0);
+}
+
+TEST(first_unpinned_index_never_suggests_a_pinned_tab) {
+    // A bar of nothing but pins (or an empty bar) evicts nothing.
+    CHECK(first_unpinned_index({true, true, true}) == -1);
+    CHECK(first_unpinned_index({}) == -1);
+}
+
+// --- 0.63.0: backup reminder (ui/backup_remind.hpp) -----------------------
+
+TEST(backup_remind_waits_for_the_threshold) {
+    // Below 20 minutes of dirty, nothing shows.
+    CHECK(!should_remind(false, 19.999, false));
+    CHECK(should_remind(false, 20.0, false));
+    CHECK(should_remind(false, 60.0, false));
+}
+
+TEST(backup_remind_never_fires_over_a_snapshot_or_a_dismissal) {
+    // A durable snapshot of the current text silences it.
+    CHECK(!should_remind(true, 90.0, false));
+    // So does a dismissal earlier in the session.
+    CHECK(!should_remind(false, 90.0, true));
+    CHECK(!should_remind(true, 90.0, true));
+}
+
+TEST(backup_remind_threshold_is_configurable_and_20_minutes_by_default) {
+    CHECK(kBackupRemindMinutes == 20.0);
+    CHECK(!should_remind(false, 4.0, false, 5.0));
+    CHECK(should_remind(false, 5.0, false, 5.0));
+    CHECK(!should_remind(false, 4.999, false, 5.0));
+}
+
+TEST(backup_dirty_minutes_counts_from_the_dirty_tick) {
+    // One hour of ms ticks is sixty minutes.
+    // One hour of ms ticks is sixty minutes (the dirty tick is never 0,
+    // that means "not timed").
+    CHECK(dirty_minutes(60ull * 60000ull + 1000, 1000) == 60.0);
+    CHECK(dirty_minutes(3 * 60000ull + 30'000ull, 30'000ull) == 3.0);
+    // Not timed, or the clock not yet past the stamp: zero minutes.
+    CHECK(dirty_minutes(12345, 0) == 0.0);
+    CHECK(dirty_minutes(1000, 2000) == 0.0);
+}
+
+TEST(backup_remind_text_points_at_the_save_chord) {
+    const std::string text = backup_remind_text();
+    CHECK(text.find("ctrl+s") != std::string::npos);
+    CHECK(text.find("no backup") != std::string::npos);
 }

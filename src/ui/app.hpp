@@ -109,6 +109,34 @@ public:
         tips_dismissed_ = false;
         clear_session_banner();
     }
+    // --render: the tab strip with the first two tabs pinned to the front
+    // (accent bar, context menu path) while focus mode is off again.
+    void preview_tab_pins() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        new_tab();
+        new_tab();
+        new_tab();
+        pin_tab(1, true);
+        pin_tab(2, true);
+    }
+    // --render: the backup reminder strip over a dirty buffer born well past
+    // the threshold, with no autosave snapshot to cover it.
+    void preview_backup_remind() {
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        backup_remind_dismissed_ = false;
+        sync_active_tab();
+        if (EditorTab* tab = active_tab(); tab) {
+            tab->dirty = true;
+            tab->dirty_since_ms = GetTickCount64() - 60ull * 1000ull * 31ull;
+        }
+    }
     // --render: the degraded-core banner with the init error the diagnostics
     // reported, and the settings modal filtered by the search field.
     void preview_degraded_banner() {
@@ -215,6 +243,7 @@ private:
     void draw_sidebar();
     void draw_workspace();
     void draw_tab_strip();
+    void draw_backup_remind();
     void draw_editor();
     void draw_console();
     void draw_status_bar();
@@ -271,6 +300,7 @@ private:
     void new_tab();
     void select_tab(int index);
     void close_tab(int index);
+    void pin_tab(int index, bool pin);
     void sync_active_tab();
     void open_script();
     void save_script(bool save_as);
@@ -485,6 +515,10 @@ private:
     // dismissed for good by the button and for the session by the flag.
     bool tips_open_ = false;
     bool tips_dismissed_ = false;
+    // Backup reminder strip: a muted one-timer while the active buffer has
+    // been dirty for a while with no durable snapshot. Session-dismissed.
+    bool backup_remind_dismissed_ = false;
+    bool backup_remind_active_ = false;
     char script_filter_[64] = "";
     std::wstring pending_delete_path_;
     bool rename_open_ = false;
