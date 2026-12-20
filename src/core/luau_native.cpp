@@ -448,7 +448,44 @@ int debug_set_upvalue(lua_State* L, int funcIndex, int index, int valueIndex) {
     return 0;
 }
 
-int debug_get_stack(lua_State*, int, int) { return 0; }
+int debug_get_stack(lua_State* L, int level, int index) {
+    // Call chain: script -> debug.getstack (Lua) -> debuggetstack_raw (C) ->
+    // l_debuggetstack_raw -> here, so the caller's level 1 is two frames up.
+    const int lv = level + 2;
+    if (level < 0 || index < 0) return 0;
+    if (unsigned(lv) >= unsigned(L->ci - L->base_ci)) return 0;
+    CallInfo* ci = L->ci - lv;
+    if (index == 0) {
+        lua_Debug ar{};
+        if (!lua_getinfo(L, lv, "Sl", &ar)) return 0;
+        lua_pushinteger(L, ar.currentline > 0 ? ar.currentline : ar.linedefined);
+        return 1;
+    }
+    // Stack slot index: arguments first, then the frame's locals and temporaries.
+    const int reg = index - 1;
+    if (reg < 0 || ci->base + reg >= ci->top) {
+        lua_pushnil(L);
+        return 1;
+    }
+    luaC_threadbarrier(L);
+    luaA_pushvalue(L, ci->base + reg);
+    return 1;
+}
+
+IntResult debug_set_stack(lua_State* L, int level, int index, int valueIndex) {
+    IntResult result;
+    const int lv = level + 2;
+    if (level < 0 || index <= 0) return result;
+    if (unsigned(lv) >= unsigned(L->ci - L->base_ci)) return result;
+    CallInfo* ci = L->ci - lv;
+    const int reg = index - 1;
+    if (reg < 0 || ci->base + reg >= ci->top) return result;
+    TValue* from = L->base + (valueIndex - 1);
+    setobj2s(L, ci->base + reg, from);
+    result.ok = true;
+    result.changed = true;
+    return result;
+}
 
 // ---------------------------------------------------------------------------
 // GC
@@ -461,6 +498,21 @@ void registry_table(lua_State* L, int) { pushRegistry(L); }
 // threads
 // ---------------------------------------------------------------------------
 int thread_script(lua_State*, int) { return 0; }
+
+int thread_function(lua_State* L, int threadIndex) {
+    lua_State* co = lua_tothread(L, threadIndex);
+    if (!co || !co->ci) return 0;
+    const TValue* fn = co->ci->func;
+    // A coroutine that has not started yet keeps its function just below the
+    // top: the first resume calls it with no arguments.
+    if (!fn || !ttisfunction(fn) || co->ci == co->base_ci) {
+        fn = co->top > co->stack ? co->top - 1 : nullptr;
+    }
+    if (!fn || !ttisfunction(fn)) return 0;
+    luaC_threadbarrier(L);
+    luaA_pushvalue(L, fn);
+    return 1;
+}
 
 // ---------------------------------------------------------------------------
 // bytecode

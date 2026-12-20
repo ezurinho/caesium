@@ -479,6 +479,39 @@ print("install", type(getconnections), type(firesignal), type(cloneref), type(ge
     CHECK(contains(sunc.logs, "rawmt table true"));
     CHECK(contains(sunc.logs, "install function function function function"));
 
+    // 0.51.0: debug.getstack reads arguments and running locals, debug.setstack
+    // writes a local, and getscriptfromthread maps a thread back to its script.
+    const auto stack_probe = run_script(
+        pipe, reader,
+        R"LUA_HOOK(
+local function f(a, b)
+  local x = "local-x"
+  local y = 42
+  print("line", debug.getstack(1, 0) > 0)
+  print("args", debug.getstack(1, 1), debug.getstack(1, 2))
+  print("locals", debug.getstack(1, 3), debug.getstack(1, 4))
+  debug.setstack(1, 4, 99)
+  print("set", y)
+  print("oob", debug.getstack(1, 50))
+end
+f("A", "B")
+local s = { Name = "TestScript", Source = "return 1" }
+local closure = getscriptclosure(s)
+local co = coroutine.create(closure)
+local got = getscriptfromthread(co)
+print("fromthread", type(got), got and got.Name)
+print("plain", getscriptfromthread(coroutine.create(function() end)))
+)LUA_HOOK",
+        8000);
+    CHECK(stack_probe.got_result);
+    CHECK(contains(stack_probe.logs, "line true"));
+    CHECK(contains(stack_probe.logs, "args A B"));
+    CHECK(contains(stack_probe.logs, "locals local-x 42"));
+    CHECK(contains(stack_probe.logs, "set 99"));
+    CHECK(contains(stack_probe.logs, "oob nil"));
+    CHECK(contains(stack_probe.logs, "fromthread table TestScript"));
+    CHECK(contains(stack_probe.logs, "plain nil"));
+
     // HttpPost / rconsole* and the sUNC report entry: names scripts expect on
     // real executors; the report is a presence probe, never the official test.
     const auto extra = run_script(

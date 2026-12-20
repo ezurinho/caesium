@@ -24,6 +24,7 @@ local function debuggetprotos_raw(...) return H.debuggetprotos_raw(...) end
 local function debuggetupvalues_raw(...) return H.debuggetupvalues_raw(...) end
 local function debugsetupvalue_raw(...) return H.debugsetupvalue_raw(...) end
 local function debuggetstack_raw(...) return H.debuggetstack_raw(...) end
+local function debugsetstack_raw(...) return H.debugsetstack_raw(...) end
 local function gcfunctions_raw(...) return H.gcfunctions_raw(...) end
 local function gctables_raw(...) return H.gctables_raw(...) end
 local function getreg_raw(...) return H.getreg_raw(...) end
@@ -40,6 +41,8 @@ local function namecallmethod_raw(...) return H.namecallmethod_raw(...) end
 local function decompile_raw(...) return H.decompile_raw(...) end
 local function disassemble_raw(...) return H.disassemble_raw(...) end
 local function threadscript_raw(...) return H.threadscript_raw(...) end
+local function threadfunction_raw(...) return H.threadfunction_raw(...) end
+local scriptClosures = setmetatable({}, { __mode = "k" })
 local m = newproxy(true)
 local n = getmetatable(m)
 
@@ -182,6 +185,7 @@ function debugLib.getstack(level, index)
 end
 
 function debugLib.setstack(level, index, value)
+    debugsetstack_raw(tonumber(level) or -1, tonumber(index) or 0, value)
     return nil
 end
 
@@ -346,12 +350,12 @@ function G.getscriptclosure(script)
     local compiled = rawget(script, "_bytecode")
     if type(compiled) == "string" and #compiled > 0 then
         local chunk = loadbytecode_raw(compiled, name)
-        if chunk then return chunk end
+        if chunk then scriptClosures[chunk] = script; return chunk end
     end
     local source = scriptSource(script)
     if type(source) == "string" then
         local chunk = loadstring(source, name)
-        if chunk then return chunk end
+        if chunk then scriptClosures[chunk] = script; return chunk end
     end
     return nil
 end
@@ -367,6 +371,10 @@ function G.getsenv(script)
 end
 
 function G.getscriptfromthread(thread)
+    if type(thread) == "thread" then
+        local ok, fn = pcall(threadfunction_raw, thread)
+        if ok and fn ~= nil and scriptClosures[fn] ~= nil then return scriptClosures[fn] end
+    end
     return threadscript_raw(thread)
 end
 

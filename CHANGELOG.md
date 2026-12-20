@@ -1,3 +1,11 @@
+## 0.51.0 - 2026-12-20
+
+- **`debug.getstack(level, index)` is real.** It reads the running frame: `index 0` is the current line, then the frame's stack slots (arguments, locals and temporaries) straight from the Luau call info. New `debug.setstack(level, index, value)` writes a slot back. The sandbox now compiles scripts with line info (`debugLevel = 1`), so the line number is non-zero.
+- **`getscriptfromthread(thread)` is real.** `getscriptclosure(script)` remembers which script a closure came from; a coroutine created from that closure maps back to the script (`threadfunction_raw` reads the thread's function through Luau internals).
+- **Probe evidence:** `debug.getstack(1, 1..4)` -> `A B local-x 42`, `debug.setstack(1, 4, 99)` -> `y == 99`, `getscriptfromthread(coroutine.create(getscriptclosure(s)))` -> `TestScript`.
+- **Still nil:** `getnamecallmethod()` (the sandbox has no userdata `__namecall` path). Documented in `docs/SUNC.md`.
+- **Tests:** new block in `tests/test_core_e2e.cpp`; `ctest` 4/4, `test-inject` 20/20.
+
 ## 0.50.0 - 2026-12-20
 
 - **API-set schema for `api-ms-win-*` imports.** Every API-set contract now resolves through its host DLL that is already loaded in the target (or mapped from System32): `api-ms-win-crt-*` → `ucrtbase.dll`, `api-ms-win-core-*` → `kernelbase.dll`, `api-ms-win-core-com/winrt*` → `combase.dll`, `api-ms-win-security/service-*` → `advapi32.dll`, `api-ms-win-eventing-*` → `sechost.dll`, `api-ms-win-shcore*` → `shcore.dll`, `api-ms-win-shell*` → `shlwapi.dll`; unknown families ask the local loader for the real host. If no host resolves, the import gets a safe stub — the map never aborts and never asks the game to load the API-set name.

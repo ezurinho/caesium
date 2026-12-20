@@ -788,6 +788,8 @@ bool SandboxRuntime::run_chunk(std::string_view source, std::string& error) {
         return false;
     }
     lua_CompileOptions options{};
+    // Level 1 keeps line info, so debug.getstack(level, 0) returns the line.
+    options.debugLevel = 1;
     size_t bytecode_size = 0;
     char* bytecode = luau_compile(source.data(), source.size(), &options, &bytecode_size);
     if (!bytecode) {

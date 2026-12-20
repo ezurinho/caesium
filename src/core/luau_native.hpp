@@ -36,6 +36,7 @@ int debug_get_protos(lua_State* L, int funcIndex, bool activated);
 int debug_get_upvalues(lua_State* L, int funcIndex);
 int debug_set_upvalue(lua_State* L, int funcIndex, int index, int valueIndex);
 int debug_get_stack(lua_State* L, int level, int index);
+IntResult debug_set_stack(lua_State* L, int level, int index, int valueIndex);
 
 // ---- GC --------------------------------------------------------------------
 void gc_functions(lua_State* L, std::vector<void*>& out);
@@ -44,6 +45,8 @@ void registry_table(lua_State* L, int index);
 
 // ---- scripts / threads -----------------------------------------------------
 int thread_script(lua_State* L, int threadIndex);
+// Pushes the function a thread runs (or will run); 0 when there is none.
+int thread_function(lua_State* L, int threadIndex);
 
 // ---- bytecode --------------------------------------------------------------
 std::string compile_bytecode(std::string_view source);

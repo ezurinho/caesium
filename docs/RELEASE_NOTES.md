@@ -1,3 +1,4 @@
+0.51.0 - sUNC debug.getstack/setstack real (line, args, locals), getscriptfromthread maps coroutine to script; line info on script compile; ctest 4/4, test-inject 20/20
 0.50.0 - API-set imports resolve through their host DLL in the target (schema + local-loader fallback), absent DLLs map from System32 or stub, never abort. Mandatory update gate, explorer, Problems tab. 20/20 inject tests.
 # CAESIUM 0.48.0
 

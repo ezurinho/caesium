@@ -120,10 +120,17 @@ int l_debugsetupvalue_raw(lua_State* L) {
 }
 
 int l_debuggetstack_raw(lua_State* L) {
-    (void)luaL_optinteger(L, 1, 0);
-    (void)luaL_optinteger(L, 2, 0);
-    lua_pushnil(L);
-    return 1;
+    const int level = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const int index = static_cast<int>(luaL_optinteger(L, 2, 0));
+    return native::debug_get_stack(L, level, index);
+}
+
+int l_debugsetstack_raw(lua_State* L) {
+    const int level = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const int index = static_cast<int>(luaL_optinteger(L, 2, 0));
+    luaL_checkany(L, 3);
+    native::debug_set_stack(L, level, index, 3);
+    return 0;
 }
 
 // ---- GC --------------------------------------------------------------------
@@ -426,6 +433,11 @@ int l_hookanchors_raw(lua_State* L) {
 int l_namecallmethod_raw(lua_State* L) { lua_pushnil(L); return 1; }
 int l_threadscript_raw(lua_State* L) { lua_pushnil(L); return 1; }
 
+int l_threadfunction_raw(lua_State* L) {
+    if (!lua_isthread(L, 1)) return 0;
+    return native::thread_function(L, 1);
+}
+
 } // namespace
 
 // ---- registration ----------------------------------------------------------
@@ -446,6 +458,7 @@ void register_helpers(lua_State* L) {
         {"debuggetupvalues_raw", l_debuggetupvalues_raw},
         {"debugsetupvalue_raw", l_debugsetupvalue_raw},
         {"debuggetstack_raw", l_debuggetstack_raw},
+        {"debugsetstack_raw", l_debugsetstack_raw},
         {"gcfunctions_raw", l_gcfunctions_raw},
         {"gctables_raw", l_gctables_raw},
         {"getreg_raw", l_getreg_raw},
@@ -462,6 +475,7 @@ void register_helpers(lua_State* L) {
         {"disassemble_raw", l_disassemble_raw},
         {"namecallmethod_raw", l_namecallmethod_raw},
         {"threadscript_raw", l_threadscript_raw},
+        {"threadfunction_raw", l_threadfunction_raw},
         {nullptr, nullptr},
     };
     // The helpers live in a table the Luau bootstrap reads once, so the
