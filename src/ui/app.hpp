@@ -30,6 +30,8 @@
 #include "ui/settings_transfer.hpp"
 #include "ui/session_export.hpp"
 #include "ui/hub_sort.hpp"
+#include "ui/hub_game.hpp"
+#include "ui/session_streak.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
 #include "ui/tab_duplicate.hpp"
@@ -350,6 +352,7 @@ public:
         command_focus_ = false;
     }
     void preview_hub();
+    void preview_hub_game_filter();
     void preview_explorer();
     void preview_problems();
     // --render: show the attach handshake while the core pipe is still being
@@ -645,6 +648,7 @@ private:
     bool hub_favs_only_ = false;
     bool hub_recent_only_ = false;
     bool hub_sort_runs_ = false;  // rows sorted by run count desc instead of the ranking
+    int hub_game_index_ = 0;      // 0.76.0 game filter: 0 = All, else 1 + index into hub_games
     std::vector<hub::Entry> hub_pending_;
     std::string hub_pending_status_;
     std::mutex hub_mutex_;
@@ -711,6 +715,12 @@ private:
     bool state_load_attempted_ = false;
     bool state_save_pending_ = false;
     ULONGLONG state_change_at_ = 0;
+
+    // Session streak (0.76.0): the UTC epoch days with at least one recorded
+    // session, sorted, persisted in settings.json as "session_days". The
+    // streak badge reads it in the title bar and on the diagnostics page.
+    std::vector<long long> session_days_;
+    void record_session_day();
 
     // Settings and tabs live under this folder: Caesium\ or Caesium\profiles\<slug>
     // when the window started with --profile <name>.

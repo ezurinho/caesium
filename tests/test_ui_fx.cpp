@@ -33,6 +33,8 @@
 #include "ui/word_count.hpp"
 #include "ui/palette_recents.hpp"
 #include "ui/toast_copy.hpp"
+#include "ui/session_streak.hpp"
+#include "ui/hub_game.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -1705,4 +1707,141 @@ TEST(toast_copy_tick_window) {
     // A custom hold scales the window the same way.
     CHECK(toast_copy_tick_visible(1000, 1500, 750));
     CHECK(!toast_copy_tick_visible(1000, 1751, 750));
+}
+
+// --- 0.76.0: session streak (ui/session_streak.hpp) --------------------------
+
+TEST(epoch_day_math_pins_known_dates) {
+    using namespace cae::ui::fx;
+    // The epoch anchor itself, the day after the Unix rollout and two leap
+    // days pin the civil-date conversion.
+    CHECK(epoch_day_from_civil(1970, 1, 1) == 0);
+    CHECK(epoch_day_from_civil(1970, 1, 2) == 1);
+    CHECK(epoch_day_from_civil(1972, 2, 29) == 789);
+    CHECK(epoch_day_from_civil(2026, 12, 20) - epoch_day_from_civil(2026, 12, 19) == 1);
+    // Year boundaries walk cleanly across the December -> January seam.
+    CHECK(epoch_day_from_civil(2027, 1, 1) - epoch_day_from_civil(2026, 12, 31) == 1);
+}
+
+TEST(session_days_record_sorts_and_dedupes) {
+    using namespace cae::ui::fx;
+    std::vector<long long> days;
+    CHECK(session_days_record(days, 20000));
+    CHECK(session_days_record(days, 19998));
+    CHECK(session_days_record(days, 19999));
+    CHECK(!session_days_record(days, 19999));  // already recorded
+    const std::vector<long long> expected{19998, 19999, 20000};
+    CHECK(days == expected);
+}
+
+TEST(session_streak_counts_back_from_today) {
+    using namespace cae::ui::fx;
+    const long long today = 20000;
+    // Today present: the run walks back over the recorded days.
+    CHECK(session_streak({20000}, today) == 1);
+    CHECK(session_streak({19999, 20000}, today) == 2);
+    CHECK(session_streak({19996, 19997, 19998, 19999, 20000}, today) == 5);
+    // A gap breaks the walk at the hole.
+    CHECK(session_streak({19998, 20000}, today) == 1);
+    CHECK(session_streak({19900, 20000}, today) == 1);
+    // An empty set is a streak of zero.
+    CHECK(session_streak({}, today) == 0);
+}
+
+TEST(session_streak_today_counts_only_if_present) {
+    using namespace cae::ui::fx;
+    const long long today = 20000;
+    // Not opened yet today: a live streak anchors on yesterday instead of
+    // breaking before the day is over.
+    CHECK(session_streak({19999}, today) == 1);
+    CHECK(session_streak({19997, 19998, 19999}, today) == 3);
+    // But yesterday already gone means the streak is over.
+    CHECK(session_streak({19998}, today) == 0);
+    CHECK(session_streak({19900, 19950}, today) == 0);
+}
+
+TEST(session_streak_label_reads_day_n) {
+    using namespace cae::ui::fx;
+    CHECK(session_streak_label(3) == "day 3");
+    CHECK(session_streak_label(1) == "day 1");
+    // Zero and negative show nothing — the callers hide the badge.
+    CHECK(session_streak_label(0).empty());
+    CHECK(session_streak_label(-5).empty());
+}
+
+TEST(session_days_settings_round_trip_and_junk) {
+    using namespace cae::ui::fx;
+    const std::vector<long long> days = {1, 2, 3};
+    const cae::json::Value encoded = session_days_to_settings(days);
+    const auto decoded = session_days_from_settings(&encoded);
+    CHECK(decoded == days);
+
+    // Missing key, wrong type, junk rows and fractional epoch days come back
+    // clean; the loader re-sorts and dedupes a hand-edited array.
+    CHECK(session_days_from_settings(nullptr).empty());
+    const cae::json::Value junk = cae::json::Value("nope");
+    CHECK(session_days_from_settings(&junk).empty());
+    cae::json::Value mixed = cae::json::Value::array();
+    mixed.push_back(cae::json::Value(5.0));
+    mixed.push_back(cae::json::Value("x"));
+    mixed.push_back(cae::json::Value(2.5));   // never a real epoch day
+    mixed.push_back(cae::json::Value(4.0));
+    mixed.push_back(cae::json::Value(5.0));   // duplicate
+    const auto cleaned = session_days_from_settings(&mixed);
+    CHECK((cleaned == std::vector<long long>{4, 5}));
+}
+
+// --- 0.76.0: hub game filter (ui/hub_game.hpp) -------------------------------
+
+namespace {
+std::vector<cae::hub::Entry> game_filter_entries() {
+    std::vector<cae::hub::Entry> entries;
+    for (const char* game : {"Blade Ball", "Blade Ball", "Blox Fruits", "", "Rivals"}) {
+        cae::hub::Entry entry;
+        entry.title = "script";
+        entry.game = game;
+        entries.push_back(entry);
+    }
+    return entries;
+}
+} // namespace
+
+TEST(hub_games_lists_distinct_games_in_listing_order) {
+    using namespace cae::ui::fx;
+    const auto entries = game_filter_entries();
+    // First-occurrence order, stable, and the empty game field never becomes
+    // a choice.
+    const std::vector<std::string> distinct{"Blade Ball", "Blox Fruits", "Rivals"};
+    CHECK(hub_games(entries) == distinct);
+    // "All" rides in front for the dropdown.
+    const auto choices = hub_game_choices(entries);
+    CHECK(choices.size() == 4);
+    CHECK(choices.front() == "All");
+    CHECK(choices[1] == "Blade Ball");
+    // No entries, no choices beyond All.
+    const std::vector<std::string> all_only{"All"};
+    CHECK(hub_game_choices({}) == all_only);
+}
+
+TEST(hub_rows_by_game_drops_and_keeps_order) {
+    using namespace cae::ui::fx;
+    const auto entries = game_filter_entries();
+    // A ranked list across every game (say the palette ranking produced it).
+    const std::vector<int> ranked = {4, 0, 2, 1, 3};
+    // "Blade Ball" keeps the ranked order, only dropping the other games.
+    const auto blades = hub_rows_by_game(entries, ranked, "Blade Ball");
+    const std::vector<int> blade_rows{0, 1};
+    CHECK(blades == blade_rows);
+    // Rivals has just the one listing.
+    const auto rivals = hub_rows_by_game(entries, ranked, "Rivals");
+    const std::vector<int> rival_rows{4};
+    CHECK(rivals == rival_rows);
+    // "All" (or an empty pick) is a pass-through — the filter is cleared.
+    CHECK(hub_rows_by_game(entries, ranked, "All") == ranked);
+    CHECK(hub_rows_by_game(entries, ranked, "") == ranked);
+    // A game with no rows (a listing that scrolled away) comes back empty;
+    // the hub draws its muted row for that.
+    CHECK(hub_rows_by_game(entries, ranked, "Adopt Me").empty());
+    // An empty ranked list stays empty under any pick.
+    CHECK(hub_rows_by_game(entries, {}, "Blade Ball").empty());
 }

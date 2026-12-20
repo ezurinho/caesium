@@ -350,6 +350,9 @@ void App::load_state() {
             // Command palette recents (0.75.0): newest first, deduped and
             // capped by the loader; junk keys and rows are skipped.
             palette_recents_ = fx::palette_recents_from_settings(settings->find(fx::kPaletteRecentsKey));
+            // Session streak (0.76.0): the recorded UTC days come back sorted
+            // and deduped regardless of what the file holds.
+            session_days_ = fx::session_days_from_settings(settings->find(fx::kSessionDaysKey));
         }
     }
 
@@ -382,6 +385,20 @@ void App::load_state() {
         std::vector<cae::qh::Entry> loaded;
         if (cae::qh::from_json(*text, loaded, queue_error)) queue_history_ = std::move(loaded);
     }
+    // Opening Caesium is the recorded session: today joins the day set, so
+    // the streak badge counts it from the first frame on.
+    record_session_day();
+}
+
+// Session streak (0.76.0): today's UTC epoch day joins the day set. The
+// saved state carries the set back out in save_state, so the streak survives
+// restarts and grows one day at a time.
+void App::record_session_day() {
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    fx::session_days_record(session_days_,
+                            fx::epoch_day_from_systemtime(utc.wYear, utc.wMonth, utc.wDay));
+    touch_state();
 }
 
 void App::save_state() {
@@ -413,6 +430,7 @@ void App::save_state() {
     settings.set("overlay_opacity", json::Value(static_cast<double>(overlay_opacity_)));
     settings.set("last_tab", json::Value(last_tab_));
     settings.set(fx::kPaletteRecentsKey, fx::palette_recents_to_settings(palette_recents_));
+    settings.set(fx::kSessionDaysKey, fx::session_days_to_settings(session_days_));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -6447,7 +6465,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.75.0";
+        diag_snapshot_.version = "0.76.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6455,6 +6473,15 @@ void App::preview_diagnostics() {
     }
     diag_refreshed_at_ = GetTickCount64() - 1400;
     diag_requested_at_ = GetTickCount64();
+    // Session streak (0.76.0): a three-day run ending today so the capture
+    // shows the "day 3" badge line.
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    const long long today = fx::epoch_day_from_systemtime(utc.wYear, utc.wMonth, utc.wDay);
+    session_days_.clear();
+    fx::session_days_record(session_days_, today - 2);
+    fx::session_days_record(session_days_, today - 1);
+    fx::session_days_record(session_days_, today);
     toasts_.clear();
     diag_open_ = true;
 }
@@ -6583,10 +6610,24 @@ void App::preview_hub() {
     hub_favs_only_ = false;
     hub_recent_only_ = false;
     hub_sort_runs_ = true;  // the capture shows the sorted rows and the ticked toggle
+    hub_game_index_ = 0;    // "All" — the -hub capture keeps every game visible
     hub_row_sel_ = 0;  // the capture shows the keyboard-selection highlight
     hub_status_ = "6 results for \"blade ball\"";
     hub_notice_ = "exported 6 scripts to workspace/hub-saved.json";
     hub_open_ = true;
+    toasts_.clear();
+}
+
+// Game filter capture (0.76.0): the dropdown picked "Blade Ball", so the
+// rows narrow to the three Blade Ball listings with the filter box clear.
+void App::preview_hub_game_filter() {
+    preview_hub();
+    hub_filter_.clear();
+    // "All" is choice 0; "Blade Ball" is the first distinct game after it.
+    hub_game_index_ = 1;
+    hub_row_sel_ = 0;
+    hub_status_ = "6 results for \"blade ball\"";
+    hub_notice_.clear();
     toasts_.clear();
 }
 
@@ -6894,8 +6935,16 @@ void App::refresh_title_uptime() {
     const ULONGLONG now = GetTickCount64();
     if (title_uptime_at_ != 0 && now - title_uptime_at_ < 30000) return;
     title_uptime_at_ = now;
-    const std::string title =
-        "Caesium" + fx::title_uptime_suffix(now - process_start_tick_);
+    // Session streak (0.76.0): " · day 3" rides after the uptime when the
+    // streak is live. The day set already has today (recorded at load), so
+    // the walk anchors on it.
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    const long long streak = fx::session_streak(
+        session_days_, fx::epoch_day_from_systemtime(utc.wYear, utc.wMonth, utc.wDay));
+    std::string title = "Caesium" + fx::title_uptime_suffix(now - process_start_tick_);
+    const std::string badge = fx::session_streak_label(streak);
+    if (!badge.empty()) title += " \xc2\xb7 " + badge;
     SetWindowTextW(window_, wide(title).c_str());
 }
 
@@ -7442,6 +7491,17 @@ void App::draw_diag_modal() {
                                                    : color_of(theme, ThemeField::Text));
                     ImGui::TextUnformatted(value.c_str());
                     ImGui::PopStyleColor();
+                }
+                // Session streak (0.76.0): the same "day N" badge the title
+                // bar carries, computed from the recorded day set.
+                SYSTEMTIME utc{};
+                GetSystemTime(&utc);
+                const long long streak = fx::session_streak(
+                    session_days_,
+                    fx::epoch_day_from_systemtime(utc.wYear, utc.wMonth, utc.wDay));
+                const std::string badge = fx::session_streak_label(streak);
+                if (!badge.empty()) {
+                    ImGui::TextDisabled("session streak \xc2\xb7 %s", badge.c_str());
                 }
                 ImGui::EndChild();
             }
@@ -8184,8 +8244,26 @@ void App::draw_hub_modal() {
         // On a narrow window the filter gets its own full-width row and the
         // source/exchange buttons sit together on the next row with short labels.
         const bool narrow = width < 620.0f;
-        ImGui::SetNextItemWidth(narrow ? -1.0f : 220.0f);
+        // 0.76.0: the game dropdown rides the filter row — distinct games
+        // across the current listings, "All" first, picking one narrows the
+        // rows to that game. Rebuilt per frame; the row guard below clamps a
+        // stale index over a fresh fetch.
+        const std::vector<std::string> game_choices = fx::hub_game_choices(hub_entries_);
+        if (hub_game_index_ > static_cast<int>(game_choices.size()) - 1) hub_game_index_ = 0;
+        std::vector<const char*> game_items;
+        game_items.reserve(game_choices.size());
+        for (const std::string& game : game_choices) game_items.push_back(game.c_str());
+        ImGui::SetNextItemWidth(narrow ? -160.0f : 220.0f);
         ImGui::InputTextWithHint("##hub-filter", "filter list (title, game, source)", &hub_filter_);
+        if (!narrow) ImGui::SameLine();
+        ImGui::SetNextItemWidth(140.0f);
+        if (!game_items.empty() && ImGui::Combo("##hubgame", &hub_game_index_,
+                                                game_items.data(),
+                                                static_cast<int>(game_items.size()))) {
+            hub_row_sel_ = -1;  // a fresh filter, a fresh selection
+        }
+        if (ImGui::IsItemHovered() && !game_items.empty())
+            ImGui::SetTooltip("show only scripts for one game");
         if (!narrow) ImGui::SameLine();
         if (ImGui::Button("all", ImVec2(narrow ? 40.0f : 48.0f, 0))) hub_source_ = 0;
         ImGui::SameLine();
@@ -8232,11 +8310,20 @@ void App::draw_hub_modal() {
         const std::vector<int> ranked_rows = fx::hub_search_rows(
             hub_entries_, hub_filter_, source, hub_keyless_, hub_favs_only_, hub_recent_only_,
             hub_favorites_, hub_recent_);
+        // 0.76.0: the game filter only drops rows from the ranked list —
+        // stable order kept, and the sort-by-runs toggle reorders whatever
+        // survives the pick. An empty result draws the muted row below.
+        const std::string game_pick =
+            hub_game_index_ > 0 && hub_game_index_ < static_cast<int>(game_choices.size())
+                ? game_choices[static_cast<size_t>(hub_game_index_)]
+                : std::string();
+        const std::vector<int> game_rows =
+            fx::hub_rows_by_game(hub_entries_, ranked_rows, game_pick);
         // 0.69.0: "sort by runs" reorders the visible rows by the per-listing
         // run counter (descending); ties keep the ranking order.
         const std::vector<int> rows = hub_sort_runs_
-            ? fx::hub_rows_by_runs(hub_entries_, hub_runs_, ranked_rows)
-            : ranked_rows;
+            ? fx::hub_rows_by_runs(hub_entries_, hub_runs_, game_rows)
+            : game_rows;
         const int shown = static_cast<int>(rows.size());
         // Keyboard-first hub (0.68.0): Up/Down move the selection highlight
         // over the ranked rows and Enter runs it, so the filter box is the

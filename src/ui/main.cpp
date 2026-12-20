@@ -474,6 +474,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hub();
             draw(3);
             if (!capture(L"-hub")) ++failures;
+            // Hub game filter (0.76.0): the dropdown narrowed to one game.
+            app.preview_hub_game_filter();
+            draw(3);
+            if (!capture(L"-gamefilter")) ++failures;
             // Instance explorer: services and children of the live game.
             app.preview_explorer();
             draw(3);
