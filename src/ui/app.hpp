@@ -30,8 +30,10 @@
 #include "ui/hub_sort.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
+#include "ui/tab_duplicate.hpp"
 #include "ui/tab_reopen.hpp"
 #include "ui/tabs.hpp"
+#include "ui/word_wrap.hpp"
 #include "ui/theme.hpp"
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
@@ -145,6 +147,27 @@ public:
         new_tab();
         close_tab(static_cast<int>(tabs_.count()) - 1);
         reopen_closed_tab();
+    }
+    // --render: duplicate the active tab — the clone lands right after the
+    // original, named " (copy)", with the success toast.
+    void preview_duplicate_tab() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        duplicate_tab();
+    }
+    // --render: word wrap toggled on — the success toast names the new state.
+    void preview_word_wrap() {
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        word_wrap_ = false;
+        toggle_word_wrap();
     }
     // --render: the backup reminder strip over a dirty buffer born well past
     // the threshold, with no autosave snapshot to cover it.
@@ -350,6 +373,7 @@ private:
     void select_tab(int index);
     void close_tab(int index);
     void reopen_closed_tab();
+    void duplicate_tab();
     void refresh_title_uptime();
     void pin_tab(int index, bool pin);
     void sync_active_tab();
@@ -461,6 +485,9 @@ private:
     float last_rgb_hue_ = -1.0f;
     // Appearance -> reduce motion: freezes the RGB hue and skips entrance motion.
     bool reduce_motion_ = false;
+    // Word wrap (Ctrl+Alt+W): the editor's wrap preference, persisted in
+    // settings.json as "word_wrap" like the other toggles.
+    bool word_wrap_ = false;
     // Focus mode (Ctrl+Alt+F): with the main editor focused, the sidebar tool
     // tiles hide and the banner strips dim so the script is the only thing on
     // screen. Saved in settings.json as "focus_mode".
@@ -741,6 +768,7 @@ private:
     void zoom_font_ladder(int direction);
     void reset_font();
     void toggle_focus_mode();
+    void toggle_word_wrap();
     void refresh_workspace_scripts();
     void run_autoexec();
     void open_presets();

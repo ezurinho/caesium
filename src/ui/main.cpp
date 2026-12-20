@@ -526,6 +526,16 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_reopen();
             draw(3);
             if (!capture(L"-reopen")) ++failures;
+            // Duplicate tab: the active tab cloned right after itself, named
+            // " (copy)", with the success toast.
+            app.preview_duplicate_tab();
+            draw(3);
+            if (!capture(L"-duptab")) ++failures;
+            // Word wrap: the preference toggled on, the success toast in the
+            // corner.
+            app.preview_word_wrap();
+            draw(3);
+            if (!capture(L"-wrap")) ++failures;
             // Backup reminder strip: a dirty buffer past the threshold with
             // no autosave snapshot covering it.
             app.preview_backup_remind();

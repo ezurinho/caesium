@@ -1,3 +1,9 @@
+## 0.73.0 - 2026-12-20
+
+- **Duplicate tab.** `Ctrl+Shift+D` clones the active tab: content (unsaved edits included), name gaining a " (copy)" suffix, path, pin state and bookmarks, inserted right after the original and activated. Pure clone helpers `dup::duplicated_name` / `clone_tab` / `duplicate_insert_index` in `src/ui/tab_duplicate.hpp`; wiring in `App::duplicate_tab`, the chord, a `duplicate tab` palette command and both tab context menus. A success toast names the clone. Clone, independence and insert-index tests.
+- **Word wrap toggle.** `Ctrl+Alt+W` flips the editor's wrap preference, persisted in `settings.json` as "word_wrap" like the other toggles — an absent key or wrong-typed value keeps the off default (`wrap::toggled` / `from_settings` / `to_settings` in `src/ui/word_wrap.hpp`); also a settings-modal checkbox and a `toggle word wrap` palette command. Persistence round-trip and junk tests.
+- Version bumped to 0.73.0 everywhere; all renders regenerated at six sizes with the new version, a new `-duptab` capture and a new `-wrap` capture.
+
 ## 0.72.0 - 2026-12-20
 
 - **Reopen closed tab.** `Ctrl+Shift+T` brings back the most recently closed tab: content (unsaved edits included), name, path, pin state and bookmarks, reinserted at the strip position it closed at — clamped over the live count when the strip kept moving. Pure LIFO stack `reopen::ClosedTabStack` (cap 10, drop-oldest; an empty pop is a no-op) and `reopen::reopen_insert_index` in `src/ui/tab_reopen.hpp`; wiring in `App::close_tab` (push) and `App::reopen_closed_tab` (pop), the chord, a `reopen closed tab` palette command and both tab context menus. A success toast names the restored tab. Stack, cap, clamp and no-op tests.

@@ -24,6 +24,8 @@
 #include "ui/log_filter.hpp"
 #include "ui/session_export.hpp"
 #include "ui/tab_reopen.hpp"
+#include "ui/tab_duplicate.hpp"
+#include "ui/word_wrap.hpp"
 #include "ui/title_uptime.hpp"
 #include "ui/toast_history.hpp"
 #include "ui/word_count.hpp"
@@ -1441,4 +1443,62 @@ TEST(title_uptime_days_zero_pad_the_hours) {
     CHECK(format_title_uptime(1ULL * 86400 * 1000) == "1d 00h");
     // The suffix carries the middle dot for the title join.
     CHECK(title_uptime_suffix((1ULL * 3600 + 2 * 60) * 1000) == " \xc2\xb7 up 1h 02m");
+}
+
+TEST(duplicate_tab_names_and_clones) {
+    using namespace cae::ui::dup;
+    CHECK(duplicated_name("farm.lua") == "farm.lua (copy)");
+    CHECK(duplicated_name("") == " (copy)");
+    CHECK(duplicate_insert_index(0) == 1);
+    CHECK(duplicate_insert_index(7) == 8);
+
+    cae::ui::EditorTab tab;
+    tab.name = "farm.lua";
+    tab.path = "C:/scripts/farm.lua";
+    tab.text = "print('hi')\n";
+    tab.dirty = true;
+    tab.pinned = true;
+    tab.dirty_since_ms = 4242;
+    tab.bookmarks = {0, 3, 9};
+
+    const cae::ui::EditorTab copy = clone_tab(tab);
+    CHECK(copy.name == "farm.lua (copy)");
+    CHECK(copy.path == tab.path);
+    CHECK(copy.text == tab.text);
+    CHECK(copy.dirty == tab.dirty);
+    CHECK(copy.pinned == tab.pinned);
+    CHECK(copy.dirty_since_ms == tab.dirty_since_ms);
+    CHECK(copy.bookmarks == tab.bookmarks);
+
+    // The clone is independent: mutating the original afterwards must not
+    // reach into the copy.
+    tab.text = "changed";
+    tab.bookmarks.push_back(12);
+    CHECK(copy.text == "print('hi')\n");
+    CHECK(copy.bookmarks.size() == 3);
+}
+
+TEST(word_wrap_settings_round_trip) {
+    using namespace cae::ui::wrap;
+    // Off by default, and a wrong-typed value is junk, not false-negatives.
+    CHECK(!from_settings(nullptr));
+    {
+        cae::json::Value settings = cae::json::Value::object();
+        CHECK(!from_settings(settings.find(kSettingsKey)));
+        settings.set(kSettingsKey, cae::json::Value("yes"));
+        CHECK(!from_settings(settings.find(kSettingsKey)));
+    }
+    // The stored flag reads back as the exact bool it was written from.
+    for (const bool enabled : {false, true}) {
+        cae::json::Value settings = cae::json::Value::object();
+        settings.set(kSettingsKey, to_settings(enabled));
+        CHECK(from_settings(settings.find(kSettingsKey)) == enabled);
+        // And a full dump/parse round trip keeps the flag.
+        std::string error;
+        const auto parsed = cae::json::parse(cae::json::dump(settings), error);
+        CHECK(static_cast<bool>(parsed));
+        CHECK(from_settings(parsed->find(kSettingsKey)) == enabled);
+    }
+    CHECK(toggled(false));
+    CHECK(!toggled(true));
 }

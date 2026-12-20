@@ -34,6 +34,8 @@
 #include "ui/close_guard.hpp"
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
+#include "ui/tab_duplicate.hpp"
+#include "ui/word_wrap.hpp"
 #include "ui/font_zoom.hpp"
 #include "ui/hub_search.hpp"
 #include "ui/hub_sort.hpp"
@@ -295,6 +297,7 @@ void App::load_state() {
             if (const auto* focus = settings->find("focus_mode"); focus && focus->is_bool()) {
                 focus_mode_ = focus->as_bool();
             }
+            word_wrap_ = wrap::from_settings(settings->find(wrap::kSettingsKey), word_wrap_);
             if (const auto* mode = settings->find("mode"); mode && mode->is_string()) {
                 simple_mode_ = mode->as_string() != "advanced";
             }
@@ -389,6 +392,7 @@ void App::save_state() {
     settings.set("follow", json::Value(follow_));
     settings.set("reduce_motion", json::Value(reduce_motion_));
     settings.set("focus_mode", json::Value(focus_mode_));
+    settings.set(wrap::kSettingsKey, wrap::to_settings(word_wrap_));
     settings.set("mode", json::Value(simple_mode_ ? "simple" : "advanced"));
     settings.set("console_height", json::Value(static_cast<double>(console_height_)));
     json::Value recent = json::Value::array();
@@ -1218,6 +1222,44 @@ void App::reopen_closed_tab() {
           fx::ToastKind::Success);
 }
 
+void App::duplicate_tab() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(tabs_.count())) {
+        push("warn", "no tab to duplicate");
+        return;
+    }
+    if (tabs_.count() >= Tabs::kMaxTabs) {
+        push("warn", "tab limit reached");
+        return;
+    }
+    const int at = dup::duplicate_insert_index(index);
+    // Keep the active tab pointing at the same tab when the insert lands
+    // before or on it; select_tab then moves to the clone.
+    if (tabs_.active_index() >= at) {
+        tabs_.set_active(tabs_.active_index() + 1);
+    }
+    tabs_.items().insert(tabs_.items().begin() + at,
+                         dup::clone_tab(tabs_.items()[static_cast<size_t>(index)]));
+    auto editor = std::make_unique<TextEditor>();
+    apply_editor_palette(*editor, active_theme_);
+    editor->SetText(tabs_.items()[static_cast<size_t>(at)].text);
+    editors_.insert(editors_.begin() + at, std::move(editor));
+    select_tab(at);
+    touch_state();
+    push("app", "duplicated " + tabs_.items()[static_cast<size_t>(at)].name);
+    toast("duplicated " + tabs_.items()[static_cast<size_t>(at)].name,
+          fx::ToastKind::Success);
+}
+
+// Ctrl+Alt+W: the editor wrap preference flips and persists with the rest of
+// the profile toggles; a toast names the new state.
+void App::toggle_word_wrap() {
+    word_wrap_ = wrap::toggled(word_wrap_);
+    touch_state();
+    log_action("app", word_wrap_ ? "word wrap on" : "word wrap off");
+    toast(word_wrap_ ? "word wrap on" : "word wrap off", fx::ToastKind::Success);
+}
+
 void App::update_tab_name(EditorTab& tab, const std::wstring& path) {
     tab.path = utf8(path);
     tab.name = file_name_utf8(path);
@@ -1973,6 +2015,14 @@ void App::draw_settings_modal() {
                 ImGui::SetTooltip(
                     "Ctrl+Alt+F: while you type in the editor, hide the sidebar tools and dim the banners");
         }
+        if (shown({"word wrap", "wrap", "editor", "line"})) {
+            if (ImGui::Checkbox("word wrap", &word_wrap_)) {
+                saved();
+                log_action("app", word_wrap_ ? "word wrap on" : "word wrap off");
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Ctrl+Alt+W: the editor's wrap preference, saved with the profile");
+        }
         if (shown({"window opacity", "opacity", "transparent", "fade", "window"})) {
             int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
             ImGui::SetNextItemWidth(180.0f);
@@ -2157,11 +2207,11 @@ void App::draw_settings_modal() {
         ImGui::Dummy(ImVec2(0, 2));
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
-            {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
+            {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+Shift+D", "duplicate tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
-            {"Ctrl+Alt+F", "toggle focus mode"},
+            {"Ctrl+Alt+F", "toggle focus mode"}, {"Ctrl+Alt+W", "toggle word wrap"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
             {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"},
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
@@ -2310,6 +2360,7 @@ void App::draw_sidebar() {
         }
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
             if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
+            if (ImGui::MenuItem("duplicate tab", "Ctrl+Shift+D")) duplicate_tab();
             if (ImGui::MenuItem("reopen closed tab")) reopen_closed_tab();
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
@@ -2521,6 +2572,7 @@ void App::draw_tab_strip() {
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
             if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
+            if (ImGui::MenuItem("duplicate tab", "Ctrl+Shift+D")) duplicate_tab();
             if (ImGui::MenuItem("reopen closed tab")) reopen_closed_tab();
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
@@ -4396,6 +4448,9 @@ void App::palette_refresh() {
     palette_entries_.push_back({"close other tabs", "", {}, "close_other_tabs"});
     palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
     palette_entries_.push_back({"reopen closed tab", "Ctrl+Shift+T · most recently closed", {}, "reopen_tab"});
+    palette_entries_.push_back({"duplicate tab", "Ctrl+Shift+D · copy of the active tab", {}, "duplicate_tab"});
+    palette_entries_.push_back({"toggle word wrap " + std::string(word_wrap_ ? "on" : "off"),
+                                "Ctrl+Alt+W · editor wrap preference", {}, "toggle_word_wrap"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
     palette_entries_.push_back({"copy settings to clipboard", "settings as json", {}, "copy_settings_clipboard"});
@@ -4656,6 +4711,10 @@ void App::palette_activate(int match_index) {
         close_tab(0);
     } else if (chosen.command == "reopen_tab") {
         reopen_closed_tab();
+    } else if (chosen.command == "duplicate_tab") {
+        duplicate_tab();
+    } else if (chosen.command == "toggle_word_wrap") {
+        toggle_word_wrap();
     } else if (chosen.command == "export_settings") {
         export_settings();
     } else if (chosen.command == "import_settings") {
@@ -4772,6 +4831,8 @@ void App::command_refresh() {
     command_entries_.push_back({"cycle theme", "Ctrl+Alt+T", "cycle_theme"});
     command_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", "toggle_rgb"});
     command_entries_.push_back({"toggle focus mode", "Ctrl+Alt+F", "toggle_focus"});
+    command_entries_.push_back({"duplicate tab", "Ctrl+Shift+D", "duplicate_tab"});
+    command_entries_.push_back({"toggle word wrap", "Ctrl+Alt+W", "toggle_word_wrap"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
@@ -4817,6 +4878,10 @@ void App::command_activate(int match_index) {
         toggle_rgb_cycle();
     } else if (chosen.command == "toggle_focus") {
         toggle_focus_mode();
+    } else if (chosen.command == "duplicate_tab") {
+        duplicate_tab();
+    } else if (chosen.command == "toggle_word_wrap") {
+        toggle_word_wrap();
     } else if (chosen.command == "open_theme_panel") {
         theme_panel_open_ = true;
     } else if (chosen.command == "goto") {
@@ -6314,7 +6379,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.72.0";
+        diag_snapshot_.version = "0.73.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -7008,6 +7073,8 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_T)) reopen_closed_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D)) duplicate_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_W)) toggle_word_wrap();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_S)) save_script(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F)) open_tab_search();
