@@ -32,6 +32,15 @@ struct Handle {
     }
     Handle(const Handle&) = delete;
     Handle& operator=(const Handle&) = delete;
+    void reset(HANDLE handle) {
+        if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value);
+        value = handle;
+    }
+    HANDLE release() {
+        HANDLE out = value;
+        value = nullptr;
+        return out;
+    }
     HANDLE get() const { return value; }
     bool valid() const { return value && value != INVALID_HANDLE_VALUE; }
 };
@@ -95,8 +104,225 @@ std::vector<uint8_t> result_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c
     return code;
 }
 
+// ---------------------------------------------------------------------------
+// 1.53: Hyperion thread-start guard fallback.
+//
+// Roblox (Hyperion) kills any remote thread whose start address lives in
+// private memory: CreateRemoteThread's thread exits immediately with
+// 0xC000071C and the mapped core never runs. Teardowns of current Hyperion
+// builds (thorioum.net/blog/robloxmmap, thorioum.net/blog/robloxhyp1) show
+// the passable road: run the call on a hijacked thread of the game's own
+// main module. The stub saves every register, the flags and xmm0-5, calls
+// the target, stores the result and a done flag, restores everything and
+// jumps back to the exact RIP the thread was parked on.
+
+constexpr DWORD kHyperionThreadKill = 0xC000071C; // STATUS_INVALID_THREAD
+
+// The emitter records the RIP-relative displacement fields and the trailing
+// data slots as it goes: hand-computed offsets are how injectors brick games.
+struct HijackStub {
+    std::vector<uint8_t> code;
+    size_t data_orig = 0;
+    size_t data_result = 0;
+    size_t data_done = 0;
+};
+
+HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
+    HijackStub s;
+    std::vector<uint8_t>& code = s.code;
+    auto push8 = [&code](uint64_t v) {
+        for (int i = 0; i < 8; ++i) code.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xff));
+    };
+    auto emit = [&code](std::initializer_list<uint8_t> bytes) {
+        code.insert(code.end(), bytes.begin(), bytes.end());
+    };
+    emit({0x9C});                                     // pushfq
+    emit({0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57}); // push rax,rcx,rdx,rbx,rbp,rsi,rdi
+    for (int op : {0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57})
+        emit({0x41, static_cast<uint8_t>(op)});       // push r8..r15
+    emit({0x48, 0x83, 0xEC, 0x60});                   // sub rsp, 0x60
+    emit({0xF3, 0x0F, 0x11, 0x04, 0x24});             // movdqu [rsp], xmm0
+    emit({0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x10});       // xmm1
+    emit({0xF3, 0x0F, 0x11, 0x54, 0x24, 0x20});       // xmm2
+    emit({0xF3, 0x0F, 0x11, 0x5C, 0x24, 0x30});       // xmm3
+    emit({0xF3, 0x0F, 0x11, 0x64, 0x24, 0x40});       // xmm4
+    emit({0xF3, 0x0F, 0x11, 0x6C, 0x24, 0x50});       // xmm5
+    emit({0x48, 0xB8}); push8(fn);                    // mov rax, fn
+    emit({0x48, 0xB9}); push8(a);                     // mov rcx, a
+    emit({0x48, 0xBA}); push8(b);                     // mov rdx, b
+    emit({0x49, 0xB8}); push8(c);                     // mov r8, c
+    emit({0xFF, 0xD0});                               // call rax
+    const size_t off_result_rel = code.size() + 3;
+    emit({0x48, 0x89, 0x05}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0); // mov [rip+rel], rax
+    const size_t off_done_rel = code.size() + 2;
+    emit({0xC7, 0x05}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0);       // mov dword [rip+rel], 1
+    emit({0x01, 0x00, 0x00, 0x00});
+    emit({0xF3, 0x0F, 0x10, 0x04, 0x24});             // movdqu xmm0, [rsp]
+    emit({0xF3, 0x0F, 0x10, 0x4C, 0x24, 0x10});       // xmm1
+    emit({0xF3, 0x0F, 0x10, 0x54, 0x24, 0x20});       // xmm2
+    emit({0xF3, 0x0F, 0x10, 0x5C, 0x24, 0x30});       // xmm3
+    emit({0xF3, 0x0F, 0x10, 0x64, 0x24, 0x40});       // xmm4
+    emit({0xF3, 0x0F, 0x10, 0x6C, 0x24, 0x50});       // xmm5
+    emit({0x48, 0x83, 0xC4, 0x60});                   // add rsp, 0x60
+    for (int op : {0x5F, 0x5E, 0x5D, 0x5C, 0x5B, 0x5A, 0x59, 0x58})
+        emit({0x41, static_cast<uint8_t>(op)});       // pop r15..r8
+    emit({0x5F, 0x5E, 0x5D, 0x5B, 0x5A, 0x59, 0x58}); // pop rdi,rsi,rbp,rbx,rdx,rcx,rax
+    emit({0x9D});                                     // popfq
+    const size_t off_orig_rel = code.size() + 2;
+    emit({0xFF, 0x25}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0); // jmp [rip+rel]
+    s.data_orig = code.size();
+    for (int i = 0; i < 8; ++i) code.push_back(0);    // orig rip
+    s.data_result = code.size();
+    for (int i = 0; i < 8; ++i) code.push_back(0);    // result
+    s.data_done = code.size();
+    for (int i = 0; i < 4; ++i) code.push_back(0);    // done
+
+    // Patch the three RIP-relative displacements.
+    auto rel32 = [&](size_t at, size_t data_off) {
+        const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(data_off) - static_cast<int64_t>(at + 4));
+        for (int i = 0; i < 4; ++i)
+            code[at + i] = static_cast<uint8_t>((rel >> (8 * i)) & 0xff);
+    };
+    rel32(off_result_rel, s.data_result);
+    rel32(off_done_rel, s.data_done);
+    rel32(off_orig_rel, s.data_orig);
+    return s;
+}
+
+// Code range of the target's main module (mods[0]).
+bool main_module_range(HANDLE process, uint64_t* base, uint64_t* size) {
+    HMODULE modules[64] = {};
+    DWORD needed = 0;
+    if (!EnumProcessModulesEx(process, modules, sizeof(modules), &needed, LIST_MODULES_ALL))
+        return false;
+    MODULEINFO info{};
+    if (!GetModuleInformation(process, modules[0], &info, sizeof(info)))
+        return false;
+    *base = reinterpret_cast<uintptr_t>(info.lpBaseOfDll);
+    *size = info.SizeOfImage;
+    return *size > 0;
+}
+
+// Runs fn(a, b, c) on a hijacked main-module thread of the target.
+bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
+                   uint64_t b, uint64_t c, uint64_t* result, std::string& error) {
+    uint64_t main_base = 0, main_size = 0;
+    if (!main_module_range(process, &main_base, &main_size)) {
+        error = "hijack: cannot read the target's main module range";
+        return false;
+    }
+    const HijackStub stub = hijack_stub(fn, a, b, c);
+    const std::vector<uint8_t>& code = stub.code;
+    SIZE_T written = 0;
+    if (!WriteProcessMemory(process, stub_memory, code.data(), code.size(), &written) ||
+        written != code.size()) {
+        error = step_error("hijack: WriteProcessMemory(stub)");
+        return false;
+    }
+    FlushInstructionCache(process, stub_memory, code.size());
+
+    // Hyperion turns non-whitelisted private executable pages NO_ACCESS
+    // asynchronously; re-arm the stub page before every hijacked call. If the
+    // protect call fails the page was kernel-locked and the call will fault
+    // with a precise reason instead of silently corrupting the target.
+    DWORD stub_prev = 0;
+    VirtualProtectEx(process, stub_memory, code.size(), PAGE_EXECUTE_READWRITE, &stub_prev);
+
+    const uintptr_t stub_addr = reinterpret_cast<uintptr_t>(stub_memory);
+    const uintptr_t data_orig = stub_addr + stub.data_orig;
+    const uintptr_t data_done = stub_addr + stub.data_done;
+    const uintptr_t data_result = stub_addr + stub.data_result;
+
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0));
+    if (!snapshot.valid()) {
+        error = step_error("hijack: CreateToolhelp32Snapshot");
+        return false;
+    }
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    const DWORD pid = GetProcessId(process);
+    if (!Thread32First(snapshot.get(), &te)) {
+        error = step_error("hijack: Thread32First");
+        return false;
+    }
+    Handle chosen;
+    CONTEXT chosen_ctx{};
+    do {
+        if (te.th32OwnerProcessID != pid) continue;
+        Handle thread(OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                     THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                 FALSE, te.th32ThreadID));
+        if (!thread.valid()) continue;
+        if (SuspendThread(thread.get()) == static_cast<DWORD>(-1)) continue;
+        CONTEXT ctx{};
+        ctx.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
+        if (!GetThreadContext(thread.get(), &ctx)) {
+            ResumeThread(thread.get());
+            continue;
+        }
+        const uint64_t rip = ctx.Rip;
+        if (rip < main_base || rip >= main_base + main_size) {
+            // Parked in ntdll or system code: hijacking those strands the game.
+            ResumeThread(thread.get());
+            continue;
+        }
+        chosen.reset(thread.release());
+        chosen_ctx = ctx;
+        break;
+    } while (Thread32Next(snapshot.get(), &te));
+    if (!chosen.valid()) {
+        error = "hijack: no game thread was parked inside the main module";
+        return false;
+    }
+
+    SIZE_T got = 0;
+    uint64_t orig = chosen_ctx.Rip;
+    if (!WriteProcessMemory(process, reinterpret_cast<void*>(data_orig), &orig,
+                            sizeof(orig), &got) ||
+        got != sizeof(orig)) {
+        error = step_error("hijack: WriteProcessMemory(orig)");
+        ResumeThread(chosen.get());
+        return false;
+    }
+    chosen_ctx.ContextFlags = CONTEXT_CONTROL;
+    chosen_ctx.Rip = stub_addr;
+    if (!SetThreadContext(chosen.get(), &chosen_ctx)) {
+        error = step_error("hijack: SetThreadContext");
+        ResumeThread(chosen.get());
+        return false;
+    }
+    ResumeThread(chosen.get());
+
+    // Poll for the stub's done flag; the hijacked thread jumps straight back
+    // to its parked RIP once the call lands.
+    DWORD done = 0;
+    for (int spins = 0; spins < 2000; ++spins) {
+        if (ReadProcessMemory(process, reinterpret_cast<void*>(data_done), &done,
+                              sizeof(done), &got) &&
+            got == sizeof(done) && done == 1)
+            break;
+        Sleep(10);
+    }
+    if (done != 1) {
+        error = "hijack: the call never finished (20 s)";
+        return false;
+    }
+    uint64_t value = 0;
+    if (!ReadProcessMemory(process, reinterpret_cast<void*>(data_result), &value,
+                           sizeof(value), &got) ||
+        got != sizeof(value)) {
+        error = step_error("hijack: ReadProcessMemory(result)");
+        return false;
+    }
+    if (result) *result = value;
+    return true;
+}
+
 bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uint64_t b,
                  uint64_t c, uint64_t* result, DWORD* exit_code, std::string& error) {
+    // 1.53: fast path first; Hyperion's thread-start guard kills the remote
+    // thread (exit 0xC000071C) or refuses creation outright. Either way,
+    // retry the same call on a hijacked main-module thread.
     const std::vector<uint8_t> code = result_stub(fn, a, b, c);
     SIZE_T written = 0;
     if (!WriteProcessMemory(process, stub_memory, code.data(), code.size(), &written) ||
@@ -109,7 +335,15 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
                                      reinterpret_cast<LPTHREAD_START_ROUTINE>(stub_memory),
                                      nullptr, 0, nullptr));
     if (!thread.valid()) {
-        error = step_error("CreateRemoteThread");
+        // Creation refused outright (Hyperion can do both): try the hijack
+        // road before giving up.
+        std::string hijack_error;
+        if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error)) {
+            if (exit_code) *exit_code = 1;
+            error.clear();
+            return true;
+        }
+        error = step_error("CreateRemoteThread") + "; " + hijack_error;
         return false;
     }
     const DWORD wait = WaitForSingleObject(thread.get(), 20000);
@@ -123,6 +357,18 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
         return false;
     }
     if (exit_code) *exit_code = code_out;
+    if (code_out == kHyperionThreadKill) {
+        // The guard killed the remote thread before it ran anything: retry
+        // the exact same call on a hijacked main-module thread.
+        std::string hijack_error;
+        if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error)) {
+            if (exit_code) *exit_code = 1;
+            error.clear();
+            return true;
+        }
+        error = "remote thread was killed by the game (exit 0xc000071c); " + hijack_error;
+        return false;
+    }
     if (result) {
         uint64_t value = 0;
         const size_t slot = code.size() - 8;
