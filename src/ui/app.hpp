@@ -23,6 +23,8 @@
 #include "ui/command_palette.hpp"
 #include "ui/palette_recents.hpp"
 #include "ui/toast_copy.hpp"
+#include "ui/toast_dismiss.hpp"
+#include "ui/wc_popover.hpp"
 #include "ui/log_filter.hpp"
 #include "ui/diagnostics.hpp"
 #include "ui/first_run.hpp"
@@ -337,6 +339,20 @@ public:
         preview_toasts();
         toasts_.back().copied_at = GetTickCount64() - 150;
     }
+    // Toast dismissal (0.77.0): the × kills just that toast, order preserved.
+    void dismiss_toast(size_t index) {
+        if (!fx::toast_remove_at(toasts_, index)) return;
+        log_action("app", "toast dismissed");
+    }
+    // --render: the toast stack with one toast already dismissed — two
+    // toasts left, each with its × close button in the right padding.
+    void preview_toast_dismiss() {
+        preview_toasts();
+        dismiss_toast(1);  // the middle (info) toast is the dismissed one
+    }
+    // Word-count popover (0.77.0): the status segment clicked, the detail
+    // counts open above the bar.
+    void preview_wc_popover();
     // --render: the Ctrl+K command palette with its recents section — the
     // last executed commands on top, newest first, under the muted header.
     void preview_command_recent() {
@@ -728,6 +744,12 @@ private:
     std::wstring profile_name_;
 
     std::vector<Toast> toasts_;
+
+    // Word-count popover (0.77.0): open state plus the last-drawn anchor of
+    // the status bar segment (absolute pixels; recomputed every frame).
+    bool wc_popover_open_ = false;
+    float wc_popover_x_ = 0.0f;
+    float wc_popover_w_ = 0.0f;
 
     // Find bar, replace and go to line.
     void draw_find_bar();

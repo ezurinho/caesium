@@ -6465,7 +6465,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.76.0";
+        diag_snapshot_.version = "0.77.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6628,6 +6628,24 @@ void App::preview_hub_game_filter() {
     hub_row_sel_ = 0;
     hub_status_ = "6 results for \"blade ball\"";
     hub_notice_.clear();
+    toasts_.clear();
+}
+
+void App::preview_wc_popover() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText("-- demo.lua: counted twice, once in the bar\nlocal runs = 0\nfor i = 1, 10 do\n    runs = runs + i\nend\nprint(runs)\n");
+    sync_active_tab();
+    wc_popover_open_ = true;  // the anchor is picked up from the segment on draw
     toasts_.clear();
 }
 

@@ -12,6 +12,8 @@
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
 #include "ui/toast_copy.hpp"
+#include "ui/toast_dismiss.hpp"
+#include "ui/wc_popover.hpp"
 #include "ui/word_count.hpp"
 
 #include "common/color.hpp"
@@ -1522,6 +1524,11 @@ void App::draw_status_bar() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float bar_width = ImGui::GetWindowWidth();
     const bool compact_status = bar_width < 760.0f;
+    // Word-count popover (0.77.0): per-frame segment state. `live` means the
+    // segment was drawn this frame; `toggle` records a same-frame segment
+    // click so the click-away check below never re-closes what it just opened.
+    bool wc_popover_live = false;
+    bool wc_popover_toggle = false;
     draw->AddRectFilled(ImVec2(org.x, org.y), ImVec2(org.x + bar_width, org.y + 1.0f), theme.color(ThemeField::Border));
     draw->AddRectFilledMultiColor(ImVec2(org.x, org.y), ImVec2(org.x + kRailWidth, org.y + 2.0f),
                                   fade(theme.color(ThemeField::Accent), 0.55f),
@@ -1647,11 +1654,33 @@ void App::draw_status_bar() {
                 x += 6.0f;
                 put("bm " + std::to_string(marks), theme.color(ThemeField::Accent));
             }
-            // Live word/char count of the active buffer; nothing drawn on empty.
+            // Live word/char count of the active buffer; nothing drawn on
+            // empty. Word-count popover (0.77.0): the segment is clickable —
+            // it opens the detail counts above the bar.
             const std::string words_segment = fx::word_count_segment(document);
             if (!words_segment.empty()) {
                 x += 6.0f;
+                const float seg_x = x;
                 put(words_segment, theme.color(ThemeField::TextFaint));
+                wc_popover_x_ = org.x + seg_x;
+                wc_popover_w_ = text_w(words_segment);
+                wc_popover_live = true;
+                ImGui::PushID("##wc-seg");
+                ImGui::SetCursorScreenPos(ImVec2(org.x + seg_x, org.y + 3.0f));
+                if (ImGui::InvisibleButton("##wcseg", ImVec2(wc_popover_w_, kStatusHeight - 6.0f))) {
+                    wc_popover_open_ = !wc_popover_open_;
+                    wc_popover_toggle = true;
+                }
+                const bool seg_hover = ImGui::IsItemHovered();
+                if (seg_hover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                // A hairline underline marks the segment as clickable; it
+                // warms up on hover or while the popover is open. Plain
+                // show/hide — reduced motion changes nothing.
+                draw->AddRectFilled(ImVec2(org.x + seg_x, org.y + kStatusHeight - 6.0f),
+                                    ImVec2(org.x + seg_x + wc_popover_w_, org.y + kStatusHeight - 5.0f),
+                                    fade(theme.color(ThemeField::Accent),
+                                         (seg_hover || wc_popover_open_) ? 0.55f : 0.0f));
+                ImGui::PopID();
             }
         }
         const std::string queue_text = cae::runqueue::progress_text(run_queue_);
@@ -1711,6 +1740,55 @@ void App::draw_status_bar() {
                 draw->AddText(ImVec2(org.x + hx, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
                               theme.color(ThemeField::TextFaint), hint);
             }
+        }
+    }
+
+    // Word-count popover (0.77.0): the detail counts above the clicked
+    // segment. The segment only exists over a non-empty buffer — an empty
+    // one closes the popover; a click anywhere else closes it too. The
+    // window sits flush above the status bar, clamped inside the viewport.
+    if (wc_popover_open_ && !wc_popover_live) wc_popover_open_ = false;
+    if (wc_popover_open_) {
+        const int wc_active = tabs_.active_index();
+        const std::string wc_document =
+            wc_active >= 0 && wc_active < static_cast<int>(editors_.size())
+                ? editor_at(wc_active).GetText()
+                : std::string();
+        const std::vector<std::pair<std::string, std::string>> wc_rows =
+            fx::wc_popover_rows(wc_document);
+        if (wc_rows.empty()) {
+            wc_popover_open_ = false;
+        } else {
+            const float pad = 10.0f;
+            const float width = 216.0f;
+            const float row_h = ImGui::GetTextLineHeightWithSpacing();
+            const float height = (static_cast<float>(wc_rows.size()) + 1.0f) * row_h + 2.0f * pad;
+            const float px = std::min(std::max(org.x + 8.0f, wc_popover_x_ - 12.0f),
+                                      org.x + bar_width - width - 8.0f);
+            ImGui::SetNextWindowPos(ImVec2(px, org.y - height - 8.0f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::SurfaceRaised));
+            ImGui::PushStyleColor(ImGuiCol_Border, theme.color(ThemeField::BorderStrong));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad - 2.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+            ImGui::Begin("##wc-popover", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+                             ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::TextDisabled("document");
+            for (const auto& row : wc_rows) {
+                ImGui::TextUnformatted(row.first.c_str());
+                const float value_w = ImGui::CalcTextSize(row.second.c_str()).x;
+                ImGui::SameLine(width - 2.0f * pad - value_w);
+                ImGui::TextUnformatted(row.second.c_str());
+            }
+            // A click that is neither the segment nor the popover dismisses
+            // it — the popover never pins itself over the workspace.
+            if (ImGui::IsMouseClicked(0) && !ImGui::IsWindowHovered() && !wc_popover_toggle) {
+                wc_popover_open_ = false;
+            }
+            ImGui::End();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
         }
     }
 
@@ -2011,11 +2089,16 @@ void App::draw_toasts() {
             ImGui::SameLine(0.0f, 4.0f);
             ImGui::TextUnformatted("copied");
         }
-        // Hit test through the pure helper (ui/toast_copy.hpp): in-bounds
-        // shows the hand cursor and a click copies, out never does.
+        // Hit test through the pure helpers (ui/toast_copy.hpp and
+        // ui/toast_dismiss.hpp): the close square wins the click, the rest
+        // of the toast copies. Out of both, the click falls through.
         const fx::ToastRect rect{tp.x, tp.y, ImGui::GetWindowWidth(), th};
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        if (fx::toast_rect_contains(rect, mouse.x, mouse.y)) {
+        bool dismissed = false;
+        if (fx::toast_close_hit(rect, mouse.x, mouse.y)) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsMouseClicked(0)) dismissed = true;
+        } else if (fx::toast_rect_contains(rect, mouse.x, mouse.y)) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             if (ImGui::IsMouseClicked(0)) {
                 ImGui::SetClipboardText(toast.text.c_str());
@@ -2023,9 +2106,27 @@ void App::draw_toasts() {
                 log_action("app", "toast copied to the clipboard");
             }
         }
+        // The × itself: two crossed strokes in the right padding band,
+        // brighter under the cursor. A plain show/hide — reduced motion
+        // changes nothing.
+        const ImU32 close_ink = fx::toast_close_hit(rect, mouse.x, mouse.y)
+                                    ? fade(theme.color(ThemeField::Text), opacity)
+                                    : fade(theme.color(ThemeField::TextFaint), opacity);
+        const ImVec2 cc(tp.x + rect.w - 15.0f, tp.y + th * 0.5f);
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(cc.x - 3.5f, cc.y - 3.5f),
+                                            ImVec2(cc.x + 3.5f, cc.y + 3.5f), close_ink, 1.4f);
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(cc.x - 3.5f, cc.y + 3.5f),
+                                            ImVec2(cc.x + 3.5f, cc.y - 3.5f), close_ink, 1.4f);
         ImGui::End();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);
+        if (dismissed) {
+            // The loop draws the stack back to front; map the drawn slot
+            // back to the stack index before the removal. One dismissal per
+            // frame — the toasts never overlap, so the × hit is unique.
+            dismiss_toast(toasts_.size() - 1 - i);
+            break;
+        }
     }
 }
 

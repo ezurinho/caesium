@@ -35,6 +35,8 @@
 #include "ui/toast_copy.hpp"
 #include "ui/session_streak.hpp"
 #include "ui/hub_game.hpp"
+#include "ui/toast_dismiss.hpp"
+#include "ui/wc_popover.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -1844,4 +1846,123 @@ TEST(hub_rows_by_game_drops_and_keeps_order) {
     CHECK(hub_rows_by_game(entries, ranked, "Adopt Me").empty());
     // An empty ranked list stays empty under any pick.
     CHECK(hub_rows_by_game(entries, {}, "Blade Ball").empty());
+}
+
+// --- 0.77.0: toast dismissal button (ui/toast_dismiss.hpp) -------------------
+
+TEST(toast_close_square_sits_in_the_right_padding) {
+    // An 18 px square vertically centred, 6 px off the right edge.
+    const cae::ui::fx::ToastRect toast{100.0f, 50.0f, 220.0f, 40.0f};
+    const cae::ui::fx::ToastRect close = cae::ui::fx::toast_close_rect(toast);
+    CHECK(close.w == 18.0f);
+    CHECK(close.h == 18.0f);
+    CHECK(close.x == 100.0f + 220.0f - 6.0f - 18.0f);
+    CHECK(close.y == 50.0f + (40.0f - 18.0f) * 0.5f);
+    // The square stays inside the toast on both edges.
+    CHECK(close.x >= toast.x);
+    CHECK(close.x + close.w <= toast.x + toast.w);
+    CHECK(close.y >= toast.y);
+    CHECK(close.y + close.h <= toast.y + toast.h);
+}
+
+TEST(toast_close_hit_geometry) {
+    const cae::ui::fx::ToastRect toast{100.0f, 50.0f, 220.0f, 40.0f};
+    const cae::ui::fx::ToastRect close = cae::ui::fx::toast_close_rect(toast);
+    // Inside: centre and corners.
+    CHECK(cae::ui::fx::toast_close_hit(toast, close.x + 9.0f, close.y + 9.0f));
+    CHECK(cae::ui::fx::toast_close_hit(toast, close.x, close.y));
+    CHECK(cae::ui::fx::toast_close_hit(toast, close.x + close.w - 0.5f, close.y + close.h - 0.5f)); // half-open bounds
+    // Just outside on every side misses.
+    CHECK(!cae::ui::fx::toast_close_hit(toast, close.x - 0.5f, close.y + 9.0f));
+    CHECK(!cae::ui::fx::toast_close_hit(toast, close.x + close.w + 0.5f, close.y + 9.0f));
+    CHECK(!cae::ui::fx::toast_close_hit(toast, close.x + 9.0f, close.y - 0.5f));
+    CHECK(!cae::ui::fx::toast_close_hit(toast, close.x + 9.0f, close.y + close.h + 0.5f));
+    // A point on the toast body (left of the close square) is copy
+    // territory, never the ×.
+    CHECK(cae::ui::fx::toast_rect_contains(toast, toast.x + 10.0f, toast.y + toast.h * 0.5f));
+    CHECK(!cae::ui::fx::toast_close_hit(toast, toast.x + 10.0f, toast.y + toast.h * 0.5f));
+    // A degenerate toast rect has no close square at all.
+    const cae::ui::fx::ToastRect flat{100.0f, 50.0f, 0.0f, 40.0f};
+    const cae::ui::fx::ToastRect flat_close = cae::ui::fx::toast_close_rect(flat);
+    CHECK(!cae::ui::fx::toast_close_hit(flat, 0.0f, 0.0f));
+    CHECK(flat_close.w == 0.0f && flat_close.h == 0.0f);
+}
+
+TEST(toast_remove_at_drops_only_that_index) {
+    // Middle removal keeps the order of the survivors.
+    std::vector<int> toasts{0, 1, 2, 3, 4};
+    CHECK(cae::ui::fx::toast_remove_at(toasts, 2));
+    const std::vector<int> after{0, 1, 3, 4};
+    CHECK(toasts == after);
+    // First and last edges work too.
+    CHECK(cae::ui::fx::toast_remove_at(toasts, 0));
+    const std::vector<int> no_head{1, 3, 4};
+    CHECK(toasts == no_head);
+    CHECK(cae::ui::fx::toast_remove_at(toasts, toasts.size() - 1));
+    const std::vector<int> no_tail{1, 3};
+    CHECK(toasts == no_tail);
+    // Out-of-bounds is a no-op that reports false — a stale hit can never
+    // drop the wrong toast.
+    CHECK(!cae::ui::fx::toast_remove_at(toasts, 2));
+    CHECK(!cae::ui::fx::toast_remove_at(toasts, 99));
+    std::vector<int> untouched{1, 3};
+    CHECK(toasts == untouched);
+    // An empty stack refuses quietly.
+    std::vector<int> empty;
+    CHECK(!cae::ui::fx::toast_remove_at(empty, 0));
+    CHECK(empty.empty());
+    // Down to a single element, then gone.
+    CHECK(cae::ui::fx::toast_remove_at(untouched, 0));
+    CHECK(untouched.size() == 1);
+    CHECK(cae::ui::fx::toast_remove_at(untouched, 0));
+    CHECK(untouched.empty());
+}
+
+// --- 0.77.0: word-count popover (ui/wc_popover.hpp) --------------------------
+
+TEST(wc_line_count_follows_the_editor) {
+    // A trailing newline closes the last line rather than opening an empty
+    // one; an empty buffer has no lines.
+    CHECK(cae::ui::fx::wc_line_count("") == 0);
+    CHECK(cae::ui::fx::wc_line_count("a") == 1);
+    CHECK(cae::ui::fx::wc_line_count("a\n") == 1);
+    CHECK(cae::ui::fx::wc_line_count("a\nb") == 2);
+    CHECK(cae::ui::fx::wc_line_count("a\nb\n") == 2);
+    CHECK(cae::ui::fx::wc_line_count("a\r\nb\r\n") == 2);
+    CHECK(cae::ui::fx::wc_line_count("\n\n") == 2);
+    CHECK(cae::ui::fx::wc_line_count("\r\n") == 1);
+}
+
+TEST(wc_chars_no_spaces_counts_code_points) {
+    // Spaces, tabs and line endings are dropped; multibyte characters count
+    // once, over the trailing-newline-free view.
+    CHECK(cae::ui::fx::wc_chars_no_spaces("") == 0);
+    CHECK(cae::ui::fx::wc_chars_no_spaces("a  b") == 2);
+    CHECK(cae::ui::fx::wc_chars_no_spaces("a b\nc\n") == 3);
+    CHECK(cae::ui::fx::wc_chars_no_spaces("h\xc3\xa9llo") == 5);
+    CHECK(cae::ui::fx::wc_chars_no_spaces("\t\r\n") == 0);
+}
+
+TEST(wc_popover_rows_label_and_value) {
+    // Fixed display order: words, characters, characters (no spaces), lines,
+    // bytes.
+    const std::string text = "hello world\nsecond line\n";
+    const auto rows = cae::ui::fx::wc_popover_rows(text);
+    CHECK(rows.size() == 5);
+    CHECK(rows[0].first == "words");
+    CHECK(rows[0].second == "4");
+    CHECK(rows[1].first == "characters");
+    CHECK(rows[1].second == "23");  // the trailing newline is not counted
+    CHECK(rows[2].first == "characters (no spaces)");
+    CHECK(rows[2].second == "20");
+    CHECK(rows[3].first == "lines");
+    CHECK(rows[3].second == "2");
+    CHECK(rows[4].first == "bytes");
+    CHECK(rows[4].second == "24");  // raw size, trailing newline included
+    // Singular values ride the same rows; an empty buffer draws no segment
+    // in the status bar and gets no rows either.
+    const auto one = cae::ui::fx::wc_popover_rows("x");
+    CHECK(one.size() == 5);
+    CHECK(one[0].second == "1");
+    CHECK(cae::ui::fx::wc_popover_rows("").empty());
 }

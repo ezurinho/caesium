@@ -497,6 +497,16 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             // "copied" tick on the frame after it first appears.
             draw(2);
             if (!capture(L"-toastcopy")) ++failures;
+            // Toast dismissal (0.77.0): the stack with one toast already
+            // dismissed via the × — two left, each with its close button.
+            app.preview_toast_dismiss();
+            draw(1);
+            if (!capture(L"-toastdismiss")) ++failures;
+            // Word-count popover (0.77.0): the status segment clicked, the
+            // character/line detail counts open above the bar.
+            app.preview_wc_popover();
+            draw(3);
+            if (!capture(L"-wcpop")) ++failures;
             // Attach handshake while the core pipe is still being retried: amber
             // strip with the live countdown and the attach toast.
             app.preview_attach_wait(12);
