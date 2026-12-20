@@ -179,6 +179,14 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    `tests/test_core_e2e.cpp`.
 8. **Drawing / overlay API.** `Drawing` names exist in the sUNC probe; the
    real overlay window is not implemented.
+- Toast history (0.68.0): the last 50 faded toasts stay queryable in a
+  mutex-guarded append + cap ring (`src/ui/toast_history.hpp`); the Activity
+  log viewer shows a `recent toasts (N)` section at the bottom (time, tinted
+  kind, text, newest first) with its own `clear` button.
+- Keyboard-first Script Hub (0.68.0): Up/Down move a wrapped, clamped
+  selection highlight over the ranked rows and Enter runs the highlighted
+  row (top scored when none is set) while a search filter is active; pure
+  helper `hub_selection_move` in `src/ui/hub_search.hpp`.
 - Script Hub filter scoring and run counters (0.67.0): the hub's filter box
   ranks rows with the command-palette scoring (prefix > word start >
   substring over title, game and source, ties in listing order) and every

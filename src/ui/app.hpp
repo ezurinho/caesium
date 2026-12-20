@@ -31,6 +31,7 @@
 #include "ui/theme.hpp"
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
+#include "ui/toast_history.hpp"
 #include "ui/updates.hpp"
 
 #include <windows.h>
@@ -513,6 +514,7 @@ private:
     std::string hub_notice_;
     int hub_confirm_ = -1;
     int hub_selected_ = -1;
+    int hub_row_sel_ = -1;  // keyboard selection over the visible ranked rows
     std::vector<hub::Entry> hub_entries_;
     std::vector<std::string> hub_favorites_;  // "source:id" keys, persisted in hub.json
     std::vector<std::string> hub_recent_;     // most recently run first, capped at 20
@@ -734,6 +736,7 @@ private:
     // only): toasts, warn/error console lines, update checks.
     void log_action(std::string kind, const std::string& text);
     fx::ActionLog action_log_;
+    fx::ToastHistory toast_history_;  // last faded toasts, shown in the log viewer
     // Activity log viewer: newest-first rows, palette-scored filter, clear and
     // copy-to-clipboard. Session-only state, never persisted.
     bool log_open_ = false;

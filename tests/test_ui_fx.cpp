@@ -18,6 +18,7 @@
 #include "ui/toast_fx.hpp"
 #include "ui/close_guard.hpp"
 #include "ui/hub_search.hpp"
+#include "ui/toast_history.hpp"
 #include "ui/word_count.hpp"
 
 using namespace cae::ui::fx;
@@ -350,6 +351,77 @@ TEST(hub_search_rows_filters_gates_and_ranks) {
     CHECK(none.empty());
 }
 
+// --- 0.68.0: keyboard-first hub selection (ui/hub_search.hpp) ---------------
+
+TEST(hub_selection_move_on_an_empty_list_is_always_unset) {
+    CHECK(hub_selection_move(-1, 0, 1) == -1);
+    CHECK(hub_selection_move(-1, 0, -1) == -1);
+    CHECK(hub_selection_move(-1, 0, 0) == -1);
+    // A stale selection over an empty result list collapses to unset.
+    CHECK(hub_selection_move(3, 0, 0) == -1);
+}
+
+TEST(hub_selection_move_clamps_out_of_range_selections) {
+    // A filter shrunk the list under the selection: delta 0 clamps without
+    // moving, an unset selection stays unset until a key moves it.
+    CHECK(hub_selection_move(7, 4, 0) == 3);
+    CHECK(hub_selection_move(2, 4, 0) == 2);
+    CHECK(hub_selection_move(-1, 4, 0) == -1);
+    // Re-entering a shrunk list comes in at the nearest end of the movement.
+    CHECK(hub_selection_move(9, 4, 1) == 0);
+    CHECK(hub_selection_move(9, 4, -1) == 3);
+}
+
+TEST(hub_selection_move_wraps_and_steps) {
+    CHECK(hub_selection_move(-1, 4, 1) == 0);   // first Down lands on row 0
+    CHECK(hub_selection_move(0, 4, 1) == 1);
+    CHECK(hub_selection_move(3, 4, 1) == 0);    // Down from the last wraps up
+    CHECK(hub_selection_move(0, 4, -1) == 3);   // Up from the first wraps down
+    CHECK(hub_selection_move(2, 4, -1) == 1);
+    // Larger steps land modulo the count, the same wrap rule.
+    CHECK(hub_selection_move(1, 4, 6) == 3);
+    CHECK(hub_selection_move(1, 4, -5) == 0);
+}
+
+// --- 0.68.0: toast history ring (ui/toast_history.hpp) ----------------------
+
+TEST(toast_history_keeps_the_last_fifty_and_drops_the_oldest) {
+    ToastHistory ring;
+    for (int i = 0; i < 60; ++i) {
+        ring.push("12:00:0" + std::to_string(i % 10), "info", "toast " + std::to_string(i));
+    }
+    CHECK(ring.size() == kToastHistoryMax);
+    const auto rows = ring.snapshot();
+    CHECK(rows.size() == 50);
+    // Oldest first: toast 10 fell off the front, toast 59 is the newest tail.
+    CHECK(rows.front().text == "toast 10");
+    CHECK(rows.back().text == "toast 59");
+}
+
+TEST(toast_history_keeps_time_kind_and_text_and_clears) {
+    ToastHistory ring;
+    ring.push("12:03:41", "success", "theme \xc2\xb7 carbon");
+    ring.push("12:04:19", "error", "run failed: attempt to index nil");
+    const auto rows = ring.snapshot();
+    CHECK(rows.size() == 2);
+    CHECK(rows[0].time == "12:03:41" && rows[0].kind == "success");
+    CHECK(rows[1].kind == "error" && rows[1].text == "run failed: attempt to index nil");
+    ring.clear();
+    CHECK(ring.size() == 0);
+    CHECK(ring.snapshot().empty());
+}
+
+TEST(toast_history_clear_button_in_the_viewer_forgets_everything) {
+    ToastHistory ring;
+    ring.push("12:00:00", "info", "one");
+    ring.push("12:00:01", "info", "two");
+    ring.clear();
+    ring.push("12:00:02", "info", "three");
+    const auto rows = ring.snapshot();
+    CHECK(rows.size() == 1);
+    CHECK(rows[0].text == "three");
+}
+
 // ---------------------------------------------------------------------------
 // Live diagnostics panel and the status-bar uptime clock
 
@@ -390,7 +462,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.67.0";
+    healthy.version = "0.68.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -400,7 +472,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.67.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.68.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 

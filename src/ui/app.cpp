@@ -437,10 +437,14 @@ void App::log_action(std::string kind, const std::string& text) {
 }
 
 void App::toast(std::string text, fx::ToastKind kind, ULONGLONG ms) {
-    log_action(kind == fx::ToastKind::Success ? "success"
-               : kind == fx::ToastKind::Error ? "error"
-                                              : "info",
-               text);
+    const char* kind_text = kind == fx::ToastKind::Success ? "success"
+                            : kind == fx::ToastKind::Error ? "error"
+                                                           : "info";
+    const std::string time = now_text();
+    action_log_.push(time, kind_text, text);
+    // 0.68.0: the toast fades, the record stays. The viewer shows the last 50
+    // under the activity log so a message that scrolled off can still be read.
+    toast_history_.push(time, kind_text, text);
     const ULONGLONG now = GetTickCount64();
     toasts_.push_back(Toast{std::move(text), now, now + ms, kind});
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
@@ -638,6 +642,12 @@ void App::drain_actions() {
     }
     for (auto& toast : toasts) {
         toasts_.push_back(std::move(toast));
+        // Script warn/error toasts reach the recent-toasts ring too; the ring
+        // is mutex-guarded and this runs on the UI thread, same as App::toast.
+        const Toast& placed = toasts_.back();
+        toast_history_.push(now_text(),
+                            placed.kind == fx::ToastKind::Error ? "error" : "info",
+                            placed.text);
         while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
     }
     if (marker_set) mark_error_line(marker);
@@ -6221,7 +6231,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.67.0";
+        diag_snapshot_.version = "0.68.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6255,6 +6265,13 @@ void App::preview_action_log() {
     action_log_.push("12:03:57", "success", "settings saved");
     action_log_.push("12:04:18", "update", "checked for updates");
     log_filter_[0] = '\0';
+    // 0.68.0: the recent-toasts section under the rows shows what already
+    // faded; seed it in capture order (oldest first) like the ring keeps it.
+    toast_history_.clear();
+    toast_history_.push("12:03:41", "success", "theme \xc2\xb7 carbon");
+    toast_history_.push("12:04:02", "success", "attached to pid 7040");
+    toast_history_.push("12:04:19", "error", "run failed: attempt to index nil");
+    toast_history_.push("12:04:37", "info", "settings saved");
     log_open_ = true;
 }
 
@@ -6340,6 +6357,7 @@ void App::preview_hub() {
     }
     hub_favs_only_ = false;
     hub_recent_only_ = false;
+    hub_row_sel_ = 0;  // the capture shows the keyboard-selection highlight
     hub_status_ = "6 results for \"blade ball\"";
     hub_notice_ = "exported 6 scripts to workspace/hub-saved.json";
     hub_open_ = true;
@@ -7228,7 +7246,7 @@ void App::draw_log_modal() {
         const std::vector<int> visible =
             fx::action_log_visible(rows, log_filter_, static_cast<int>(rows.size()));
 
-        ImGui::BeginChild("##logrows", ImVec2(0, -38.0f), false);
+        ImGui::BeginChild("##logrows", ImVec2(0, -140.0f), false);
         for (int index : visible) {
             const fx::ActionLogEntry& row = rows[static_cast<size_t>(index)];
             const ThemeField tint = row.kind == "success" ? ThemeField::Success
@@ -7236,6 +7254,38 @@ void App::draw_log_modal() {
                                     : row.kind == "warn"  ? ThemeField::Warning
                                     : row.kind == "update" ? ThemeField::Accent
                                                            : ThemeField::TextDim;
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted(row.time.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(82.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, tint));
+            ImGui::TextUnformatted(row.kind.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(146.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(row.text.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+
+        // Recent toasts (0.68.0): the last faded toasts, newest first, so a
+        // message that scrolled off the corner can still be read. Same time /
+        // kind / text layout as the event rows above.
+        ImGui::Separator();
+        std::vector<fx::ToastHistoryEntry> faded = toast_history_.snapshot();
+        std::reverse(faded.begin(), faded.end());
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::TextUnformatted(
+            ("recent toasts (" + std::to_string(faded.size()) + ")").c_str());
+        ImGui::PopStyleColor();
+        ImGui::SameLine(ImGui::GetWindowWidth() - 78.0f);
+        if (ImGui::Button("clear##toasthistory", ImVec2(64, 0))) toast_history_.clear();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("forget the shown toasts");
+        ImGui::BeginChild("##toasthistory", ImVec2(0, -38.0f), false);
+        for (const fx::ToastHistoryEntry& row : faded) {
+            const ThemeField tint = row.kind == "success" ? ThemeField::Success
+                                    : row.kind == "error" ? ThemeField::Danger
+                                                          : ThemeField::Accent;
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
             ImGui::TextUnformatted(row.time.c_str());
             ImGui::PopStyleColor();
@@ -7289,6 +7339,7 @@ void App::hub_fetch(const std::string& query, bool trending) {
     hub_loading_ = true;
     hub_done_.store(false);
     hub_selected_ = -1;
+    hub_row_sel_ = -1;
     hub_confirm_ = -1;
     hub_notice_.clear();
     hub_status_ = trending ? "loading trending scripts..." : "searching...";
@@ -7772,6 +7823,9 @@ void App::draw_hub_modal() {
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
             hub_fetch(hub_query_, hub_query_.empty());
         }
+        // Keyboard-first hub: Enter in the filter box runs the highlighted row,
+        // but Enter in this search box belongs to the fetch above.
+        const bool query_has_focus = ImGui::IsItemFocused();
         ImGui::SameLine();
         if (ImGui::Button("search", ImVec2(70, 0))) hub_fetch(hub_query_, hub_query_.empty());
         ImGui::SameLine();
@@ -7819,9 +7873,40 @@ void App::draw_hub_modal() {
             hub_entries_, hub_filter_, source, hub_keyless_, hub_favs_only_, hub_recent_only_,
             hub_favorites_, hub_recent_);
         const int shown = static_cast<int>(rows.size());
+        // Keyboard-first hub (0.68.0): Up/Down move the selection highlight
+        // over the ranked rows and Enter runs it, so the filter box is the
+        // whole flow. delta 0 clamps the selection when a shorter filter
+        // result list came back; Enter only fires with a filter active so a
+        // bare list never runs a script behind the user's back.
+        const bool filter_active = hub_filter_[0] != '\0';
+        const bool sel_down = ImGui::IsKeyPressed(ImGuiKey_DownArrow, true);
+        const bool sel_up = ImGui::IsKeyPressed(ImGuiKey_UpArrow, true);
+        if (sel_down) hub_row_sel_ = fx::hub_selection_move(hub_row_sel_, shown, 1);
+        if (sel_up) hub_row_sel_ = fx::hub_selection_move(hub_row_sel_, shown, -1);
+        hub_row_sel_ = fx::hub_selection_move(hub_row_sel_, shown, 0);
+        const bool sel_moved = sel_down || sel_up;
+        if (filter_active && shown > 0 && !hub_loading_ && !query_has_focus &&
+            (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+             ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+            const int pick = hub_row_sel_ >= 0 ? hub_row_sel_ : 0;
+            const int entry_index = rows[static_cast<size_t>(pick)];
+            if (!hub_entries_[static_cast<size_t>(entry_index)].code.empty())
+                hub_run(entry_index);
+        }
+        int display_row = 0;
         for (const int i : rows) {
             const hub::Entry& entry = hub_entries_[static_cast<size_t>(i)];
             ImGui::PushID(i);
+            if (display_row == hub_row_sel_) {
+                // Selection highlight: an accent wash behind the title line,
+                // drawn first so the text paints on top of it.
+                const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    row_pos,
+                    ImVec2(row_pos.x + ImGui::GetWindowWidth() - 8.0f, row_pos.y + 21.0f),
+                    ImGui::ColorConvertFloat4ToU32(color_of(theme, ThemeField::Accent, 0.16f)),
+                    4.0f);
+            }
             const ImVec2 pos = ImGui::GetCursorScreenPos();
             const ImU32 dot = entry.verified ? theme.color(ThemeField::Success)
                                              : theme.color(ThemeField::Warning);
@@ -7831,6 +7916,7 @@ void App::draw_hub_modal() {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
             ImGui::TextUnformatted(entry.title.c_str());
             ImGui::PopStyleColor();
+            if (display_row == hub_row_sel_ && sel_moved) ImGui::SetScrollHereY(0.4f);
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
             ImGui::Text("(%s)", entry.source == "roscripts" ? "RoScripts" : "ScriptBlox");
@@ -7864,6 +7950,7 @@ void App::draw_hub_modal() {
             }
             ImGui::Separator();
             ImGui::PopID();
+            ++display_row;
         }
         if (shown > 0) {
             ImGui::TextDisabled("%d of %d scripts shown · filter: %s", shown,

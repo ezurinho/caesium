@@ -1,4 +1,4 @@
-0.67.0 - Script Hub filter ranked by the command-palette scoring (prefix > word start > substring over title/game/source) with per-listing run counters persisted in hub.json and shown per row; test-common and test-ui extended, ctest green
+0.68.0 - Toast history (last 50 faded toasts, `recent toasts (N)` section at the bottom of the Activity log viewer with a clear button) and a keyboard-first Script Hub (Up/Down move a wrapped/clamped selection highlight over the ranked rows, Enter runs the highlighted row while a filter is active); toast-history and selection tests added, ctest green
 
 0.66.0 - Script Hub drawn from the frame loop (was defined but never called), favorites + recently-run history in hub.json, Favorites/Recently run filters, export-table resolver helpers with mangled MSVCP140 exact-name tests and live System32 winhttp/bcrypt/MSVCP140 PE evidence; test-common 49/49, test-inject 24/24, ctest 5/5
 

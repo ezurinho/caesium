@@ -1,3 +1,9 @@
+## 0.68.0 - 2026-12-20
+
+- **Toast history in the activity log.** Faded toasts no longer vanish: `App::toast` and the script warn/error drain path record every toast into a `fx::ToastHistory` ring (the last 50, mutex-guarded append + cap in `src/ui/toast_history.hpp`), and the Activity log viewer shows a `recent toasts (N)` section at the bottom — time, tinted kind, text, newest first — with its own `clear` button. Ring tests cover the cap, the drop-oldest order, the fields and clear.
+- **Keyboard-first Script Hub.** In the hub modal, Up/Down move a selection highlight over the ranked rows (accent wash behind the title line, wrapped at both ends, clamped when a shorter filter result comes back, auto-scrolled into view on move) and Enter runs the highlighted row — the top scored row when no arrow has moved it — only while a search filter is active and the search box is not the focused field. Pure helper `hub_selection_move` in `src/ui/hub_search.hpp` with clamp/wrap/empty tests.
+- Version bumped to 0.68.0 everywhere; all renders regenerated at six sizes with the diagnostics capture showing the new version, the hub capture showing the selection highlight and the activity-log capture showing the recent-toasts section.
+
 ## 0.67.0 - 2026-12-20
 
 - **Script Hub filter ranked by the palette scoring.** The hub filter box reuses `palette_score` (prefix > word start > substring) over title, game and source; ties keep the listing order and an empty result draws the muted `no scripts match this filter` row. Pure helpers `hub_row_score` / `hub_search_rows` in `src/ui/hub_search.hpp`; test-ui covers the score ladder, the gating (source, keyless, favorites-only, recently-run-only) and the empty result.
