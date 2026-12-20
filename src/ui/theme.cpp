@@ -230,6 +230,23 @@ const std::vector<Theme>& themes() {
     return list;
 }
 
+const std::vector<AccentPreset>& accent_presets() {
+    static const std::vector<AccentPreset> list = {
+        {"mint", "mint", 158.0f},   {"violet", "violet", 255.0f}, {"amber", "amber", 38.0f},
+        {"rose", "rose", 338.0f},   {"cyan", "cyan", 190.0f},    {"lime", "lime", 92.0f},
+        {"magenta", "magenta", 300.0f}, {"steel", "steel", 215.0f},
+    };
+    return list;
+}
+
+int accent_preset_find(const std::string& id) {
+    const auto& list = accent_presets();
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (id == list[i].id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 int theme_find(const std::string& id) {
     const auto& list = themes();
     for (size_t i = 0; i < list.size(); ++i) {
@@ -261,7 +278,9 @@ ImU32 packed_hsl(float hue, float saturation, float lightness, uint32_t alpha = 
 
 Theme theme_with_hue(const Theme& base, float hue) {
     Theme theme = base;
-    if (base.id != "rgb") return theme;
+    // The rgb theme is built around a moving hue, so its surfaces follow too;
+    // the other themes keep their surfaces and recolour only the accent set.
+    const bool full = base.id == "rgb";
     theme.colors[static_cast<size_t>(ThemeField::Accent)] = packed_hsl(hue, 0.82f, 0.64f);
     theme.colors[static_cast<size_t>(ThemeField::AccentHover)] = packed_hsl(hue + 18.0f, 0.9f, 0.72f);
     theme.colors[static_cast<size_t>(ThemeField::Button)] = packed_hsl(hue, 0.38f, 0.22f);
@@ -270,10 +289,12 @@ Theme theme_with_hue(const Theme& base, float hue) {
     theme.colors[static_cast<size_t>(ThemeField::Selection)] = packed_hsl(hue, 0.45f, 0.34f);
     theme.colors[static_cast<size_t>(ThemeField::BorderStrong)] = packed_hsl(hue, 0.35f, 0.36f);
     theme.colors[static_cast<size_t>(ThemeField::Border)] = packed_hsl(hue, 0.22f, 0.24f);
-    theme.colors[static_cast<size_t>(ThemeField::SurfaceRaised)] = packed_hsl(hue, 0.20f, 0.14f);
-    theme.colors[static_cast<size_t>(ThemeField::SurfaceHover)] = packed_hsl(hue, 0.24f, 0.18f);
+    if (full) {
+        theme.colors[static_cast<size_t>(ThemeField::SurfaceRaised)] = packed_hsl(hue, 0.20f, 0.14f);
+        theme.colors[static_cast<size_t>(ThemeField::SurfaceHover)] = packed_hsl(hue, 0.24f, 0.18f);
+    }
     theme.colors[static_cast<size_t>(ThemeField::AccentText)] = packed_hsl(hue, 0.55f, 0.08f);
-    // The editor's identifiers and bookmarked lines tint with the cycling accent too.
+    // The editor's identifiers and bookmarked lines tint with the accent too.
     theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::KnownIdentifier)] = packed_hsl(hue, 0.72f, 0.68f);
     theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::Preprocessor)] = packed_hsl(hue, 0.72f, 0.68f);
     theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::Breakpoint)] = packed_hsl(hue, 0.82f, 0.64f, 44);

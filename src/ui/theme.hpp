@@ -49,8 +49,19 @@ const std::vector<Theme>& themes();
 int theme_index_for(const std::string& id, int fallback);
 const Theme& theme_at(int index);
 
-// For the animated "rgb" theme: copies base with accent colours derived from
-// the hue in degrees (0..360). Other themes are returned unchanged.
+// Accent presets: fixed hues that recolour the active theme's accent fields.
+// The panel shows them as swatches; the choice is saved in settings.json.
+struct AccentPreset {
+    const char* id;
+    const char* name;
+    float hue;
+};
+const std::vector<AccentPreset>& accent_presets();
+int accent_preset_find(const std::string& id);
+
+// Copies base with accent colours derived from the hue in degrees (0..360).
+// The "rgb" theme also tints its surfaces with the hue; other themes keep
+// their surfaces and only the accent fields move.
 Theme theme_with_hue(const Theme& base, float hue);
 int theme_find(const std::string& id);
 

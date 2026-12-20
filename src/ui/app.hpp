@@ -151,7 +151,7 @@ private:
     void hub_export();
     void hub_import();
     void draw_toasts();
-    void draw_theme_popup();
+    void draw_theme_panel();
     void draw_encoding_modal();
     void draw_format_modal();
     void open_format_preview();
@@ -274,8 +274,14 @@ private:
     Tabs tabs_;
     std::vector<std::unique_ptr<TextEditor>> editors_;
     int theme_index_ = theme_index_for("carbon", 0);
-    // The theme actually drawn this frame: the base theme, or the rgb theme with
-    // the current hue applied. Every custom-drawn widget reads this one.
+    // Accent preset from the themes panel (-1 = theme default) and the RGB
+    // accent cycling toggle; both are saved in settings.json. Cycling recolours
+    // the active theme's accent fields every frame from the clock.
+    int accent_preset_ = -1;
+    bool rgb_cycle_ = false;
+    // The theme actually drawn this frame: the base theme, or the base theme
+    // with the current accent hue applied. Every custom-drawn widget reads this
+    // one.
     Theme active_theme_;
     float last_rgb_hue_ = -1.0f;
     // Appearance -> reduce motion: freezes the RGB hue and skips entrance motion.
@@ -374,6 +380,10 @@ private:
     std::string rename_buffer_;
     std::string rename_status_;
     bool theme_popup_open_ = false;
+    // Themes panel: a floating sheet under the topbar's themes button with the
+    // skin list, accent presets, RGB cycling and reduce motion.
+    bool theme_panel_open_ = false;
+    float theme_panel_anim_ = 0.0f;
     std::string last_update_error_;
     bool quit_ = false;
     std::string status_;

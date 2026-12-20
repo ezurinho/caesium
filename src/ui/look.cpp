@@ -382,6 +382,32 @@ void App::draw_chrome() {
         right -= w + 6.0f;
     }
 
+    // Themes panel: skin list, accent presets, RGB cycling and reduce motion
+    // in one sheet anchored under this button.
+    {
+        const float w = compact ? 34.0f : 100.0f;
+        ImGui::SetCursorPos(ImVec2(right - w, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##themes-open", ImVec2(w, 30), e, reduce_motion_, bg, theme_panel_open_))
+            theme_panel_open_ = !theme_panel_open_;
+        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
+                            mix(mix(0, theme.color(ThemeField::SurfaceRaised), e),
+                                fade(theme.color(ThemeField::Accent), 0.16f), theme_panel_open_ ? 1.0f : 0.0f),
+                            8.0f);
+        // Two overlapping swatches: the panel's core idea in one glyph.
+        ImDrawList* dl = draw;
+        dl->AddRect(ImVec2(pos.x + 10.0f, pos.y + 9.0f), ImVec2(pos.x + 20.0f, pos.y + 19.0f), ink, 2.0f, 0, 1.6f);
+        dl->AddRectFilled(ImVec2(pos.x + 14.0f, pos.y + 13.0f), ImVec2(pos.x + 23.0f, pos.y + 22.0f),
+                          theme.color(ThemeField::Accent), 2.0f);
+        if (!compact) dl->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f), ink, "themes");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("themes: skins, accent presets, rgb cycle, reduce motion");
+        right -= w + 6.0f;
+    }
+
     // Settings gear: one entry point to every setting, in Simple and Advanced.
     {
         const float w = compact ? 34.0f : 100.0f;
@@ -401,9 +427,9 @@ void App::draw_chrome() {
         right -= w + 6.0f;
     }
 
-    // RGB cycle chip: switches between the base skin and the animated accent.
+    // RGB cycle chip: recolours the accent over time on top of any skin.
     if (!compact) {
-        const bool rgb_on = active_theme_.id == "rgb";
+        const bool rgb_on = rgb_cycle_;
         const float w = 62.0f;
         ImGui::SetCursorPos(ImVec2(right - w, mid));
         ImGui::PushID("##rgb-chip");
@@ -411,9 +437,10 @@ void App::draw_chrome() {
         float bg = 0.0f;
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         if (icon_button("##rgb", ImVec2(w, 30), e, reduce_motion_, bg, rgb_on)) {
-            preview_theme(rgb_on ? "carbon" : "rgb");
+            rgb_cycle_ = !rgb_cycle_;
+            apply_current_theme();
             touch_state();
-            push("app", rgb_on ? "rgb accent off" : "rgb accent on");
+            push("app", rgb_on ? "rgb accent cycling on" : "rgb accent cycling off");
         }
         ImGui::PopID();
         const ImU32 fill = mix(theme.color(ThemeField::SurfaceRaised), fade(theme.color(ThemeField::Accent), 0.16f),
@@ -433,30 +460,60 @@ void App::draw_chrome() {
         right -= w + 8.0f;
     }
 
-    // The update chip exists only when a newer release is really there.
-    const bool has_update = update.phase == UpdateSnapshot::Phase::Available ||
-                            update.phase == UpdateSnapshot::Phase::Downloading ||
-                            update.phase == UpdateSnapshot::Phase::Ready ||
-                            update.phase == UpdateSnapshot::Phase::Error;
-    if (has_update) {
-        const std::string label = compact ? std::string(phase_label(update.phase))
-                                          : std::string(phase_label(update.phase)) + " " + update.latest;
-        const float w = compact ? 92.0f : 154.0f;
+    // Update pill, always visible: the phase label carries the state (updates /
+    // checking / up to date / update 0.54.0 / downloading / install / error).
+    // A short changelog rides on the tooltip; the click opens the updates panel.
+    {
+        const bool attention = update.phase == UpdateSnapshot::Phase::Available ||
+                               update.phase == UpdateSnapshot::Phase::Downloading ||
+                               update.phase == UpdateSnapshot::Phase::Ready ||
+                               update.phase == UpdateSnapshot::Phase::Error;
+        std::string label = phase_label(update.phase);
+        if (!compact && update.phase == UpdateSnapshot::Phase::Available && !update.latest.empty()) {
+            label += " " + update.latest;
+        }
+        const float w = compact ? 92.0f : ImGui::CalcTextSize(label.c_str()).x + 46.0f;
         ImGui::SetCursorPos(ImVec2(right - w, mid));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##update-chip", ImVec2(w, 30));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) updates_open_ = true;
-        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
-                            hovered ? theme.color(ThemeField::AccentHover) : theme.color(ThemeField::Accent),
-                            8.0f);
-        draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 15.0f), 3.2f, phase_color(theme, update.phase));
-        draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 6.0f), theme.color(ThemeField::AccentText), label.c_str());
+        if (attention) {
+            draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
+                                hovered ? theme.color(ThemeField::AccentHover) : theme.color(ThemeField::Accent),
+                                8.0f);
+            draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 6.0f), theme.color(ThemeField::AccentText),
+                          label.c_str());
+            // The dot breathes while something is waiting on the user; reduce
+            // motion holds it at full strength instead of pulsing.
+            const float pulse = reduce_motion_ ? 1.0f : 0.6f + 0.4f * static_cast<float>(
+                    0.5 + 0.5 * std::sin(ImGui::GetTime() * 3.1));
+            draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 15.0f), 3.2f,
+                                  fade(phase_color(theme, update.phase), pulse));
+        } else {
+            draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
+                                mix(theme.color(ThemeField::SurfaceRaised),
+                                    theme.color(ThemeField::SurfaceHover), hovered ? 1.0f : 0.0f),
+                                8.0f);
+            draw->AddRect(pos, ImVec2(pos.x + w, pos.y + 30), fade(theme.color(ThemeField::Border), 0.9f),
+                          8.0f, 0, 1.0f);
+            draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 15.0f), 3.2f,
+                                  phase_color(theme, update.phase));
+            draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 6.0f),
+                          hovered ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim),
+                          label.c_str());
+        }
         if (hovered) {
-            std::string headline = update.notes;
-            const size_t newline = headline.find('\n');
-            if (newline != std::string::npos) headline.resize(newline);
-            if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+            if (update.phase == UpdateSnapshot::Phase::Available && !update.notes.empty()) {
+                std::string headline = update.notes;
+                const size_t newline = headline.find('\n');
+                if (newline != std::string::npos) headline.resize(newline);
+                ImGui::SetTooltip("caesium %s · %s", update.latest.c_str(), headline.c_str());
+            } else if (update.phase == UpdateSnapshot::Phase::Current) {
+                ImGui::SetTooltip("caesium %s is the latest release", version());
+            } else {
+                ImGui::SetTooltip("updates: check the release feed and read the changelog");
+            }
         }
         right -= w + 8.0f;
     }

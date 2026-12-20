@@ -1,9 +1,9 @@
 # CAESIUM
 
-[![Download Caesium 0.53.1](https://img.shields.io/badge/Download-Caesium%200.53.1-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.53.1-setup.exe)
+[![Download Caesium 0.54.0](https://img.shields.io/badge/Download-Caesium%200.54.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.54.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 
-One click: download `caesium-0.53.1-setup.exe` and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in `%APPDATA%\Caesium`, and updates itself at open and every 10 minutes (checks, downloads, verifies SHA-256, installs and restarts).
+One click: download `caesium-0.54.0-setup.exe` and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in `%APPDATA%\Caesium`, and updates itself at open and every 10 minutes (checks, downloads, verifies SHA-256, installs and restarts).
 
 Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with syntax highlighting, in-file search and themes, a live console, a real Luau sandbox with an executor-style file/console/clipboard API, and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
 
@@ -29,6 +29,13 @@ Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with synt
 
 
 The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, trim trailing spaces, keep strings/comments and line endings intact), a format preview modal (`Shift+Alt+F`: indent 2/4, before/after rows, apply, format all/lines) and a persistent format-on-save toggle. The 0.18.0 line adds a replace preview modal (`preview` in the find bar: match count, affected lines and before/after rows with `apply all`) and a persistent run queue history (`runs · N`: finished jobs with duration, result and `retry`, stored in `queue_history.json`). The 0.17.0 line adds encoding and BOM tools (`encoding & bom...`: detect UTF-8/UTF-16/invalid, `strip bom`, `add utf-8 bom`, `decode utf-16`, status-bar badge) and idle autosave for tabs with a file path. The 0.16.0 line adds case conversion tools (`uppercase`, `lowercase`, `title case`, `sentence case`, `invert case` with `Ctrl+Shift+U`/`Ctrl+Shift+L`/`Ctrl+Shift+I`) and a document statistics panel (lines, words, characters, bytes, longest line), with a one-line changelog on the update chip. The 0.15.0 line adds an edit history of conversions with size before/after, duration and a repeat action per entry. The 0.14.0 line adds editor line tools (`sort lines by length` and `remove duplicate lines` in the right-click menu and palette). The 0.13.0 line adds line bookmarks (tinted lines, `F2`/`Shift+F2` stepping, palette jumps and a `bm N` status readout) and a function outline (`Ctrl+Shift+O` opens the palette on the active file's functions). The 0.12.0 line adds saveable workspace presets (theme, zoom, console height and open tabs, with export/import) and a sequential workspace run queue with status-bar progress. The 0.11.0 line adds find in all tabs (`Ctrl+Shift+F`), a one-command Windows installer built with the IExpress tool bundled in Windows (`scripts/make-installer.ps1`), the `Ctrl+Alt+S` save-as fix and a deterministic `--render` pass. The 0.10.0 line adds line-ending tools (`lf`, `crlf`, ensure/remove final newline) with a live `lf`/`crlf` status indicator, a portable C++ core that builds and tests on Linux/macOS, and a tested release-feed parser shared by the updater. The 0.9.0 line adds editor line-block tools (move lines up/down, indent and outdent) and sandbox ancestry helpers (`IsAncestorOf`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA`), on top of the 0.8.0 line sorting, trailing-whitespace trimming and instance helpers (`FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `GetAttributeChangedSignal`, `GetAttributes`, `ClearAllChildren`), the 0.7.0 auto-execute folder, editor typing helpers, font zoom, settings export/import and a workspace script list, 0.6.3 duplicate line and toggle comment, 0.6.2 recent files, output snapshots and tab cycling, 0.6.1 find and replace and go to line, and 0.6.0 completion popup and RGB theme. Release [0.20.0](https://github.com/ezurinho/caesium/releases/tag/v0.20.0) carries `caesium.exe`, `caesium-core.dll`, the `caesium-0.24.0-setup.exe` installer, a zip with the runner and the example scripts, and `SHA256SUMS.txt`. The binaries are unsigned.
+
+## What 0.54.0 changes
+
+- **Themes panel.** A `themes` button in the topbar opens a sheet with every skin, eight accent presets (fixed hues applied on top of any skin) and the RGB accent cycle on one surface. The accent choice and the cycle state persist in `settings.json` (`accent`, `rgb`).
+- **Update pill, always visible.** The topbar now shows the update state at rest ("updates" / "checking" / "up to date"), not only when a release is waiting. A short changelog rides on the tooltip and the pill opens the updates panel with the full notes.
+- **Micro-animations, reduced-motion aware.** The themes sheet enters with a 160 ms alpha ramp and a small drop, the update dot breathes while a release waits, and the RGB cycle recolours any skin's accent set over time — all frozen instantly by the existing `reduce motion` setting.
+- **Depth pass on the chrome:** the topbar keeps its layered glass washes, hairlines and eased hovers; the themes sheet uses the same surface steps as the settings modal.
 
 ## What 0.53.1 changes
 
@@ -139,7 +146,7 @@ The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, t
 
 ## Quickstart
 
-1. Download `caesium-0.53.1-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest) and run it: it installs to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and opens the app. Prefer a portable copy? Download `caesium.exe`, `caesium-core.dll` and the zip and keep the exe and the DLL in one folder.
+1. Download `caesium-0.54.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest) and run it: it installs to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and opens the app. Prefer a portable copy? Download `caesium.exe`, `caesium-core.dll` and the zip and keep the exe and the DLL in one folder.
 2. Run `caesium.exe --sandbox` to open the workspace with the in-process Luau runtime attached, or press **Open sandbox**.
 3. Press **F5** to run the active tab. `Ctrl+T` opens a tab, `Ctrl+P` opens the command palette, `Ctrl+F` finds in the file.
 4. For the Player route, start Roblox, join a game, press **Attach Roblox**, then **Diagnose**. If Roblox is open on its home screen, Caesium says so and waits for a game.
@@ -168,7 +175,7 @@ Caesium does not execute Luau inside Roblox. The Player bridge resolves signatur
 
 ## Install
 
-1. Run `caesium-0.53.1-setup.exe` from the latest release. It installs per user into `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and a per-user uninstall entry, and opens the app. `setup.exe /Q` installs silently without launching, and `uninstall.cmd` in the install folder removes everything. From a source checkout, `pwsh -File scripts/make-installer.ps1 -Verify` builds `dist/caesium-<version>-setup.exe` with the IExpress packer included in Windows and checks the silent install/uninstall. The zip route still works: keep `caesium.exe` and `caesium-core.dll` in one folder.
+1. Run `caesium-0.54.0-setup.exe` from the latest release. It installs per user into `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and a per-user uninstall entry, and opens the app. `setup.exe /Q` installs silently without launching, and `uninstall.cmd` in the install folder removes everything. From a source checkout, `pwsh -File scripts/make-installer.ps1 -Verify` builds `dist/caesium-<version>-setup.exe` with the IExpress packer included in Windows and checks the silent install/uninstall. The zip route still works: keep `caesium.exe` and `caesium-core.dll` in one folder.
 2. Run `caesium.exe`. **Open sandbox** attaches to the in-process Luau runtime, so you can edit and run scripts immediately. `caesium.exe --sandbox` does the same at startup.
 3. For the Player route, start Roblox, press **Attach Roblox**, then **Diagnose** to see which signatures resolved.
 

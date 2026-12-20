@@ -1,3 +1,10 @@
+## 0.54.0 - 2026-12-20
+
+- **Themes panel.** New `themes` button in the topbar opens a sheet with every skin, eight accent presets (mint, violet, amber, rose, cyan, lime, magenta, steel — fixed hues applied on top of any skin) and the RGB accent cycle on one surface. The accent choice and the cycle state persist in `settings.json` (`accent`, `rgb`); RGB cycling recolours any skin's accent set over time and can be turned off from the panel or the topbar chip.
+- **Update pill, always visible.** The topbar shows the update state at rest ("updates" / "checking" / "up to date"), not only when a release is waiting. The tooltip carries a one-line changelog; the click opens the updates panel with the full notes, download and install.
+- **Micro-animations, reduced-motion aware.** The themes sheet enters with a 160 ms alpha ramp and a 6 px drop, the update dot breathes while a release waits, and the topbar/themes button keep the eased hover — all of it frozen instantly by the persisted `reduce motion` setting.
+- Renders regenerated at 1920x1080, 1440x900 and 390x844.
+
 ## 0.53.1 - 2026-12-20
 
 - **Boot trace for the mapped core.** `dllmain.cpp` writes `%TEMP%\caesium-<pid>-boot.log` with kernel32 only (attach, CreateThread result and error, thread entry, CaesiumStart result, exception code). When the pipe never opens on a CI runner, the test prints the core log and this boot trace.

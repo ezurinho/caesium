@@ -258,6 +258,12 @@ void App::load_state() {
             if (const auto* id = settings->find("theme"); id && id->is_string()) {
                 theme_index_ = theme_index_for(id->as_string(), 0);
             }
+            if (const auto* accent = settings->find("accent"); accent && accent->is_string()) {
+                accent_preset_ = accent_preset_find(accent->as_string());
+            }
+            if (const auto* rgb = settings->find("rgb"); rgb && rgb->is_bool()) {
+                rgb_cycle_ = rgb->as_bool();
+            }
             if (const auto* follow = settings->find("follow"); follow && follow->is_bool()) {
                 follow_ = follow->as_bool();
             }
@@ -333,6 +339,10 @@ void App::save_state() {
 
     json::Value settings = json::Value::object();
     settings.set("theme", json::Value(active_theme_.id));
+    settings.set("accent", json::Value(accent_preset_ >= 0
+                                            ? std::string(accent_presets()[static_cast<size_t>(accent_preset_)].id)
+                                            : std::string("default")));
+    settings.set("rgb", json::Value(rgb_cycle_));
     settings.set("follow", json::Value(follow_));
     settings.set("reduce_motion", json::Value(reduce_motion_));
     settings.set("mode", json::Value(simple_mode_ ? "simple" : "advanced"));
@@ -405,18 +415,21 @@ void App::preview_theme(const std::string& id) {
 
 void App::apply_current_theme() {
     const Theme& base = theme_at(theme_index_);
-    Theme theme = base;
-    if (base.id == "rgb") {
-        last_rgb_hue_ = rgb_hue_now(reduce_motion_);
-        theme = theme_with_hue(base, last_rgb_hue_);
-    } else {
-        last_rgb_hue_ = -1.0f;
+    // Hue resolution order: RGB cycling over time wins, then the accent preset
+    // chosen in the themes panel, then the theme's own accent.
+    float hue = -1.0f;
+    if (rgb_cycle_) {
+        hue = rgb_hue_now(reduce_motion_);
+    } else if (accent_preset_ >= 0 &&
+               accent_preset_ < static_cast<int>(accent_presets().size())) {
+        hue = accent_presets()[static_cast<size_t>(accent_preset_)].hue;
     }
-    // Every custom-drawn widget reads active_theme_, so the cycling hue reaches
+    last_rgb_hue_ = hue;
+    // Every custom-drawn widget reads active_theme_, so a cycling hue reaches
     // the whole workspace, not only the ImGui style colours.
-    active_theme_ = theme;
-    apply_theme(theme, window_);
-    for (auto& editor : editors_) apply_editor_palette(*editor, theme);
+    active_theme_ = hue >= 0.0f ? theme_with_hue(base, hue) : base;
+    apply_theme(active_theme_, window_);
+    for (auto& editor : editors_) apply_editor_palette(*editor, active_theme_);
 }
 
 // ---------------------------------------------------------------------------
@@ -1444,29 +1457,65 @@ void App::draw_chrome() {
 }
 
 #endif
-void App::draw_theme_popup() {
+void App::draw_theme_panel() {
+    if (!theme_panel_open_) {
+        theme_panel_anim_ = 0.0f;
+        return;
+    }
     const Theme& theme = active_theme_;
-    ImGui::SetNextWindowSize(ImVec2(230, 0));
-    if (ImGui::BeginPopup("##themes")) {
-        ImGui::TextUnformatted("appearance");
-        ImGui::Separator();
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = 268.0f;
+    // Entrance micro-animation: a 160 ms alpha ramp with a 6 px drop, snapped
+    // to the end when reduce motion is on so the sheet never sits half-drawn.
+    if (reduce_motion_) {
+        theme_panel_anim_ = 1.0f;
+    } else {
+        theme_panel_anim_ += (1.0f - theme_panel_anim_) *
+                             std::clamp(ImGui::GetIO().DeltaTime * 1000.0f / 160.0f, 0.0f, 1.0f);
+        if (theme_panel_anim_ > 0.996f) theme_panel_anim_ = 1.0f;
+    }
+    const float drop = (1.0f - theme_panel_anim_) * 6.0f;
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - width - 14.0f,
+                                   viewport->WorkPos.y + 66.0f + drop));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, 10000.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, theme_panel_anim_);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.99f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    if (ImGui::Begin("##theme-panel", &theme_panel_open_,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) theme_panel_open_ = false;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 org = ImGui::GetWindowPos();
+
+        // Header: caps title, hairline and close.
+        {
+            const float bw = 56.0f;
+            draw_section_label(theme, "themes");
+            ImGui::SameLine(ImGui::GetWindowWidth() - bw - 14.0f);
+            if (ImGui::Button("close", ImVec2(bw, 24))) theme_panel_open_ = false;
+            ImGui::Separator();
+        }
+
+        // Skins: every theme, swatch + name, click to apply. The panel stays
+        // open so the accent row below can be tried against the new skin.
         const auto& list = themes();
         for (size_t i = 0; i < list.size(); ++i) {
             const Theme& item = list[i];
             ImGui::PushID(static_cast<int>(i));
             const ImVec2 pos = ImGui::GetCursorScreenPos();
             const bool selected = static_cast<int>(i) == theme_index_;
-            if (ImGui::Selectable("##theme", selected, 0, ImVec2(0, 30))) {
+            if (ImGui::Selectable("##skin", selected, 0, ImVec2(0, 30))) {
                 theme_index_ = static_cast<int>(i);
                 apply_current_theme();
                 touch_state();
-                ImGui::CloseCurrentPopup();
             }
-            ImDrawList* draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(ImVec2(pos.x + 6, pos.y + 7), ImVec2(pos.x + 22, pos.y + 23),
                                 item.color(ThemeField::Accent), 4.0f);
-            draw->AddRectFilled(ImVec2(pos.x + 10, pos.y + 11),
-                                ImVec2(pos.x + 18, pos.y + 19),
+            draw->AddRectFilled(ImVec2(pos.x + 10, pos.y + 11), ImVec2(pos.x + 18, pos.y + 19),
                                 item.color(ThemeField::Background), 2.0f);
             ImGui::SetCursorScreenPos(ImVec2(pos.x + 34, pos.y + 7));
             ImGui::TextUnformatted(item.name.c_str());
@@ -1478,7 +1527,61 @@ void App::draw_theme_popup() {
             }
             ImGui::PopID();
         }
+
         ImGui::Separator();
+
+        // Accent presets: a fixed hue applied on top of the skin. "default"
+        // puts the skin's own accent back; the RGB cycle rides over both.
+        const Theme& base = theme_at(theme_index_);
+        const auto& presets = accent_presets();
+        const int swatches = static_cast<int>(presets.size()) + 1;
+        const float cell = 26.0f;
+        const float gap = 7.0f;
+        const int per_row = std::max(1, static_cast<int>((width - 28.0f + gap) / (cell + gap)));
+        for (int i = 0; i < swatches; ++i) {
+            if (i % per_row != 0 && i > 0) ImGui::SameLine(0.0f, gap);
+            const bool is_default = i == 0;
+            const AccentPreset* preset = is_default ? nullptr : &presets[static_cast<size_t>(i - 1)];
+            const bool selected = is_default ? accent_preset_ < 0 : accent_preset_ == i - 1;
+            const ImU32 ink = is_default ? base.color(ThemeField::Accent)
+                                         : theme_with_hue(base, preset->hue).color(ThemeField::Accent);
+            ImGui::PushID(i);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##accent", ImVec2(cell, cell))) {
+                accent_preset_ = is_default ? -1 : i - 1;
+                apply_current_theme();
+                touch_state();
+            }
+            draw->AddRectFilled(pos, ImVec2(pos.x + cell, pos.y + cell), ink, 6.0f);
+            draw->AddRectFilled(ImVec2(pos.x + 8, pos.y + 8), ImVec2(pos.x + cell - 8, pos.y + cell - 8),
+                                theme.color(ThemeField::Background), 3.0f);
+            if (selected) {
+                draw->AddRect(ImVec2(pos.x - 2, pos.y - 2), ImVec2(pos.x + cell + 2, pos.y + cell + 2),
+                              theme.color(ThemeField::Text), 8.0f, 0, 1.8f);
+            }
+            ImGui::PopID();
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", is_default ? "theme default" : preset->name);
+            }
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        if (rgb_cycle_) {
+            ImGui::TextUnformatted("accent: rgb cycle");
+        } else if (accent_preset_ >= 0) {
+            ImGui::Text("accent: %s", presets[static_cast<size_t>(accent_preset_)].name);
+        } else {
+            ImGui::TextUnformatted("accent: theme default");
+        }
+        ImGui::PopStyleColor();
+
+        ImGui::Spacing();
+        if (ImGui::Checkbox("rgb cycle", &rgb_cycle_)) {
+            apply_current_theme();
+            touch_state();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Cycle the accent colour over time through the whole window");
+        }
         if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
             apply_current_theme();
             touch_state();
@@ -1486,8 +1589,10 @@ void App::draw_theme_popup() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
         }
-        ImGui::EndPopup();
     }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
 }
 
 void App::draw_settings_modal() {
@@ -5741,7 +5846,7 @@ void App::frame() {
             queue_finish_notice();
         }
     }
-    if (active_theme_.id == "rgb") {
+    if (rgb_cycle_) {
         const float hue = rgb_hue_now(reduce_motion_);
         if (last_rgb_hue_ < 0.0f || std::fabs(hue - last_rgb_hue_) >= 0.5f) apply_current_theme();
     }
@@ -5858,6 +5963,7 @@ void App::frame() {
     ImGui::End();
 
     draw_settings_modal();
+    draw_theme_panel();
     draw_updates_modal();
     draw_env_modal();
     draw_hub_modal();
