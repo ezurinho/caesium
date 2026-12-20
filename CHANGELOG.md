@@ -1,3 +1,9 @@
+## 0.52.2 - 2026-12-20
+
+- **Import stubs no longer have a pool limit.** Every stub has one of two behaviours (success no-op, or `STATUS_UNSUCCESSFUL`), so both now live at two fixed slots in the stub page written once; any number of imports can share them. On a Windows build whose `bcrypt.dll` imports `api-ms-win-service-private-l1-1-0.dll!I_QueryTagInformation`, mapping `winhttp` + `bcrypt` + their dependency tree filled the old per-import stub pool; the next import that needed a stub returned 0 and the whole map aborted with `cannot write a stub`. That cannot happen now.
+- **Dependencies already loaded in the target keep their real base** instead of a second mapped copy.
+- **Tests:** `test-inject` 22/22 (bare static-CRT target maps `MSVCP140.dll`, `VCRUNTIME140.dll`, `ucrtbase.dll`, `winhttp.dll`, `bcrypt.dll` from System32 and answers through the pipe), `ctest` 4/4.
+
 ## 0.52.1 - 2026-12-20
 
 - **Stub pool enlarged: 24,576 import stubs in a 256 KB page (was 8,192 in 128 KB).** On a Windows build whose `bcrypt.dll` imports `api-ms-win-service-private-l1-1-0.dll!I_QueryTagInformation`, mapping `winhttp` + `bcrypt` + their dependency tree filled the old 8,192-slot stub pool; the next import that needed a stub failed with `cannot write a stub`, which surfaced as `bcrypt.dll: cannot resolve api-ms-win-service-private-l1-1-0.dll!I_QueryTagInformation` and aborted the whole map. The pool now holds 24,576 stubs and the thunk area moved after them.

@@ -152,7 +152,6 @@ struct ImportContext {
 };
 
 constexpr size_t kImportStubOffset = 0x800;  // last-resort stubs live after the call stub
-constexpr size_t kImportStubLimit = 24576;   // 8 bytes each inside the 0x40000 stub page
 constexpr int kMaxMapDepth = 8;
 
 std::wstring widen(const std::string& text) {
@@ -199,33 +198,43 @@ uint64_t write_import_stub(ImportContext& ctx, const std::string& module, const 
     const std::string key = module + "!" + name;
     auto it = ctx.stub_addresses.find(key);
     if (it != ctx.stub_addresses.end()) return it->second;
-    const size_t index = ctx.stub_addresses.size();
-    if (index >= kImportStubLimit) return 0;
-    uint8_t code[8] = {};
-    if (kind == 1) {
-        // xor eax, eax; ret -> STATUS_SUCCESS
-        code[0] = 0x31;
-        code[1] = 0xC0;
-        code[2] = 0xC3;
+    // Every stub has one of two behaviours (success no-op or STATUS_UNSUCCESSFUL).
+    // Both live at fixed slots in the stub page and are written once, so the pool
+    // can never fill: a large module tree (winhttp + bcrypt + dependencies) can
+    // ask for tens of thousands of stubs without a limit.
+    const bool noop = kind == 1;
+    const std::string slot_key = noop ? "!slot!noop" : "!slot!fail";
+    uint64_t address = 0;
+    auto slot = ctx.stub_addresses.find(slot_key);
+    if (slot != ctx.stub_addresses.end()) {
+        address = slot->second;
     } else {
-        // mov eax, 0xC0000001; ret -> STATUS_UNSUCCESSFUL
-        code[0] = 0xB8;
-        code[1] = 0x01;
-        code[2] = 0x00;
-        code[3] = 0x00;
-        code[4] = 0xC0;
-        code[5] = 0xC3;
+        uint8_t code[8] = {};
+        if (noop) {
+            code[0] = 0x31;  // xor eax, eax; ret -> STATUS_SUCCESS
+            code[1] = 0xC0;
+            code[2] = 0xC3;
+        } else {
+            code[0] = 0xB8;  // mov eax, 0xC0000001; ret -> STATUS_UNSUCCESSFUL
+            code[1] = 0x01;
+            code[2] = 0x00;
+            code[3] = 0x00;
+            code[4] = 0xC0;
+            code[5] = 0xC3;
+        }
+        auto* at = static_cast<uint8_t*>(ctx.stub) + kImportStubOffset + (noop ? 8 : 0);
+        SIZE_T written = 0;
+        if (!WriteProcessMemory(ctx.process, at, code, sizeof(code), &written) ||
+            written != sizeof(code)) {
+            return 0;
+        }
+        FlushInstructionCache(ctx.process, at, sizeof(code));
+        address = reinterpret_cast<uint64_t>(at);
+        ctx.stub_addresses.emplace(slot_key, address);
     }
-    auto* at = static_cast<uint8_t*>(ctx.stub) + kImportStubOffset + index * 8;
-    SIZE_T written = 0;
-    if (!WriteProcessMemory(ctx.process, at, code, sizeof(code), &written) || written != sizeof(code)) {
-        return 0;
-    }
-    FlushInstructionCache(ctx.process, at, sizeof(code));
-    const uint64_t address = reinterpret_cast<uint64_t>(at);
     ctx.stub_addresses.emplace(key, address);
     note_trace(ctx, module + "!stub",
-               key + " -> " + (kind == 1 ? "no-op" : "fail closed") + " stub");
+               key + " -> " + (noop ? "no-op" : "fail closed") + " stub");
     return address;
 }
 

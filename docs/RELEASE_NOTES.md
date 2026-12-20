@@ -464,6 +464,10 @@ A lint pass before every run and named profiles for side-by-side windows. Player
 - `clonefunction`/`hookfunction` handles own a deep copy of the proto; no double free and no use-after-free after GC (crash fixed).
 - New test: hook, GC twice, call from another chunk, restore, GC, hook another function.
 
+## 0.52.2
+
+- Import stubs use two shared fixed slots (no-op and STATUS_UNSUCCESSFUL): the stub pool can never fill, so a large winhttp/bcrypt dependency tree cannot make the map abort.
+
 ## 0.52.1
 
 - Stub pool 24,576; loaded dependencies keep their real base.
