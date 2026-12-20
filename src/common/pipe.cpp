@@ -31,21 +31,75 @@ std::wstring name_for(std::wstring_view stem, uint32_t pid) {
     return name;
 }
 
+PSECURITY_DESCRIPTOR pipe_descriptor() {
+    // Exact self-relative descriptor that ConvertStringSecurityDescriptor(
+    // "D:(A;;GA;;;WD)(A;;GA;;;AC)") produces: length 72 bytes.
+    //   SECURITY_DESCRIPTOR (20) + ACL header (8) + ACE Everyone (20) +
+    //   ACE ALL APPLICATION PACKAGES (24).
+    alignas(8) static unsigned char bytes[72] = {};
+    static bool built = false;
+    if (built) return reinterpret_cast<PSECURITY_DESCRIPTOR>(bytes);
+    auto put16 = [](unsigned char* at, unsigned short v) {
+        at[0] = static_cast<unsigned char>(v & 0xFF);
+        at[1] = static_cast<unsigned char>(v >> 8);
+    };
+    auto put32 = [](unsigned char* at, unsigned int v) {
+        at[0] = static_cast<unsigned char>(v & 0xFF);
+        at[1] = static_cast<unsigned char>((v >> 8) & 0xFF);
+        at[2] = static_cast<unsigned char>((v >> 16) & 0xFF);
+        at[3] = static_cast<unsigned char>((v >> 24) & 0xFF);
+    };
+    bytes[0] = 1;                     // Revision
+    bytes[1] = 0;
+    put16(bytes + 2, 0x8004);         // SE_SELF_RELATIVE | SE_DACL_PRESENT
+    put32(bytes + 4, 0);
+    put32(bytes + 8, 0);
+    put32(bytes + 12, 0);
+    put32(bytes + 16, 20);            // Dacl offset
+    unsigned char* acl = bytes + 20;
+    acl[0] = 2;                       // ACL_REVISION
+    acl[1] = 0;
+    put16(acl + 2, 52);               // AclSize
+    put16(acl + 4, 2);                // AceCount
+    put16(acl + 6, 0);
+    // ACE 1: Everyone S-1-1-0, GENERIC_ALL.
+    unsigned char* ace1 = acl + 8;
+    ace1[0] = 0;
+    ace1[1] = 0;
+    put16(ace1 + 2, 20);
+    put32(ace1 + 4, 0x10000000);
+    unsigned char* sid1 = ace1 + 8;
+    sid1[0] = 1; sid1[1] = 1;         // revision 1, 1 sub-authority
+    sid1[7] = 1;                      // SECURITY_WORLD_SID_AUTHORITY
+    put32(sid1 + 8, 0);               // SECURITY_WORLD_RID
+    // ACE 2: ALL APPLICATION PACKAGES S-1-15-2-1, GENERIC_ALL.
+    unsigned char* ace2 = ace1 + 20;
+    ace2[0] = 0;
+    ace2[1] = 0;
+    put16(ace2 + 2, 24);
+    put32(ace2 + 4, 0x10000000);
+    unsigned char* sid2 = ace2 + 8;
+    sid2[0] = 1; sid2[1] = 2;         // revision 1, 2 sub-authorities
+    sid2[7] = 15;                     // SECURITY_APP_PACKAGE_AUTHORITY
+    put32(sid2 + 8, 2);
+    put32(sid2 + 12, 1);
+    built = true;
+    return reinterpret_cast<PSECURITY_DESCRIPTOR>(bytes);
+}
+
 HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error) {
     SECURITY_ATTRIBUTES attributes{};
     attributes.nLength = sizeof(attributes);
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    trace("pipe: sddl convert");
-    __try {
-        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kPipeSddl, SDDL_REVISION_1,
-                                                                 &descriptor, nullptr)) {
-            attributes.lpSecurityDescriptor = descriptor;
-            attributes.bInheritHandle = FALSE;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        trace("pipe: sddl convert raised an exception");
-        descriptor = nullptr;
-        attributes.lpSecurityDescriptor = nullptr;
+    // A self-relative security descriptor built here as plain bytes: DACL with
+    // Everyone (S-1-1-0) and ALL APPLICATION PACKAGES (S-1-15-2-1), both
+    // GENERIC_ALL. ConvertStringSecurityDescriptorToSecurityDescriptorW lives in
+    // advapi32 and terminated the engine thread when the core is manually mapped
+    // into a bare target (advapi32 mapped there has no DllMain run); building the
+    // bytes needs no API call at all. CreateNamedPipeW copies them.
+    PSECURITY_DESCRIPTOR descriptor = pipe_descriptor();
+    if (descriptor) {
+        attributes.lpSecurityDescriptor = descriptor;
+        attributes.bInheritHandle = FALSE;
     }
     trace("pipe: CreateNamedPipe");
     HANDLE pipe = INVALID_HANDLE_VALUE;
@@ -63,7 +117,7 @@ HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error) {
         trace("pipe: CreateNamedPipe raised an exception");
         pipe = INVALID_HANDLE_VALUE;
     }
-    if (descriptor) LocalFree(descriptor);
+    // descriptor is a static buffer, not a LocalAlloc block: nothing to free.
     trace(pipe == INVALID_HANDLE_VALUE ? "pipe: CreateNamedPipe returned invalid" : "pipe: ConnectNamedPipe wait");
     if (pipe == INVALID_HANDLE_VALUE) {
         if (last_error) *last_error = GetLastError();

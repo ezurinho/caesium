@@ -16,6 +16,9 @@ std::wstring name_for(std::wstring_view stem, uint32_t pid);
 
 // Blocking server: creates the pipe and waits for one client. Returns
 // INVALID_HANDLE_VALUE on failure; last_error receives GetLastError().
+// Self-relative SD with Everyone + ALL APPLICATION PACKAGES full access.
+PSECURITY_DESCRIPTOR pipe_descriptor();
+
 HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error = nullptr);
 
 // Client connect with retry until timeout_ms. Used after injection while the
