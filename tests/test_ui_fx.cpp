@@ -1,6 +1,8 @@
 #include "harness.hpp"
 
 #include "ui/command_palette.hpp"
+#include "ui/settings_search.hpp"
+#include "ui/status_banner.hpp"
 #include "ui/toast_fx.hpp"
 
 using namespace cae::ui::fx;
@@ -162,4 +164,91 @@ TEST(last_tab_restore_clamps) {
     // No tabs means no tab.
     CHECK(clamp_last_tab(0, 0) == -1);
     CHECK(clamp_last_tab(3, 0) == -1);
+}
+
+// ---------------------------------------------------------------------------
+// Degraded-core banner
+
+TEST(degraded_banner_shows_only_while_the_core_reports_an_error) {
+    DegradedBanner banner;
+    CHECK(!degraded_banner_visible(banner));
+    degraded_banner_report(banner, "core init failed: offsets stale");
+    CHECK(degraded_banner_visible(banner));
+    // A healthy report (empty error) clears the strip.
+    degraded_banner_report(banner, std::string());
+    CHECK(!degraded_banner_visible(banner));
+    CHECK(banner.message.empty());
+}
+
+TEST(degraded_banner_dismiss_covers_one_message_per_session) {
+    DegradedBanner banner;
+    degraded_banner_report(banner, "offsets stale");
+    degraded_banner_dismiss(banner);
+    CHECK(!degraded_banner_visible(banner));
+    // The same message again does not fight the dismiss.
+    degraded_banner_report(banner, "offsets stale");
+    CHECK(!degraded_banner_visible(banner));
+    // A different message re-opens the strip: the dismiss covered one message.
+    degraded_banner_report(banner, "pipe degraded");
+    CHECK(degraded_banner_visible(banner));
+    CHECK(banner.message == "pipe degraded");
+    // Dismissing again hides it; state is session-only, nothing persisted.
+    degraded_banner_dismiss(banner);
+    CHECK(!degraded_banner_visible(banner));
+}
+
+TEST(degraded_banner_report_repeating_the_healthy_state_keeps_seen) {
+    DegradedBanner banner;
+    degraded_banner_report(banner, "boom");
+    degraded_banner_dismiss(banner);
+    degraded_banner_report(banner, std::string());
+    degraded_banner_report(banner, std::string());
+    // Returning to the same error after a recovery re-opens the strip: the
+    // seen message changed twice since the dismiss.
+    degraded_banner_report(banner, "boom");
+    CHECK(degraded_banner_visible(banner));
+}
+
+TEST(banner_appear_eases_in_over_a_short_window) {
+    CHECK(banner_appear(0, 0, false) == 0.0f);
+    CHECK(banner_appear(100, 100, false) == 0.0f);
+    CHECK(banner_appear(100 + kBannerAppearMs, 100, false) == 1.0f);
+    CHECK(banner_appear(100 + kBannerAppearMs + 500, 100, false) == 1.0f);
+    // Monotonic between zero and one inside the appear window.
+    float previous = 0.0f;
+    for (unsigned long long i = 1; i <= kBannerAppearMs; ++i) {
+        const float value = banner_appear(100 + i, 100, false);
+        CHECK(value >= previous);
+        CHECK(value <= 1.0f);
+        previous = value;
+    }
+    // Reduce motion skips straight to settled.
+    CHECK(banner_appear(100, 100, true) == 1.0f);
+    CHECK(banner_appear(101, 100, true) == 1.0f);
+}
+
+// ---------------------------------------------------------------------------
+// Settings search
+
+TEST(settings_row_visibility_reuses_the_palette_scoring) {
+    const std::string query = palette_lower("OPAC");
+    CHECK(settings_row_visible(query, {"overlay opacity", "alpha"}));
+    CHECK(!settings_row_visible(query, {"autosave", "save"}));
+    // The empty query shows every row.
+    const std::string empty;
+    CHECK(settings_row_visible(empty, {"anything"}));
+    CHECK(settings_row_visible(empty, {}));
+}
+
+TEST(settings_row_visibility_matches_any_keyword_case_insensitively) {
+    const std::string query = palette_lower("Sidebar");
+    CHECK(settings_row_visible(query, {"simple mode", "sidebar", "advanced"}));
+    const std::string prefix = palette_lower("auto");
+    CHECK(settings_row_visible(prefix, {"auto-attach"}));
+    CHECK(settings_row_visible(prefix, {"auto-execute"}));
+    CHECK(!settings_row_visible(prefix, {"format on save"}));
+    // Substring hits count too: "save" is inside "format on save".
+    const std::string save = palette_lower("save");
+    CHECK(settings_row_visible(save, {"format on save"}));
+    CHECK(!settings_row_visible(save, {"font", "size"}));
 }

@@ -10,6 +10,12 @@ number is unknown it says unknown. The honest limits of the attach path live in
 
 - One dark carbon + teal skin, RGB accent that really cycles, ten colour themes (caesium, carbon,
   midnight, light, catppuccin, tokyo, gruvbox, sakura, plus rgb), reduce-motion switch, 160–180 ms eased hover/selection/tab motion.
+- Degraded-core banner (0.57.0): a dismissible warning strip at the top of the
+  window while the attached core reports a non-empty `init_error`; dismiss is
+  per message and per session, never persisted.
+- Settings search (0.57.0): the settings modal filters its rows and section
+  headings with the palette's prefix > word-start > substring scoring; empty
+  query shows everything.
 - Glass surfaces (0.41.0): accent wash and top highlight on the top bar, the
   session card and the shortcuts sheet; active script row sheen; rotating
   spinner while waiting for a game or the core pipe (held still with reduce

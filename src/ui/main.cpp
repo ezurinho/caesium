@@ -471,6 +471,15 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_attach_wait(45);
             draw(1);
             if (!capture(L"-attach-timeout")) ++failures;
+            // Degraded-core banner: the init error the diagnostics reported,
+            // with the dismiss X pinned to the right edge.
+            app.preview_degraded_banner();
+            draw(3);
+            if (!capture(L"-banner")) ++failures;
+            // Settings modal filtered by the search field: only the opacity rows.
+            app.preview_settings_search();
+            draw(4);
+            if (!capture(L"-settings-search")) ++failures;
             // Settings modal: every setting behind the gear, reachable in Simple.
             app.preview_settings();
             draw(4);

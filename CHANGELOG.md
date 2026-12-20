@@ -1,3 +1,9 @@
+## 0.57.0 - 2026-12-20
+
+- **Degraded-core banner.** While the attached core reports a non-empty `init_error` in its diagnostics, a persistent warning strip sits at the top of the window (amber edge, the message, a dismiss `x` pinned to the right). Dismissing hides the current message for the session only — nothing is written to disk — and a different message re-opens the strip; a healthy report clears it. The strip eases in over 160 ms (opacity ramp plus the height settling) and reduce motion skips the animation. The dismiss state machine is pure logic in `src/ui/status_banner.hpp` with unit tests (`test-ui`).
+- **Settings search.** The settings modal gains a full-width `search settings` field: an empty query shows every row, otherwise the same palette scoring that ranks Ctrl+K commands (prefix > word-start > substring, case-insensitive) filters rows and section headings by label and keywords (`opacity`, `autosave`, `attach`, ...). Keywords and row visibility live in `src/ui/settings_search.hpp` reusing `palette_score`, with unit tests (`test-ui`).
+- Version bumped to 0.57.0 everywhere; renders regenerated at all six sizes with new `-banner` and `-settings-search` captures.
+
 ## 0.56.0 - 2026-12-20
 
 - **Command palette (Ctrl+K).** Centered overlay with every command and action: switch theme (one row per skin), cycle accent preset, toggle rgb cycling, open the themes panel, open each tab, check for updates, save settings, keyboard shortcuts. Type-to-filter with prefix > word-start > substring scoring, arrow keys move the selection, Enter runs, Esc closes; every action confirms with a toast. Pure filtering/scoring logic lives in `src/ui/command_palette.hpp` with unit tests (`test-ui`).

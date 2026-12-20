@@ -695,6 +695,14 @@ void App::reader_loop() {
                 env_identity_.clear();
                 offsets_line_.clear();
                 if (body) {
+                    // Degraded core: a non-empty init error surfaces as the
+                    // dismissible warning strip at the top of the window.
+                    if (const auto* init_error = body->find("init_error");
+                        init_error && init_error->is_string()) {
+                        fx::degraded_banner_report(degraded_banner_, init_error->as_string());
+                    } else {
+                        fx::degraded_banner_report(degraded_banner_, std::string());
+                    }
                     if (const auto* runtime = body->find("runtime"); runtime && runtime->is_object()) {
                         const auto read_list = [runtime](const char* key, std::vector<std::string>& out) {
                             if (const auto* list = runtime->find(key); list && list->is_array()) {
@@ -1645,6 +1653,45 @@ void App::draw_theme_panel() {
     ImGui::PopStyleVar(2);
 }
 
+// Degraded-core banner: a persistent full-width warning strip under the
+// topbar while the attached core reports a non-empty init error in its
+// diagnostics. The X button hides the current message for the session (never
+// written to disk); a different message re-opens the strip. The strip eases
+// in with a short opacity ramp unless reduce motion is set.
+void App::draw_degraded_banner() {
+    if (!fx::degraded_banner_visible(degraded_banner_)) {
+        degraded_banner_born_ = 0;
+        return;
+    }
+    const Theme& theme = active_theme_;
+    if (degraded_banner_born_ == 0) degraded_banner_born_ = GetTickCount64();
+    const float appear = fx::banner_appear(GetTickCount64(), degraded_banner_born_, reduce_motion_);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::SurfaceRaised, 0.97f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::Warning));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 5));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * appear);
+    if (ImGui::BeginChild("##degraded-banner", ImVec2(0, 30.0f * appear), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+        ImGui::TextUnformatted("warning");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::TextUnformatted(degraded_banner_.message.c_str());
+        ImGui::PopStyleColor();
+        // The dismiss X sits pinned to the right edge of the strip.
+        ImGui::SameLine(ImGui::GetWindowWidth() - 46.0f);
+        ImGui::PushID("degraded-banner-dismiss");
+        if (ImGui::Button("x", ImVec2(30, 20))) fx::degraded_banner_dismiss(degraded_banner_);
+        ImGui::PopID();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hide until the core reports a different problem");
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+}
+
 void App::draw_settings_modal() {
     if (settings_open_) {
         ImGui::OpenPopup("##settings-modal");
@@ -1684,6 +1731,17 @@ void App::draw_settings_modal() {
         if (ImGui::Button("close", ImVec2(64, 26))) ImGui::CloseCurrentPopup();
         ImGui::Separator();
 
+        // Settings search: an empty field shows every row; otherwise the same
+        // palette scoring that ranks Ctrl+K commands (prefix > word start >
+        // substring) filters the rows by label and keywords.
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##settings-search", "search settings", settings_search_,
+                                 sizeof(settings_search_));
+        const std::string settings_query = fx::palette_lower(settings_search_);
+        const auto shown = [settings_query](std::initializer_list<const char*> keys) {
+            return fx::settings_row_visible(settings_query, keys);
+        };
+
         ImGui::BeginChild("##settings-scroll", ImVec2(0, 0), false);
         // Rows wrap when the modal is narrow (390 px capture): a SameLine is
         // only issued when the next item still fits on the current line.
@@ -1696,32 +1754,41 @@ void App::draw_settings_modal() {
             touch_state();
             toast("settings saved", fx::ToastKind::Success);
         };
-        draw_section_label(theme, "appearance");
+        if (shown({"appearance", "theme", "motion", "simple", "opacity"}))
+            draw_section_label(theme, "appearance");
         const auto& list = themes();
-        for (size_t i = 0; i < list.size(); ++i) {
-            const Theme& item = list[i];
-            ImGui::PushID(static_cast<int>(i));
-            const bool selected = static_cast<int>(i) == theme_index_;
-            ImGui::PushStyleColor(ImGuiCol_Text, v4(item.color(ThemeField::Accent)));
-            const std::string theme_label = std::string(selected ? "● " : "○ ") + item.name;
-            if (ImGui::Button(theme_label.c_str(), ImVec2(0, 26))) {
-                theme_index_ = static_cast<int>(i);
-                apply_current_theme();
-                touch_state();
-                toast("theme · " + item.name, fx::ToastKind::Success);
+        if (shown({"theme", "appearance", "accent"})) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                const Theme& item = list[i];
+                ImGui::PushID(static_cast<int>(i));
+                const bool selected = static_cast<int>(i) == theme_index_;
+                ImGui::PushStyleColor(ImGuiCol_Text, v4(item.color(ThemeField::Accent)));
+                const std::string theme_label = std::string(selected ? "● " : "○ ") + item.name;
+                if (ImGui::Button(theme_label.c_str(), ImVec2(0, 26))) {
+                    theme_index_ = static_cast<int>(i);
+                    apply_current_theme();
+                    touch_state();
+                    toast("theme · " + item.name, fx::ToastKind::Success);
+                }
+                ImGui::PopStyleColor();
+                ImGui::PopID();
+                if (i + 1 < list.size()) wrap(ImGui::CalcTextSize(item.name.c_str()).x + 54.0f);
             }
-            ImGui::PopStyleColor();
-            ImGui::PopID();
-            if (i + 1 < list.size()) wrap(ImGui::CalcTextSize(item.name.c_str()).x + 54.0f);
         }
-        if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
-            apply_current_theme();
-            saved();
+        if (shown({"reduce motion", "motion", "animation", "rgb"})) {
+            if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
+                apply_current_theme();
+                saved();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
-        if (ImGui::Checkbox("simple mode", &simple_mode_)) saved();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Simple hides the sidebar; Advanced shows the full workspace");
-        {
+        if (shown({"simple mode", "sidebar", "advanced", "layout"})) {
+            if (ImGui::Checkbox("simple mode", &simple_mode_)) saved();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Simple hides the sidebar; Advanced shows the full workspace");
+        }
+        if (shown({"window opacity", "opacity", "transparent", "fade", "window"})) {
             int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
             ImGui::SetNextItemWidth(180.0f);
             if (ImGui::SliderInt("window opacity", &opacity_pct, 55, 100, "%d%%")) {
@@ -1731,7 +1798,7 @@ void App::draw_settings_modal() {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Fade the whole window; 100%% is the normal opaque window");
         }
-        {
+        if (shown({"overlay opacity", "opacity", "alpha", "menu", "overlay"})) {
             // Overlay opacity: the alpha of the whole drawn menu (style.Alpha),
             // independent of the WS_EX_LAYERED window fade above.
             int overlay_pct = fx::overlay_opacity_percent(overlay_opacity_);
@@ -1745,90 +1812,145 @@ void App::draw_settings_modal() {
         }
 
         ImGui::Dummy(ImVec2(0, 4));
-        draw_section_label(theme, "editor");
-        if (ImGui::Button("font -", ImVec2(70, 24))) zoom_font(-1);
-        wrap(110.0f);
-        ImGui::Text("size %d", font_size_);
-        wrap(100.0f);
-        if (ImGui::Button("font +", ImVec2(70, 24))) zoom_font(1);
-        wrap(84.0f);
-        if (ImGui::Button("reset", ImVec2(64, 24))) reset_font();
-        if (ImGui::Checkbox("format on save", &format_on_save_)) saved();
-        wrap(150.0f);
-        if (ImGui::Checkbox("autosave", &autosave_enabled_)) saved();
-        wrap(180.0f);
-        if (ImGui::Checkbox("auto-attach", &auto_attach_enabled_)) saved();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach on its own when Roblox loads a place");
-        if (ImGui::Checkbox("auto-execute", &autoexec_enabled_)) saved();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run %%APPDATA%%\\Caesium\\autoexec scripts when a session attaches");
+        if (shown({"editor", "font", "size", "format", "autosave", "attach", "execute"}))
+            draw_section_label(theme, "editor");
+        if (shown({"font", "size", "editor"})) {
+            if (ImGui::Button("font -", ImVec2(70, 24))) zoom_font(-1);
+            wrap(110.0f);
+            ImGui::Text("size %d", font_size_);
+            wrap(100.0f);
+            if (ImGui::Button("font +", ImVec2(70, 24))) zoom_font(1);
+            wrap(84.0f);
+            if (ImGui::Button("reset", ImVec2(64, 24))) reset_font();
+        }
+        if (shown({"format on save", "format", "save"})) {
+            if (ImGui::Checkbox("format on save", &format_on_save_)) saved();
+            wrap(150.0f);
+        }
+        if (shown({"autosave", "save"})) {
+            if (ImGui::Checkbox("autosave", &autosave_enabled_)) saved();
+            wrap(180.0f);
+        }
+        if (shown({"auto-attach", "attach"})) {
+            if (ImGui::Checkbox("auto-attach", &auto_attach_enabled_)) saved();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Attach on its own when Roblox loads a place");
+        }
+        if (shown({"auto-execute", "autoexec", "execute"})) {
+            if (ImGui::Checkbox("auto-execute", &autoexec_enabled_)) saved();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Run %%APPDATA%%\\Caesium\\autoexec scripts when a session attaches");
+        }
 
         ImGui::Dummy(ImVec2(0, 4));
-        draw_section_label(theme, "output");
-        ImGui::Checkbox("follow", &follow_);
-        wrap(110.0f);
-        ImGui::Checkbox("print", &filter_print_);
-        wrap(110.0f);
-        ImGui::Checkbox("warn", &filter_warn_);
-        wrap(110.0f);
-        ImGui::Checkbox("error", &filter_error_);
-        wrap(110.0f);
-        ImGui::Checkbox("app", &filter_app_);
+        if (shown({"output", "console", "follow", "print", "warn", "error", "filter"}))
+            draw_section_label(theme, "output");
+        if (shown({"follow", "output"})) {
+            ImGui::Checkbox("follow", &follow_);
+            wrap(110.0f);
+        }
+        if (shown({"print", "output"})) {
+            ImGui::Checkbox("print", &filter_print_);
+            wrap(110.0f);
+        }
+        if (shown({"warn", "output"})) {
+            ImGui::Checkbox("warn", &filter_warn_);
+            wrap(110.0f);
+        }
+        if (shown({"error", "output"})) {
+            ImGui::Checkbox("error", &filter_error_);
+            wrap(110.0f);
+        }
+        if (shown({"app", "output"})) ImGui::Checkbox("app", &filter_app_);
 
         ImGui::Dummy(ImVec2(0, 4));
-        draw_section_label(theme, "session");
+        if (shown({"session", "attach", "disconnect", "sandbox", "wait", "game"}))
+            draw_section_label(theme, "session");
         if (connected_.load()) {
-            if (ImGui::Button("disconnect", ImVec2(110, 26))) disconnect();
+            if (shown({"disconnect", "attach"})) {
+                if (ImGui::Button("disconnect", ImVec2(110, 26))) disconnect();
+            }
         } else {
-            if (ImGui::Button("attach Roblox", ImVec2(110, 26))) attach_roblox();
-            wrap(130.0f);
-            if (ImGui::Button("sandbox", ImVec2(90, 26))) attach_sandbox();
-            wrap(170.0f);
-            if (ImGui::Button("wait game (60 s)", ImVec2(130, 26))) {
-                wait_started_ = GetTickCount64();
-                attach_status_.clear();
-                push("app", "waiting for the game to load (60 s)");
+            if (shown({"attach", "roblox", "connect"})) {
+                if (ImGui::Button("attach Roblox", ImVec2(110, 26))) attach_roblox();
+                wrap(130.0f);
+            }
+            if (shown({"sandbox", "attach"})) {
+                if (ImGui::Button("sandbox", ImVec2(90, 26))) attach_sandbox();
+                wrap(170.0f);
+            }
+            if (shown({"wait", "game", "load"})) {
+                if (ImGui::Button("wait game (60 s)", ImVec2(130, 26))) {
+                    wait_started_ = GetTickCount64();
+                    attach_status_.clear();
+                    push("app", "waiting for the game to load (60 s)");
+                }
             }
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-        if (connected_.load())
-            ImGui::TextUnformatted("attached");
-        else if (pending_core_pid_ != 0)
-            ImGui::Text("injected into pid %u · waiting for the core pipe", pending_core_pid_);
-        else
-            ImGui::TextWrapped("not attached · sandbox runs locally, attach uses the game");
-        if (!attach_status_.empty()) ImGui::TextWrapped("%s", attach_status_.c_str());
-        ImGui::PopStyleColor();
+        if (shown({"session", "attach", "disconnect", "sandbox", "wait", "game"})) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            if (connected_.load())
+                ImGui::TextUnformatted("attached");
+            else if (pending_core_pid_ != 0)
+                ImGui::Text("injected into pid %u · waiting for the core pipe", pending_core_pid_);
+            else
+                ImGui::TextWrapped("not attached · sandbox runs locally, attach uses the game");
+            if (!attach_status_.empty()) ImGui::TextWrapped("%s", attach_status_.c_str());
+            ImGui::PopStyleColor();
+        }
 
         ImGui::Dummy(ImVec2(0, 4));
-        draw_section_label(theme, "tools");
-        if (ImGui::Button("Script Hub", ImVec2(96, 26))) open_hub();
-        wrap(150.0f);
-        if (ImGui::Button("Environment", ImVec2(100, 26))) env_open_ = true;
-        wrap(130.0f);
-        if (ImGui::Button("Presets", ImVec2(80, 26))) open_presets();
-        wrap(130.0f);
-        if (ImGui::Button("History", ImVec2(80, 26))) open_history();
-        wrap(120.0f);
-        if (ImGui::Button("Stats", ImVec2(70, 26))) open_stats();
-        if (ImGui::Button("Updates", ImVec2(96, 26))) {
-            updates_open_ = true;
-            ImGui::CloseCurrentPopup();
+        if (shown({"tools", "hub", "environment", "presets", "history", "stats", "updates",
+                   "shortcuts", "export", "import"}))
+            draw_section_label(theme, "tools");
+        if (shown({"script hub", "hub", "scripts"})) {
+            if (ImGui::Button("Script Hub", ImVec2(96, 26))) open_hub();
+            wrap(150.0f);
         }
-        wrap(130.0f);
-        if (ImGui::Button("Shortcuts", ImVec2(96, 26))) {
-            shortcuts_open_ = true;
-            ImGui::CloseCurrentPopup();
+        if (shown({"environment", "globals", "tools"})) {
+            if (ImGui::Button("Environment", ImVec2(100, 26))) env_open_ = true;
+            wrap(130.0f);
         }
-        wrap(170.0f);
-        if (ImGui::Button("export settings", ImVec2(120, 26))) export_settings();
-        wrap(170.0f);
-        if (ImGui::Button("import settings", ImVec2(120, 26))) import_settings();
+        if (shown({"presets", "snapshot"})) {
+            if (ImGui::Button("Presets", ImVec2(80, 26))) open_presets();
+            wrap(130.0f);
+        }
+        if (shown({"history", "edits"})) {
+            if (ImGui::Button("History", ImVec2(80, 26))) open_history();
+            wrap(120.0f);
+        }
+        if (shown({"stats", "statistics"})) {
+            if (ImGui::Button("Stats", ImVec2(70, 26))) open_stats();
+        }
+        if (shown({"updates", "version"})) {
+            if (ImGui::Button("Updates", ImVec2(96, 26))) {
+                updates_open_ = true;
+                ImGui::CloseCurrentPopup();
+            }
+            wrap(130.0f);
+        }
+        if (shown({"shortcuts", "keys"})) {
+            if (ImGui::Button("Shortcuts", ImVec2(96, 26))) {
+                shortcuts_open_ = true;
+                ImGui::CloseCurrentPopup();
+            }
+            wrap(170.0f);
+        }
+        if (shown({"export settings", "export"})) {
+            if (ImGui::Button("export settings", ImVec2(120, 26))) export_settings();
+            wrap(170.0f);
+        }
+        if (shown({"import settings", "import"})) {
+            if (ImGui::Button("import settings", ImVec2(120, 26))) import_settings();
+        }
 
         ImGui::Dummy(ImVec2(0, 4));
-        draw_section_label(theme, "info");
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
-        ImGui::Text("version %s · dark mode by default", version());
-        ImGui::PopStyleColor();
+        if (shown({"info", "version", "shortcut", "keys"})) draw_section_label(theme, "info");
+        if (shown({"version", "info"})) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::Text("version %s · dark mode by default", version());
+            ImGui::PopStyleColor();
+        }
         ImGui::Dummy(ImVec2(0, 2));
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
@@ -1841,6 +1963,7 @@ void App::draw_settings_modal() {
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
         };
         for (const auto& row : kShortcuts) {
+            if (!shown({"shortcut", "keys", "info"})) continue;
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
             ImGui::TextUnformatted(row[0]);
             ImGui::PopStyleColor();
@@ -6167,6 +6290,10 @@ void App::frame() {
     ImGui::PopStyleVar();
 
     draw_chrome();
+
+    // Degraded-core strip first so it pushes the whole body down instead of
+    // covering the tab strip.
+    draw_degraded_banner();
 
     if (!session_banner_.empty()) {
         const Theme& theme = active_theme_;

@@ -20,6 +20,8 @@
 #include "common/transform_history.hpp"
 #include "inject/inject.hpp"
 #include "ui/command_palette.hpp"
+#include "ui/settings_search.hpp"
+#include "ui/status_banner.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
 #include "ui/toast_fx.hpp"
@@ -28,6 +30,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -73,8 +76,31 @@ public:
     void preview_theme(const std::string& id);
     void preview_mode(bool simple) { simple_mode_ = simple; }
     void set_render_mode(bool on) { render_mode_ = on; }
-    void preview_settings() { settings_open_ = true; clear_session_banner(); }
+    void preview_settings() {
+        settings_open_ = true;
+        settings_search_[0] = '\0';
+        clear_session_banner();
+    }
     void preview_shortcuts() { settings_open_ = false; shortcuts_open_ = true; clear_session_banner(); }
+    // --render: the degraded-core banner with the init error the diagnostics
+    // reported, and the settings modal filtered by the search field.
+    void preview_degraded_banner() {
+        settings_open_ = false;
+        problems_open_ = false;
+        clear_session_banner();
+        fx::degraded_banner_report(degraded_banner_,
+                                   "core init degraded: offsets map is for a newer Roblox build");
+        // Born in the past so the capture shows the settled strip, not the
+        // 160 ms ease-in at opacity zero.
+        degraded_banner_born_ = GetTickCount64() - (fx::kBannerAppearMs + 200);
+    }
+    void preview_settings_search() {
+        settings_open_ = true;
+        clear_session_banner();
+        fx::degraded_banner_dismiss(degraded_banner_);
+        degraded_banner_.message.clear();
+        std::snprintf(settings_search_, sizeof(settings_search_), "opacity");
+    }
     void preview_completion() { complete_open_at_cursor(); }
     void preview_replace() {
         complete_open_ = false;
@@ -222,6 +248,7 @@ private:
     void connect_pipe(uint32_t pid, int timeout_ms = 15000, bool quiet = false);
     void retry_pending_core();
     void draw_settings_modal();
+    void draw_degraded_banner();
     void cycle_accent_preset();
     void toggle_rgb_cycle();
     void reader_loop();
@@ -414,6 +441,13 @@ private:
     // skin list, accent presets, RGB cycling and reduce motion.
     bool theme_panel_open_ = false;
     float theme_panel_anim_ = 0.0f;
+    // Degraded-core banner: shown while the attached core reports a non-empty
+    // init error in its diagnostics. Session-only state, never persisted.
+    fx::DegradedBanner degraded_banner_;
+    ULONGLONG degraded_banner_born_ = 0;
+    // Settings modal search: empty shows every row, otherwise palette scoring
+    // filters rows by label and keywords.
+    char settings_search_[64] = "";
     std::string last_update_error_;
     bool quit_ = false;
     std::string status_;
