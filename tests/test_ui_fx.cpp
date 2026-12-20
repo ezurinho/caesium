@@ -1,9 +1,13 @@
 #include "harness.hpp"
 
+#include "common/json.hpp"
+#include "common/settings_io.hpp"
 #include "common/update_schedule.hpp"
 #include "ui/command_palette.hpp"
+#include "ui/first_run.hpp"
 #include "ui/session_stats.hpp"
 #include "ui/settings_search.hpp"
+#include "ui/settings_transfer.hpp"
 #include "ui/status_banner.hpp"
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
@@ -296,7 +300,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.60.0";
+    healthy.version = "0.61.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -306,7 +310,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.60.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.61.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -537,4 +541,114 @@ TEST(theme_cycle_next_clamps_corrupt_state) {
     CHECK(theme_cycle_next(-1, 10) == 0);
     CHECK(theme_cycle_next(10, 10) == 0);
     CHECK(theme_cycle_next(99, 10) == 0);
+}
+
+TEST(settings_transfer_round_trips_every_field) {
+    EffectiveSettings settings;
+    settings.theme = "midnight";
+    settings.mode = "advanced";
+    settings.reduce_motion = true;
+    settings.follow = false;
+    settings.filter_print = false;
+    settings.filter_warn = true;
+    settings.filter_error = false;
+    settings.filter_app = true;
+    settings.console_height = 300.0;
+    settings.font_size = 22;
+    settings.window_opacity = 0.8;
+    settings.overlay_opacity = 0.65;
+    settings.format_on_save = true;
+    settings.format_indent = 2;
+    settings.autosave = true;
+    settings.auto_attach = false;
+    settings.autoexec = true;
+
+    const std::string text = settings_transfer_to_json(settings);
+    EffectiveSettings back;
+    std::string error;
+    CHECK(settings_transfer_from_json(text, back, error));
+    CHECK(error.empty());
+    CHECK(back.theme == settings.theme);
+    CHECK(back.mode == settings.mode);
+    CHECK(back.reduce_motion == settings.reduce_motion);
+    CHECK(back.follow == settings.follow);
+    CHECK(back.filter_print == settings.filter_print);
+    CHECK(back.filter_warn == settings.filter_warn);
+    CHECK(back.filter_error == settings.filter_error);
+    CHECK(back.filter_app == settings.filter_app);
+    CHECK(back.console_height == settings.console_height);
+    CHECK(back.font_size == settings.font_size);
+    CHECK(back.window_opacity == settings.window_opacity);
+    CHECK(back.overlay_opacity == settings.overlay_opacity);
+    CHECK(back.format_on_save == settings.format_on_save);
+    CHECK(back.format_indent == settings.format_indent);
+    CHECK(back.autosave == settings.autosave);
+    CHECK(back.auto_attach == settings.auto_attach);
+    CHECK(back.autoexec == settings.autoexec);
+}
+
+TEST(settings_transfer_defaults_round_trip) {
+    const std::string text = settings_transfer_to_json(EffectiveSettings{});
+    EffectiveSettings back;
+    std::string error;
+    CHECK(settings_transfer_from_json(text, back, error));
+    CHECK(back.theme == "carbon");
+    CHECK(back.font_size == cae::settings_io::kDefaultFontSize);
+    CHECK(back.format_indent == 4);
+}
+
+TEST(settings_transfer_rejects_garbage) {
+    EffectiveSettings out;
+    std::string error;
+    std::string parse_error;
+    // Never applies on a refusal: out must stay untouched.
+    const EffectiveSettings untouched = out;
+
+    CHECK(!settings_transfer_from_json("this is not json", out, error));
+    CHECK(!error.empty());
+    CHECK(!settings_transfer_from_json("[]", out, error));
+    CHECK(!settings_transfer_from_json("{}", out, error));
+    // Wrong marker and wrong version: never half-apply another payload.
+    CHECK(!settings_transfer_from_json("{\"format\":\"other\",\"version\":1}", out, error));
+    CHECK(!settings_transfer_from_json("{\"format\":\"caesium-settings\",\"version\":2}", out,
+                                       error));
+    // A full well-formed payload with one bad field is still refused whole.
+    const std::string good = settings_transfer_to_json(EffectiveSettings{});
+    const auto mutate = [&good, &parse_error](const char* key, cae::json::Value value) {
+        auto payload = cae::json::parse(good, parse_error);
+        payload->set(key, std::move(value));
+        return cae::json::dump(*payload);
+    };
+    CHECK(!settings_transfer_from_json(mutate("theme", cae::json::Value(42.0)), out, error));
+    CHECK(!settings_transfer_from_json(mutate("font_size", cae::json::Value(99.0)), out, error));
+    CHECK(!settings_transfer_from_json(mutate("theme", cae::json::Value("neon")), out, error));
+    CHECK(!settings_transfer_from_json(mutate("format_indent", cae::json::Value(3.0)), out, error));
+    CHECK(!settings_transfer_from_json(mutate("window_opacity", cae::json::Value(0.2)), out, error));
+    CHECK(!settings_transfer_from_json(mutate("follow", cae::json::Value("yes")), out, error));
+
+    // Every refusal left the output untouched.
+    CHECK(out.theme == untouched.theme);
+    CHECK(out.font_size == untouched.font_size);
+    CHECK(out.console_height == untouched.console_height);
+    CHECK(out.autoexec == untouched.autoexec);
+}
+
+TEST(should_show_tips_only_on_a_real_first_run) {
+    // Fresh data dir: show the strip.
+    CHECK(should_show_tips(false, false));
+    // Marker written by a previous session: never again.
+    CHECK(!should_show_tips(true, false));
+    // Marker write failed but the user dismissed this session: never nag twice.
+    CHECK(!should_show_tips(false, true));
+    CHECK(!should_show_tips(true, true));
+}
+
+TEST(first_run_tips_pins_the_three_chords) {
+    const auto tips = first_run_tips();
+    CHECK(tips.size() == 3);
+    CHECK(std::string(tips[0].chord) == "Ctrl+P");
+    CHECK(std::string(tips[1].chord) == "Ctrl+K");
+    CHECK(std::string(tips[2].chord) == "Ctrl+Alt+T");
+    // Every tip carries a human description.
+    for (const FirstRunTip& tip : tips) CHECK(tip.text != nullptr && tip.text[0] != '\0');
 }

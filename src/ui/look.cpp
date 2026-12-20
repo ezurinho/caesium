@@ -1799,6 +1799,76 @@ void App::draw_shortcuts_modal() {
     if (!open) shortcuts_open_ = false;
 }
 
+void App::draw_tips_modal() {
+    if (!tips_open_) return;
+    const Theme& theme = active_theme_;
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(470.0f, viewport->WorkSize.x - 24.0f);
+    ImGui::SetNextWindowSize(ImVec2(width, 58.0f + 34.0f * 3.0f + 62.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.35f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    bool open = true;
+    if (ImGui::Begin("##first-run-tips", &open,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const ImVec2 org = ImGui::GetWindowPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float ww = ImGui::GetWindowWidth();
+        const float header_h = 54.0f;
+        dl->AddRectFilledMultiColor(ImVec2(org.x + 1.0f, org.y + 1.0f),
+                                    ImVec2(org.x + ww - 1.0f, org.y + header_h),
+                                    fade(theme.color(ThemeField::Accent), 0.13f),
+                                    fade(theme.color(ThemeField::Surface), 0.0f),
+                                    fade(theme.color(ThemeField::Surface), 0.0f),
+                                    fade(theme.color(ThemeField::Accent), 0.03f));
+        dl->AddRectFilled(ImVec2(org.x + 1.0f, org.y + header_h),
+                          ImVec2(org.x + ww - 1.0f, org.y + header_h + 1.0f),
+                          theme.color(ThemeField::Border));
+        draw_caps_label(dl, ImVec2(org.x + 18.0f, org.y + 11.0f), theme.color(ThemeField::Accent),
+                        "FIRST RUN", 1.6f);
+        dl->AddText(ImVec2(org.x + 18.0f, org.y + 25.0f), theme.color(ThemeField::Text),
+                    "Three tips to start fast");
+        ImGui::SetCursorPos(ImVec2(18.0f, header_h + 12.0f));
+        const float key_w = 108.0f;
+        for (const fx::FirstRunTip& tip : fx::first_run_tips()) {
+            const ImVec2 row = ImGui::GetCursorScreenPos();
+            const ImVec2 kp(row.x, row.y + 3.0f);
+            dl->AddRectFilled(kp, ImVec2(kp.x + key_w, kp.y + 20.0f),
+                              theme.color(ThemeField::SurfaceRaised), 5.0f);
+            dl->AddRect(kp, ImVec2(kp.x + key_w, kp.y + 20.0f),
+                        fade(theme.color(ThemeField::BorderStrong), 0.9f), 5.0f, 0, 1.0f);
+            dl->PushClipRect(ImVec2(kp.x + 2.0f, kp.y), ImVec2(kp.x + key_w - 2.0f, kp.y + 20.0f),
+                             true);
+            dl->AddText(ImVec2(kp.x + 8.0f, kp.y + 3.0f), theme.color(ThemeField::Text), tip.chord);
+            dl->PopClipRect();
+            dl->AddText(ImVec2(row.x + key_w + 8.0f, row.y + 5.0f), theme.color(ThemeField::TextDim),
+                        tip.text);
+            ImGui::Dummy(ImVec2(ww - 36.0f, 34.0f));
+        }
+        ImGui::SetCursorPosY(header_h + 12.0f + 34.0f * 3.0f + 8.0f);
+        const char* hint = "the full list lives in F1";
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextUnformatted(hint);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(ww - 90.0f);
+        if (ImGui::Button("got it", ImVec2(72, 26))) {
+            dismiss_first_run_tips();
+            push("app", "tips dismissed; F1 shows every shortcut");
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
+    // Clicking the X in the corner counts as a dismissal too: the strip must
+    // never come back from a stray close.
+    if (!open) dismiss_first_run_tips();
+}
+
 // ---------------------------------------------------------------------------
 // Toasts
 

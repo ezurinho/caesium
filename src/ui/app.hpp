@@ -22,7 +22,9 @@
 #include "ui/action_log.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/diagnostics.hpp"
+#include "ui/first_run.hpp"
 #include "ui/session_stats.hpp"
+#include "ui/settings_transfer.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
 #include "ui/tabs.hpp"
@@ -86,6 +88,14 @@ public:
         clear_session_banner();
     }
     void preview_shortcuts() { settings_open_ = false; shortcuts_open_ = true; clear_session_banner(); }
+    // --render: the first-run tips strip with its three chord rows.
+    void preview_tips() {
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        tips_open_ = true;
+        tips_dismissed_ = false;
+        clear_session_banner();
+    }
     // --render: the degraded-core banner with the init error the diagnostics
     // reported, and the settings modal filtered by the search field.
     void preview_degraded_banner() {
@@ -221,6 +231,7 @@ private:
     void draw_replace_preview_modal();
     void draw_queue_history_modal();
     void draw_shortcuts_modal();
+    void draw_tips_modal();
     void open_replace_preview();
     void open_queue_history();
     void save_queue_history_file();
@@ -450,6 +461,10 @@ private:
     std::string pending_core_error_;
     bool settings_open_ = false;
     bool shortcuts_open_ = false;
+    // First-run tips strip: opens on the very first run (no marker file yet),
+    // dismissed for good by the button and for the session by the flag.
+    bool tips_open_ = false;
+    bool tips_dismissed_ = false;
     char script_filter_[64] = "";
     std::wstring pending_delete_path_;
     bool rename_open_ = false;
@@ -603,6 +618,9 @@ private:
     void draw_presets_modal();
     void export_settings();
     void import_settings();
+    void copy_settings_clipboard();
+    void paste_settings_clipboard();
+    void dismiss_first_run_tips();
     void save_presets_file();
     void save_current_preset(const std::string& name);
     void apply_preset(const cae::presets::Preset& preset);

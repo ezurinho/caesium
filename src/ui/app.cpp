@@ -29,6 +29,8 @@
 #include "common/scripthub.hpp"
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
+#include "ui/first_run.hpp"
+#include "ui/settings_transfer.hpp"
 
 #include <TextEditor.h>
 #include <imgui.h>
@@ -197,6 +199,13 @@ bool App::initialize(HWND window, std::string& error) {
 
     load_state();
     active_theme_ = theme_at(theme_index_);
+
+    // First-run tips: only when the marker file is missing, and never in the
+    // render harness (its temp data root is wiped every pass).
+    if (!render_mode_) {
+        const std::wstring marker = paths::join(data_root_, wide(fx::kFirstRunMarkerName));
+        if (fx::should_show_tips(paths::file_exists(marker), tips_dismissed_)) tips_open_ = true;
+    }
 
     if (tabs_.empty()) {
         tabs_.add("demo.lua", {}, 
@@ -1998,6 +2007,16 @@ void App::draw_settings_modal() {
         }
         if (shown({"import settings", "import"})) {
             if (ImGui::Button("import settings", ImVec2(120, 26))) import_settings();
+            wrap(170.0f);
+        }
+        if (shown({"copy settings", "clipboard", "export"})) {
+            if (ImGui::Button("copy settings", ImVec2(120, 26))) copy_settings_clipboard();
+            wrap(170.0f);
+        }
+        if (shown({"paste settings", "clipboard", "import"})) {
+            if (ImGui::Button("paste settings", ImVec2(120, 26))) paste_settings_clipboard();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Validate and apply the JSON a copy put on the clipboard");
         }
 
         ImGui::Dummy(ImVec2(0, 4));
@@ -3677,6 +3696,80 @@ void App::import_settings() {
     toast("settings imported", fx::ToastKind::Success);
 }
 
+void App::copy_settings_clipboard() {
+    fx::EffectiveSettings settings;
+    settings.theme = active_theme_.id;
+    settings.mode = simple_mode_ ? "simple" : "advanced";
+    settings.reduce_motion = reduce_motion_;
+    settings.follow = follow_;
+    settings.filter_print = filter_print_;
+    settings.filter_warn = filter_warn_;
+    settings.filter_error = filter_error_;
+    settings.filter_app = filter_app_;
+    settings.console_height = static_cast<double>(console_height_);
+    settings.font_size = font_size_;
+    settings.window_opacity = window_opacity_;
+    settings.overlay_opacity = overlay_opacity_;
+    settings.format_on_save = format_on_save_;
+    settings.format_indent = format_indent_width_;
+    settings.autosave = autosave_enabled_;
+    settings.auto_attach = auto_attach_enabled_;
+    settings.autoexec = autoexec_enabled_;
+    ImGui::SetClipboardText(fx::settings_transfer_to_json(settings).c_str());
+    log_action("info", "settings copied to the clipboard");
+    toast("settings copied to clipboard", fx::ToastKind::Success);
+}
+
+void App::paste_settings_clipboard() {
+    const char* clip = ImGui::GetClipboardText();
+    if (!clip || *clip == '\0') {
+        push("error", "settings paste failed: the clipboard is empty");
+        toast("clipboard is empty", fx::ToastKind::Error, 3000);
+        return;
+    }
+    fx::EffectiveSettings settings;
+    std::string error;
+    if (!fx::settings_transfer_from_json(clip, settings, error)) {
+        // Refused payloads never touch a single field.
+        push("error", "settings paste failed: " + error);
+        toast("invalid settings json", fx::ToastKind::Error, 3500);
+        return;
+    }
+    theme_index_ = theme_index_for(settings.theme, theme_index_);
+    simple_mode_ = settings.mode != "advanced";
+    reduce_motion_ = settings.reduce_motion;
+    follow_ = settings.follow;
+    filter_print_ = settings.filter_print;
+    filter_warn_ = settings.filter_warn;
+    filter_error_ = settings.filter_error;
+    filter_app_ = settings.filter_app;
+    console_height_ = std::clamp(static_cast<float>(settings.console_height), 96.0f, 520.0f);
+    font_size_ = settings.font_size;
+    window_opacity_ = std::clamp(static_cast<float>(settings.window_opacity), 0.55f, 1.0f);
+    overlay_opacity_ = fx::clamp_overlay_opacity(static_cast<float>(settings.overlay_opacity));
+    format_on_save_ = settings.format_on_save;
+    format_indent_width_ = settings.format_indent == 2 ? 2 : 4;
+    autosave_enabled_ = settings.autosave;
+    auto_attach_enabled_ = settings.auto_attach;
+    autoexec_enabled_ = settings.autoexec;
+    apply_current_theme();
+    apply_window_opacity();
+    touch_state();
+    save_state();
+    log_action("info", "settings imported from the clipboard");
+    toast("settings pasted", fx::ToastKind::Success);
+}
+
+void App::dismiss_first_run_tips() {
+    tips_open_ = false;
+    tips_dismissed_ = true;
+    // The marker is the durable half: once it lands the strip never opens
+    // again. A failed write is still dismissed for this session (the flag).
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    std::string error;
+    paths::write_text(paths::join(root, wide(fx::kFirstRunMarkerName)), "seen\n", error);
+}
+
 void App::apply_typing_helpers(TextEditor& editor, const std::string& before_text,
                                 size_t before_offset) {
     const std::string after_text = editor.GetText();
@@ -4029,6 +4122,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
+    palette_entries_.push_back({"copy settings to clipboard", "settings as json", {}, "copy_settings_clipboard"});
+    palette_entries_.push_back({"paste settings from clipboard", "settings as json", {}, "paste_settings_clipboard"});
     palette_entries_.push_back({"workspace presets...", "save, apply or delete presets", {}, "presets"});
     for (const auto& preset : presets_) {
         palette_entries_.push_back({"apply preset: " + preset.name,
@@ -4284,6 +4379,10 @@ void App::palette_activate(int match_index) {
         export_settings();
     } else if (chosen.command == "import_settings") {
         import_settings();
+    } else if (chosen.command == "copy_settings_clipboard") {
+        copy_settings_clipboard();
+    } else if (chosen.command == "paste_settings_clipboard") {
+        paste_settings_clipboard();
     } else if (chosen.command == "presets") {
         open_presets();
     } else if (chosen.command == "export_presets") {
@@ -5926,7 +6025,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.60.0";
+        diag_snapshot_.version = "0.61.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6494,6 +6593,7 @@ void App::frame() {
     draw_replace_preview_modal();
     draw_queue_history_modal();
     draw_shortcuts_modal();
+    draw_tips_modal();
     draw_toasts();
     apply_window_opacity();
 

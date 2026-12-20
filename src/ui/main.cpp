@@ -498,6 +498,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_shortcuts();
             draw(4);
             if (!capture(L"-shortcuts")) ++failures;
+            // First-run tips strip: the three chord rows shown on a fresh data dir.
+            app.preview_tips();
+            draw(4);
+            if (!capture(L"-tips")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }
