@@ -1,3 +1,10 @@
+## 0.55.0 - 2026-12-20
+
+- **Toast notifications.** Success/info/error toasts (green tick, accent dot, red edge) stack bottom-right, auto-dismiss after ~4 s and fade out over the final 350 ms — opacity only, no transform, and `reduce motion` skips the fade. Fired when settings are saved, themes or accent presets change, RGB cycling toggles, presets/exports land and an update is found. Pure timing lives in `src/ui/toast_fx.hpp` with unit tests (`test-ui`).
+- **Overlay opacity slider.** Settings > appearance gains `overlay opacity` (50-100 %): the alpha of the whole drawn menu via ImGui `style.Alpha`, independent of the window fade. Default 100 %, persisted in `settings.json` as `overlay_opacity`.
+- **Keyboard shortcuts.** `Ctrl+T` cycles accent presets and `Ctrl+Shift+R` toggles RGB cycling. To keep every chord single-purpose, new tab moved to `Ctrl+N` and attach Roblox to `Ctrl+Alt+R`. The shortcuts sheet (F1) and the settings modal now carry an `info` section with the version line and the full shortcut table.
+- Version bumped to 0.55.0 everywhere; renders regenerated at 1920x1080, 1440x900 and 390x844 with a new toast-corner capture.
+
 ## 0.54.0 - 2026-12-20
 
 - **Themes panel.** New `themes` button in the topbar opens a sheet with every skin, eight accent presets (mint, violet, amber, rose, cyan, lime, magenta, steel — fixed hues applied on top of any skin) and the RGB accent cycle on one surface. The accent choice and the cycle state persist in `settings.json` (`accent`, `rgb`); RGB cycling recolours any skin's accent set over time and can be turned off from the panel or the topbar chip.

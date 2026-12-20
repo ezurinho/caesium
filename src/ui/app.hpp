@@ -21,6 +21,7 @@
 #include "inject/inject.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
+#include "ui/toast_fx.hpp"
 #include "ui/updates.hpp"
 
 #include <windows.h>
@@ -121,6 +122,14 @@ public:
     void preview_bookmarks();
     void preview_outline();
     void preview_environment();
+    // --render: a stacked success/info/error toast corner for the capture.
+    void preview_toasts() {
+        toasts_.clear();
+        const ULONGLONG now = GetTickCount64();
+        toasts_.push_back(Toast{"settings saved", now, now + 8000, fx::ToastKind::Success});
+        toasts_.push_back(Toast{"accent · violet", now, now + 8000, fx::ToastKind::Info});
+        toasts_.push_back(Toast{"core pipe timeout", now, now + 8000, fx::ToastKind::Error});
+    }
     void preview_hub();
     void preview_explorer();
     void preview_problems();
@@ -198,6 +207,8 @@ private:
     void connect_pipe(uint32_t pid, int timeout_ms = 15000, bool quiet = false);
     void retry_pending_core();
     void draw_settings_modal();
+    void cycle_accent_preset();
+    void toggle_rgb_cycle();
     void reader_loop();
     void stop_reader();
     bool write_frame(std::string frame);
@@ -240,8 +251,9 @@ private:
 
     struct Toast {
         std::string text;
+        ULONGLONG born = 0;
         ULONGLONG until = 0;
-        bool error = false;
+        fx::ToastKind kind = fx::ToastKind::Info;
     };
 
     // The pipe reader runs on its own thread and must never touch widgets or
@@ -288,6 +300,9 @@ private:
     bool reduce_motion_ = false;
     // Appearance -> window opacity (0.55..1.0), applied with WS_EX_LAYERED.
     float window_opacity_ = 1.0f;
+    // Appearance -> overlay opacity (0.50..1.0), the alpha of everything the
+    // menu draws (ImGui style.Alpha). Default is the fully opaque menu.
+    float overlay_opacity_ = 1.0f;
     int applied_opacity_ = -1;
     void apply_window_opacity();
     float console_height_ = 210.0f;
@@ -519,7 +534,8 @@ private:
     bool repeat_transform(const cae::txn::Entry& entry);
     void clear_history();
     void apply_typing_helpers(TextEditor& editor, const std::string& before_text, size_t before_offset);
-    void toast(std::string text, bool error = false, ULONGLONG ms = 2200);
+    void toast(std::string text, fx::ToastKind kind = fx::ToastKind::Info,
+               ULONGLONG ms = fx::kToastDefaultTtlMs);
     int font_size_ = settings_io::kDefaultFontSize;
     bool autoexec_enabled_ = false;
     // Attach on its own as soon as a loaded place is detected (on by default).

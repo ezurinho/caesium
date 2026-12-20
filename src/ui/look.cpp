@@ -7,6 +7,7 @@
 // whole frame. No bitmap icons: everything is drawn from primitives.
 #include "ui/app.hpp"
 #include "ui/fonts.hpp"
+#include "ui/toast_fx.hpp"
 
 #include "common/color.hpp"
 #include "common/encoding.hpp"
@@ -810,7 +811,7 @@ void App::draw_sidebar() {
     {
         ImGui::SetCursorScreenPos(ImVec2(org.x + x, org.y + y));
         if (ImGui::Button("+", ImVec2(30, 30))) new_tab();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+T");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+N");
         ImGui::SameLine(0, 6);
         ImGui::SetNextItemWidth(inner - 36.0f);
         ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_,
@@ -952,7 +953,7 @@ void App::draw_sidebar() {
                         pending_delete_path_.clear();
                     } else {
                         pending_delete_path_ = copy_path;
-                        toast("right click > delete again to confirm", false, 3200);
+                        toast("right click > delete again to confirm", fx::ToastKind::Info, 3200);
                     }
                 }
                 if (ImGui::MenuItem("rename...")) {
@@ -1218,7 +1219,7 @@ void App::draw_tab_strip() {
         float bg = 0.0f;
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         if (icon_button("##plus", ImVec2(30, tab_h - 2.0f), e, reduce_motion_, bg)) new_tab();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+T");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+N");
         draw->AddRectFilled(pos, ImVec2(pos.x + 30, pos.y + tab_h - 2.0f),
                             mix(0, theme.color(ThemeField::SurfaceRaised), e), 7.0f);
         const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Accent), e);
@@ -1231,7 +1232,7 @@ void App::draw_tab_strip() {
     }
     if (!compact && width > 980.0f) {
         draw->AddText(ImVec2(org.x + x, org.y + 15.0f), theme.color(ThemeField::TextFaint),
-                      "ctrl+t new · ctrl+w close · ctrl+p files");
+                      "ctrl+n new · ctrl+w close · ctrl+p files");
     }
 
     // Right cluster: run (primary), open, save.
@@ -1654,11 +1655,11 @@ void App::draw_shortcuts_modal() {
     static const KeyRow kRun[] = {
         {"F5", "run the active tab"},
         {"Ctrl+Shift+S", "attach the sandbox"},
-        {"Ctrl+Shift+R", "attach Roblox"},
+        {"Ctrl+Alt+R", "attach Roblox"},
         {"Shift+Alt+F", "Luau format preview"},
     };
     static const KeyRow kFiles[] = {
-        {"Ctrl+T", "new tab"},
+        {"Ctrl+N", "new tab"},
         {"Ctrl+W", "close tab"},
         {"Ctrl+Tab", "next tab (add Shift for previous)"},
         {"Ctrl+S", "save"},
@@ -1688,6 +1689,8 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+-", "zoom out"},
         {"Ctrl+0", "reset zoom"},
         {"Esc", "close a popup, the palette or find"},
+        {"Ctrl+T", "cycle the accent preset"},
+        {"Ctrl+Shift+R", "toggle rgb cycling"},
         {"right-click", "script menu: open, run now, queue, save, rename, duplicate, delete"},
     };
     static const KeyGroup kLeft[] = {
@@ -1800,12 +1803,25 @@ void App::draw_toasts() {
                       viewport->WorkPos.y + viewport->WorkSize.y - 42.0f);
     for (size_t i = 0; i < toasts_.size(); ++i) {
         const Toast& toast = toasts_[toasts_.size() - 1 - i];
+        // Fade the final 350 ms away (opacity only, no transform, skipped when
+        // reduce motion is on): the toast sits still while it disappears.
+        const float opacity = fx::toast_opacity(
+            now, toast.born, toast.until > toast.born ? toast.until - toast.born : 0,
+            reduce_motion_);
+        if (opacity <= 0.0f) continue;
+        const ImU32 tick = toast.kind == fx::ToastKind::Error ? theme.color(ThemeField::Danger)
+                           : toast.kind == fx::ToastKind::Success
+                               ? theme.color(ThemeField::Success)
+                               : theme.color(ThemeField::Accent);
         ImGui::SetNextWindowPos(ImVec2(base.x, base.y - static_cast<float>(i) * 46.0f), ImGuiCond_Always,
                                 ImVec2(1.0f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::SurfaceRaised, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg,
+                              color_of(theme, ThemeField::SurfaceRaised, 0.98f * opacity));
         ImGui::PushStyleColor(ImGuiCol_Border,
-                              toast.error ? fade(theme.color(ThemeField::Danger), 0.7f)
-                                          : fade(theme.color(ThemeField::Accent), 0.45f));
+                              toast.kind == fx::ToastKind::Error
+                                  ? fade(theme.color(ThemeField::Danger), 0.7f * opacity)
+                                  : fade(tick, 0.45f * opacity));
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text, opacity));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28, 11));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
         ImGui::Begin("##toast", nullptr,
@@ -1814,14 +1830,15 @@ void App::draw_toasts() {
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
         const ImVec2 tp = ImGui::GetWindowPos();
         const float th = ImGui::GetWindowHeight();
-        const ImU32 tick = toast.error ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Accent);
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(tp.x + 5.0f, tp.y + 10.0f),
-                                                  ImVec2(tp.x + 7.5f, tp.y + th - 10.0f), tick, 1.25f);
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(tp.x + 15.0f, tp.y + th * 0.5f), 2.8f, tick, 12);
+                                                  ImVec2(tp.x + 7.5f, tp.y + th - 10.0f),
+                                                  fade(tick, opacity), 1.25f);
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(tp.x + 15.0f, tp.y + th * 0.5f), 2.8f,
+                                                    fade(tick, opacity), 12);
         ImGui::TextUnformatted(toast.text.c_str());
         ImGui::End();
         ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
     }
 }
 

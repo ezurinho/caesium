@@ -454,6 +454,10 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_problems();
             draw(3);
             if (!capture(L"-problems")) ++failures;
+            // Toast corner: a success, an info and an error stacked bottom-right.
+            app.preview_toasts();
+            draw(1);
+            if (!capture(L"-toasts")) ++failures;
             // Attach handshake while the core pipe is still being retried: amber
             // strip with the live countdown and the attach toast.
             app.preview_attach_wait(12);

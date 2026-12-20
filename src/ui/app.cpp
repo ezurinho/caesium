@@ -218,7 +218,7 @@ bool App::initialize(HWND window, std::string& error) {
     apply_current_theme();
     refresh_workspace_scripts();
 
-    push("app", "workspace ready; F5 runs, Ctrl+T opens a tab");
+    push("app", "workspace ready; F5 runs, Ctrl+N opens a tab");
     poll_targets();
     if (std::wstring_view(GetCommandLineW()).find(L"--sandbox") != std::wstring_view::npos) {
         attach_sandbox();
@@ -309,6 +309,10 @@ void App::load_state() {
                 opacity && opacity->is_number()) {
                 window_opacity_ = std::clamp(static_cast<float>(opacity->as_number()), 0.55f, 1.0f);
             }
+            if (const auto* overlay = settings->find("overlay_opacity");
+                overlay && overlay->is_number()) {
+                overlay_opacity_ = fx::clamp_overlay_opacity(static_cast<float>(overlay->as_number()));
+            }
         }
     }
 
@@ -357,6 +361,7 @@ void App::save_state() {
     settings.set("format_on_save", json::Value(format_on_save_));
     settings.set("format_indent", json::Value(static_cast<double>(format_indent_width_)));
     settings.set("window_opacity", json::Value(static_cast<double>(window_opacity_)));
+    settings.set("overlay_opacity", json::Value(static_cast<double>(overlay_opacity_)));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -393,9 +398,28 @@ void App::apply_window_opacity() {
     SetLayeredWindowAttributes(window_, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
 }
 
-void App::toast(std::string text, bool error, ULONGLONG ms) {
-    toasts_.push_back(Toast{std::move(text), GetTickCount64() + ms, error});
+void App::toast(std::string text, fx::ToastKind kind, ULONGLONG ms) {
+    const ULONGLONG now = GetTickCount64();
+    toasts_.push_back(Toast{std::move(text), now, now + ms, kind});
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+}
+
+void App::cycle_accent_preset() {
+    accent_preset_ = fx::accent_preset_next(accent_preset_,
+                                            static_cast<int>(accent_presets().size()));
+    apply_current_theme();
+    touch_state();
+    const std::string name = accent_preset_ < 0
+                                 ? "theme default"
+                                 : accent_presets()[static_cast<size_t>(accent_preset_)].name;
+    toast("accent · " + name);
+}
+
+void App::toggle_rgb_cycle() {
+    rgb_cycle_ = !rgb_cycle_;
+    apply_current_theme();
+    touch_state();
+    toast(rgb_cycle_ ? "rgb cycling on" : "rgb cycling off");
 }
 
 void App::set_session_banner(std::string text, bool error) {
@@ -521,7 +545,9 @@ void App::push(std::string level, std::string text) {
         if (toast) {
             Toast entry;
             entry.text = console_.back().text;
-            entry.error = console_.back().level == "error";
+            entry.kind = console_.back().level == "error" ? fx::ToastKind::Error
+                                                          : fx::ToastKind::Info;
+            entry.born = GetTickCount64();
             entry.until = until;
             pending_toasts_.push_back(std::move(entry));
             while (pending_toasts_.size() > 4) pending_toasts_.pop_front();
@@ -709,7 +735,7 @@ void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
         pending_core_error_ = pipe_error_hint(error);
         if (!quiet) {
             set_session_banner("attach failed: " + pending_core_error_, true);
-            toast("attach failed: " + pending_core_error_, true, 3200);
+            toast("attach failed: " + pending_core_error_, fx::ToastKind::Error, 3200);
         }
         {
             std::lock_guard lock(session_mutex_);
@@ -725,7 +751,7 @@ void App::connect_pipe(uint32_t pid, int timeout_ms, bool quiet) {
     }
     pending_core_pid_ = 0;
     clear_session_banner();
-    if (!quiet) toast("attached to pid " + std::to_string(pid), false, 2600);
+    if (!quiet) toast("attached to pid " + std::to_string(pid), fx::ToastKind::Success, 2600);
 
     env_requested_ = false;
     diag_requested_at_ = 0;
@@ -768,7 +794,7 @@ void App::retry_pending_core() {
         pending_core_pid_ = 0;
         attach_status_ = "core pipe timeout";
         set_session_banner("core pipe timeout for pid " + std::to_string(pid), true);
-        toast("core did not open its pipe in 45 s; press attach again or use sandbox", true, 4200);
+        toast("core did not open its pipe in 45 s; press attach again or use sandbox", fx::ToastKind::Error, 4200);
         push("error", "core did not answer for pid " + std::to_string(pid) + " after 45 s - " +
                           pending_core_error_ + "; press attach again or use sandbox");
         return;
@@ -808,7 +834,7 @@ void App::disconnect() {
     pending_core_pid_ = 0;
     clear_session_banner();
     stop_reader();
-    if (was) toast("disconnected", false, 1800);
+    if (was) toast("disconnected", fx::ToastKind::Info, 1800);
     if (!run_queue_.jobs.empty()) queue_clear();
     {
         std::lock_guard lock(session_mutex_);
@@ -1512,6 +1538,7 @@ void App::draw_theme_panel() {
                 theme_index_ = static_cast<int>(i);
                 apply_current_theme();
                 touch_state();
+                toast("theme · " + item.name, fx::ToastKind::Success);
             }
             draw->AddRectFilled(ImVec2(pos.x + 6, pos.y + 7), ImVec2(pos.x + 22, pos.y + 23),
                                 item.color(ThemeField::Accent), 4.0f);
@@ -1551,6 +1578,8 @@ void App::draw_theme_panel() {
                 accent_preset_ = is_default ? -1 : i - 1;
                 apply_current_theme();
                 touch_state();
+                toast(is_default ? "accent · theme default"
+                                 : std::string("accent · ") + preset->name);
             }
             draw->AddRectFilled(pos, ImVec2(pos.x + cell, pos.y + cell), ink, 6.0f);
             draw->AddRectFilled(ImVec2(pos.x + 8, pos.y + 8), ImVec2(pos.x + cell - 8, pos.y + cell - 8),
@@ -1578,6 +1607,7 @@ void App::draw_theme_panel() {
         if (ImGui::Checkbox("rgb cycle", &rgb_cycle_)) {
             apply_current_theme();
             touch_state();
+            toast(rgb_cycle_ ? "rgb cycling on" : "rgb cycling off");
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Cycle the accent colour over time through the whole window");
@@ -1585,6 +1615,7 @@ void App::draw_theme_panel() {
         if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
             apply_current_theme();
             touch_state();
+            toast("settings saved", fx::ToastKind::Success);
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
@@ -1641,6 +1672,11 @@ void App::draw_settings_modal() {
         const auto wrap = [wrap_edge](float needed) {
             if (ImGui::GetItemRectMax().x + needed <= wrap_edge) ImGui::SameLine();
         };
+        // Changing a setting here saves it (debounced) and pops the toast.
+        const auto saved = [this] {
+            touch_state();
+            toast("settings saved", fx::ToastKind::Success);
+        };
         draw_section_label(theme, "appearance");
         const auto& list = themes();
         for (size_t i = 0; i < list.size(); ++i) {
@@ -1653,6 +1689,7 @@ void App::draw_settings_modal() {
                 theme_index_ = static_cast<int>(i);
                 apply_current_theme();
                 touch_state();
+                toast("theme · " + item.name, fx::ToastKind::Success);
             }
             ImGui::PopStyleColor();
             ImGui::PopID();
@@ -1660,20 +1697,32 @@ void App::draw_settings_modal() {
         }
         if (ImGui::Checkbox("reduce motion", &reduce_motion_)) {
             apply_current_theme();
-            touch_state();
+            saved();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hold the RGB accent still and skip the entrance motion");
-        if (ImGui::Checkbox("simple mode", &simple_mode_)) touch_state();
+        if (ImGui::Checkbox("simple mode", &simple_mode_)) saved();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Simple hides the sidebar; Advanced shows the full workspace");
         {
             int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
             ImGui::SetNextItemWidth(180.0f);
             if (ImGui::SliderInt("window opacity", &opacity_pct, 55, 100, "%d%%")) {
                 window_opacity_ = static_cast<float>(opacity_pct) / 100.0f;
-                touch_state();
+                saved();
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Fade the whole window; 100%% is the normal opaque window");
+        }
+        {
+            // Overlay opacity: the alpha of the whole drawn menu (style.Alpha),
+            // independent of the WS_EX_LAYERED window fade above.
+            int overlay_pct = fx::overlay_opacity_percent(overlay_opacity_);
+            ImGui::SetNextItemWidth(180.0f);
+            if (ImGui::SliderInt("overlay opacity", &overlay_pct, 50, 100, "%d%%")) {
+                overlay_opacity_ = fx::overlay_opacity_from_percent(overlay_pct);
+                saved();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Alpha of the whole menu overlay; 100%% is fully opaque");
         }
 
         ImGui::Dummy(ImVec2(0, 4));
@@ -1685,13 +1734,13 @@ void App::draw_settings_modal() {
         if (ImGui::Button("font +", ImVec2(70, 24))) zoom_font(1);
         wrap(84.0f);
         if (ImGui::Button("reset", ImVec2(64, 24))) reset_font();
-        if (ImGui::Checkbox("format on save", &format_on_save_)) touch_state();
+        if (ImGui::Checkbox("format on save", &format_on_save_)) saved();
         wrap(150.0f);
-        if (ImGui::Checkbox("autosave", &autosave_enabled_)) touch_state();
+        if (ImGui::Checkbox("autosave", &autosave_enabled_)) saved();
         wrap(180.0f);
-        if (ImGui::Checkbox("auto-attach", &auto_attach_enabled_)) touch_state();
+        if (ImGui::Checkbox("auto-attach", &auto_attach_enabled_)) saved();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach on its own when Roblox loads a place");
-        if (ImGui::Checkbox("auto-execute", &autoexec_enabled_)) touch_state();
+        if (ImGui::Checkbox("auto-execute", &autoexec_enabled_)) saved();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run %%APPDATA%%\\Caesium\\autoexec scripts when a session attaches");
 
         ImGui::Dummy(ImVec2(0, 4));
@@ -1757,12 +1806,17 @@ void App::draw_settings_modal() {
         if (ImGui::Button("import settings", ImVec2(120, 26))) import_settings();
 
         ImGui::Dummy(ImVec2(0, 4));
-        draw_section_label(theme, "shortcuts");
+        draw_section_label(theme, "info");
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::Text("version %s · dark mode by default", version());
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 2));
         static const char* const kShortcuts[][2] = {
-            {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+T", "new tab"},
+            {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
             {"Ctrl+W", "close tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+F", "find"},
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
-            {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Shift+R", "attach Roblox"},
+            {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
+            {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
             {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"},
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
@@ -1985,7 +2039,7 @@ void App::draw_sidebar() {
                     pending_delete_path_.clear();
                 } else {
                     pending_delete_path_ = copy_path;
-                    toast("right click > delete again to confirm", false, 3200);
+                    toast("right click > delete again to confirm", fx::ToastKind::Info, 3200);
                 }
             }
             if (ImGui::MenuItem("rename...")) {
@@ -2154,7 +2208,7 @@ void App::draw_tab_strip() {
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     ImGui::SetCursorPosY(15);
     if (!compact && ImGui::GetWindowWidth() > 900)
-        ImGui::TextUnformatted("ctrl+t new · ctrl+w close · ctrl+p files");
+        ImGui::TextUnformatted("ctrl+n new · ctrl+w close · ctrl+p files");
     ImGui::PopStyleColor();
 
     ImGui::SetCursorPos(ImVec2(tab_bar_width - controls_width, 8));
@@ -2913,7 +2967,7 @@ void App::replace_all_matches() {
     sync_active_tab();
     touch_state();
     find_status_ = std::to_string(result.count) + " replaced";
-    toasts_.push_back(Toast{find_status_, GetTickCount64() + 2200, false});
+    toast(find_status_, fx::ToastKind::Success);
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
     const std::string param = find_buffer_ + '\x1f' + replace_buffer_ + '\x1f' +
                               (find_match_case_ ? "1" : "0");
@@ -3046,8 +3100,7 @@ void App::toggle_comment_current() {
     editor.SetCursorPosition(end_pos);
     sync_active_tab();
     touch_state();
-    toasts_.push_back(Toast{result.commented ? "commented" : "uncommented", GetTickCount64() + 1600, false});
-    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+    toast(result.commented ? "commented" : "uncommented", fx::ToastKind::Success, 1600);
     record_transform("comment", "toggle comment", {}, before, now_ms() - t0);
 }
 
@@ -3369,11 +3422,11 @@ void App::export_settings() {
     std::string error;
     if (!paths::write_text(paths::join(folder, L"caesium-settings.json"), settings_io::to_json(snapshot), error)) {
         push("error", "settings export failed: " + error);
-        toast("settings export failed", true);
+        toast("settings export failed", fx::ToastKind::Error);
         return;
     }
     push("app", "settings exported · workspace/caesium-settings.json");
-    toast("settings exported");
+    toast("settings exported", fx::ToastKind::Success);
 }
 
 void App::import_settings() {
@@ -3382,14 +3435,14 @@ void App::import_settings() {
     const auto text = paths::read_text(path);
     if (!text) {
         push("error", "settings import failed: workspace/caesium-settings.json not found");
-        toast("settings import failed", true, 3000);
+        toast("settings import failed", fx::ToastKind::Error, 3000);
         return;
     }
     settings_io::Snapshot snapshot;
     std::string error;
     if (!settings_io::from_json(*text, snapshot, error)) {
         push("error", "settings import failed: " + error);
-        toast("settings import failed: " + error, true, 3500);
+        toast("settings import failed: " + error, fx::ToastKind::Error, 3500);
         return;
     }
     theme_index_ = theme_index_for(snapshot.theme, theme_index_);
@@ -3401,7 +3454,7 @@ void App::import_settings() {
     touch_state();
     save_state();
     push("app", "settings imported · workspace/caesium-settings.json");
-    toast("settings imported");
+    toast("settings imported", fx::ToastKind::Success);
 }
 
 void App::apply_typing_helpers(TextEditor& editor, const std::string& before_text,
@@ -3483,9 +3536,7 @@ void App::draw_goto() {
                 } else {
                     editor.SetCursorPosition(TextEditor::Coordinates(line, 0));
                     goto_open_ = false;
-                    toasts_.push_back(
-                        Toast{"line " + std::to_string(line + 1), GetTickCount64() + 1800, false});
-                    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+                    toast("line " + std::to_string(line + 1), fx::ToastKind::Info, 1800);
                 }
             }
         }
@@ -3676,13 +3727,15 @@ void App::preview_search() {
 
 void App::palette_refresh() {
     palette_entries_.clear();
-    palette_entries_.push_back({"new tab", "Ctrl+T", {}, "new"});
+    palette_entries_.push_back({"new tab", "Ctrl+N", {}, "new"});
     palette_entries_.push_back({"open file...", "Ctrl+O", {}, "open"});
     palette_entries_.push_back({"save", "Ctrl+S", {}, "save"});
     palette_entries_.push_back({"save as...", "Ctrl+Alt+S", {}, "save_as"});
     palette_entries_.push_back({"run script", "F5", {}, "run"});
     palette_entries_.push_back({"attach sandbox", "Ctrl+Shift+S", {}, "sandbox"});
-    palette_entries_.push_back({"attach to roblox", "Ctrl+Shift+R", {}, "roblox"});
+    palette_entries_.push_back({"attach to roblox", "Ctrl+Alt+R", {}, "roblox"});
+    palette_entries_.push_back({"cycle accent preset", "Ctrl+T", {}, "cycle_accent"});
+    palette_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", {}, "toggle_rgb"});
     palette_entries_.push_back({"disconnect", "", {}, "disconnect"});
     palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
     palette_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", {}, "find_tabs"});
@@ -3855,6 +3908,8 @@ void App::palette_activate(int match_index) {
         palette_entries_[static_cast<size_t>(palette_matches_[static_cast<size_t>(match_index)])];
     palette_is_open_ = false;
     if (chosen.command == "new") new_tab();
+    else if (chosen.command == "cycle_accent") cycle_accent_preset();
+    else if (chosen.command == "toggle_rgb") toggle_rgb_cycle();
     else if (chosen.command == "open") open_script();
     else if (chosen.command == "save") save_script(false);
     else if (chosen.command == "save_as") save_script(true);
@@ -4240,7 +4295,7 @@ void App::save_current_preset(const std::string& name) {
     preset_name_.clear();
     preset_status_ = "saved · " + presets_.back().name + " (" + std::to_string(presets_.size()) + ")";
     push("app", "preset saved · " + clean);
-    toast("preset saved · " + clean);
+    toast("preset saved · " + clean, fx::ToastKind::Success);
 }
 
 void App::apply_preset(const cae::presets::Preset& preset) {
@@ -4292,11 +4347,11 @@ void App::export_presets() {
     std::string error;
     if (!paths::write_text(file, cae::presets::to_json(presets_), error)) {
         push("error", "export presets failed: " + error);
-        toast("export presets failed", true);
+        toast("export presets failed", fx::ToastKind::Error);
         return;
     }
     push("app", "exported presets · workspace/caesium-presets.json");
-    toast("presets exported");
+    toast("presets exported", fx::ToastKind::Success);
 }
 
 void App::import_presets() {
@@ -4305,20 +4360,20 @@ void App::import_presets() {
     const auto text = paths::read_text(file);
     if (!text) {
         push("error", "import presets: file not found at workspace/caesium-presets.json");
-        toast("presets file not found", true);
+        toast("presets file not found", fx::ToastKind::Error);
         return;
     }
     std::vector<cae::presets::Preset> loaded;
     std::string error;
     if (!cae::presets::from_json(*text, loaded, error)) {
         push("error", "import presets failed: " + error);
-        toast("import presets failed", true);
+        toast("import presets failed", fx::ToastKind::Error);
         return;
     }
     presets_ = std::move(loaded);
     save_presets_file();
     push("app", "imported " + std::to_string(presets_.size()) + " presets");
-    toast("presets imported");
+    toast("presets imported", fx::ToastKind::Success);
 }
 
 void App::enqueue_script(const autoexec::ScriptEntry& script) {
@@ -4339,7 +4394,7 @@ void App::queue_workspace_scripts() {
     if (workspace_scripts_.empty()) refresh_workspace_scripts();
     if (workspace_scripts_.empty()) {
         push("warn", "queue: no workspace scripts found");
-        toast("no workspace scripts", true);
+        toast("no workspace scripts", fx::ToastKind::Error);
         return;
     }
     int added = 0;
@@ -4407,7 +4462,7 @@ void App::queue_finish_notice() {
     const std::string text = "queue finished · " + std::to_string(ok) + " ok · " +
                              std::to_string(failed) + " failed";
     push("app", text);
-    toast(text, failed > 0);
+    toast(text, failed > 0 ? fx::ToastKind::Error : fx::ToastKind::Success);
 }
 
 void App::queue_clear() {
@@ -4477,7 +4532,7 @@ void App::clear_history() {
 bool App::repeat_transform(const cae::txn::Entry& entry) {
     if (!cae::txn::repeatable(entry.op)) return false;
     if (tabs_.active_index() < 0 || tabs_.active_index() >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return false;
     }
     history_status_ = "repeated · " + entry.label;
@@ -4629,7 +4684,7 @@ void App::caseops_current(caseops::Mode mode) {
 void App::open_stats() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return;
     }
     stats_ = docstats::analyze(editor_at(index).GetText());
@@ -4727,7 +4782,7 @@ void App::preview_stats() {
 void App::open_encoding() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return;
     }
     const std::string text = editor_at(index).GetText();
@@ -4749,7 +4804,7 @@ void App::open_encoding() {
 void App::encoding_current(encoding::Action action) {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return;
     }
     TextEditor& editor = editor_at(index);
@@ -4759,7 +4814,7 @@ void App::encoding_current(encoding::Action action) {
     const encoding::Result result = encoding::apply(before_text, action);
     if (!result.ok) {
         encoding_status_ = result.message;
-        toast(result.message, true);
+        toast(result.message, fx::ToastKind::Error);
         return;
     }
     if (!result.changed) {
@@ -4861,7 +4916,7 @@ void App::maybe_autosave() {
     if (!paths::write_text(wide(tab->path), tab->text, error)) {
         last_autosave_try_ = now;
         push("error", "autosave failed: " + error);
-        toast("autosave failed", true);
+        toast("autosave failed", fx::ToastKind::Error);
         return;
     }
     tab->dirty = false;
@@ -4874,12 +4929,12 @@ void App::maybe_autosave() {
 void App::open_replace_preview() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return;
     }
     if (find_buffer_.empty()) {
         find_status_ = "enter text to find";
-        toast("enter text to find", true);
+        toast("enter text to find", fx::ToastKind::Error);
         return;
     }
     const std::string text = editor_at(index).GetText();
@@ -5023,7 +5078,7 @@ void App::retry_queue_entry(const cae::qh::Entry& entry) {
     if (entry.path.empty()) return;
     if (!cae::runqueue::enqueue(run_queue_, entry.name, entry.path)) {
         push("warn", "queue: already listed · " + entry.name);
-        toast("already in the run queue", true);
+        toast("already in the run queue", fx::ToastKind::Error);
         return;
     }
     push("app", "queued · " + entry.name);
@@ -5180,7 +5235,7 @@ void App::preview_queue_history() {
 void App::open_format_preview() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return;
     }
     TextEditor& editor = editor_at(index);
@@ -5223,7 +5278,7 @@ void App::open_format_preview() {
 void App::format_current(bool selection_only) {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
-        toast("no active tab", true);
+        toast("no active tab", fx::ToastKind::Error);
         return;
     }
     TextEditor& editor = editor_at(index);
@@ -5241,7 +5296,7 @@ void App::format_current(bool selection_only) {
     const luau_format::Result result =
         luau_format::format(text, start, end, {format_indent_width_, true});
     if (!result.ok) {
-        toast("format failed", true);
+        toast("format failed", fx::ToastKind::Error);
         return;
     }
     if (!result.changed) {
@@ -5479,12 +5534,12 @@ void App::preview_attach_wait(unsigned seconds) {
         pending_core_at_ = GetTickCount64();
         preview_hold_pending_core_ = true;
         set_session_banner("waiting for core pipe · " + std::to_string(seconds) + " s of 45 s");
-        toast("attached to pid 7040 · waiting for the core", false, 9000);
+        toast("attached to pid 7040 · waiting for the core", fx::ToastKind::Info, 9000);
     } else {
         pending_core_pid_ = 0;
         preview_hold_pending_core_ = true;
         set_session_banner("core pipe timeout for pid 7040", true);
-        toast("core did not open its pipe in 45 s; press attach again or use sandbox", true, 9000);
+        toast("core did not open its pipe in 45 s; press attach again or use sandbox", fx::ToastKind::Error, 9000);
         attach_status_ = "core pipe timeout";
     }
 }
@@ -5822,6 +5877,9 @@ void App::preview_recent_palette() {
 
 void App::frame() {
     if (!state_load_attempted_) load_state();
+    // Overlay opacity: the alpha of everything the menu draws. ImGui multiplies
+    // every colour by style.Alpha, so one write scales the whole overlay.
+    ImGui::GetStyle().Alpha = fx::clamp_overlay_opacity(overlay_opacity_);
     // Keep the Roblox target list live: the player may be opened after the
     // workspace, so a one-time scan at startup would hide it forever.
     poll_targets();
@@ -5889,7 +5947,7 @@ void App::frame() {
             auto_update_latest_ != up.latest) {
             auto_update_latest_ = up.latest;
             push("app", "update v" + up.latest + " found: downloading and verifying automatically");
-            toast("update v" + up.latest + " found \xc2\xb7 downloading now", false, 6000);
+            toast("update v" + up.latest + " found \xc2\xb7 downloading now", fx::ToastKind::Info, 6000);
             updates_.download();
         }
         if (up.phase == UpdateSnapshot::Phase::Ready && !auto_update_applied_ && !connected_.load() &&
@@ -6020,8 +6078,10 @@ void App::frame() {
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Space)) complete_open_at_cursor();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) attach_sandbox();
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) attach_roblox();
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) new_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R)) toggle_rgb_cycle();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_R)) attach_roblox();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) cycle_accent_preset();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) new_tab();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) palette_open();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Tab)) cycle_tab(-1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);
@@ -6110,8 +6170,7 @@ void App::complete_insert() {
     editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
     sync_active_tab();
     touch_state();
-    toasts_.push_back(Toast{"inserted " + item.label, GetTickCount64() + 2200, false});
-    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+    toast("inserted " + item.label);
 }
 
 void App::draw_complete() {
