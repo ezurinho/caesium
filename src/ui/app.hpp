@@ -169,6 +169,36 @@ public:
         word_wrap_ = false;
         toggle_word_wrap();
     }
+    // --render: the active strip tab swapped for an inline rename edit.
+    void preview_tab_rename() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        // The strip clips overflow tabs at narrow sizes, so the capture
+        // renames the first visible tab rather than the active one.
+        const int index = tabs_.count() > 0 ? 0 : -1;
+        if (index >= 0) {
+            rename_tab(index, true);
+            tab_rename_buffer_ = "auto farm.lua ";
+        }
+    }
+    // --render: the hub with its recent history just wiped — the
+    // clear-recents button row and the confirmation toast naming the count.
+    void preview_hub_clear_recent() {
+        format_preview_open_ = false;
+        clear_session_banner();
+        env_open_ = false;
+        diag_open_ = false;
+        log_open_ = false;
+        tab_rename_active_ = false;  // the -renametab capture ran just before
+        preview_hub();
+        toasts_.clear();  // preview_hub seeds the state; this capture shows only the clear
+        hub_clear_recent();
+    }
     // --render: the backup reminder strip over a dirty buffer born well past
     // the threshold, with no autosave snapshot to cover it.
     void preview_backup_remind() {
@@ -335,6 +365,7 @@ private:
     void hub_load_meta();
     void hub_save_meta();
     void hub_toggle_favorite(int index);
+    void hub_clear_recent();
     void draw_toasts();
     void draw_theme_panel();
     void draw_encoding_modal();
@@ -374,6 +405,9 @@ private:
     void close_tab(int index);
     void reopen_closed_tab();
     void duplicate_tab();
+    void rename_tab(int index, bool from_strip);
+    void commit_tab_rename(int index);
+    void cancel_tab_rename();
     void refresh_title_uptime();
     void pin_tab(int index, bool pin);
     void sync_active_tab();
@@ -621,6 +655,13 @@ private:
     unsigned long long close_confirm_seen_ms_ = 0;
     char script_filter_[64] = "";
     std::wstring pending_delete_path_;
+    // Tab rename in place (0.74.0): the strip (or sidebar) label swapped for
+    // an inline edit. Session-only state, never persisted.
+    bool tab_rename_active_ = false;
+    int tab_rename_index_ = -1;
+    bool tab_rename_strip_ = false;  // which surface owns the edit box
+    bool tab_rename_focus_ = false;  // one-shot keyboard focus on open
+    std::string tab_rename_buffer_;
     bool rename_open_ = false;
     bool rename_focus_ = false;
     std::wstring rename_path_;

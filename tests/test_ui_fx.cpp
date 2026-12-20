@@ -28,6 +28,8 @@
 #include "ui/word_wrap.hpp"
 #include "ui/title_uptime.hpp"
 #include "ui/toast_history.hpp"
+#include "ui/tab_rename.hpp"
+#include "ui/hub_clear.hpp"
 #include "ui/word_count.hpp"
 
 using namespace cae::ui::fx;
@@ -1501,4 +1503,56 @@ TEST(word_wrap_settings_round_trip) {
     }
     CHECK(toggled(false));
     CHECK(!toggled(true));
+}
+
+TEST(tab_rename_trims_trailing_spaces) {
+    using namespace cae::ui::rename_tab;
+    CHECK(trimmed("auto farm") == "auto farm");
+    CHECK(trimmed("auto farm  ") == "auto farm");
+    CHECK(trimmed("auto farm\t\t") == "auto farm");
+    CHECK(trimmed("auto farm .lua ") == "auto farm .lua");
+    // Leading spaces are the user's business; only the tail gets trimmed.
+    CHECK(trimmed("  farm") == "  farm");
+}
+
+TEST(tab_rename_empty_candidate_keeps_the_current_name) {
+    using namespace cae::ui::rename_tab;
+    CHECK(applied("farm.lua", "") == "farm.lua");
+    CHECK(applied("farm.lua", "   ") == "farm.lua");
+    CHECK(applied("farm.lua", "\t\t") == "farm.lua");
+    CHECK(!changed("farm.lua", "   "));
+}
+
+TEST(tab_rename_interior_spaces_survive_and_apply_names_the_next_name) {
+    using namespace cae::ui::rename_tab;
+    CHECK(applied("farm.lua", "blade ball farm  ") == "blade ball farm");
+    CHECK(applied("scratch 1", "farm.lua") == "farm.lua");
+    CHECK(changed("scratch 1", "farm.lua "));
+    // A trimmed no-op candidate reads as unchanged so the wiring can skip
+    // the toast and the log entry.
+    CHECK(!changed("farm.lua", "farm.lua "));
+}
+
+TEST(hub_clear_recent_counts_and_wipes) {
+    std::vector<std::string> recent = {"roscripts:r1", "scriptblox:s1", "roscripts:r2"};
+    CHECK(hub_clear_recent(recent) == 3);
+    CHECK(recent.empty());
+    // Wiping again is a no-op that reads zero, not an error.
+    CHECK(hub_clear_recent(recent) == 0);
+}
+
+TEST(hub_clear_recent_leaves_run_counters_alone) {
+    using namespace cae::hub;
+    Entry entry;
+    entry.source = "roscripts";
+    entry.id = "r1";
+    entry.title = "Blade Ball Auto Parry";
+    RunCounts runs;
+    std::vector<std::string> recent;
+    remember_recent(recent, entry);
+    bump_run(runs, entry);
+    CHECK(hub_clear_recent(recent) == 1);
+    CHECK(recent.empty());
+    // The counters are a separate map: the wipe never touches them.
+    CHECK(run_count(runs, entry) == 1);
 }

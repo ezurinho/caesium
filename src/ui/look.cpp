@@ -7,6 +7,7 @@
 // whole frame. No bitmap icons: everything is drawn from primitives.
 #include "ui/app.hpp"
 #include "ui/backup_now.hpp"
+#include "ui/tab_rename.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
@@ -19,6 +20,7 @@
 
 #include <TextEditor.h>
 #include <imgui.h>
+#include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -833,12 +835,33 @@ void App::draw_sidebar() {
             ImGui::PushID(i);
             const ImVec2 pos(org.x + x, org.y + y);
             ImGui::SetCursorScreenPos(pos);
+            // Tab rename in place (0.74.0): the rail twin of the strip edit —
+            // Enter commits, Esc cancels, click-away commits.
+            if (tab_rename_active_ && !tab_rename_strip_ && i == tab_rename_index_) {
+                if (tab_rename_focus_) {
+                    ImGui::SetKeyboardFocusHere();
+                    tab_rename_focus_ = false;
+                }
+                ImGui::SetNextItemWidth(inner);
+                if (ImGui::InputText("##tab-rename-rail", &tab_rename_buffer_,
+                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    commit_tab_rename(i);
+                } else if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                    cancel_tab_rename();
+                } else if (ImGui::IsItemDeactivated()) {
+                    commit_tab_rename(i);
+                }
+                ImGui::PopID();
+                y += row_h;
+                continue;
+            }
             ImGui::InvisibleButton("##rail-tab", ImVec2(inner, row_h));
             const bool hovered = ImGui::IsItemHovered();
             const float e = hover_weight(hovered && !active, reduce_motion_);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) select_tab(i);
             if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
             if (ImGui::BeginPopupContextItem("##tab-menu")) {
+                if (ImGui::MenuItem("rename tab...")) rename_tab(i, false);
                 if (ImGui::MenuItem("close")) close_tab(i);
                 if (tabs_.count() > 1 && ImGui::MenuItem("close other tabs")) {
                     while (tabs_.count() > 1) {
@@ -1172,6 +1195,28 @@ void App::draw_tab_strip() {
         ImGui::PushID(i);
         const ImVec2 pos(org.x + x, org.y + tab_top);
         ImGui::SetCursorScreenPos(pos);
+        // Tab rename in place (0.74.0): the renaming tab renders an inline
+        // edit instead of the usual button + painted label. Enter commits
+        // (an all-whitespace candidate keeps the old name), Esc cancels, a
+        // click away commits like the modals do.
+        if (tab_rename_active_ && tab_rename_strip_ && i == tab_rename_index_) {
+            if (tab_rename_focus_) {
+                ImGui::SetKeyboardFocusHere();
+                tab_rename_focus_ = false;
+            }
+            ImGui::SetNextItemWidth(tab_width);
+            if (ImGui::InputText("##tab-rename", &tab_rename_buffer_,
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+                commit_tab_rename(i);
+            } else if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                cancel_tab_rename();
+            } else if (ImGui::IsItemDeactivated()) {
+                commit_tab_rename(i);
+            }
+            ImGui::PopID();
+            x += tab_width + 4.0f;
+            continue;
+        }
         ImGui::InvisibleButton("##tab", ImVec2(tab_width, tab_h));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
@@ -1184,6 +1229,7 @@ void App::draw_tab_strip() {
         }
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
+            if (ImGui::MenuItem("rename tab...")) rename_tab(i, true);
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }

@@ -1,3 +1,9 @@
+## 0.74.0 - 2026-12-20
+
+- **Tab rename in place.** A `rename tab...` entry in both tab context menus swaps the label for an inline edit — Enter commits, Esc cancels, click-away commits. A candidate trimmed to empty keeps the old name; trailing spaces are trimmed, interior spaces survive (`rename_tab::trimmed` / `applied` / `changed` in `src/ui/tab_rename.hpp`). A success toast names the new title. Trim, empty-keeps-old and no-op tests.
+- **Hub "clear recents".** A `clear recent` button next to the hub search wipes the recently-run history (run counters stay) with a confirmation toast naming the removed count; an empty history is a no-op notice (`fx::hub_clear_recent` in `src/ui/hub_clear.hpp`). Count-and-wipe and counters-stay tests.
+- Version bumped to 0.74.0 everywhere; all renders regenerated at six sizes with the new version, a new `-renametab` capture and a new `-clearrecent` capture.
+
 ## 0.73.0 - 2026-12-20
 
 - **Duplicate tab.** `Ctrl+Shift+D` clones the active tab: content (unsaved edits included), name gaining a " (copy)" suffix, path, pin state and bookmarks, inserted right after the original and activated. Pure clone helpers `dup::duplicated_name` / `clone_tab` / `duplicate_insert_index` in `src/ui/tab_duplicate.hpp`; wiring in `App::duplicate_tab`, the chord, a `duplicate tab` palette command and both tab context menus. A success toast names the clone. Clone, independence and insert-index tests.

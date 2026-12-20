@@ -550,6 +550,17 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_close_confirm();
             draw(3);
             if (!capture(L"-close")) ++failures;
+            // Tab rename in place: the active strip tab swapped for an
+            // inline edit (the candidate carries trailing spaces to trim).
+            app.preview_tab_rename();
+            draw(3);
+            if (!capture(L"-renametab")) ++failures;
+            // Hub clear recents: the button next to the search and the
+            // confirmation toast naming the removed count. Runs last of the
+            // pair so the open hub never leaks into an earlier capture.
+            app.preview_hub_clear_recent();
+            draw(3);
+            if (!capture(L"-clearrecent")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

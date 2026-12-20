@@ -35,7 +35,9 @@
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/tab_duplicate.hpp"
+#include "ui/tab_rename.hpp"
 #include "ui/word_wrap.hpp"
+#include "ui/hub_clear.hpp"
 #include "ui/font_zoom.hpp"
 #include "ui/hub_search.hpp"
 #include "ui/hub_sort.hpp"
@@ -1259,6 +1261,33 @@ void App::toggle_word_wrap() {
     log_action("app", word_wrap_ ? "word wrap on" : "word wrap off");
     toast(word_wrap_ ? "word wrap on" : "word wrap off", fx::ToastKind::Success);
 }
+
+// Tab rename in place: the context menu swaps the label for an inline edit;
+// committing trims the trailing spaces and an all-whitespace candidate keeps
+// the old name. Session-only, nothing on disk.
+void App::rename_tab(int index, bool from_strip) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
+    tab_rename_index_ = index;
+    tab_rename_strip_ = from_strip;
+    tab_rename_buffer_ = tabs_.items()[static_cast<size_t>(index)].name;
+    tab_rename_active_ = true;
+    tab_rename_focus_ = true;
+}
+
+void App::commit_tab_rename(int index) {
+    tab_rename_active_ = false;
+    if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    const std::string next = rename_tab::applied(tab.name, tab_rename_buffer_);
+    if (next == tab.name) return;  // empty candidate or trimmed no-op
+    tab.name = next;
+    if (index == tabs_.active_index()) last_tab_hint_ = next;
+    touch_state();
+    log_action("app", "renamed tab to " + next);
+    toast("renamed tab to " + next, fx::ToastKind::Success);
+}
+
+void App::cancel_tab_rename() { tab_rename_active_ = false; }
 
 void App::update_tab_name(EditorTab& tab, const std::wstring& path) {
     tab.path = utf8(path);
@@ -6379,7 +6408,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.73.0";
+        diag_snapshot_.version = "0.74.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -7716,6 +7745,21 @@ void App::hub_toggle_favorite(int index) {
     hub_save_meta();
 }
 
+// Hub "clear recents" (0.74.0): wipes the recently-run history; the
+// per-listing run counters stay. The confirmation toast names the removed
+// count.
+void App::hub_clear_recent() {
+    const int removed = fx::hub_clear_recent(hub_recent_);
+    if (removed == 0) {
+        hub_notice_ = "no recent runs to clear";
+        return;
+    }
+    hub_save_meta();
+    if (hub_row_sel_ >= removed) hub_row_sel_ = -1;
+    log_action("app", "cleared " + std::to_string(removed) + " recent runs");
+    toast("cleared " + std::to_string(removed) + " recent runs", fx::ToastKind::Success);
+}
+
 void App::hub_export() {
     const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
     const std::wstring folder = paths::join(root, L"workspace");
@@ -8072,7 +8116,9 @@ void App::draw_hub_modal() {
             ImGui::SetKeyboardFocusHere();
             hub_focus_ = false;
         }
-        ImGui::SetNextItemWidth(-200.0f);
+        // Room for the fetch buttons and the 0.74.0 clear-recents button on
+        // the same row (70 + 84 + 92 plus the spacing), floor 120.
+        ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 270.0f));
         if (ImGui::InputTextWithHint("##hub-query", "search scripts (e.g. blox fruits)", &hub_query_,
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
             hub_fetch(hub_query_, hub_query_.empty());
@@ -8087,6 +8133,11 @@ void App::draw_hub_modal() {
             hub_query_.clear();
             hub_fetch(std::string(), true);
         }
+        // Clear recents (0.74.0): wipes the recently-run history; the run
+        // counters stay. The toast names the removed count.
+        ImGui::SameLine();
+        if (ImGui::Button("clear recent", ImVec2(92, 0))) hub_clear_recent();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("wipe the recently-run history (run counters stay)");
         ImGui::Checkbox("Keyless only", &hub_keyless_);
         ImGui::SameLine();
         ImGui::TextDisabled("%s", hub_loading_ ? "loading..." : hub_status_.c_str());
