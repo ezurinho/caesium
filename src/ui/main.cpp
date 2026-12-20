@@ -133,6 +133,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     case WM_SYSCOMMAND:
         if ((wparam & 0xfff0) == SC_KEYMENU) return 0;
         break;
+    case WM_CLOSE:
+        // Close safeguard: unsaved edits raise the confirm strip instead of
+        // dying; within the five-minute grace (or clean buffers) it closes.
+        if (g_app && g_app->should_confirm_close()) {
+            g_app->show_close_confirm();
+            return 0;
+        }
+        DestroyWindow(window);
+        return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -517,6 +526,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_backup_remind();
             draw(3);
             if (!capture(L"-backup")) ++failures;
+            // Close safeguard: the confirm strip behind the window X while a
+            // buffer is dirty.
+            app.preview_close_confirm();
+            draw(3);
+            if (!capture(L"-close")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

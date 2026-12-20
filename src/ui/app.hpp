@@ -75,6 +75,9 @@ public:
     void queue_drop(std::wstring path);
 
     bool wants_quit() const { return quit_; }
+    // Close safeguard: counted from the tab model, asked at the window proc.
+    bool should_confirm_close();
+    void show_close_confirm();
 
     // Used by --render so image capture never reads or writes the user's
     // %APPDATA%\Caesium state, and can show the rgb theme without saving it.
@@ -136,6 +139,17 @@ public:
             tab->dirty = true;
             tab->dirty_since_ms = GetTickCount64() - 60ull * 1000ull * 31ull;
         }
+    }
+    // --render: the close-confirm strip over a dirty buffer born well past
+    // the threshold, as if the X had just been clicked.
+    void preview_close_confirm() {
+        tips_open_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        sync_active_tab();
+        if (EditorTab* tab = active_tab(); tab) tab->dirty = true;
+        show_close_confirm();
     }
     // --render: the degraded-core banner with the init error the diagnostics
     // reported, and the settings modal filtered by the search field.
@@ -244,6 +258,7 @@ private:
     void draw_workspace();
     void draw_tab_strip();
     void draw_backup_remind();
+    void draw_close_confirm();
     void draw_editor();
     void draw_console();
     void draw_status_bar();
@@ -519,6 +534,11 @@ private:
     // been dirty for a while with no durable snapshot. Session-dismissed.
     bool backup_remind_dismissed_ = false;
     bool backup_remind_active_ = false;
+    // Close safeguard: the confirm strip behind the window X while any buffer
+    // is dirty. Confirming starts a five-minute grace window (session-only,
+    // never persisted); within it a second close just closes.
+    bool close_confirm_active_ = false;
+    unsigned long long close_confirm_seen_ms_ = 0;
     char script_filter_[64] = "";
     std::wstring pending_delete_path_;
     bool rename_open_ = false;

@@ -1,3 +1,9 @@
+## 0.65.0 - 2026-12-20
+
+- **Close safeguard for unsaved edits.** With unsaved edits in at least one buffer, clicking the window close affordance (the title bar X, `Alt+F4`) shows a one-time confirm strip (`N unsaved edits — leave anyway?`, with `stay` and `leave anyway`) instead of losing them. Confirming starts a five-minute grace window: a quick double-close still closes, and after the grace the strip asks again. Clean buffers close without asking. The decision logic (`should_confirm_close`, `close_confirm_text` in `src/ui/close_guard.hpp`) is pure with test-ui coverage; the hook is a `WM_CLOSE` check in the window proc that raises the strip and lets the five-minute grace through.
+- **Auto-tab switcher locked in with tests.** `Ctrl+Tab` cycles to the next open tab and `Ctrl+Shift+Tab` to the previous, wrapping at both ends, through the pure `next tab index` helper (`cycle_index` in `src/common/nav.cpp`); the edge tests for wrap, a single tab, two tabs and the shift direction are all in test-common.
+- Version bumped to 0.65.0 everywhere; renders regenerated at all six sizes with a new `-close` capture.
+
 ## 0.64.0 - 2026-12-20
 
 - **Word count in the status bar.** A live muted `N words · M chars` segment for the active buffer, next to the cursor readout — words are whitespace-separated runs, the character count excludes the trailing newline (a UTF-8 multibyte character counts once), and an empty buffer draws no segment at all. The counter is allocation-free and walks the same text the status bar already reads. Pure logic (`count_words`, `count_chars`, `word_count_segment` in `src/ui/word_count.hpp`) with test-ui coverage.

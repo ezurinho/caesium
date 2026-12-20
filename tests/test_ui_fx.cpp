@@ -15,6 +15,7 @@
 #include "ui/tab_pins.hpp"
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
+#include "ui/close_guard.hpp"
 #include "ui/word_count.hpp"
 
 using namespace cae::ui::fx;
@@ -306,7 +307,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.64.0";
+    healthy.version = "0.65.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -316,7 +317,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.64.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.65.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -827,4 +828,33 @@ TEST(word_count_segment_wording_singular_and_plural) {
     CHECK(word_count_segment("hi") == "1 word · 2 chars");
     // Only characters (a lone line ending aside): the zero reads honestly.
     CHECK(word_count_segment("   ") == "0 words · 3 chars");
+}
+
+// --- 0.65.0: close safeguard (ui/close_guard.hpp) ----------------------------
+
+TEST(close_confirm_tracks_dirty_buffers) {
+    const unsigned long long now = 1'000'000;
+    // Clean buffers skip the strip entirely: the close just closes.
+    CHECK(should_confirm_close(0, now, 0) == false);
+    CHECK(should_confirm_close(0, now, now - kCloseGraceMs) == false);
+    CHECK(close_confirm_text(0).empty());
+    // Any dirty buffer asks once.
+    CHECK(should_confirm_close(1, now, 0) == true);
+    CHECK(should_confirm_close(3, now, 0) == true);
+}
+
+TEST(close_confirm_grace_window) {
+    const unsigned long long confirmed = 1'000'000;
+    // Inside the five-minute grace a second close goes straight through.
+    CHECK(should_confirm_close(1, confirmed + 1, confirmed) == false);
+    CHECK(should_confirm_close(2, confirmed + kCloseGraceMs - 1, confirmed) == false);
+    // A tick before the window never reads as elapsed (wrap guard).
+    CHECK(should_confirm_close(1, confirmed, confirmed) == false);
+    // Past the grace the strip asks again.
+    CHECK(should_confirm_close(1, confirmed + kCloseGraceMs, confirmed) == true);
+}
+
+TEST(close_confirm_text_singular_and_plural) {
+    CHECK(close_confirm_text(1) == "1 unsaved edit \xe2\x80\x94 leave anyway?");
+    CHECK(close_confirm_text(3) == "3 unsaved edits \xe2\x80\x94 leave anyway?");
 }

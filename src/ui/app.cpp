@@ -30,6 +30,7 @@
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
 #include "ui/backup_remind.hpp"
+#include "ui/close_guard.hpp"
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/font_zoom.hpp"
@@ -2557,11 +2558,66 @@ void App::draw_backup_remind() {
     ImGui::Spacing();
 }
 
+// The confirm strip behind the window X: asks when any buffer is dirty and
+// the five-minute grace from the last confirmation has elapsed (or no
+// confirmation yet this session).
+bool App::should_confirm_close() {
+    int dirty = 0;
+    for (const EditorTab& tab : tabs_.items()) {
+        if (tab.dirty) ++dirty;
+    }
+    return fx::should_confirm_close(dirty, GetTickCount64(), close_confirm_seen_ms_);
+}
+
+// The window X route: raise the strip and stamp the grace window from now,
+// so a quick double-close (confirm, then click again) still closes.
+void App::show_close_confirm() {
+    close_confirm_active_ = true;
+    close_confirm_seen_ms_ = GetTickCount64();
+}
+
+// The confirm strip behind the window X: counts dirty buffers straight off
+// the tab model so the wording matches what would actually be lost.
+void App::draw_close_confirm() {
+    if (!close_confirm_active_) return;
+    int dirty = 0;
+    for (const EditorTab& tab : tabs_.items()) {
+        if (tab.dirty) ++dirty;
+    }
+    if (dirty == 0) {
+        close_confirm_active_ = false;
+        return;
+    }
+    const Theme& theme = active_theme_;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
+    if (ImGui::BeginChild("##close-confirm", ImVec2(0, 26), false,
+                          ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::SetCursorPosY(6);
+        ImGui::TextUnformatted(fx::close_confirm_text(dirty).c_str());
+        ImGui::PopStyleColor();
+        ImGui::SameLine(ImGui::GetWindowWidth() - 176.0f);
+        if (ImGui::SmallButton("stay")) {
+            close_confirm_active_ = false;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("leave anyway")) {
+            close_confirm_active_ = false;
+            push("app", "closing with unsaved edits");
+            quit_ = true;
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+}
+
 void App::draw_editor() {
     const Theme& theme = active_theme_;
     sync_active_tab();
     maybe_autosave();
     draw_backup_remind();
+    draw_close_confirm();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Background));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
@@ -6164,7 +6220,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.64.0";
+        diag_snapshot_.version = "0.65.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

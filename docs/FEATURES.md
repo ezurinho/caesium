@@ -28,6 +28,12 @@ number is unknown it says unknown. The honest limits of the attach path live in
   an error toast and never applies.
 - First-run tips (0.61.0): a three-tips strip (Ctrl+P, Ctrl+K, Ctrl+Alt+T) on
   the very first run, dismissed for good by a `tips_seen.txt` marker.
+- Close safeguard (0.65.0): with unsaved edits in at least one buffer, the
+  window close affordance raises a one-time `N unsaved edits — leave anyway?`
+  confirm strip (stay / leave anyway) instead of losing them; confirming
+  starts a five-minute grace window so a quick double-close still closes,
+  and clean buffers close without asking; pure logic in
+  `src/ui/close_guard.hpp`.
 - Word count (0.64.0): a live muted "N words · M chars" status-bar segment
   for the active buffer — whitespace-separated runs, trailing newline
   excluded, nothing drawn on an empty buffer; pure counter in

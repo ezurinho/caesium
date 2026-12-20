@@ -554,6 +554,11 @@ TEST(cycle_index_wraps_and_handles_empty) {
     CHECK(cae::nav::cycle_index(-1, 3, 1) == 1);
     CHECK(cae::nav::cycle_index(9, 3, 1) == 1);
     CHECK(cae::nav::cycle_index(0, 1, 1) == 0);
+    // Shift direction on a single tab and a pair: both wrap, both ways.
+    CHECK(cae::nav::cycle_index(0, 1, -1) == 0);
+    CHECK(cae::nav::cycle_index(1, 2, -1) == 0);
+    CHECK(cae::nav::cycle_index(0, 2, -1) == 1);
+    CHECK(cae::nav::cycle_index(0, 2, 1) == 1);
     CHECK(cae::nav::cycle_index(0, 0, 1) == -1);
     CHECK(cae::nav::cycle_index(0, -2, 1) == -1);
 }
