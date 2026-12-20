@@ -21,6 +21,8 @@
 #include "inject/inject.hpp"
 #include "ui/action_log.hpp"
 #include "ui/command_palette.hpp"
+#include "ui/palette_recents.hpp"
+#include "ui/toast_copy.hpp"
 #include "ui/log_filter.hpp"
 #include "ui/diagnostics.hpp"
 #include "ui/first_run.hpp"
@@ -327,6 +329,26 @@ public:
         toasts_.push_back(Toast{"accent · violet", now, now + 8000, fx::ToastKind::Info});
         toasts_.push_back(Toast{"core pipe timeout", now, now + 8000, fx::ToastKind::Error});
     }
+    // --render: the click-to-copy toast — the top toast freshly clicked, its
+    // "copied" tick still alive next to the text.
+    void preview_toast_copy() {
+        preview_toasts();
+        toasts_.back().copied_at = GetTickCount64() - 150;
+    }
+    // --render: the Ctrl+K command palette with its recents section — the
+    // last executed commands on top, newest first, under the muted header.
+    void preview_command_recent() {
+        palette_is_open_ = false;
+        complete_open_ = false;
+        find_open_ = false;
+        goto_open_ = false;
+        palette_recents_.clear();
+        palette_recents_.push_back({"cycle theme", "Ctrl+Alt+T", "cycle_theme"});
+        palette_recents_.push_back({"open diagnostics...", "core pid, uptime, init state, pipe", "open_diag"});
+        palette_recents_.push_back({"toggle word wrap", "Ctrl+Alt+W", "toggle_word_wrap"});
+        command_open();
+        command_focus_ = false;
+    }
     void preview_hub();
     void preview_explorer();
     void preview_problems();
@@ -472,6 +494,9 @@ private:
         ULONGLONG born = 0;
         ULONGLONG until = 0;
         fx::ToastKind kind = fx::ToastKind::Info;
+        // Click-to-copy (0.75.0): 0 until the toast was clicked, then the
+        // GetTickCount64 stamp that keeps the "copied" tick alive for a beat.
+        ULONGLONG copied_at = 0;
     };
 
     // The pipe reader runs on its own thread and must never touch widgets or
@@ -786,6 +811,13 @@ private:
     bool command_focus_ = false;
     int command_selected_ = 0;
     std::string command_query_;
+    // Command palette recents (0.75.0): the last 5 executed commands, newest
+    // first, persisted in settings.json and re-prepended on every refresh so
+    // the Ctrl+K list opens with a "recent" section on top. The row count is
+    // the slice of the shown list the section header covers.
+    std::vector<fx::RecentCommand> palette_recents_;
+    int command_recent_count_ = 0;
+    void command_record_recent(const fx::CommandEntry& entry);
 
     // Files dropped on the window, queued from the window procedure.
     std::vector<std::wstring> pending_drops_;

@@ -31,6 +31,8 @@
 #include "ui/tab_rename.hpp"
 #include "ui/hub_clear.hpp"
 #include "ui/word_count.hpp"
+#include "ui/palette_recents.hpp"
+#include "ui/toast_copy.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -1555,4 +1557,152 @@ TEST(hub_clear_recent_leaves_run_counters_alone) {
     CHECK(recent.empty());
     // The counters are a separate map: the wipe never touches them.
     CHECK(run_count(runs, entry) == 1);
+}
+
+// --- 0.75.0: command palette recents (ui/palette_recents.hpp) ---------------
+
+TEST(palette_recents_push_orders_and_dedupes) {
+    using namespace cae::ui::fx;
+    std::vector<RecentCommand> recents;
+    recents = palette_recents_push(recents, {"a", "", "cycle_theme"});
+    recents = palette_recents_push(recents, {"b", "", "open_diag"});
+    recents = palette_recents_push(recents, {"c", "", "toggle_word_wrap"});
+    CHECK(recents.size() == 3);
+    CHECK(recents.front().command == "toggle_word_wrap");
+    CHECK(recents.back().command == "cycle_theme");
+    // Re-running a command moves it to the front instead of duplicating it.
+    recents = palette_recents_push(recents, {"a again", "", "cycle_theme"});
+    CHECK(recents.size() == 3);
+    CHECK(recents.front().command == "cycle_theme");
+    CHECK(recents.front().label == "a again");
+    // An empty command id never enters: nothing to dispatch on, nothing to
+    // dedupe against.
+    recents = palette_recents_push(recents, {"ghost", "", ""});
+    CHECK(recents.size() == 3);
+}
+
+TEST(palette_recents_cap_drops_the_oldest) {
+    using namespace cae::ui::fx;
+    std::vector<RecentCommand> recents;
+    for (int i = 0; i < 8; ++i) {
+        recents = palette_recents_push(std::move(recents),
+                                       {"cmd " + std::to_string(i), "", "c" + std::to_string(i)});
+    }
+    CHECK(recents.size() == kPaletteRecentsMax);
+    CHECK(recents.front().command == "c7");
+    CHECK(recents.back().command == "c3");  // c0..c2 fell off the back
+}
+
+TEST(palette_recents_settings_round_trip) {
+    using namespace cae::ui::fx;
+    std::vector<RecentCommand> recents;
+    recents = palette_recents_push(recents, {"cycle theme", "Ctrl+Alt+T", "cycle_theme"});
+    recents = palette_recents_push(recents, {"open diagnostics...", "diag", "open_diag"});
+    const cae::json::Value stored = palette_recents_to_settings(recents);
+    // Read back from a dumped document: the exact list, newest first.
+    std::string error;
+    const auto parsed = cae::json::parse(cae::json::dump(stored), error);
+    CHECK(static_cast<bool>(parsed));
+    const std::vector<RecentCommand> loaded = palette_recents_from_settings(&*parsed);
+    CHECK(loaded.size() == 2);
+    CHECK(loaded.front().command == "open_diag");
+    CHECK(loaded.front().label == "open diagnostics...");
+    CHECK(loaded.front().detail == "diag");
+    CHECK(loaded.back().command == "cycle_theme");
+}
+
+TEST(palette_recents_loader_refuses_junk) {
+    using namespace cae::ui::fx;
+    // Missing, wrong-typed and empty inputs all come back empty.
+    CHECK(palette_recents_from_settings(nullptr).empty());
+    const cae::json::Value object = cae::json::Value::object();
+    CHECK(palette_recents_from_settings(&object).empty());
+    const cae::json::Value number = cae::json::Value(3.0);
+    CHECK(palette_recents_from_settings(&number).empty());
+    // Junk rows are skipped, kept rows survive in order, and the cap holds
+    // for a hand-edited file smuggling a bigger ring.
+    cae::json::Value rows = cae::json::Value::array();
+    cae::json::Value junk = cae::json::Value::object();
+    junk.set("label", cae::json::Value("no command"));
+    rows.push_back(junk);
+    rows.push_back(cae::json::Value("a bare string"));
+    for (int i = 0; i < 7; ++i) {
+        cae::json::Value item = cae::json::Value::object();
+        item.set("label", cae::json::Value("cmd " + std::to_string(i)));
+        item.set("detail", cae::json::Value("d" + std::to_string(i)));
+        item.set("command", cae::json::Value("c" + std::to_string(i)));
+        rows.push_back(std::move(item));
+    }
+    // Junk rows are skipped, kept rows survive in stored order, and the cap
+    // holds for a hand-edited file smuggling a bigger ring: the first five
+    // kept rows win, exactly what a newest-first file means.
+    const std::vector<RecentCommand> loaded = palette_recents_from_settings(&rows);
+    CHECK(loaded.size() == kPaletteRecentsMax);
+    CHECK(loaded.front().command == "c0");
+    CHECK(loaded.back().command == "c4");
+    CHECK(loaded.front().detail == "d0");
+    // detail is optional: an absent one reads back empty.
+    cae::json::Value bare = cae::json::Value::array();
+    cae::json::Value item = cae::json::Value::object();
+    item.set("label", cae::json::Value("cycle theme"));
+    item.set("command", cae::json::Value("cycle_theme"));
+    bare.push_back(std::move(item));
+    const std::vector<RecentCommand> no_detail = palette_recents_from_settings(&bare);
+    CHECK(no_detail.size() == 1);
+    CHECK(no_detail.front().detail.empty());
+}
+
+// --- 0.75.0: click-to-copy toast (ui/toast_copy.hpp) ------------------------
+
+TEST(toast_rect_contains_in_and_out_of_bounds) {
+    using namespace cae::ui::fx;
+    const ToastRect rect{100.0f, 50.0f, 200.0f, 36.0f};
+    CHECK(toast_rect_contains(rect, 100.0f, 50.0f));
+    CHECK(toast_rect_contains(rect, 299.0f, 85.0f));
+    CHECK(toast_rect_contains(rect, 200.0f, 68.0f));
+    // Every edge just outside misses.
+    CHECK(!toast_rect_contains(rect, 99.5f, 68.0f));
+    CHECK(!toast_rect_contains(rect, 300.0f, 68.0f));
+    CHECK(!toast_rect_contains(rect, 200.0f, 49.0f));
+    CHECK(!toast_rect_contains(rect, 200.0f, 86.0f));
+    // A degenerate rect never contains anything.
+    const ToastRect empty{100.0f, 50.0f, 0.0f, 36.0f};
+    CHECK(!toast_rect_contains(empty, 100.0f, 50.0f));
+}
+
+TEST(toast_hit_index_picks_the_topmost_and_misses_cleanly) {
+    using namespace cae::ui::fx;
+    // Draw order: index 0 stacked at the bottom, later ones above it.
+    const std::vector<ToastRect> rects = {{0.0f, 800.0f, 150.0f, 30.0f},
+                                          {0.0f, 754.0f, 150.0f, 30.0f},
+                                          {0.0f, 708.0f, 150.0f, 30.0f}};
+    CHECK(toast_hit_index(rects, 75.0f, 820.0f) == 0);
+    CHECK(toast_hit_index(rects, 75.0f, 720.0f) == 2);
+    // The 16 px gap between the stacked rects is a clean miss.
+    CHECK(toast_hit_index(rects, 75.0f, 745.0f) == -1);
+    // Outside every rect, and an empty list: no hit.
+    CHECK(toast_hit_index(rects, 400.0f, 720.0f) == -1);
+    CHECK(toast_hit_index({}, 75.0f, 820.0f) == -1);
+    // When two toasts do overlap (a tall toast drawn over a shorter one),
+    // the last drawn — the topmost — wins the shared point.
+    const std::vector<ToastRect> overlapped = {{0.0f, 0.0f, 100.0f, 100.0f},
+                                               {0.0f, 50.0f, 100.0f, 100.0f}};
+    CHECK(toast_hit_index(overlapped, 50.0f, 60.0f) == 1);
+    CHECK(toast_hit_index(overlapped, 50.0f, 40.0f) == 0);
+}
+
+TEST(toast_copy_tick_window) {
+    using namespace cae::ui::fx;
+    // Never-clicked toasts (copied_at 0) never show the tick.
+    CHECK(!toast_copy_tick_visible(0, 999999));
+    CHECK(toast_copy_tick_visible(1000, 1000));
+    CHECK(toast_copy_tick_visible(1000, 1000 + kToastCopyTickMs - 1));
+    // The hold window closes at the deadline.
+    CHECK(!toast_copy_tick_visible(1000, 1000 + kToastCopyTickMs));
+    CHECK(!toast_copy_tick_visible(1000, 1000 + kToastCopyTickMs + 5000));
+    // A stamp from the future is junk, not a stuck tick.
+    CHECK(!toast_copy_tick_visible(5000, 1000));
+    // A custom hold scales the window the same way.
+    CHECK(toast_copy_tick_visible(1000, 1500, 750));
+    CHECK(!toast_copy_tick_visible(1000, 1751, 750));
 }

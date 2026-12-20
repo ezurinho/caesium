@@ -389,6 +389,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_command_palette();
             draw(3);
             if (!capture(L"-commands")) ++failures;
+            // Ctrl+K with a recents section: the last executed commands on
+            // top under the muted header, newest first.
+            app.preview_command_recent();
+            draw(3);
+            if (!capture(L"-cmdrecent")) ++failures;
             app.preview_save_output();
             draw(3);
             if (!capture(L"-saved")) ++failures;
@@ -481,6 +486,13 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_toasts();
             draw(1);
             if (!capture(L"-toasts")) ++failures;
+            // Click-to-copy: the top toast freshly clicked, its "copied"
+            // tick still alive next to the text.
+            app.preview_toast_copy();
+            // Two frames: AlwaysAutoResize grows the toast around the
+            // "copied" tick on the frame after it first appears.
+            draw(2);
+            if (!capture(L"-toastcopy")) ++failures;
             // Attach handshake while the core pipe is still being retried: amber
             // strip with the live countdown and the attach toast.
             app.preview_attach_wait(12);

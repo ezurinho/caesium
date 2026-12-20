@@ -11,6 +11,7 @@
 #include "ui/focus_mode.hpp"
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
+#include "ui/toast_copy.hpp"
 #include "ui/word_count.hpp"
 
 #include "common/color.hpp"
@@ -1958,7 +1959,7 @@ void App::draw_toasts() {
     const ImVec2 base(viewport->WorkPos.x + viewport->WorkSize.x - 24.0f,
                       viewport->WorkPos.y + viewport->WorkSize.y - 42.0f);
     for (size_t i = 0; i < toasts_.size(); ++i) {
-        const Toast& toast = toasts_[toasts_.size() - 1 - i];
+        Toast& toast = toasts_[toasts_.size() - 1 - i];
         // Fade the final 350 ms away (opacity only, no transform, skipped when
         // reduce motion is on): the toast sits still while it disappears.
         const float opacity = fx::toast_opacity(
@@ -1980,9 +1981,11 @@ void App::draw_toasts() {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text, opacity));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28, 11));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+        // Click-to-copy (0.75.0): the toast takes the mouse now, so a click
+        // copies the text instead of falling through to the editor behind it.
         ImGui::Begin("##toast", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
         const ImVec2 tp = ImGui::GetWindowPos();
         const float th = ImGui::GetWindowHeight();
@@ -1992,6 +1995,34 @@ void App::draw_toasts() {
         ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(tp.x + 15.0f, tp.y + th * 0.5f), 2.8f,
                                                     fade(tick, opacity), 12);
         ImGui::TextUnformatted(toast.text.c_str());
+        // The "copied" tick (0.75.0): a small check plus the word, success
+        // tinted, for the hold window after the click. A plain show/hide —
+        // reduced motion changes nothing, there is no animation to skip.
+        if (fx::toast_copy_tick_visible(toast.copied_at, now)) {
+            ImGui::SameLine(0.0f, 10.0f);
+            const ImVec2 cp = ImGui::GetCursorScreenPos();
+            ImDrawList* list = ImGui::GetWindowDrawList();
+            const ImU32 ink = fade(theme.color(ThemeField::Success), opacity);
+            list->AddLine(ImVec2(cp.x + 1.0f, cp.y + 9.0f), ImVec2(cp.x + 4.0f, cp.y + 12.0f), ink,
+                          1.6f);
+            list->AddLine(ImVec2(cp.x + 4.0f, cp.y + 12.0f), ImVec2(cp.x + 10.0f, cp.y + 3.0f), ink,
+                          1.6f);
+            ImGui::Dummy(ImVec2(12.0f, 0.0f));
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::TextUnformatted("copied");
+        }
+        // Hit test through the pure helper (ui/toast_copy.hpp): in-bounds
+        // shows the hand cursor and a click copies, out never does.
+        const fx::ToastRect rect{tp.x, tp.y, ImGui::GetWindowWidth(), th};
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        if (fx::toast_rect_contains(rect, mouse.x, mouse.y)) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsMouseClicked(0)) {
+                ImGui::SetClipboardText(toast.text.c_str());
+                toast.copied_at = now;
+                log_action("app", "toast copied to the clipboard");
+            }
+        }
         ImGui::End();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);

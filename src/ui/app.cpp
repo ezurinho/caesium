@@ -347,6 +347,9 @@ void App::load_state() {
                 last_tab && last_tab->is_number()) {
                 last_tab_ = static_cast<int>(last_tab->as_number());
             }
+            // Command palette recents (0.75.0): newest first, deduped and
+            // capped by the loader; junk keys and rows are skipped.
+            palette_recents_ = fx::palette_recents_from_settings(settings->find(fx::kPaletteRecentsKey));
         }
     }
 
@@ -409,6 +412,7 @@ void App::save_state() {
     settings.set("window_opacity", json::Value(static_cast<double>(window_opacity_)));
     settings.set("overlay_opacity", json::Value(static_cast<double>(overlay_opacity_)));
     settings.set("last_tab", json::Value(last_tab_));
+    settings.set(fx::kPaletteRecentsKey, fx::palette_recents_to_settings(palette_recents_));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -4850,6 +4854,13 @@ std::string ellipsize_text(const std::string& text, float max_width, bool keep_t
 
 void App::command_refresh() {
     command_entries_.clear();
+    // The recents section (0.75.0) rides on top: the last executed commands
+    // first, then the full list. With an empty query the stable sort keeps
+    // that order, so the section is a plain prefix of the shown rows.
+    command_recent_count_ = static_cast<int>(palette_recents_.size());
+    for (const fx::RecentCommand& row : palette_recents_) {
+        command_entries_.push_back({row.label, row.detail, row.command});
+    }
     for (const Theme& skin : themes()) {
         const bool current = &skin == &theme_at(theme_index_);
         command_entries_.push_back({std::string("switch theme: ") + skin.name,
@@ -4890,11 +4901,21 @@ void App::command_open() {
     command_selected_ = 0;
 }
 
+void App::command_record_recent(const fx::CommandEntry& entry) {
+    palette_recents_ = fx::palette_recents_push(std::move(palette_recents_),
+                                                 fx::RecentCommand{entry.label, entry.detail,
+                                                                   entry.command});
+    touch_state();  // persisted with the debounced settings write
+}
+
 void App::command_activate(int match_index) {
     if (match_index < 0 || match_index >= static_cast<int>(command_matches_.size())) return;
     const fx::CommandEntry chosen =
         command_entries_[static_cast<size_t>(command_matches_[static_cast<size_t>(match_index)])];
     command_open_ = false;
+    // Every executed command lands in the recents ring, deduped by command
+    // id and capped at 5, whatever the dispatch below does with it.
+    command_record_recent(chosen);
     if (chosen.command.rfind("theme:", 0) == 0) {
         preview_theme(chosen.command.substr(6));
         touch_state();
@@ -4938,11 +4959,16 @@ void App::draw_command_palette() {
     command_matches_ = fx::command_palette_matches(command_entries_, command_query_, 10);
     const int shown = static_cast<int>(command_matches_.size());
     command_selected_ = std::clamp(command_selected_, 0, std::max(0, shown - 1));
+    // The "recent" / "all commands" section headers (0.75.0) only mean
+    // something over the unfiltered list: an empty query shows the recents
+    // prefix first, any query folds everything into one ranked list.
+    const bool sections = command_query_.empty() && command_recent_count_ > 0;
+    const float header_room = sections ? 38.0f : 0.0f;
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(600.0f, viewport->WorkSize.x - 32.0f);
     const float height =
-        std::min(76.0f + std::max(1, shown) * 34.0f, viewport->WorkSize.y - 32.0f);
+        std::min(76.0f + std::max(1, shown) * 34.0f + header_room, viewport->WorkSize.y - 32.0f);
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
                                    viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -4986,6 +5012,19 @@ void App::draw_command_palette() {
             const fx::CommandEntry& entry =
                 command_entries_[static_cast<size_t>(command_matches_[static_cast<size_t>(row)])];
             ImGui::PushID(row);
+            // Section headers (0.75.0): a muted "recent" over the recents
+            // prefix, then "all commands" where the rest of the list begins.
+            // Drawn before the cursor position is taken so the row never
+            // overlaps its header.
+            if (sections && row == 0) {
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                ImGui::TextUnformatted("recent");
+                ImGui::PopStyleColor();
+            } else if (sections && row == command_recent_count_) {
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                ImGui::TextUnformatted("all commands");
+                ImGui::PopStyleColor();
+            }
             const ImVec2 pos = ImGui::GetCursorScreenPos();
             const bool selected = row == command_selected_;
             ImGui::PushStyleColor(ImGuiCol_Header, color_of(theme, ThemeField::Accent));
