@@ -473,6 +473,24 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
             const std::string ord_key = "#" + std::to_string(ord);
             return write_import_stub(*ctx, mod, ord_key, 2);
         }
+        // ProcessPrng is the OS random source VCRUNTIME/MSVCP call for
+        // security cookies and std::thread state. A fail-closed stub there
+        // stops the core's worker thread before it opens its pipe (seen on
+        // Windows Server 2025 CI). Forward it to the real SystemFunction036
+        // (RtlGenRandom) in the target's advapi32 instead:
+        // BOOL ProcessPrng(BYTE*, SIZE_T) and BOOLEAN SystemFunction036(PVOID, ULONG)
+        // share the first two arguments and both return success as non-zero.
+        if (!by_ord && (name == "ProcessPrng" || name == "ProcessPrng2")) {
+            std::string saved = ctx->map_error;
+            const uint64_t prng = remote_export(*ctx, "advapi32.dll", "SystemFunction036", false, 0,
+                                                self->depth + 1);
+            ctx->map_error = saved;
+            if (prng != 0) {
+                note_trace(*ctx, mod + "!stub", mod + "!" + name +
+                                               " -> advapi32.dll!SystemFunction036 (real RNG fallback)");
+                return prng;
+            }
+        }
         return write_import_stub(*ctx, mod, name, generic_stub_kind(name));
     };
     std::string saved_map_error = ctx.map_error;

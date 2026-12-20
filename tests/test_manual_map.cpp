@@ -565,6 +565,22 @@ TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
             std::fprintf(stderr, "[core-log] no log at %ls (GetLastError=%lu)\n",
                          log_path.c_str(), GetLastError());
         }
+        const std::wstring boot_path = std::wstring(temp) + L"caesium-" +
+                                       std::to_wstring(target.pid) + L"-boot.log";
+        HANDLE boot = CreateFileW(boot_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_EXISTING, 0, nullptr);
+        if (boot != INVALID_HANDLE_VALUE) {
+            char chunk[2048] = {};
+            DWORD read = 0;
+            while (ReadFile(boot, chunk, sizeof(chunk) - 1, &read, nullptr) && read > 0) {
+                chunk[read] = 0;
+                std::fprintf(stderr, "[boot-log] %s", chunk);
+            }
+            CloseHandle(boot);
+        } else {
+            std::fprintf(stderr, "[boot-log] no boot trace at %ls (GetLastError=%lu)\n",
+                         boot_path.c_str(), GetLastError());
+        }
         return;
     }
 

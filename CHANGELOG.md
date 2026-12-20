@@ -1,3 +1,9 @@
+## 0.53.1 - 2026-12-20
+
+- **Boot trace for the mapped core.** `dllmain.cpp` writes `%TEMP%\caesium-<pid>-boot.log` with kernel32 only (attach, CreateThread result and error, thread entry, CaesiumStart result, exception code). When the pipe never opens on a CI runner, the test prints the core log and this boot trace.
+- **ProcessPrng is never a fail-closed stub.** When `bcryptprimitives.dll!ProcessPrng` (the OS random source VCRUNTIME/MSVCP use for the security cookie and std::thread state) cannot be resolved from the mapped module, it forwards to the real `advapi32.dll!SystemFunction036` (RtlGenRandom) mapped in the target instead. A fail-closed stub there stopped the core worker thread before it opened its pipe on Windows Server 2025.
+- Tests: `test-inject` 22/22 local, `ctest` 4/4.
+
 ## 0.53.0 - 2026-12-20
 
 - **The core pipe always opens.** A failed sandbox boot used to kill the engine before the pipe server started, so the host only saw `could not reach the core pipe` with no reason. The engine now runs degraded: the pipe answers, every execute replies `{ok:false,error:"core init failed: ..."}` and Diagnose carries `init_error` — the pending "could not reach the core pipe for pid ..." reports WHY.
@@ -139,6 +145,12 @@
 - **Not verified here:** live Roblox attach and the official sUNC test still need Roblox on the PC.
 
 # Changelog
+
+## 0.53.1 - 2026-12-20
+
+- **Boot trace for the mapped core.** `dllmain.cpp` writes `%TEMP%\caesium-<pid>-boot.log` with kernel32 only (attach, CreateThread result and error, thread entry, CaesiumStart result, exception code). When the pipe never opens on a CI runner, the test prints the core log and this boot trace.
+- **ProcessPrng is never a fail-closed stub.** When `bcryptprimitives.dll!ProcessPrng` (the OS random source VCRUNTIME/MSVCP use for the security cookie and std::thread state) cannot be resolved from the mapped module, it forwards to the real `advapi32.dll!SystemFunction036` (RtlGenRandom) mapped in the target instead. A fail-closed stub there stopped the core worker thread before it opened its pipe on Windows Server 2025.
+- Tests: `test-inject` 22/22 local, `ctest` 4/4.
 
 ## 0.36.0 - 2026-12-19
 
