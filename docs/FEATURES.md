@@ -221,3 +221,4 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   in `src/inject/pe_map.cpp` read the export directory of a laid-out image
   (bounds checked, forwarders reported with RVA 0) so a C++ import like
   `?AU_Crt_new_delete@std@@` matches only itself.
+- Loaded-module import resolution (0.75.0): manual-map imports resolve against the DLLs the target already has loaded: `remote_module_base` merges Toolhelp, the three PEB loader lists and Psapi, `remote_loaded_export` parses the loaded module's export table inside the target (exact mangled names, ordinals, forwarders) and `scan_loaded_export_in_target` checks every loaded module for the function before any System32 mapping; a map or DllMain failure falls back to a fail-closed stub instead of aborting the inject.

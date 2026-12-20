@@ -4,6 +4,7 @@
 #include "inject/pe_map.hpp"
 
 #include <windows.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -275,6 +276,255 @@ uint64_t target_module_base(ImportContext& ctx, const std::string& module) {
 }
 
 // ---------------------------------------------------------------------------
+// Loaded-module export resolution.
+//
+// A target that already has the DLL an import names is the only source used
+// for it: the export table of that loaded module is parsed inside the target
+// process and the real address returned. Forwarded exports ("HOST.Func",
+// including API-set forwarders) are followed inside the target. A second copy
+// of a loaded DLL is never mapped.
+
+void add_remote_module(std::vector<std::pair<std::string, uint64_t>>& out, const std::string& raw_name,
+                       uint64_t base) {
+    const std::string lower = module_name_lower(raw_name);
+    if (lower.empty() || base == 0) return;
+    for (const auto& item : out) {
+        if (item.first == lower) return;
+    }
+    out.emplace_back(lower, base);
+}
+
+// Every module the target has loaded, lowercased name -> base. Merges the
+// Toolhelp snapshot, the PEB loader lists (InLoadOrder, InMemoryOrder,
+// InInitializationOrder) and the Psapi list.
+void list_remote_modules(HANDLE process, uint32_t pid, std::vector<std::pair<std::string, uint64_t>>& out) {
+    out.clear();
+    if (!process || pid == 0) return;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        MODULEENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        if (Module32FirstW(snapshot, &entry)) {
+            do {
+                add_remote_module(out, narrow_lower(entry.szModule),
+                                  reinterpret_cast<uint64_t>(entry.modBaseAddr));
+            } while (Module32NextW(snapshot, &entry));
+        }
+        CloseHandle(snapshot);
+    }
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query = ntdll ? reinterpret_cast<LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG)>(
+                                   GetProcAddress(ntdll, "NtQueryInformationProcess"))
+                             : nullptr;
+    if (query) {
+        struct ProcessBasicInformation {
+            LONG exit_status;
+            uint64_t peb_base;
+            uint64_t affinity_mask;
+            LONG base_priority;
+            uint64_t unique_process_id;
+            uint64_t inherited_from;
+        } basic{};
+        ULONG returned = 0;
+        if (query(process, 0, &basic, sizeof(basic), &returned) >= 0 && basic.peb_base != 0) {
+            uint64_t ldr = 0;
+            if (read_remote(process, basic.peb_base + PebOffsets::kPebLdr, &ldr, sizeof(ldr)) && ldr) {
+                struct ListEntry {
+                    uint64_t flink;
+                    uint64_t blink;
+                };
+                struct Walk {
+                    uint64_t head_offset;
+                    uint64_t link_offset;
+                };
+                // LDR_DATA_TABLE_ENTRY: InLoadOrderLinks at 0x00, InMemoryOrderLinks at
+                // 0x10, InInitializationOrderLinks at 0x20; the list heads sit at
+                // ldr+0x10, ldr+0x20 and ldr+0x30.
+                const Walk walks[] = {{PebOffsets::kLdrInLoadOrder, 0x00},
+                                      {PebOffsets::kLdrInLoadOrder + 0x10, 0x10},
+                                      {PebOffsets::kLdrInLoadOrder + 0x20, 0x18}};
+                for (const Walk& walk : walks) {
+                    ListEntry head{};
+                    const uint64_t head_address = ldr + walk.head_offset;
+                    if (!read_remote(process, head_address, &head, sizeof(head)) || !head.flink) continue;
+                    uint64_t current = head.flink;
+                    for (int index = 0; index < 2048 && current != 0 && current != head_address; ++index) {
+                        ListEntry links{};
+                        if (!read_remote(process, current, &links, sizeof(links)) || !links.flink) break;
+                        const uint64_t entry = current - walk.link_offset;
+                        uint64_t dll_base = 0;
+                        uint16_t length = 0;
+                        uint64_t buffer = 0;
+                        if (read_remote(process, entry + PebOffsets::kEntryDllBase, &dll_base,
+                                        sizeof(dll_base)) &&
+                            read_remote(process, entry + PebOffsets::kEntryBaseName, &length,
+                                        sizeof(length)) &&
+                            read_remote(process,
+                                        entry + PebOffsets::kEntryBaseName + PebOffsets::kUnicodeBuffer,
+                                        &buffer, sizeof(buffer)) &&
+                            length > 0 && length <= 520 && buffer != 0) {
+                            wchar_t name[261] = {};
+                            if (read_remote(process, buffer, name, length)) {
+                                add_remote_module(out, narrow_lower(name), dll_base);
+                            }
+                        }
+                        current = links.flink;
+                    }
+                }
+            }
+        }
+    }
+    if (out.size() < 8) {
+        HMODULE modules[1024] = {};
+        DWORD needed = 0;
+        if (EnumProcessModulesEx(process, modules, sizeof(modules), &needed, LIST_MODULES_ALL)) {
+            const size_t count = std::min<size_t>(needed / sizeof(HMODULE), 1024);
+            for (size_t i = 0; i < count; ++i) {
+                wchar_t base_name[MAX_PATH] = {};
+                if (GetModuleBaseNameW(process, modules[i], base_name, MAX_PATH) > 0) {
+                    add_remote_module(out, narrow_lower(base_name),
+                                      reinterpret_cast<uint64_t>(modules[i]));
+                }
+            }
+        }
+    }
+}
+
+std::string read_remote_string(HANDLE process, uint64_t address, size_t max_len) {
+    std::string out;
+    if (address == 0 || max_len == 0) return out;
+    while (out.size() < max_len) {
+        size_t chunk = 32;
+        const size_t page_left = 0x1000 - static_cast<size_t>((address + out.size()) & 0xFFF);
+        if (chunk > page_left) chunk = page_left;
+        if (chunk > max_len - out.size()) chunk = max_len - out.size();
+        char buffer[32] = {};
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(process, reinterpret_cast<const void*>(address + out.size()), buffer,
+                               chunk, &got) || got == 0) {
+            break;
+        }
+        const void* nul = std::memchr(buffer, 0, got);
+        if (nul) {
+            out.append(buffer, static_cast<const char*>(nul) - buffer);
+            return out;
+        }
+        out.append(buffer, got);
+    }
+    return out;
+}
+
+// Export address inside a module already mapped in the target at `base`.
+uint64_t remote_loaded_export_depth(HANDLE process, uint32_t pid, uint64_t base,
+                                    const std::string& name, bool by_ordinal, uint16_t ordinal,
+                                    int depth) {
+    if (!process || base == 0 || depth > 6) return 0;
+    uint8_t dos[0x40] = {};
+    if (!read_remote(process, base, dos, sizeof(dos)) || dos[0] != 'M' || dos[1] != 'Z') return 0;
+    uint32_t nt_offset = 0;
+    std::memcpy(&nt_offset, dos + 0x3c, 4);
+    if (nt_offset < 0x40 || nt_offset > 0x10000) return 0;
+    uint8_t nt[0x18 + 112 + 8] = {};
+    if (!read_remote(process, base + nt_offset, nt, sizeof(nt))) return 0;
+    if (nt[0] != 'P' || nt[1] != 'E' || nt[2] != 0 || nt[3] != 0) return 0;
+    uint16_t magic = 0;
+    std::memcpy(&magic, nt + 24, 2);
+    if (magic != 0x20b) return 0;
+    uint32_t export_rva = 0;
+    uint32_t export_size = 0;
+    std::memcpy(&export_rva, nt + 24 + 112, 4);
+    std::memcpy(&export_size, nt + 24 + 116, 4);
+    if (export_rva == 0 || export_size < 40 || export_size > 32u * 1024u * 1024u) return 0;
+    uint8_t dir[40] = {};
+    if (!read_remote(process, base + export_rva, dir, sizeof(dir))) return 0;
+    uint32_t ordinal_base = 0;
+    uint32_t num_functions = 0;
+    uint32_t num_names = 0;
+    uint32_t funcs_rva = 0;
+    uint32_t names_rva = 0;
+    uint32_t ords_rva = 0;
+    std::memcpy(&ordinal_base, dir + 16, 4);
+    std::memcpy(&num_functions, dir + 20, 4);
+    std::memcpy(&num_names, dir + 24, 4);
+    std::memcpy(&funcs_rva, dir + 28, 4);
+    std::memcpy(&names_rva, dir + 32, 4);
+    std::memcpy(&ords_rva, dir + 36, 4);
+    if (num_functions == 0 || num_functions > 200000 || funcs_rva == 0) return 0;
+    uint32_t function_rva = 0;
+    if (by_ordinal) {
+        if (ordinal < ordinal_base || ordinal - ordinal_base >= num_functions) return 0;
+        const uint64_t index = ordinal - ordinal_base;
+        if (!read_remote(process, base + funcs_rva + index * 4, &function_rva, 4)) return 0;
+    } else {
+        if (num_names == 0 || num_names > 200000 || names_rva == 0 || ords_rva == 0) return 0;
+        uint32_t lo = 0;
+        uint32_t hi = num_names;
+        while (lo < hi) {
+            const uint32_t mid = lo + (hi - lo) / 2;
+            uint32_t name_rva = 0;
+            uint16_t ord_index = 0;
+            if (!read_remote(process, base + names_rva + static_cast<uint64_t>(mid) * 4, &name_rva, 4) ||
+                !read_remote(process, base + ords_rva + static_cast<uint64_t>(mid) * 2, &ord_index, 2)) {
+                break;
+            }
+            const std::string candidate = read_remote_string(process, base + name_rva, 512);
+            if (candidate == name) {
+                if (ord_index < num_functions) {
+                    read_remote(process, base + funcs_rva + static_cast<uint64_t>(ord_index) * 4,
+                                &function_rva, 4);
+                }
+                break;
+            }
+            if (candidate < name) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+    }
+    if (function_rva == 0) return 0;
+    if (function_rva >= export_rva && function_rva < export_rva + export_size) {
+        const std::string forward = read_remote_string(process, base + function_rva, 256);
+        const size_t dot = forward.rfind('.');
+        if (dot == std::string::npos || dot == 0 || dot + 1 >= forward.size()) return 0;
+        std::string host = forward.substr(0, dot);
+        const std::string target_name = forward.substr(dot + 1);
+        if (host.find('.') == std::string::npos) host += ".dll";
+        host = module_name_lower(host);
+        if (host.rfind("api-ms-win-", 0) == 0 || host.rfind("ext-ms-win-", 0) == 0) {
+            const std::string real = api_set_host(host);
+            if (!real.empty()) host = real;
+        }
+        const uint64_t host_base = remote_module_base(process, pid, host);
+        if (host_base != 0) {
+            return remote_loaded_export_depth(process, pid, host_base, target_name, false, 0,
+                                               depth + 1);
+        }
+        return 0;
+    }
+    return base + function_rva;
+}
+
+// Scans every module loaded in the target for an export with this exact name
+// (or ordinal). Used when the import names a module the target does not list
+// but one of its loaded modules already exports the function.
+uint64_t scan_loaded_export_target(HANDLE process, uint32_t pid, const std::string& name,
+                                   bool by_ordinal, uint16_t ordinal, std::string& found_in) {
+    found_in.clear();
+    std::vector<std::pair<std::string, uint64_t>> modules;
+    list_remote_modules(process, pid, modules);
+    for (const auto& item : modules) {
+        const uint64_t hit = remote_loaded_export_depth(process, pid, item.second, name, by_ordinal,
+                                                        ordinal, 0);
+        if (hit != 0) {
+            found_in = item.first;
+            return hit;
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
 // Missing system modules: map the DLL from System32 into the target.
 //
 // Hyperion refuses LdrLoadDll for system DLLs, so a module that is not loaded
@@ -327,13 +577,13 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
     }
     auto known = ctx.remote_bases.find(want);
     if (known != ctx.remote_bases.end()) return known->second;
-    // A dependency can already be loaded in the target (for example the host
-    // DLL of an API-set contract): use its real base, never a second copy.
-    if (depth > 0) {
-        if (const uint64_t present = remote_module_base(ctx.process, ctx.pid, want)) {
-            ctx.remote_bases[want] = present;
-            return present;
-        }
+    // A module already loaded in the target is always used as is, at any
+    // depth: mapping a second copy of a DLL the target has loaded is what
+    // made winhttp.dll's DllMain refuse (0xC000071C). Only a module that is
+    // genuinely absent from the target is ever mapped from System32.
+    if (const uint64_t present = remote_module_base(ctx.process, ctx.pid, want)) {
+        ctx.remote_bases[want] = present;
+        return present;
     }
     if (depth > kMaxMapDepth) {
         ctx.map_error = want + ": import depth limit " + std::to_string(kMaxMapDepth) + " reached";
@@ -461,18 +711,35 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
                 return address;
             }
         }
-        // Keep the reason the child could not be resolved so the map error
-        // names the real cause instead of only the outer import.
+        // The real export was not found in a loaded module and mapping a
+        // missing one failed (winhttp.dll refuses to run its DllMain when a
+        // copy is mapped into a target that keeps it unloaded, 0xC000071C):
+        // a fail-closed (or no-op release) stub keeps the rest of the map
+        // alive instead of aborting the whole inject for one helper import.
         const std::string why = ctx->map_error;
-        ctx->map_error = why.empty() ? saved_map_error : why;
+        ctx->map_error = saved_map_error;
         if (by_ord) {
-            // An ordinal of a module past the real-map depth (or one that
-            // cannot be loaded locally): fail-closed stub instead of aborting
-            // the whole map for an optional helper DLL.
-            if (self->depth + 1 <= kRealMapDepth) return 0;
             const std::string ord_key = "#" + std::to_string(ord);
-            return write_import_stub(*ctx, mod, ord_key, 2);
+            const uint64_t stub = write_import_stub(*ctx, mod, ord_key, 2);
+            if (stub != 0) {
+                note_trace(*ctx, mod + "!stub", mod + "!#" + std::to_string(ord) +
+                               " -> fail closed stub (ordinal unresolved" +
+                               (why.empty() ? "" : ": " + why) + ")");
+                return stub;
+            }
+            if (!why.empty()) ctx->map_error = why;
+            return 0;
         }
+        const int stub_kind = generic_stub_kind(name);
+        const uint64_t child_stub = write_import_stub(*ctx, mod, name, stub_kind);
+        if (child_stub != 0) {
+            note_trace(*ctx, mod + "!stub",
+                       mod + "!" + name + " -> " + (stub_kind == 1 ? "no-op" : "fail closed") +
+                           " stub (not resolvable in the target" + (why.empty() ? "" : ": " + why) + ")");
+            return child_stub;
+        }
+        if (!why.empty()) ctx->map_error = why;
+        return 0;
         // ProcessPrng is the OS random source VCRUNTIME/MSVCP call for
         // security cookies and std::thread state. A fail-closed stub there
         // stops the core's worker thread before it opens its pipe (seen on
@@ -640,6 +907,12 @@ uint64_t remote_export(ImportContext& ctx, const std::string& raw_module, const 
         if (remote_base == 0) ctx.map_error = saved.empty() ? ctx.map_error : saved;
     }
     if (remote_base == 0) return 0;
+    // The owner module is loaded (or mapped) in the target at remote_base:
+    // read its export table there and return the real address.
+    if (const uint64_t parsed = remote_loaded_export_depth(ctx.process, ctx.pid, remote_base, name,
+                                                           by_ordinal, ordinal, 1)) {
+        return parsed;
+    }
     return address - owner_local + remote_base;
 }
 
@@ -674,22 +947,56 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
         return 0;
     }
 
-    // 1. The target already has the module (PEB loader list or module
-    // snapshot): apply the base delta to the local export. No LoadLibraryW.
-    const uint64_t remote = target_module_base(*ctx, module);
-    if (remote != 0 && local) {
-        const uint64_t resolved = remote_export(*ctx, module, name, by_ordinal, ordinal, 1);
-        if (resolved == 0) return 0;
-        note_trace(*ctx, module,
-                   module + " from target module list, base 0x" + hex64(remote));
-        return resolved;
+    // 1. The target already has the module: parse its export table inside the
+    // target and return the real address. A loaded module is the only source
+    // ever used for it; a second copy is never mapped.
+    uint64_t remote = target_module_base(*ctx, module);
+    if (remote == 0) remote = remote_module_base(ctx->process, ctx->pid, module);
+    if (remote != 0) {
+        const uint64_t direct =
+            remote_loaded_export_depth(ctx->process, ctx->pid, remote, name, by_ordinal, ordinal, 0);
+        if (direct != 0) {
+            ctx->remote_bases.emplace(module, remote);
+            note_trace(*ctx, module, module + " from target module list, base 0x" + hex64(remote) +
+                                       " (export table parsed in target)");
+            return direct;
+        }
+        if (local) {
+            const uint64_t delta = remote_export(*ctx, module, name, by_ordinal, ordinal, 1);
+            if (delta != 0) {
+                note_trace(*ctx, module,
+                           module + " from target module list, base 0x" + hex64(remote));
+                return delta;
+            }
+        }
+        ctx->error = "cannot resolve " + module + "!" + name + " (the module is loaded at 0x" +
+                     hex64(remote) + " but does not export it)";
+        return 0;
+    }
+
+    // 1b. The module name is not in the target's module list, but a loaded
+    // module may already export the function (re-export, host of a contract,
+    // forwarder). Scan every loaded module's export table in the target
+    // before mapping anything.
+    {
+        std::string found_in;
+        const uint64_t hit = scan_loaded_export_target(ctx->process, ctx->pid, name, by_ordinal,
+                                                       ordinal, found_in);
+        if (hit != 0) {
+            note_trace(*ctx, module, module + "!" + name + " -> " + found_in +
+                                       " (loaded in target, resolved from its export table at 0x" +
+                                       hex64(hit) + ")");
+            return hit;
+        }
     }
 
     // 2. Module absent from the target (MSVCP140, VCRUNTIME140, ucrtbase,
     // winhttp, bcrypt, ...): map its PE from System32 into the target and
     // resolve the export by RVA. Hyperion refuses LdrLoadDll for these, so
-    // the target is never asked to load them and no fail-closed stub is used
-    // for any import the core actually needs.
+    // the target is never asked to load them. If the map or its DllMain
+    // fails (winhttp.dll refuses with 0xC000071C when mapped into a target
+    // that does not have it loaded), the import gets a fail-closed stub (a
+    // no-op for release calls) instead of aborting the whole inject.
     if (!is_map_candidate(module)) {
         ctx->error = "cannot resolve " + module + "!" + name +
                      " (the module is not loaded in the target and cannot be mapped from System32)";
@@ -704,13 +1011,39 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
     ctx->map_error.clear();
     const uint64_t mapped = map_missing_module(*ctx, module, 0);
     if (mapped == 0) {
+        const std::string why =
+            ctx->map_error.empty() ? std::string("unknown reason") : ctx->map_error;
+        const int stub_kind = by_ordinal ? 2 : generic_stub_kind(name);
+        const uint64_t stub = write_import_stub(*ctx, module, name, stub_kind);
+        if (stub != 0) {
+            note_trace(*ctx, module + "!stub",
+                       module + "!" + name + " -> " + (stub_kind == 1 ? "no-op" : "fail closed") +
+                           " stub (module not loaded in target, map from System32 failed: " + why + ")");
+            ctx->map_error.clear();
+            ctx->error.clear();
+            return stub;
+        }
         ctx->error = "cannot resolve " + module + "!" + name + " (map " + module +
-                     " from System32 failed: " +
-                     (ctx->map_error.empty() ? std::string("unknown reason") : ctx->map_error) + ")";
+                     " from System32 failed: " + why + ")";
         return 0;
     }
-    const uint64_t resolved = remote_export(*ctx, module, name, by_ordinal, ordinal, 1);
+    const uint64_t resolved =
+        remote_loaded_export_depth(ctx->process, ctx->pid, mapped, name, by_ordinal, ordinal, 0);
     if (resolved == 0) {
+        std::string found_in;
+        const uint64_t found = scan_loaded_export_target(ctx->process, ctx->pid, name, by_ordinal,
+                                                         ordinal, found_in);
+        if (found != 0) return found;
+        const int stub_kind = by_ordinal ? 2 : generic_stub_kind(name);
+        const uint64_t stub = write_import_stub(*ctx, module, name, stub_kind);
+        if (stub != 0) {
+            note_trace(*ctx, module + "!stub",
+                       module + "!" + name + " -> " + (stub_kind == 1 ? "no-op" : "fail closed") +
+                           " stub (not exported by the mapped " + module + " at base 0x" +
+                           hex64(mapped) + ")");
+            ctx->error.clear();
+            return stub;
+        }
         ctx->error = "cannot resolve " + module + "!" + name + " (not exported by the mapped " +
                      module + " at base 0x" + hex64(mapped) + ")";
         return 0;
@@ -872,72 +1205,24 @@ int generic_stub_kind(const std::string& name) {
 uint64_t remote_module_base(void* process, uint32_t pid, const std::string& module) {
     const std::string want = module_name_lower(module);
     if (!process || want.empty()) return 0;
-    // 1. Toolhelp module snapshot (works for any process of the same or lower
-    // privilege; a protected game may refuse it, then the PEB walk runs).
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if (snapshot != INVALID_HANDLE_VALUE) {
-        MODULEENTRY32W entry{};
-        entry.dwSize = sizeof(entry);
-        if (Module32FirstW(snapshot, &entry)) {
-            do {
-                if (narrow_lower(entry.szModule) == want) {
-                    const uint64_t base = reinterpret_cast<uint64_t>(entry.modBaseAddr);
-                    CloseHandle(snapshot);
-                    return base;
-                }
-            } while (Module32NextW(snapshot, &entry));
-        }
-        CloseHandle(snapshot);
-    }
-    // 2. PEB loader list walk with ReadProcessMemory.
-    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    const auto query = ntdll ? reinterpret_cast<LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG)>(
-                                   GetProcAddress(ntdll, "NtQueryInformationProcess"))
-                             : nullptr;
-    if (!query) return 0;
-    struct ProcessBasicInformation {
-        LONG exit_status;
-        uint64_t peb_base;
-        uint64_t affinity_mask;
-        LONG base_priority;
-        uint64_t unique_process_id;
-        uint64_t inherited_from;
-    } basic{};
-    ULONG returned = 0;
-    if (query(process, 0 /*ProcessBasicInformation*/, &basic, sizeof(basic), &returned) < 0 ||
-        basic.peb_base == 0) {
-        return 0;
-    }
-    uint64_t ldr = 0;
-    if (!read_remote(process, basic.peb_base + PebOffsets::kPebLdr, &ldr, sizeof(ldr)) || !ldr) return 0;
-    struct ListEntry {
-        uint64_t flink;
-        uint64_t blink;
-    } head{};
-    if (!read_remote(process, ldr + PebOffsets::kLdrInLoadOrder, &head, sizeof(head)) || !head.flink) {
-        return 0;
-    }
-    const uint64_t head_address = ldr + PebOffsets::kLdrInLoadOrder;
-    uint64_t current = head.flink;
-    for (int index = 0; index < 2048 && current != 0 && current != head_address; ++index) {
-        ListEntry links{};
-        if (!read_remote(process, current, &links, sizeof(links)) || !links.flink) break;
-        uint64_t dll_base = 0;
-        uint16_t length = 0;
-        uint64_t buffer = 0;
-        if (read_remote(process, current + PebOffsets::kEntryDllBase, &dll_base, sizeof(dll_base)) &&
-            read_remote(process, current + PebOffsets::kEntryBaseName, &length, sizeof(length)) &&
-            read_remote(process, current + PebOffsets::kEntryBaseName + PebOffsets::kUnicodeBuffer,
-                        &buffer, sizeof(buffer)) &&
-            length > 0 && length <= 520 && buffer != 0) {
-            wchar_t name[261] = {};
-            if (read_remote(process, buffer, name, length)) {
-                if (narrow_lower(name) == want) return dll_base;
-            }
-        }
-        current = links.flink;
+    std::vector<std::pair<std::string, uint64_t>> modules;
+    list_remote_modules(static_cast<HANDLE>(process), pid, modules);
+    for (const auto& item : modules) {
+        if (item.first == want) return item.second;
     }
     return 0;
+}
+
+uint64_t remote_loaded_export(void* process, uint32_t pid, uint64_t base, const std::string& name,
+                              bool by_ordinal, uint16_t ordinal) {
+    return remote_loaded_export_depth(static_cast<HANDLE>(process), pid, base, name, by_ordinal,
+                                      ordinal, 0);
+}
+
+uint64_t scan_loaded_export_in_target(void* process, uint32_t pid, const std::string& name,
+                                      bool by_ordinal, uint16_t ordinal, std::string& found_in) {
+    return scan_loaded_export_target(static_cast<HANDLE>(process), pid, name, by_ordinal, ordinal,
+                                     found_in);
 }
 
 bool manual_map_allowed() {

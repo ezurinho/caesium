@@ -55,9 +55,24 @@ bool is_protected_system_module(const std::string& module);
 bool is_map_candidate(const std::string& module);
 
 // Base address of `module` (name only, case-insensitive) already loaded in the
-// target, or 0. Walks the snapshot module list first, then the target PEB
-// loader lists (PEB->Ldr) with ReadProcessMemory. Never loads anything.
+// target, or 0. Merges the Toolhelp snapshot, the three PEB loader lists
+// (InLoadOrder, InMemoryOrder, InInitializationOrder) and the Psapi module
+// list with ReadProcessMemory. Never loads anything.
 uint64_t remote_module_base(void* process, uint32_t pid, const std::string& module);
+
+// Absolute address of an export of a module already mapped in the target at
+// `base`: reads the DOS/NT headers and the export directory inside the target
+// process, binary-searches AddressOfNames by the exact import string (or the
+// ordinal), and follows forwarded exports to the module the target has
+// loaded. Never loads or maps anything. Returns 0 when not exported.
+uint64_t remote_loaded_export(void* process, uint32_t pid, uint64_t base, const std::string& name,
+                              bool by_ordinal, uint16_t ordinal);
+
+// Scans every module loaded in the target for an export with this exact name
+// (or ordinal) and returns its address; `found_in` receives the module file
+// name that exports it. Used before any System32 mapping is considered.
+uint64_t scan_loaded_export_in_target(void* process, uint32_t pid, const std::string& name,
+                                      bool by_ordinal, uint16_t ordinal, std::string& found_in);
 
 // Host DLL for an API-set contract name (api-ms-win-crt-* -> ucrtbase.dll,
 // api-ms-win-core-* -> kernelbase.dll, ...). Empty for non API-set names.

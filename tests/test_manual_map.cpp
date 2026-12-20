@@ -440,6 +440,66 @@ TEST(module_list_lookup_and_bcrypt_stubs) {
           inject::generic_stub_kind("CertCloseStore") == 1);
 }
 
+TEST(loaded_target_module_exports_resolve_in_place_without_mapping) {
+    // Load winhttp, bcrypt and the CRT normally in THIS process and treat it
+    // as the target: the resolver must return the real address read from the
+    // loaded module's export table inside the target, and it must never map
+    // a second copy of a DLL the target already has (winhttp.dll mapped from
+    // System32 refused its DllMain with 0xC000071C in the owner's game).
+    const HANDLE self = GetCurrentProcess();
+    const uint32_t self_pid = GetCurrentProcessId();
+    HMODULE winhttp = LoadLibraryW(L"winhttp.dll");
+    CHECK(winhttp != nullptr);
+    if (winhttp) {
+        const uint64_t base = inject::remote_module_base(self, self_pid, "winhttp.dll");
+        CHECK(base == reinterpret_cast<uint64_t>(winhttp));
+        const auto real =
+            reinterpret_cast<uint64_t>(GetProcAddress(winhttp, "WinHttpAddRequestHeaders"));
+        CHECK(real != 0);
+        CHECK(inject::remote_loaded_export(self, self_pid, base, "WinHttpAddRequestHeaders", false,
+                                           0) == real);
+        const auto open = reinterpret_cast<uint64_t>(GetProcAddress(winhttp, "WinHttpOpen"));
+        CHECK(open != 0);
+        CHECK(inject::remote_loaded_export(self, self_pid, base, "WinHttpOpen", false, 0) == open);
+        CHECK(inject::remote_loaded_export(self, self_pid, base, "NoSuchExport_winhttp_xyz", false,
+                                           0) == 0);
+        // Even when the import names a module that is not in the module list,
+        // the loaded-export scan finds the function in winhttp.dll.
+        std::string found_in;
+        const uint64_t scanned = inject::scan_loaded_export_in_target(
+            self, self_pid, "WinHttpAddRequestHeaders", false, 0, found_in);
+        CHECK(scanned == real);
+        CHECK(found_in == "winhttp.dll");
+    }
+    HMODULE bcrypt = LoadLibraryW(L"bcrypt.dll");
+    if (bcrypt) {
+        const uint64_t base = inject::remote_module_base(self, self_pid, "bcrypt.dll");
+        CHECK(base == reinterpret_cast<uint64_t>(bcrypt));
+        const auto gen = reinterpret_cast<uint64_t>(GetProcAddress(bcrypt, "BCryptGenRandom"));
+        CHECK(gen != 0);
+        CHECK(inject::remote_loaded_export(self, self_pid, base, "BCryptGenRandom", false, 0) ==
+              gen);
+    }
+    // Forwarded exports inside the target: kernel32!HeapAlloc is a forwarder
+    // to NTDLL.RtlAllocateHeap and must land on the same address the loader
+    // gives GetProcAddress.
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    CHECK(kernel32 != nullptr);
+    if (kernel32) {
+        const uint64_t base = inject::remote_module_base(self, self_pid, "kernel32.dll");
+        CHECK(base == reinterpret_cast<uint64_t>(kernel32));
+        const auto heap_alloc = reinterpret_cast<uint64_t>(GetProcAddress(kernel32, "HeapAlloc"));
+        CHECK(heap_alloc != 0);
+        CHECK(inject::remote_loaded_export(self, self_pid, base, "HeapAlloc", false, 0) ==
+              heap_alloc);
+    }
+    // A function no loaded module exports returns 0 and an empty module name.
+    std::string nowhere = "x";
+    CHECK(inject::scan_loaded_export_in_target(self, self_pid, "NoSuchExport_anywhere_123", false,
+                                               0, nowhere) == 0);
+    CHECK(nowhere.empty());
+}
+
 TEST(map_candidates_and_delay_imports_cover_the_cpp_runtime) {
     // Every DLL the core imports and the target does not have loaded must be
     // mappable from System32 (no fail-closed stubs).
