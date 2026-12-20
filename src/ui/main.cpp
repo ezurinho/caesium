@@ -446,6 +446,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_environment();
             draw(3);
             if (!capture(L"-environment")) ++failures;
+            // Live diagnostics panel: pid, uptime, mode, version, init state,
+            // pipe rows with the muted last-refresh line and refresh button.
+            app.preview_diagnostics();
+            draw(3);
+            if (!capture(L"-diagnostics")) ++failures;
             // Script hub: client-side filter, source buttons and saved-list exchange.
             app.preview_hub();
             draw(3);

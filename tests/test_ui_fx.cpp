@@ -252,3 +252,90 @@ TEST(settings_row_visibility_matches_any_keyword_case_insensitively) {
     CHECK(settings_row_visible(save, {"format on save"}));
     CHECK(!settings_row_visible(save, {"font", "size"}));
 }
+
+// ---------------------------------------------------------------------------
+// Live diagnostics panel and the status-bar uptime clock
+
+#include "ui/diagnostics.hpp"
+
+using namespace cae::ui::fx;
+
+TEST(format_uptime_picks_the_two_largest_units) {
+    CHECK(format_uptime(0) == "0s");
+    CHECK(format_uptime(999) == "0s");
+    CHECK(format_uptime(1000) == "1s");
+    CHECK(format_uptime(42'000) == "42s");
+    CHECK(format_uptime(60'000) == "1m");
+    CHECK(format_uptime(61'000) == "1m 1s");
+    CHECK(format_uptime(5 * 60'000 + 5'000) == "5m 5s");
+    CHECK(format_uptime(60 * 60'000) == "1h");
+    CHECK(format_uptime((60 * 60 + 23 * 60) * 1000ULL) == "1h 23m");
+    // Minutes dropped once the hour is alone at the coarse end.
+    CHECK(format_uptime((2 * 3600 + 0 * 60 + 40) * 1000ULL) == "2h");
+    CHECK(format_uptime((24 * 3600 + 3 * 3600) * 1000ULL) == "1d 3h");
+    CHECK(format_uptime(3 * 86'400'000ULL) == "3d");
+}
+
+TEST(uptime_status_line_prefixes_up) {
+    CHECK(uptime_status_line(83 * 60'000) == "up 1h 23m");
+    CHECK(uptime_status_line(30'000) == "up 30s");
+}
+
+TEST(init_state_label_waits_ok_then_degrades) {
+    CHECK(std::string(init_state_label(false, "")) == "waiting");
+    CHECK(std::string(init_state_label(true, "")) == "ok");
+    CHECK(std::string(init_state_label(true, "offsets stale")) == "degraded");
+    // Waiting wins even if a stale error string lingers in the snapshot.
+    CHECK(std::string(init_state_label(false, "boom")) == "waiting");
+}
+
+TEST(diagnostics_rows_order_and_degraded_row) {
+    DiagSnapshot healthy;
+    healthy.has_data = true;
+    healthy.pid = "7040";
+    healthy.version = "0.58.0";
+    healthy.mode = "sandbox";
+    healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
+    healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
+
+    const auto rows = diagnostics_rows(healthy);
+    CHECK(rows.size() == 6);
+    CHECK(rows[0].first == "pid" && rows[0].second == "7040");
+    CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
+    CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.58.0");
+    CHECK(rows[4].first == "init" && rows[4].second == "ok");
+    CHECK(rows[5].first == "pipe");
+
+    DiagSnapshot degraded = healthy;
+    degraded.init_error = "core init failed: offsets map is for a newer Roblox build";
+    const auto bad = diagnostics_rows(degraded);
+    CHECK(bad.size() == 7);
+    CHECK(bad[4].first == "init" && bad[4].second == "degraded");
+    CHECK(bad[5].first == "init error" && bad[5].second.find("offsets") != std::string::npos);
+    // The pipe row stays last, after the error.
+    CHECK(bad[6].first == "pipe");
+
+    // No data yet: no rows at all.
+    DiagSnapshot empty;
+    CHECK(diagnostics_rows(empty).empty());
+}
+
+TEST(diagnostics_rows_tolerate_missing_optional_fields) {
+    DiagSnapshot bare;
+    bare.has_data = true;
+    bare.pid = "12";
+    const auto rows = diagnostics_rows(bare);
+    CHECK(rows.size() == 3);
+    CHECK(rows[0].first == "pid");
+    CHECK(rows[1].first == "uptime");
+    CHECK(rows[2].first == "init" && rows[2].second == "ok");
+}
+
+TEST(diagnostics_refresh_line_counts_seconds_and_never) {
+    CHECK(diagnostics_refresh_line(false, 0) == "last refresh: never");
+    CHECK(diagnostics_refresh_line(true, 0) == "last refresh: just now");
+    CHECK(diagnostics_refresh_line(true, 999) == "last refresh: just now");
+    CHECK(diagnostics_refresh_line(true, 1400) == "last refresh: 1 s ago");
+    CHECK(diagnostics_refresh_line(true, 2 * 60 * 1000) == "last refresh: 120 s ago");
+}

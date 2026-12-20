@@ -1,3 +1,9 @@
+## 0.58.0 - 2026-12-20
+
+- **Live diagnostics panel.** The sidebar tools grid, the Ctrl+P palette and the Ctrl+K command list all open a Diagnostics panel: the attached core's diagnostics reply flattened into key-value rows — pid, uptime, mode, version, init state (`ok` / `degraded` / `waiting`) and the `init_error` line when the core runs degraded, then the pipe name — refreshed every 2 s while the panel is open on the existing Diagnose/Diagnostics round-trip, with a muted "last refresh" line and a manual `refresh now` button. Detached, the panel asks for a target instead of showing stale data.
+- **Status-bar uptime clock.** A toast-free `up 1h 23m` counter in the status bar (both simple and advanced layouts), counting session uptime since the workspace process started. Uptime formatting, the row layout and the refresh line are pure logic in `src/ui/diagnostics.hpp` with unit tests (`test-ui`).
+- Version bumped to 0.58.0 everywhere; renders regenerated at all six sizes with a new `-diagnostics` capture.
+
 ## 0.57.0 - 2026-12-20
 
 - **Degraded-core banner.** While the attached core reports a non-empty `init_error` in its diagnostics, a persistent warning strip sits at the top of the window (amber edge, the message, a dismiss `x` pinned to the right). Dismissing hides the current message for the session only — nothing is written to disk — and a different message re-opens the strip; a healthy report clears it. The strip eases in over 160 ms (opacity ramp plus the height settling) and reduce motion skips the animation. The dismiss state machine is pure logic in `src/ui/status_banner.hpp` with unit tests (`test-ui`).

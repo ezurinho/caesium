@@ -720,6 +720,31 @@ void App::reader_loop() {
                             offsets_line_ = off->as_string();
                         }
                     }
+                    // Live diagnostics panel source: the same reply flattened
+                    // into display rows (pid, uptime, mode, version, init
+                    // state, init_error, pipe).
+                    fx::DiagSnapshot snapshot;
+                    snapshot.has_data = true;
+                    if (const auto* pid = body->find("pid"); pid && pid->is_number()) {
+                        snapshot.pid = std::to_string(static_cast<int>(pid->as_number()));
+                    }
+                    if (const auto* up = body->find("uptime_ms"); up && up->is_number()) {
+                        snapshot.uptime_ms = static_cast<unsigned long long>(up->as_number());
+                    }
+                    if (const auto* mode = body->find("mode"); mode && mode->is_string()) {
+                        snapshot.mode = mode->as_string();
+                    }
+                    if (const auto* ver = body->find("version"); ver && ver->is_string()) {
+                        snapshot.version = ver->as_string();
+                    }
+                    if (const auto* pipe_name = body->find("pipe"); pipe_name && pipe_name->is_string()) {
+                        snapshot.pipe = pipe_name->as_string();
+                    }
+                    if (const auto* err = body->find("init_error"); err && err->is_string()) {
+                        snapshot.init_error = err->as_string();
+                    }
+                    diag_snapshot_ = std::move(snapshot);
+                    diag_refreshed_at_ = GetTickCount64();
                 }
             }
         }
@@ -1909,6 +1934,10 @@ void App::draw_settings_modal() {
         }
         if (shown({"environment", "globals", "tools"})) {
             if (ImGui::Button("Environment", ImVec2(100, 26))) env_open_ = true;
+            wrap(130.0f);
+        }
+        if (shown({"diagnostics", "core", "engine", "uptime", "pipe"})) {
+            if (ImGui::Button("Diagnostics", ImVec2(100, 26))) diag_open_ = true;
             wrap(130.0f);
         }
         if (shown({"presets", "snapshot"})) {
@@ -3951,6 +3980,7 @@ void App::palette_refresh() {
                                 "simple hides the sidebar, advanced shows the full workspace", {}, "toggle_simple"});
     palette_entries_.push_back({"script hub...", "RoScripts and ScriptBlox", {}, "open_hub"});
     palette_entries_.push_back({"environment...", "executor functions the core provides", {}, "open_env"});
+    palette_entries_.push_back({"diagnostics...", "core pid, uptime, init state, pipe", {}, "open_diag"});
     palette_entries_.push_back({"check updates...", "current version and the newest release", {}, "open_updates"});
     palette_entries_.push_back({"close other tabs", "", {}, "close_other_tabs"});
     palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
@@ -4194,6 +4224,8 @@ void App::palette_activate(int match_index) {
         open_hub();
     } else if (chosen.command == "open_env") {
         env_open_ = true;
+    } else if (chosen.command == "open_diag") {
+        diag_open_ = true;
     } else if (chosen.command == "open_updates") {
         updates_open_ = true;
     } else if (chosen.command == "close_other_tabs") {
@@ -4322,6 +4354,8 @@ void App::command_refresh() {
     }
     command_entries_.push_back(
         {"check for updates...", "current version and the newest release", "open_updates"});
+    command_entries_.push_back(
+        {"open diagnostics...", "core pid, uptime, init state, pipe", "open_diag"});
     command_entries_.push_back({"save settings", "writes settings.json now", "save_settings"});
     command_entries_.push_back(
         {"keyboard shortcuts", "F1 · every shortcut in the workspace", "open_shortcuts"});
@@ -4354,6 +4388,8 @@ void App::command_activate(int match_index) {
         select_tab(std::atoi(chosen.command.c_str() + 4));
     } else if (chosen.command == "open_updates") {
         updates_open_ = true;
+    } else if (chosen.command == "open_diag") {
+        diag_open_ = true;
     } else if (chosen.command == "save_settings") {
         save_state();
         toast("settings saved", fx::ToastKind::Success);
@@ -5827,9 +5863,34 @@ void App::preview_environment() {
     toasts_.clear();
 }
 
+void App::preview_diagnostics() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    env_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    connected_.store(true);
+    {
+        std::lock_guard lock(console_mutex_);
+        diag_snapshot_.has_data = true;
+        diag_snapshot_.pid = "7040";
+        diag_snapshot_.version = "0.58.0";
+        diag_snapshot_.mode = "sandbox";
+        diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
+        diag_snapshot_.init_error.clear();
+        diag_snapshot_.uptime_ms = (1ULL * 3600 + 23 * 60 + 7) * 1000 + 400;
+    }
+    diag_refreshed_at_ = GetTickCount64() - 1400;
+    diag_requested_at_ = GetTickCount64();
+    toasts_.clear();
+    diag_open_ = true;
+}
+
 void App::preview_attach_wait(unsigned seconds) {
     format_preview_open_ = false;
     env_open_ = false;
+    diag_open_ = false;
     hub_open_ = false;
     settings_open_ = false;
     clear_session_banner();
@@ -5855,6 +5916,7 @@ void App::preview_hub() {
     format_preview_open_ = false;
     clear_session_banner();
     env_open_ = false;
+    diag_open_ = false;
     hub_entries_.clear();
     const auto add = [&](const char* source, const char* id, const char* title, const char* game,
                          bool keyless, bool verified, int views, bool code) {
@@ -6193,8 +6255,10 @@ void App::frame() {
     drain_actions();
     retry_pending_core();
     // Keep the offsets line for the status bar fresh without opening the
-    // Environment panel: ask the core for diagnostics every 5 s while attached.
-    if (connected_.load() && GetTickCount64() - diag_requested_at_ > 5000) {
+    // Environment panel: ask the core for diagnostics every 5 s while
+    // attached, every 2 s while the diagnostics panel is open.
+    const ULONGLONG diag_period = diag_open_ ? 2000 : 5000;
+    if (connected_.load() && GetTickCount64() - diag_requested_at_ > diag_period) {
         diag_requested_at_ = GetTickCount64();
         write_frame(proto::encode(proto::MessageType::Diagnose, ""));
     }
@@ -6335,7 +6399,7 @@ void App::frame() {
     draw_theme_panel();
     draw_updates_modal();
     draw_env_modal();
-    draw_hub_modal();
+    draw_diag_modal();
     draw_explorer_modal();
     draw_problems_modal();
     draw_rename_modal();
@@ -6655,6 +6719,78 @@ void App::open_hub() {
     if (hub_entries_.empty() && !hub_loading_) hub_fetch(std::string(), true);
 }
 
+// Live diagnostics panel: the attached core's diagnostics reply as key-value
+// rows (pid, uptime, mode, version, init state, init error, pipe), refreshed
+// every 2 s while the panel is open plus a manual refresh button and a muted
+// "last refresh" line. Not attached, the panel says so instead of stale data.
+void App::draw_diag_modal() {
+    if (!diag_open_) return;
+    const Theme& theme = active_theme_;
+    if (connected_.load() && GetTickCount64() - diag_requested_at_ > 2000) {
+        diag_requested_at_ = GetTickCount64();
+        write_frame(proto::encode(proto::MessageType::Diagnose, ""));
+    }
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(460.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(360.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    if (ImGui::Begin("Diagnostics", &diag_open_)) {
+        if (!connected_.load()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
+            ImGui::TextWrapped("Attach a target first: the panel shows the core's live diagnostics.");
+            ImGui::PopStyleColor();
+        } else {
+            fx::DiagSnapshot snapshot;
+            {
+                std::lock_guard lock(console_mutex_);
+                snapshot = diag_snapshot_;
+            }
+            if (!snapshot.has_data) {
+                ImGui::TextDisabled("waiting for the first diagnostics reply...");
+            } else {
+                ImGui::BeginChild("##diagrows", ImVec2(0, -34.0f), false);
+                for (const auto& [key, value] : fx::diagnostics_rows(snapshot)) {
+                    const bool degraded = key == "init error";
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                                          degraded ? color_of(theme, ThemeField::Warning)
+                                                   : color_of(theme, ThemeField::TextDim));
+                    ImGui::TextUnformatted(key.c_str());
+                    ImGui::PopStyleColor();
+                    ImGui::SameLine(130.0f);
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                                          degraded ? color_of(theme, ThemeField::Warning)
+                                                   : color_of(theme, ThemeField::Text));
+                    ImGui::TextUnformatted(value.c_str());
+                    ImGui::PopStyleColor();
+                }
+                ImGui::EndChild();
+            }
+            ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f);
+            ImGui::BeginChild("##diagfooter", ImVec2(0, 0), false,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
+                std::lock_guard lock(console_mutex_);
+                const bool has = diag_snapshot_.has_data;
+                const ULONGLONG age =
+                    has ? GetTickCount64() - diag_refreshed_at_ : 0;
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                ImGui::TextUnformatted(fx::diagnostics_refresh_line(has, age).c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::SameLine(ImGui::GetWindowWidth() - 108.0f);
+            if (ImGui::Button("refresh now", ImVec2(96, 0))) {
+                diag_requested_at_ = 0;
+            }
+            ImGui::EndChild();
+        }
+    }
+    ImGui::End();
+}
+
 void App::hub_fetch(const std::string& query, bool trending) {
     if (hub_worker_.joinable()) hub_worker_.join();
     hub_loading_ = true;
@@ -6847,6 +6983,7 @@ void App::preview_explorer() {
     format_preview_open_ = false;
     clear_session_banner();
     env_open_ = false;
+    diag_open_ = false;
     hub_open_ = false;
     problems_open_ = false;
     explorer_nodes_ = {
@@ -6874,6 +7011,7 @@ void App::preview_problems() {
     format_preview_open_ = false;
     clear_session_banner();
     env_open_ = false;
+    diag_open_ = false;
     hub_open_ = false;
     explorer_open_ = false;
     {

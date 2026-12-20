@@ -13,6 +13,12 @@ number is unknown it says unknown. The honest limits of the attach path live in
 - Degraded-core banner (0.57.0): a dismissible warning strip at the top of the
   window while the attached core reports a non-empty `init_error`; dismiss is
   per message and per session, never persisted.
+- Live diagnostics panel (0.58.0): key-value rows for the attached core's
+  diagnostics (pid, uptime, mode, version, init state, init error, pipe),
+  refreshed every 2 s while open plus a manual refresh button and a muted
+  "last refresh" line.
+- Status-bar uptime clock (0.58.0): a toast-free "up 1h 23m" counter since
+  workspace process start.
 - Settings search (0.57.0): the settings modal filters its rows and section
   headings with the palette's prefix > word-start > substring scoring; empty
   query shows everything.

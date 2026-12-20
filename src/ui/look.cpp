@@ -1553,6 +1553,13 @@ void App::draw_status_bar() {
         }
     }
 
+    // Compact bar: the uptime rides right after the state, no separators.
+    if (compact_status) {
+        x += 6.0f;
+        put(fx::uptime_status_line(GetTickCount64() - process_start_tick_),
+            theme.color(ThemeField::TextFaint));
+    }
+
     if (!compact_status) {
         if (!offsets_line.empty()) {
             sep();
@@ -1594,6 +1601,11 @@ void App::draw_status_bar() {
             sep();
             put(queue_text, theme.color(ThemeField::Accent));
         }
+        // Session uptime since the workspace process started: ambient state,
+        // never a toast.
+        sep();
+        put(fx::uptime_status_line(GetTickCount64() - process_start_tick_),
+            theme.color(ThemeField::TextFaint));
     }
 
     // Right: shortcuts hint and version pill (opens the updates panel).

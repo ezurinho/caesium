@@ -20,6 +20,7 @@
 #include "common/transform_history.hpp"
 #include "inject/inject.hpp"
 #include "ui/command_palette.hpp"
+#include "ui/diagnostics.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
 #include "ui/tabs.hpp"
@@ -87,6 +88,7 @@ public:
     void preview_degraded_banner() {
         settings_open_ = false;
         problems_open_ = false;
+        diag_open_ = false;
         clear_session_banner();
         fx::degraded_banner_report(degraded_banner_,
                                    "core init degraded: offsets map is for a newer Roblox build");
@@ -163,6 +165,8 @@ public:
     void preview_bookmarks();
     void preview_outline();
     void preview_environment();
+    // --render: the live diagnostics panel over a sample diagnostics reply.
+    void preview_diagnostics();
     // --render: a stacked success/info/error toast corner for the capture.
     void preview_toasts() {
         toasts_.clear();
@@ -188,6 +192,7 @@ private:
     void draw_status_bar();
     void draw_updates_modal();
     void draw_env_modal();
+    void draw_diag_modal();
     void draw_hub_modal();
     void draw_explorer_modal();
     void draw_problems_modal();
@@ -399,6 +404,15 @@ private:
     // One-line offsets state from Diagnose -> runtime.offsets (live Roblox build).
     std::string offsets_line_;
     ULONGLONG diag_requested_at_ = 0;
+    // Live diagnostics panel: the last diagnostics reply flattened into rows
+    // (pid, uptime, mode, version, init state, init_error, pipe), refreshed
+    // every 2 s while the panel is open plus a manual refresh button.
+    bool diag_open_ = false;
+    fx::DiagSnapshot diag_snapshot_;
+    ULONGLONG diag_refreshed_at_ = 0;
+    // Status-bar uptime clock: session uptime since the workspace process
+    // started. Toast-free ambient state, read from a tick captured at start.
+    ULONGLONG process_start_tick_ = GetTickCount64();
 
     // Script hub: RoScripts + ScriptBlox results fetched off the UI thread.
     bool hub_open_ = false;
