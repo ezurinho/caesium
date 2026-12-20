@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <thread>
 
+void cae_boot_trace(const char* text);
+
 namespace cae {
 
 namespace {
@@ -85,11 +87,22 @@ void Engine::run() {
 
     while (!stopping_) {
         DWORD error = 0;
+        cae_boot_trace("engine: creating pipe server");
         HANDLE connected = pipe::create_server(name, &error);
         if (!pipe::valid(connected)) {
             file_log_.error("pipe server failed: " + std::to_string(error));
+            char line[64] = "engine: pipe server failed err=";
+            size_t at = 30;
+            char digits[16] = {};
+            int n = 0;
+            DWORD code = error;
+            do { digits[n++] = static_cast<char>('0' + (code % 10)); code /= 10; } while (code && n < 15);
+            while (n > 0 && at < sizeof(line) - 2) line[at++] = digits[--n];
+            line[at] = 0;
+            cae_boot_trace(line);
             break;
         }
+        cae_boot_trace("engine: pipe server ready");
         {
             std::lock_guard lock(pipe_mutex_);
             pipe_ = connected;

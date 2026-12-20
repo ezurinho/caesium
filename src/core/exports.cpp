@@ -4,11 +4,17 @@
 
 #include <atomic>
 #include <cstring>
-#include <thread>
 
 namespace {
 cae::Engine* g_engine = nullptr;
 std::atomic<int> g_started{0};
+
+DWORD WINAPI engine_loop(LPVOID raw) {
+    cae_boot_trace("engine: run enter");
+    static_cast<cae::Engine*>(raw)->run();
+    cae_boot_trace("engine: run exit");
+    return 0;
+}
 }
 
 CAESIUM_API int CaesiumStart() {
@@ -23,10 +29,18 @@ CAESIUM_API int CaesiumStart() {
         g_started = 0;
         return 0;
     }
-    cae_boot_trace("start: initialize ok, create std::thread");
+    cae_boot_trace("start: initialize ok, create engine thread");
     g_engine = engine;
-    std::thread([engine] { engine->run(); }).detach();
-    cae_boot_trace("start: thread launched");
+    // Plain CreateThread, not std::thread: the C++ thread proxy lives in the
+    // mapped MSVCP140 and its CRT start gave no worker on Windows Server 2025.
+    SetLastError(0);
+    HANDLE worker = CreateThread(nullptr, 0, &engine_loop, engine, 0, nullptr);
+    if (worker) {
+        CloseHandle(worker);
+        cae_boot_trace("start: engine thread created");
+    } else {
+        cae_boot_trace("start: CreateThread failed");
+    }
     return 1;
 }
 
