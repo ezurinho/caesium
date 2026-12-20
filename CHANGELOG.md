@@ -1,3 +1,9 @@
+## 0.64.0 - 2026-12-20
+
+- **Word count in the status bar.** A live muted `N words · M chars` segment for the active buffer, next to the cursor readout — words are whitespace-separated runs, the character count excludes the trailing newline (a UTF-8 multibyte character counts once), and an empty buffer draws no segment at all. The counter is allocation-free and walks the same text the status bar already reads. Pure logic (`count_words`, `count_chars`, `word_count_segment` in `src/ui/word_count.hpp`) with test-ui coverage.
+- **Go to line in the Ctrl+K command list.** The `Ctrl+G` modal and the Ctrl+P palette already jump; the Ctrl+K commands now carry the same `go to line` entry, dispatched through the same open path with the clamped 1-based line parsing in `src/common/nav.cpp`.
+- Version bumped to 0.64.0 everywhere; renders regenerated at all six sizes.
+
 ## 0.63.0 - 2026-12-20
 
 - **Tab pinning.** Right-click a tab (in the strip or the sidebar's open-tabs list) and choose `pin`: the tab moves to the front of the tab bar and keeps an accent bar on its left edge; `unpin` puts it back in order. Pinned tabs never drop out of the tab-limit eviction — when the model is full, `Tabs::add` evicts the oldest unpinned tab instead of refusing, and only a bar of nothing but pins shows the usual `tab limit reached`. The pin state persists in the tabs state file, and the parallel editor storage follows the reorder. The pure ordering/eviction helpers (`pinned_first_order`, `first_unpinned_index` in `src/ui/tab_pins.hpp`) have test-ui coverage.

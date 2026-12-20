@@ -9,6 +9,7 @@
 #include "ui/focus_mode.hpp"
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
+#include "ui/word_count.hpp"
 
 #include "common/color.hpp"
 #include "common/encoding.hpp"
@@ -1597,6 +1598,12 @@ void App::draw_status_bar() {
             if (marks > 0) {
                 x += 6.0f;
                 put("bm " + std::to_string(marks), theme.color(ThemeField::Accent));
+            }
+            // Live word/char count of the active buffer; nothing drawn on empty.
+            const std::string words_segment = fx::word_count_segment(document);
+            if (!words_segment.empty()) {
+                x += 6.0f;
+                put(words_segment, theme.color(ThemeField::TextFaint));
             }
         }
         const std::string queue_text = cae::runqueue::progress_text(run_queue_);

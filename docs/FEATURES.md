@@ -28,6 +28,12 @@ number is unknown it says unknown. The honest limits of the attach path live in
   an error toast and never applies.
 - First-run tips (0.61.0): a three-tips strip (Ctrl+P, Ctrl+K, Ctrl+Alt+T) on
   the very first run, dismissed for good by a `tips_seen.txt` marker.
+- Word count (0.64.0): a live muted "N words · M chars" status-bar segment
+  for the active buffer — whitespace-separated runs, trailing newline
+  excluded, nothing drawn on an empty buffer; pure counter in
+  `src/ui/word_count.hpp`.
+- Go to line in the Ctrl+K command list (0.64.0): the Ctrl+G modal and the
+  Ctrl+P palette now share the jump with the commands list.
 - Tab pinning (0.63.0): right-click a tab (strip or sidebar list) and `pin`
   to move it to the front of the tab bar (accent bar on the left edge);
   pinned tabs never drop out of the tab-limit eviction; pure

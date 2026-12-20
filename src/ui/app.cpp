@@ -34,6 +34,7 @@
 #include "ui/focus_mode.hpp"
 #include "ui/font_zoom.hpp"
 #include "ui/settings_transfer.hpp"
+#include "ui/word_count.hpp"
 
 #include <TextEditor.h>
 #include <imgui.h>
@@ -4623,6 +4624,7 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle focus mode", "Ctrl+Alt+F", "toggle_focus"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
+    command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
     for (size_t i = 0; i < tabs_.count(); ++i) {
         const EditorTab& tab = tabs_.items()[i];
         command_entries_.push_back({"open tab: " + tab.name + (tab.dirty ? " *" : ""),
@@ -4667,6 +4669,8 @@ void App::command_activate(int match_index) {
         toggle_focus_mode();
     } else if (chosen.command == "open_theme_panel") {
         theme_panel_open_ = true;
+    } else if (chosen.command == "goto") {
+        open_goto();
     } else if (chosen.command.rfind("tab:", 0) == 0) {
         select_tab(std::atoi(chosen.command.c_str() + 4));
     } else if (chosen.command == "open_updates") {
@@ -6160,7 +6164,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.63.0";
+        diag_snapshot_.version = "0.64.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

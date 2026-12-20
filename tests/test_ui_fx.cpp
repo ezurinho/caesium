@@ -15,6 +15,7 @@
 #include "ui/tab_pins.hpp"
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
+#include "ui/word_count.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -305,7 +306,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.63.0";
+    healthy.version = "0.64.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -315,7 +316,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.63.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.64.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -780,4 +781,50 @@ TEST(backup_remind_text_points_at_the_save_chord) {
     const std::string text = backup_remind_text();
     CHECK(text.find("ctrl+s") != std::string::npos);
     CHECK(text.find("no backup") != std::string::npos);
+}
+
+// --- 0.64.0: status-bar word count (ui/word_count.hpp) ----------------------
+
+TEST(word_count_empty_buffers_cost_nothing) {
+    // An empty buffer draws no segment at all.
+    CHECK(word_count_segment("") == "");
+    // Neither does a buffer that is only its final line ending.
+    CHECK(word_count_segment("\n") == "");
+    CHECK(word_count_segment("\r\n") == "");
+    CHECK(count_words("") == 0);
+    CHECK(count_chars("") == 0);
+}
+
+TEST(word_count_whitespace_runs_are_one_word) {
+    CHECK(count_words("hello") == 1);
+    CHECK(count_words("hello world") == 2);
+    // Tabs, CR, FF and VT separate words the same way spaces do.
+    CHECK(count_words("a\tb\rc\fd\ve f") == 6);
+    // Leading, trailing and doubled whitespace never add words.
+    CHECK(count_words("  hello   world  ") == 2);
+    CHECK(count_words("   \t \n ") == 0);
+}
+
+TEST(word_count_chars_exclude_only_the_trailing_newline) {
+    CHECK(count_chars("hello") == 5);
+    // The final LF drops, interior and CR newlines stay.
+    CHECK(count_chars("a\nb\n") == 3);
+    CHECK(count_chars("a\r\nb\r\n") == 4);
+    CHECK(count_chars("a\n\n") == 2);
+    // A whitespace-only buffer still reports its (line-ending) characters.
+    CHECK(count_chars("  ") == 2);
+}
+
+TEST(word_count_counts_multibyte_characters_once) {
+    // é is two UTF-8 bytes but one character and one word.
+    CHECK(count_words("h\xc3\xa9llo") == 1);
+    CHECK(count_chars("h\xc3\xa9llo") == 5);
+    CHECK(count_chars("\xc3\xa9\xc3\xa9\n") == 2);
+}
+
+TEST(word_count_segment_wording_singular_and_plural) {
+    CHECK(word_count_segment("hello world") == "2 words · 11 chars");
+    CHECK(word_count_segment("hi") == "1 word · 2 chars");
+    // Only characters (a lone line ending aside): the zero reads honestly.
+    CHECK(word_count_segment("   ") == "0 words · 3 chars");
 }
