@@ -463,3 +463,7 @@ A lint pass before every run and named profiles for side-by-side windows. Player
 - `hookfunction` survives collections and works across chunks: anchors in the registry, restore to the pristine original, second hooks OK.
 - `clonefunction`/`hookfunction` handles own a deep copy of the proto; no double free and no use-after-free after GC (crash fixed).
 - New test: hook, GC twice, call from another chunk, restore, GC, hook another function.
+
+## 0.52.1
+
+- Stub pool 24,576; loaded dependencies keep their real base.

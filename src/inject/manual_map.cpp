@@ -148,11 +148,11 @@ struct ImportContext {
     std::string error;
     std::string map_error;  // why the last map_missing_module() returned 0
     std::string last_mapped;
-    size_t thunk_next = 0x11000;  // self-module thunks live after the stub slots
+    size_t thunk_next = 0x31000;  // self-module thunks live after the stub slots
 };
 
 constexpr size_t kImportStubOffset = 0x800;  // last-resort stubs live after the call stub
-constexpr size_t kImportStubLimit = 8192;    // 8 bytes each inside the 0x20000 stub page
+constexpr size_t kImportStubLimit = 24576;   // 8 bytes each inside the 0x40000 stub page
 constexpr int kMaxMapDepth = 8;
 
 std::wstring widen(const std::string& text) {
@@ -275,7 +275,7 @@ uint64_t remote_export(ImportContext& ctx, const std::string& module, const std:
 // every other call to the real kernelbase export.
 uint64_t write_self_module_thunk(ImportContext& ctx, uint64_t self_base, uint64_t real_fn) {
     constexpr size_t kSize = 48;
-    if (ctx.thunk_next + kSize > 0x20000) return 0;
+    if (ctx.thunk_next + kSize > 0x40000) return 0;
     auto* at = static_cast<uint8_t*>(ctx.stub) + ctx.thunk_next;
     uint8_t code[kSize] = {};
     size_t n = 0;
@@ -306,6 +306,14 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
     }
     auto known = ctx.remote_bases.find(want);
     if (known != ctx.remote_bases.end()) return known->second;
+    // A dependency can already be loaded in the target (for example the host
+    // DLL of an API-set contract): use its real base, never a second copy.
+    if (depth > 0) {
+        if (const uint64_t present = remote_module_base(ctx.process, ctx.pid, want)) {
+            ctx.remote_bases[want] = present;
+            return present;
+        }
+    }
     if (depth > kMaxMapDepth) {
         ctx.map_error = want + ": import depth limit " + std::to_string(kMaxMapDepth) + " reached";
         return 0;
@@ -901,7 +909,7 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         return false;
     }
 
-    void* stub = VirtualAllocEx(process.get(), nullptr, 0x20000, MEM_COMMIT | MEM_RESERVE,
+    void* stub = VirtualAllocEx(process.get(), nullptr, 0x40000, MEM_COMMIT | MEM_RESERVE,
                                 PAGE_EXECUTE_READWRITE);
     if (!stub) {
         error = step_error("VirtualAllocEx(stub)");

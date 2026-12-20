@@ -1,3 +1,9 @@
+## 0.52.1 - 2026-12-20
+
+- **Stub pool enlarged: 24,576 import stubs in a 256 KB page (was 8,192 in 128 KB).** On a Windows build whose `bcrypt.dll` imports `api-ms-win-service-private-l1-1-0.dll!I_QueryTagInformation`, mapping `winhttp` + `bcrypt` + their dependency tree filled the old 8,192-slot stub pool; the next import that needed a stub failed with `cannot write a stub`, which surfaced as `bcrypt.dll: cannot resolve api-ms-win-service-private-l1-1-0.dll!I_QueryTagInformation` and aborted the whole map. The pool now holds 24,576 stubs and the thunk area moved after them.
+- **Dependencies already loaded in the target keep their real base.** When a module mapped from System32 imports something that is already loaded in the target (module list or PEB), the mapper uses that base instead of mapping a second copy.
+- **Tests:** `test-inject` 22/22 (including the bare static-CRT target that maps `MSVCP140.dll`, `VCRUNTIME140.dll`, `ucrtbase.dll`, `winhttp.dll` and `bcrypt.dll` from System32), `ctest` 4/4, CI green on Windows Server 2025 and Windows 11.
+
 ## 0.52.0 - 2026-12-20
 
 - **Manual map fixes the real Roblox failure (`MSVCP140.dll!Query_perf_counter ... cannot write a stub`, `winhttp.dll -> safe stub (fail closed)`).** The mapper now resolves every import of the core for real, before the image is written:
