@@ -19,6 +19,7 @@
 #include "common/scripthub.hpp"
 #include "common/transform_history.hpp"
 #include "inject/inject.hpp"
+#include "ui/action_log.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/diagnostics.hpp"
 #include "ui/settings_search.hpp"
@@ -167,6 +168,8 @@ public:
     void preview_environment();
     // --render: the live diagnostics panel over a sample diagnostics reply.
     void preview_diagnostics();
+    // --render: the activity log over a seeded sample of recent events.
+    void preview_action_log();
     // --render: a stacked success/info/error toast corner for the capture.
     void preview_toasts() {
         toasts_.clear();
@@ -193,6 +196,7 @@ private:
     void draw_updates_modal();
     void draw_env_modal();
     void draw_diag_modal();
+    void draw_log_modal();
     void draw_hub_modal();
     void draw_explorer_modal();
     void draw_problems_modal();
@@ -620,6 +624,14 @@ private:
     void apply_typing_helpers(TextEditor& editor, const std::string& before_text, size_t before_offset);
     void toast(std::string text, fx::ToastKind kind = fx::ToastKind::Info,
                ULONGLONG ms = fx::kToastDefaultTtlMs);
+    // One user-relevant event into the activity log ring (last ~200, session
+    // only): toasts, warn/error console lines, update checks.
+    void log_action(std::string kind, const std::string& text);
+    fx::ActionLog action_log_;
+    // Activity log viewer: newest-first rows, palette-scored filter, clear and
+    // copy-to-clipboard. Session-only state, never persisted.
+    bool log_open_ = false;
+    char log_filter_[64] = "";
     int font_size_ = settings_io::kDefaultFontSize;
     bool autoexec_enabled_ = false;
     // Attach on its own as soon as a loaded place is detected (on by default).

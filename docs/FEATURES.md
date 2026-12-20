@@ -17,6 +17,14 @@ number is unknown it says unknown. The honest limits of the attach path live in
   diagnostics (pid, uptime, mode, version, init state, init error, pipe),
   refreshed every 2 s while open plus a manual refresh button and a muted
   "last refresh" line.
+- Activity log (0.59.0): a session-only ring of the last 200 user-relevant
+  events (toasts, settings saves, theme changes, update checks,
+  attach/disconnect, warn/error lines) with a viewer — timestamped newest-first
+  rows, a palette-scored filter box, copy-to-clipboard and clear; never
+  persisted.
+- Update check schedule (0.59.0): the version pill tooltip and the updates
+  panel show when the next automatic check fires ("next check: in 9m 41s" or
+  "next check: due now").
 - Status-bar uptime clock (0.58.0): a toast-free "up 1h 23m" counter since
   workspace process start.
 - Settings search (0.57.0): the settings modal filters its rows and section

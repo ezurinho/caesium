@@ -1,5 +1,6 @@
 #include "harness.hpp"
 
+#include "common/update_schedule.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
@@ -293,7 +294,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.58.0";
+    healthy.version = "0.59.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -303,7 +304,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.58.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.59.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 
@@ -338,4 +339,98 @@ TEST(diagnostics_refresh_line_counts_seconds_and_never) {
     CHECK(diagnostics_refresh_line(true, 999) == "last refresh: just now");
     CHECK(diagnostics_refresh_line(true, 1400) == "last refresh: 1 s ago");
     CHECK(diagnostics_refresh_line(true, 2 * 60 * 1000) == "last refresh: 120 s ago");
+}
+
+// ---------------------------------------------------------------------------
+// Activity log
+
+#include "ui/action_log.hpp"
+
+TEST(action_log_ring_keeps_the_newest_200) {
+    ActionLog log;
+    for (int i = 0; i < 250; ++i) {
+        log.push("12:00:00", "info", "event " + std::to_string(i));
+    }
+    CHECK(log.size() == kActionLogMax);
+    const auto rows = log.snapshot();
+    CHECK(rows.size() == 200);
+    // The oldest kept event is number 50; the newest sits last (ring order).
+    CHECK(rows.front().text == "event 50");
+    CHECK(rows.back().text == "event 249");
+}
+
+TEST(action_log_clear_empties_the_ring) {
+    ActionLog log;
+    log.push("12:00:00", "error", "boom");
+    CHECK(log.size() == 1);
+    log.clear();
+    CHECK(log.size() == 0);
+    CHECK(log.snapshot().empty());
+    // The ring still takes events after a clear.
+    log.push("12:00:01", "info", "again");
+    CHECK(log.size() == 1);
+    CHECK(log.snapshot().back().text == "again");
+}
+
+TEST(action_log_clock_is_zero_padded) {
+    CHECK(format_log_clock(9, 4, 7) == "09:04:07");
+    CHECK(format_log_clock(23, 59, 59) == "23:59:59");
+    CHECK(format_log_clock(0, 0, 0) == "00:00:00");
+}
+
+TEST(action_log_visible_reuses_the_palette_scoring) {
+    const std::vector<ActionLogEntry> newest_first = {
+        {"12:04:18", "update", "checked for updates"},
+        {"12:03:57", "success", "settings saved"},
+        {"12:03:41", "info", "theme \xc2\xb7 carbon"},
+        {"12:03:02", "success", "attached to pid 7040"},
+    };
+    // Empty query keeps the newest-first order and shows everything.
+    const std::vector<int> all = action_log_visible(newest_first, "", 10);
+    CHECK(all.size() == 4);
+    CHECK(all[0] == 0);
+    CHECK(all[3] == 3);
+    // "theme" only matches the theme row (word start over the kind + text).
+    const std::vector<int> theme = action_log_visible(newest_first, "theme", 10);
+    CHECK(theme.size() == 1);
+    CHECK(newest_first[static_cast<size_t>(theme[0])].text == "theme \xc2\xb7 carbon");
+    // Kind words filter too: every success row.
+    const std::vector<int> success = action_log_visible(newest_first, "success", 10);
+    CHECK(success.size() == 2);
+    CHECK(success[0] == 1);
+    CHECK(success[1] == 3);
+    // No match: nothing.
+    CHECK(action_log_visible(newest_first, "nosuch", 10).empty());
+    // A non-positive cap returns nothing.
+    CHECK(action_log_visible(newest_first, "", 0).empty());
+}
+
+// ---------------------------------------------------------------------------
+// Update check schedule
+
+using cae::update_schedule::next_check_in;
+using cae::update_schedule::next_check_line;
+
+TEST(next_check_in_counts_down_and_is_due_at_zero) {
+    const int64_t interval = 600;
+    // A clock that never ran is due now.
+    CHECK(next_check_in(1000, 0, interval) == 0);
+    CHECK(next_check_in(1000, -5, interval) == 0);
+    // Inside the window: the remainder.
+    CHECK(next_check_in(1000, 500, interval) == 100);
+    CHECK(next_check_in(1000, 999, interval) == 599);
+    // At and past the window: due now.
+    CHECK(next_check_in(1000, 400, interval) == 0);
+    CHECK(next_check_in(1000, 0, interval) == 0);
+    CHECK(next_check_in(1600, 1000, interval) == 0);
+    CHECK(next_check_in(9999, 1000, interval) == 0);
+}
+
+TEST(next_check_line_reads_due_now_or_a_countdown) {
+    CHECK(next_check_line(1000, 0) == "next check: due now");
+    CHECK(next_check_line(1000, 400) == "next check: due now");
+    CHECK(next_check_line(1000, 401) == "next check: in 1s");
+    CHECK(next_check_line(1000, 418) == "next check: in 18s");
+    CHECK(next_check_line(1000, 981) == "next check: in 9m 41s");
+    CHECK(next_check_line(1000, 460) == "next check: in 1m 0s");
 }

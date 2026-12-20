@@ -1,3 +1,9 @@
+## 0.59.0 - 2026-12-20
+
+- **Activity log.** A session-only ring of the last 200 user-relevant events (toasts fired, settings saved, theme changes, update checks, attach/disconnect, warn and error console lines) with a viewer: timestamped rows newest first, kind tinted, a filter box reusing the palette scoring, copy-to-clipboard and clear. Open from the sidebar `Activity` button or the Ctrl+K command list. Ring, clock formatting and filtering live in `src/ui/action_log.hpp` with test-ui coverage; nothing is persisted.
+- **Update check schedule indicator.** The version pill tooltip and the updates panel show when the next automatic check fires (`next check: in 9m 41s`, `next check: due now`); the pure helpers `next_check_in`/`next_check_line` extend `src/common/update_schedule.hpp` with test-ui coverage.
+- Version bumped to 0.59.0 everywhere; renders regenerated at all six sizes with a new `-actionlog` capture.
+
 ## 0.58.0 - 2026-12-20
 
 - **Live diagnostics panel.** The sidebar tools grid, the Ctrl+P palette and the Ctrl+K command list all open a Diagnostics panel: the attached core's diagnostics reply flattened into key-value rows — pid, uptime, mode, version, init state (`ok` / `degraded` / `waiting`) and the `init_error` line when the core runs degraded, then the pipe name — refreshed every 2 s while the panel is open on the existing Diagnose/Diagnostics round-trip, with a muted "last refresh" line and a manual `refresh now` button. Detached, the panel asks for a target instead of showing stale data.

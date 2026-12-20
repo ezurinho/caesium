@@ -413,7 +413,15 @@ void App::apply_window_opacity() {
     SetLayeredWindowAttributes(window_, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
 }
 
+void App::log_action(std::string kind, const std::string& text) {
+    action_log_.push(now_text(), std::move(kind), text);
+}
+
 void App::toast(std::string text, fx::ToastKind kind, ULONGLONG ms) {
+    log_action(kind == fx::ToastKind::Success ? "success"
+               : kind == fx::ToastKind::Error ? "error"
+                                              : "info",
+               text);
     const ULONGLONG now = GetTickCount64();
     toasts_.push_back(Toast{std::move(text), now, now + ms, kind});
     while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
@@ -552,6 +560,12 @@ void App::push(std::string level, std::string text) {
     // Prints belong in the log; only warnings, errors and app events pop a
     // toast, otherwise a chatty script buries the editor in notifications.
     const bool toast = level != "print" && level != "info";
+    // Warn and error lines reach the activity log straight from the reader
+    // thread; the ring is mutex-guarded for exactly that.
+    const bool log_warn = level == "warn";
+    const bool log_error = level == "error";
+    std::string log_text;
+    if (log_warn || log_error) log_text = text;
     const ULONGLONG until = GetTickCount64() + 4000;
     {
         std::lock_guard lock(console_mutex_);
@@ -568,6 +582,8 @@ void App::push(std::string level, std::string text) {
             while (pending_toasts_.size() > 4) pending_toasts_.pop_front();
         }
     }
+    if (log_error) log_action("error", log_text);
+    else if (log_warn) log_action("warn", log_text);
 }
 
 void App::set_result(std::string text, double ms) {
@@ -1940,6 +1956,10 @@ void App::draw_settings_modal() {
             if (ImGui::Button("Diagnostics", ImVec2(100, 26))) diag_open_ = true;
             wrap(130.0f);
         }
+        if (shown({"activity", "log", "events"})) {
+            if (ImGui::Button("Activity", ImVec2(96, 26))) log_open_ = true;
+            wrap(130.0f);
+        }
         if (shown({"presets", "snapshot"})) {
             if (ImGui::Button("Presets", ImVec2(80, 26))) open_presets();
             wrap(130.0f);
@@ -2641,7 +2661,11 @@ void App::draw_status_bar() {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
         ImGui::SetCursorPos(ImVec2(std::max(14.0f, bar_width - 64.0f), 4));
         if (ImGui::Button(("v" + std::string(version())).c_str())) updates_open_ = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for updates");
+        if (ImGui::IsItemHovered()) {
+            const std::string schedule = update_schedule::next_check_line(
+                static_cast<int64_t>(std::time(nullptr)), last_update_check_at_);
+            ImGui::SetTooltip("check for updates\n%s", schedule.c_str());
+        }
         ImGui::PopStyleColor(3);
         ImGui::PopStyleColor();
         ImGui::EndChild();
@@ -2729,7 +2753,11 @@ void App::draw_status_bar() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceRaised));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
     if (ImGui::Button(("v" + std::string(version())).c_str())) updates_open_ = true;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("check for updates");
+    if (ImGui::IsItemHovered()) {
+        const std::string schedule = update_schedule::next_check_line(
+            static_cast<int64_t>(std::time(nullptr)), last_update_check_at_);
+        ImGui::SetTooltip("check for updates\n%s", schedule.c_str());
+    }
     ImGui::PopStyleColor(3);
     ImGui::PopStyleColor();
 
@@ -2763,6 +2791,13 @@ void App::draw_updates_modal() {
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, v4(phase_color(theme, snapshot.phase)));
         ImGui::Text("· %s", phase_label(snapshot.phase));
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::Text(
+            "auto-check every 10 minutes · %s",
+            update_schedule::next_check_line(static_cast<int64_t>(std::time(nullptr)),
+                                             last_update_check_at_)
+                .c_str());
         ImGui::PopStyleColor();
 
         if (snapshot.phase == UpdateSnapshot::Phase::Downloading) {
@@ -4356,6 +4391,8 @@ void App::command_refresh() {
         {"check for updates...", "current version and the newest release", "open_updates"});
     command_entries_.push_back(
         {"open diagnostics...", "core pid, uptime, init state, pipe", "open_diag"});
+    command_entries_.push_back(
+        {"open activity log...", "last 200 events, filter and copy", "open_log"});
     command_entries_.push_back({"save settings", "writes settings.json now", "save_settings"});
     command_entries_.push_back(
         {"keyboard shortcuts", "F1 · every shortcut in the workspace", "open_shortcuts"});
@@ -4390,6 +4427,8 @@ void App::command_activate(int match_index) {
         updates_open_ = true;
     } else if (chosen.command == "open_diag") {
         diag_open_ = true;
+    } else if (chosen.command == "open_log") {
+        log_open_ = true;
     } else if (chosen.command == "save_settings") {
         save_state();
         toast("settings saved", fx::ToastKind::Success);
@@ -5875,7 +5914,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.58.0";
+        diag_snapshot_.version = "0.59.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -5885,6 +5924,28 @@ void App::preview_diagnostics() {
     diag_requested_at_ = GetTickCount64();
     toasts_.clear();
     diag_open_ = true;
+}
+
+void App::preview_action_log() {
+    format_preview_open_ = false;
+    env_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    diag_open_ = false;
+    settings_open_ = false;
+    clear_session_banner();
+    toasts_.clear();
+    // A seeded session of recent events so the capture shows real rows.
+    action_log_.clear();
+    action_log_.push("12:04:18", "update", "checked for updates");
+    action_log_.push("12:03:57", "success", "settings saved");
+    action_log_.push("12:03:41", "info", "theme \xc2\xb7 carbon");
+    action_log_.push("12:03:02", "success", "attached to pid 7040");
+    action_log_.push("12:02:48", "warn", "core pipe timeout \xc2\xb7 retrying");
+    action_log_.push("12:02:31", "error", "run failed: attempt to index nil");
+    log_filter_[0] = '\0';
+    log_open_ = true;
 }
 
 void App::preview_attach_wait(unsigned seconds) {
@@ -6306,6 +6367,7 @@ void App::frame() {
         if (check) {
             last_update_check_at_ = now;
             updates_.check_background();
+            log_action("update", "checked for updates");
         }
     }
 
@@ -6400,6 +6462,7 @@ void App::frame() {
     draw_updates_modal();
     draw_env_modal();
     draw_diag_modal();
+    draw_log_modal();
     draw_explorer_modal();
     draw_problems_modal();
     draw_rename_modal();
@@ -6787,6 +6850,80 @@ void App::draw_diag_modal() {
             }
             ImGui::EndChild();
         }
+    }
+    ImGui::End();
+}
+
+void App::draw_log_modal() {
+    if (!log_open_) return;
+    const Theme& theme = active_theme_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(560.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(420.0f, viewport->WorkSize.y - 60.0f);
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+               viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    if (ImGui::Begin("Activity log", &log_open_)) {
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##logfilter", "filter events...", log_filter_,
+                                 sizeof(log_filter_));
+
+        // Newest first, then filtered with the palette scoring over kind and
+        // text (the time is the detail column).
+        std::vector<fx::ActionLogEntry> rows = action_log_.snapshot();
+        std::reverse(rows.begin(), rows.end());
+        const std::vector<int> visible =
+            fx::action_log_visible(rows, log_filter_, static_cast<int>(rows.size()));
+
+        ImGui::BeginChild("##logrows", ImVec2(0, -38.0f), false);
+        for (int index : visible) {
+            const fx::ActionLogEntry& row = rows[static_cast<size_t>(index)];
+            const ThemeField tint = row.kind == "success" ? ThemeField::Success
+                                    : row.kind == "error" ? ThemeField::Danger
+                                    : row.kind == "warn"  ? ThemeField::Warning
+                                    : row.kind == "update" ? ThemeField::Accent
+                                                           : ThemeField::TextDim;
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted(row.time.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(82.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, tint));
+            ImGui::TextUnformatted(row.kind.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SameLine(146.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::TextUnformatted(row.text.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+
+        ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 38.0f);
+        ImGui::BeginChild("##logfooter", ImVec2(0, 0), false,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::Text(visible.empty() ? "%zu events · nothing matches the filter"
+                                    : "%zu events · %zu shown",
+                    action_log_.size(), visible.size());
+        ImGui::PopStyleColor();
+        ImGui::SameLine(ImGui::GetWindowWidth() - 214.0f);
+        if (ImGui::Button("copy", ImVec2(64, 0))) {
+            // Newest first, the order the viewer shows, one row per line.
+            std::string text;
+            for (int index : visible) {
+                const fx::ActionLogEntry& row = rows[static_cast<size_t>(index)];
+                text += row.time + "  " + row.kind + "  " + row.text + "\n";
+            }
+            ImGui::SetClipboardText(text.c_str());
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("copy the shown events");
+        ImGui::SameLine();
+        if (ImGui::Button("clear", ImVec2(64, 0))) {
+            action_log_.clear();
+            log_action("info", "activity log cleared");
+        }
+        ImGui::EndChild();
     }
     ImGui::End();
 }

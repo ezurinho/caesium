@@ -451,6 +451,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_diagnostics();
             draw(3);
             if (!capture(L"-diagnostics")) ++failures;
+            // Activity log: timestamped event rows, the filter box, copy and
+            // clear. Session-only ring of the last ~200 user-relevant events.
+            app.preview_action_log();
+            draw(3);
+            if (!capture(L"-actionlog")) ++failures;
             // Script hub: client-side filter, source buttons and saved-list exchange.
             app.preview_hub();
             draw(3);

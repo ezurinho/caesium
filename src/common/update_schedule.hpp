@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace cae::update_schedule {
 
@@ -26,6 +27,27 @@ inline bool focus_due(bool was_focused, bool is_focused, int64_t now, int64_t la
     if (!is_focused || was_focused) return false;
     if (last <= 0) return true;
     return now - last >= gap;
+}
+
+// Seconds until the next periodic check fires. A clock that never ran (a zero
+// `last`) and an elapsed window are both due immediately: zero.
+inline int64_t next_check_in(int64_t now, int64_t last, int64_t interval = kAutoCheckSeconds) {
+    if (last <= 0) return 0;
+    const int64_t elapsed = now - last;
+    return elapsed >= interval ? 0 : interval - elapsed;
+}
+
+// The schedule line for the update pill tooltip and the updates panel:
+// "next check: due now" once the window has elapsed, otherwise
+// "next check: in 9m 41s" (or "in 42s" inside the last minute).
+inline std::string next_check_line(int64_t now, int64_t last,
+                                   int64_t interval = kAutoCheckSeconds) {
+    const int64_t in = next_check_in(now, last, interval);
+    if (in <= 0) return "next check: due now";
+    const int64_t minutes = in / 60;
+    const int64_t seconds = in % 60;
+    if (minutes <= 0) return "next check: in " + std::to_string(seconds) + "s";
+    return "next check: in " + std::to_string(minutes) + "m " + std::to_string(seconds) + "s";
 }
 
 } // namespace cae::update_schedule
