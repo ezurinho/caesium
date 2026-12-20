@@ -19,7 +19,8 @@ std::wstring name_for(std::wstring_view stem, uint32_t pid);
 // Self-relative SD with Everyone + ALL APPLICATION PACKAGES full access.
 PSECURITY_DESCRIPTOR pipe_descriptor();
 
-HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error = nullptr);
+HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error = nullptr,
+                     int connect_timeout_ms = 0);
 
 // Client connect with retry until timeout_ms. Used after injection while the
 // loader is still mapping the core DLL.

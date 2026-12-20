@@ -8,10 +8,11 @@ namespace cae::pipe {
 
 void (*g_pipe_trace)(const char* text) = nullptr;
 
-namespace {
 void trace(const char* text) {
     if (g_pipe_trace) g_pipe_trace(text);
 }
+
+namespace {
 constexpr DWORD kBufferSize = 64u * 1024u;
 
 // The default pipe DACL gives Everyone read access only. The injected core
@@ -87,48 +88,54 @@ PSECURITY_DESCRIPTOR pipe_descriptor() {
     return reinterpret_cast<PSECURITY_DESCRIPTOR>(bytes);
 }
 
-HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error) {
+HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error,
+                     int connect_timeout_ms) {
     SECURITY_ATTRIBUTES attributes{};
     attributes.nLength = sizeof(attributes);
-    // A self-relative security descriptor built here as plain bytes: DACL with
-    // Everyone (S-1-1-0) and ALL APPLICATION PACKAGES (S-1-15-2-1), both
-    // GENERIC_ALL. ConvertStringSecurityDescriptorToSecurityDescriptorW lives in
-    // advapi32 and terminated the engine thread when the core is manually mapped
-    // into a bare target (advapi32 mapped there has no DllMain run); building the
-    // bytes needs no API call at all. CreateNamedPipeW copies them.
     PSECURITY_DESCRIPTOR descriptor = pipe_descriptor();
     if (descriptor) {
         attributes.lpSecurityDescriptor = descriptor;
         attributes.bInheritHandle = FALSE;
     }
-    trace("pipe: CreateNamedPipe");
-    HANDLE pipe = INVALID_HANDLE_VALUE;
-    __try {
-        pipe = CreateNamedPipeW(
-            pipe_name.c_str(),
-            PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            PIPE_UNLIMITED_INSTANCES,
-            kBufferSize,
-            kBufferSize,
-            0,
-            descriptor ? &attributes : nullptr);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        trace("pipe: CreateNamedPipe raised an exception");
-        pipe = INVALID_HANDLE_VALUE;
-    }
-    // descriptor is a static buffer, not a LocalAlloc block: nothing to free.
-    trace(pipe == INVALID_HANDLE_VALUE ? "pipe: CreateNamedPipe returned invalid" : "pipe: ConnectNamedPipe wait");
+    HANDLE pipe = CreateNamedPipeW(
+        pipe_name.c_str(),
+        PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_UNLIMITED_INSTANCES,
+        kBufferSize,
+        kBufferSize,
+        0,
+        descriptor ? &attributes : nullptr);
     if (pipe == INVALID_HANDLE_VALUE) {
         if (last_error) *last_error = GetLastError();
         return INVALID_HANDLE_VALUE;
     }
 
-    const BOOL connected = ConnectNamedPipe(pipe, nullptr);
+    // A synchronous ConnectNamedPipe on a worker thread inside a manually
+    // mapped image was seen hanging forever on Windows Server 2025 (the boot
+    // trace stops at "creating pipe server" and no server ever appears).
+    // Overlapped IO keeps the wait bounded and cancellable.
+    OVERLAPPED overlapped{};
+    overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const bool use_overlapped = overlapped.hEvent != nullptr;
+    const BOOL connected = ConnectNamedPipe(pipe, use_overlapped ? &overlapped : nullptr);
+    if (use_overlapped && !connected && GetLastError() == ERROR_IO_PENDING) {
+        const DWORD wait = WaitForSingleObject(
+            overlapped.hEvent,
+            connect_timeout_ms > 0 ? static_cast<DWORD>(connect_timeout_ms) : INFINITE);
+        if (wait != WAIT_OBJECT_0) {
+            CancelIoEx(pipe, &overlapped);
+            if (last_error) *last_error = WAIT_TIMEOUT;
+            CloseHandle(overlapped.hEvent);
+            CloseHandle(pipe);
+            return INVALID_HANDLE_VALUE;
+        }
+    }
+    if (use_overlapped) CloseHandle(overlapped.hEvent);
     if (!connected) {
         const DWORD error = GetLastError();
         // ERROR_PIPE_CONNECTED means a client arrived between create and wait.
-        if (error != ERROR_PIPE_CONNECTED) {
+        if (error != ERROR_PIPE_CONNECTED && error != ERROR_IO_PENDING) {
             if (last_error) *last_error = error;
             CloseHandle(pipe);
             return INVALID_HANDLE_VALUE;
