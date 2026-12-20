@@ -7,6 +7,9 @@
 
 namespace cae::pipe {
 
+// Optional boot-trace hook (the mapped core sets it to its raw kernel32 trace).
+extern void (*g_pipe_trace)(const char* text);
+
 // Both sides derive the same name from the host process id, so the injected
 // core never needs to be told where to listen.
 std::wstring name_for(std::wstring_view stem, uint32_t pid);

@@ -1,6 +1,7 @@
 #include "core/exports.h"
 
 #include "core/engine.hpp"
+#include "common/pipe.hpp"
 
 #include <atomic>
 #include <cstring>
@@ -19,6 +20,7 @@ DWORD WINAPI engine_loop(LPVOID raw) {
 
 CAESIUM_API int CaesiumStart() {
     if (g_started.exchange(1) != 0) return 1;
+    cae::pipe::g_pipe_trace = &cae_boot_trace;
     cae_boot_trace("start: new Engine");
     auto* engine = new cae::Engine();
     cae_boot_trace("start: initialize");

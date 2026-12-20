@@ -6,7 +6,12 @@
 
 namespace cae::pipe {
 
+void (*g_pipe_trace)(const char* text) = nullptr;
+
 namespace {
+void trace(const char* text) {
+    if (g_pipe_trace) g_pipe_trace(text);
+}
 constexpr DWORD kBufferSize = 64u * 1024u;
 
 // The default pipe DACL gives Everyone read access only. The injected core
@@ -30,21 +35,36 @@ HANDLE create_server(const std::wstring& pipe_name, DWORD* last_error) {
     SECURITY_ATTRIBUTES attributes{};
     attributes.nLength = sizeof(attributes);
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kPipeSddl, SDDL_REVISION_1,
-                                                             &descriptor, nullptr)) {
-        attributes.lpSecurityDescriptor = descriptor;
-        attributes.bInheritHandle = FALSE;
+    trace("pipe: sddl convert");
+    __try {
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kPipeSddl, SDDL_REVISION_1,
+                                                                 &descriptor, nullptr)) {
+            attributes.lpSecurityDescriptor = descriptor;
+            attributes.bInheritHandle = FALSE;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        trace("pipe: sddl convert raised an exception");
+        descriptor = nullptr;
+        attributes.lpSecurityDescriptor = nullptr;
     }
-    HANDLE pipe = CreateNamedPipeW(
-        pipe_name.c_str(),
-        PIPE_ACCESS_DUPLEX,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_UNLIMITED_INSTANCES,
-        kBufferSize,
-        kBufferSize,
-        0,
-        descriptor ? &attributes : nullptr);
+    trace("pipe: CreateNamedPipe");
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    __try {
+        pipe = CreateNamedPipeW(
+            pipe_name.c_str(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            kBufferSize,
+            kBufferSize,
+            0,
+            descriptor ? &attributes : nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        trace("pipe: CreateNamedPipe raised an exception");
+        pipe = INVALID_HANDLE_VALUE;
+    }
     if (descriptor) LocalFree(descriptor);
+    trace(pipe == INVALID_HANDLE_VALUE ? "pipe: CreateNamedPipe returned invalid" : "pipe: ConnectNamedPipe wait");
     if (pipe == INVALID_HANDLE_VALUE) {
         if (last_error) *last_error = GetLastError();
         return INVALID_HANDLE_VALUE;
