@@ -65,8 +65,14 @@ bool Engine::initialize(std::string& error) {
 
     if (mode_ == CoreMode::Sandbox) {
         if (!sandbox_.initialize(sink, error)) {
-            file_log_.error("sandbox init failed: " + error);
-            return false;
+            // A dead sandbox used to kill the engine before the pipe opened,
+            // so the host saw "could not reach the core pipe" with no reason.
+            // Run degraded instead: the pipe answers and every execute
+            // reports the real init error.
+            file_log_.error("sandbox init failed (degraded mode): " + error);
+            init_error_ = error;
+            error.clear();
+            return true;
         }
         file_log_.info("sandbox ready (Luau " + std::string("0.750") + ")");
     }
@@ -180,6 +186,15 @@ void Engine::send_log(std::string_view level, std::string_view text) {
 }
 
 void Engine::handle_execute(std::string_view source) {
+    if (!init_error_.empty()) {
+        json::Value body = json::Value::object();
+        body["ok"] = false;
+        body["ms"] = 0.0;
+        body["mode"] = mode_name(mode_);
+        body["error"] = "core init failed: " + init_error_;
+        send_json(proto::MessageType::Result, json::dump(body));
+        return;
+    }
     if (source.size() > proto::kMaxScriptBytes) {
         send_json(proto::MessageType::Error,
                   R"({"ok":false,"error":"script exceeds the 1 MiB cap"})");
@@ -231,6 +246,7 @@ std::string Engine::hello_json() const {
     root["pid"] = static_cast<int>(GetCurrentProcessId());
     root["pipe"] = pipe_name();
     root["log"] = narrow(log_path_);
+    if (!init_error_.empty()) root["init_error"] = init_error_;
     return json::dump(root);
 }
 

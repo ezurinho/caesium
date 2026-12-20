@@ -544,7 +544,29 @@ TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
         if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     CHECK(pipe::valid(pipe));
-    if (!pipe::valid(pipe)) return;
+    if (!pipe::valid(pipe)) {
+        // Evidence first: the core keeps a log in %TEMP%; print it so a CI
+        // timeout says WHY the pipe never opened instead of a bare failure.
+        wchar_t temp[MAX_PATH * 2] = {};
+        GetTempPathW(MAX_PATH, temp);
+        const std::wstring log_path = std::wstring(temp) + L"caesium-" +
+                                      std::to_wstring(target.pid) + L".log";
+        HANDLE log = CreateFileW(log_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 nullptr, OPEN_EXISTING, 0, nullptr);
+        if (log != INVALID_HANDLE_VALUE) {
+            char chunk[4096] = {};
+            DWORD read = 0;
+            while (ReadFile(log, chunk, sizeof(chunk) - 1, &read, nullptr) && read > 0) {
+                chunk[read] = 0;
+                std::fprintf(stderr, "[core-log] %s", chunk);
+            }
+            CloseHandle(log);
+        } else {
+            std::fprintf(stderr, "[core-log] no log at %ls (GetLastError=%lu)\n",
+                         log_path.c_str(), GetLastError());
+        }
+        return;
+    }
 
     proto::Reader reader;
     std::vector<char> buffer(8192);

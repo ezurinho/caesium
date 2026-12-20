@@ -1,3 +1,9 @@
+## 0.53.0 - 2026-12-20
+
+- **The core pipe always opens.** A failed sandbox boot used to kill the engine before the pipe server started, so the host only saw `could not reach the core pipe` with no reason. The engine now runs degraded: the pipe answers, every execute replies `{ok:false,error:"core init failed: ..."}` and Diagnose carries `init_error` — the pending "could not reach the core pipe for pid ..." reports WHY.
+- **CI evidence for a silent bare target:** when the mapped core never serves the pipe, `test-manual-map` prints the target's own `%TEMP%\caesium-<pid>.log` before failing, so the next red run names the real cause.
+- Tests: `ctest` 4/4 (inject 2.7 s local), `test-inject` all green.
+
 ## 0.52.4 - 2026-12-20
 
 - **Fixes the bare-target crash on Windows Server 2025 (CI red in 0.52.3 with `target exit 0xc0000005`).** `msvcrt.dll`, mapped as a child of `winhttp.dll`'s tree, ran its DllMain outside the loader list and crashed the target. Helper modules past depth 0 now skip DllMain for `msvcrt.dll` only; the CRT/CNG family the core calls directly still runs it.

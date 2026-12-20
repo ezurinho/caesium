@@ -49,6 +49,9 @@ private:
     bool bridge_attempted_ = false;
     bool bridge_ready_ = false;
     std::string bridge_error_;
+    // Set when the sandbox fails to boot: the pipe still opens so the host
+    // gets a real error instead of a silent dead core.
+    std::string init_error_;
 };
 
 } // namespace cae
