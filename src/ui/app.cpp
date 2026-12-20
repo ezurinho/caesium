@@ -38,6 +38,7 @@
 #include "ui/hub_search.hpp"
 #include "ui/hub_sort.hpp"
 #include "ui/hub_transfer.hpp"
+#include "ui/log_filter.hpp"
 #include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/word_count.hpp"
@@ -6271,7 +6272,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.70.0";
+        diag_snapshot_.version = "0.71.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6305,6 +6306,10 @@ void App::preview_action_log() {
     action_log_.push("12:03:57", "success", "settings saved");
     action_log_.push("12:04:18", "update", "checked for updates");
     log_filter_[0] = '\0';
+    // 0.71.0: the kind chips reset to all-on in a fresh viewer, but the
+    // capture shows the filter at work — warn dimmed and its row hidden.
+    log_chips_ = {};
+    log_chips_.warn = false;
     // 0.68.0: the recent-toasts section under the rows shows what already
     // faded; seed it in capture order (oldest first) like the ring keeps it.
     toast_history_.clear();
@@ -7280,19 +7285,45 @@ void App::draw_log_modal() {
         ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
     if (ImGui::Begin("Activity log", &log_open_)) {
+        // Kind filter chips (0.71.0): three toggles over the event rows. A lit
+        // chip shows its kind, a dim one hides it; the info chip covers the
+        // non-warning non-error kinds (info, success, update). The tint is the
+        // same one the rows use so the chip reads as its kind.
+        const auto draw_chip = [&](const char* label, bool& on, ThemeField tint) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  color_of(theme, on ? tint : ThemeField::TextFaint));
+            if (ImGui::Button(label, ImVec2(72, 0))) on = !on;
+            ImGui::PopStyleColor();
+        };
+        draw_chip("info##kindchip", log_chips_.info, ThemeField::Accent);
+        ImGui::SameLine();
+        draw_chip("warn##kindchip", log_chips_.warn, ThemeField::Warning);
+        ImGui::SameLine();
+        draw_chip("error##kindchip", log_chips_.error, ThemeField::Danger);
+
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##logfilter", "filter events...", log_filter_,
                                  sizeof(log_filter_));
 
         // Newest first, then filtered with the palette scoring over kind and
-        // text (the time is the detail column).
+        // text (the time is the detail column), then the kind chips keep only
+        // the groups whose chip is still lit.
         std::vector<fx::ActionLogEntry> rows = action_log_.snapshot();
         const std::string stats_line = fx::session_stats_line(rows);
         std::reverse(rows.begin(), rows.end());
-        const std::vector<int> visible =
-            fx::action_log_visible(rows, log_filter_, static_cast<int>(rows.size()));
+        const std::vector<int> visible = fx::log_kind_filter(
+            rows,
+            fx::action_log_visible(rows, log_filter_, static_cast<int>(rows.size())),
+            log_chips_);
 
         ImGui::BeginChild("##logrows", ImVec2(0, -140.0f), false);
+        if (visible.empty()) {
+            // Both filters can empty the rows: the text query and the kind
+            // chips. A muted row beats a blank pane.
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted("nothing matches the filters");
+            ImGui::PopStyleColor();
+        }
         for (int index : visible) {
             const fx::ActionLogEntry& row = rows[static_cast<size_t>(index)];
             const ThemeField tint = row.kind == "success" ? ThemeField::Success
@@ -7350,7 +7381,7 @@ void App::draw_log_modal() {
         ImGui::BeginChild("##logfooter", ImVec2(0, 0), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-        if (log_filter_[0] == '\0') {
+        if (log_filter_[0] == '\0' && visible.size() == rows.size()) {
             ImGui::TextUnformatted(stats_line.c_str());
         } else {
             std::string footer = stats_line + " · ";
@@ -7365,13 +7396,11 @@ void App::draw_log_modal() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("copy the session summary as json");
         ImGui::SameLine(ImGui::GetWindowWidth() - 214.0f);
         if (ImGui::Button("copy", ImVec2(64, 0))) {
-            // Newest first, the order the viewer shows, one row per line.
-            std::string text;
-            for (int index : visible) {
-                const fx::ActionLogEntry& row = rows[static_cast<size_t>(index)];
-                text += row.time + "  " + row.kind + "  " + row.text + "\n";
-            }
-            ImGui::SetClipboardText(text.c_str());
+            // 0.71.0: the pure join (one line per visible entry, newest first,
+            // a kind prefix on warn and error), then a toast naming the count.
+            ImGui::SetClipboardText(fx::action_log_copy_text(rows, visible).c_str());
+            toast("copied " + std::to_string(visible.size()) + " log lines",
+                  fx::ToastKind::Success);
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("copy the shown events");
         ImGui::SameLine();

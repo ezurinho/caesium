@@ -21,6 +21,7 @@
 #include "ui/hub_sort.hpp"
 #include "ui/hub_transfer.hpp"
 #include "ui/backup_now.hpp"
+#include "ui/log_filter.hpp"
 #include "ui/session_export.hpp"
 #include "ui/toast_history.hpp"
 #include "ui/word_count.hpp"
@@ -1235,4 +1236,117 @@ TEST(backup_now_wording_is_pinned) {
     CHECK(std::string(backup_now_button_text()) == "backup now");
     CHECK(std::string(backup_now_cooling_text()) ==
           "backup just ran \xc2\xb7 wait a minute for the next one");
+}
+
+// --- 0.71.0: activity log kind filter + copy (ui/log_filter.hpp) -------------
+
+namespace {
+
+std::vector<ActionLogEntry> log_filter_sample() {
+    // Same shape the viewer keeps: newest-first already applied, so the oldest
+    // row sits last and the helper must not reorder anything.
+    return {{"12:04:18", "update", "checked for updates"},
+            {"12:03:57", "success", "settings saved"},
+            {"12:02:48", "warn", "core pipe timeout"},
+            {"12:02:31", "error", "run failed: attempt to index nil"},
+            {"12:02:20", "info", "theme · carbon"}};
+}
+
+} // namespace
+
+TEST(log_kind_group_maps_kinds_to_their_chip) {
+    // Warn and error are their own chips.
+    CHECK(log_kind_group("warn") == LogKindGroup::Warn);
+    CHECK(log_kind_group("error") == LogKindGroup::Error);
+    // Everything else — info, success, update, a future kind — rides info.
+    CHECK(log_kind_group("info") == LogKindGroup::Info);
+    CHECK(log_kind_group("success") == LogKindGroup::Info);
+    CHECK(log_kind_group("update") == LogKindGroup::Info);
+    CHECK(log_kind_group("") == LogKindGroup::Info);
+    CHECK(log_kind_group("debug") == LogKindGroup::Info);
+}
+
+TEST(log_kind_filter_hides_only_the_unchecked_groups_and_keeps_order) {
+    const std::vector<ActionLogEntry> rows = log_filter_sample();
+    const std::vector<int> all{0, 1, 2, 3, 4};
+    // All on: the identity over the same order.
+    const LogKindChips none_off;
+    CHECK(log_kind_filter(rows, all, none_off) == all);
+    // Warn off: only the warn row drops, order untouched.
+    LogKindChips no_warn;
+    no_warn.warn = false;
+    CHECK(log_kind_filter(rows, all, no_warn) == (std::vector<int>{0, 1, 3, 4}));
+    // Error off.
+    LogKindChips no_error;
+    no_error.error = false;
+    CHECK(log_kind_filter(rows, all, no_error) == (std::vector<int>{0, 1, 2, 4}));
+    // Info off hides the whole family: info, success and update together.
+    LogKindChips no_info;
+    no_info.info = false;
+    CHECK(log_kind_filter(rows, all, no_info) == (std::vector<int>{2, 3}));
+    // Warn and error off leave only the info family.
+    LogKindChips only_info;
+    only_info.warn = false;
+    only_info.error = false;
+    CHECK(log_kind_filter(rows, all, only_info) == (std::vector<int>{0, 1, 4}));
+    // A subset of visible indices keeps its own order, not the ring's.
+    CHECK(log_kind_filter(rows, {4, 2}, no_warn) == (std::vector<int>{4}));
+    // Nothing visible stays nothing.
+    CHECK(log_kind_filter(rows, {}, none_off).empty());
+}
+
+TEST(log_kind_filter_every_chip_off_falls_back_to_the_muted_row) {
+    const std::vector<ActionLogEntry> rows = log_filter_sample();
+    const LogKindChips all_off{false, false, false};
+    // Empty result: the viewer's cue to draw "nothing matches" instead.
+    CHECK(log_kind_filter(rows, {0, 1, 2, 3, 4}, all_off).empty());
+    // Out-of-range indices are dropped, never dereferenced.
+    const LogKindChips none_off;
+    CHECK(log_kind_filter(rows, {-1, 5, 99}, none_off).empty());
+    CHECK(log_kind_filter(rows, {-1, 2, 5}, none_off) == (std::vector<int>{2}));
+}
+
+TEST(log_kind_filter_composes_with_the_palette_text_filter) {
+    const std::vector<ActionLogEntry> rows = log_filter_sample();
+    // "pipe" matches only the warn row by the palette scoring; hiding warn
+    // then leaves nothing, matching the viewer's muted fallback.
+    std::vector<int> visible =
+        action_log_visible(rows, "pipe", static_cast<int>(rows.size()));
+    CHECK(visible.size() == 1);
+    LogKindChips no_warn;
+    no_warn.warn = false;
+    CHECK(log_kind_filter(rows, visible, no_warn).empty());
+    // The same query with warn lit keeps the row.
+    CHECK(log_kind_filter(rows, visible, {}) == visible);
+}
+
+TEST(action_log_copy_text_joins_one_line_per_visible_entry) {
+    const std::vector<ActionLogEntry> rows = log_filter_sample();
+    // Newest first, the viewer's order, one line per entry.
+    CHECK(action_log_copy_text(rows, {4, 3}) ==
+          "12:02:20  theme · carbon\n"
+          "12:02:31  error: run failed: attempt to index nil\n");
+    // Warn and error get a kind prefix; info, success and update do not.
+    CHECK(action_log_copy_text(rows, {2}) == "12:02:48  warn: core pipe timeout\n");
+    CHECK(action_log_copy_text(rows, {3}) ==
+          "12:02:31  error: run failed: attempt to index nil\n");
+    CHECK(action_log_copy_text(rows, {1}) == "12:03:57  settings saved\n");
+    CHECK(action_log_copy_text(rows, {0}) == "12:04:18  checked for updates\n");
+    // Out-of-range indices contribute nothing.
+    CHECK(action_log_copy_text(rows, {-1, 9, 1}) == "12:03:57  settings saved\n");
+    // Nothing visible copies nothing.
+    CHECK(action_log_copy_text(rows, {}).empty());
+}
+
+TEST(action_log_copy_text_matches_the_kind_filter_the_viewer_shows) {
+    // The full pipeline the button runs: snapshot → palette filter → kind
+    // chips → join. Hiding info hides the info-family lines on the clipboard
+    // too, so what is copied is exactly what is on screen.
+    const std::vector<ActionLogEntry> rows = log_filter_sample();
+    const std::vector<int> all{0, 1, 2, 3, 4};
+    LogKindChips no_info;
+    no_info.info = false;
+    CHECK(action_log_copy_text(rows, log_kind_filter(rows, all, no_info)) ==
+          "12:02:48  warn: core pipe timeout\n"
+          "12:02:31  error: run failed: attempt to index nil\n");
 }

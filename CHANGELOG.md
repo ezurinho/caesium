@@ -1,3 +1,9 @@
+## 0.71.0 - 2026-12-20
+
+- **Activity log kind filter.** Three toggle chips (`info` / `warn` / `error`) at the top of the Activity log viewer: a lit chip shows its kind, a dim one hides it. The info chip covers the non-warning non-error kinds (info, success, update), so a future kind shows by default. Pure pass `log_kind_filter` over the palette-filtered indices (`fx::log_kind_filter` / `log_kind_group` / `LogKindChips` in `src/ui/log_filter.hpp`): stable, order-keeping, out-of-range indices dropped, an empty result falls back to the muted "nothing matches the filters" row. Mapping, hiding, composition-with-the-text-filter and all-off tests.
+- **Copy log action.** The Activity log `copy` button now runs a pure join — one line per visible (filtered) entry, newest first, a `warn: ` / `error: ` prefix on those kinds so the plain text keeps the severity (`fx::action_log_copy_text` / `action_log_copy_line` in `src/ui/log_filter.hpp`) — and a success toast names the copied line count. Join, prefix and filter-pipeline tests.
+- Version bumped to 0.71.0 everywhere; all renders regenerated at six sizes with the new version and the kind chips in the activity-log capture (warn dimmed, its row hidden).
+
 ## 0.70.0 - 2026-12-20
 
 - **Hub list import/export.** `Export lists` / `Import lists` in the hub modal write/read `workspace/caesium-hub-lists.json`: favorites, recent history and run counters in the hub.json schema plus a `"schema":"caesium-hub-1"` mark. Import merges run counters as the max of the two sides, unions favorites (local order first), caps the merged recent history at 20 and leaves every unknown source key intact. Pure helpers `hub_lists_export_json`, `hub_lists_import_json`, `hub_lists_merge_runs` / `_favorites` / `_recent` in `src/ui/hub_transfer.hpp`; a foreign schema key is a refused order, a missing one (plain hub.json) is accepted. Round-trip, merge-max, union, unknown-source and junk-body tests.

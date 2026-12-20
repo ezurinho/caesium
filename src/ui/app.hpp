@@ -21,6 +21,7 @@
 #include "inject/inject.hpp"
 #include "ui/action_log.hpp"
 #include "ui/command_palette.hpp"
+#include "ui/log_filter.hpp"
 #include "ui/diagnostics.hpp"
 #include "ui/first_run.hpp"
 #include "ui/session_stats.hpp"
@@ -757,10 +758,11 @@ private:
     void log_action(std::string kind, const std::string& text);
     fx::ActionLog action_log_;
     fx::ToastHistory toast_history_;  // last faded toasts, shown in the log viewer
-    // Activity log viewer: newest-first rows, palette-scored filter, clear and
-    // copy-to-clipboard. Session-only state, never persisted.
+    // Activity log viewer: newest-first rows, palette-scored filter, kind
+    // chips, copy-to-clipboard, clear. Session-only state, never persisted.
     bool log_open_ = false;
     char log_filter_[64] = "";
+    fx::LogKindChips log_chips_{};  // info / warn / error visibility toggles
     int font_size_ = settings_io::kDefaultFontSize;
     bool autoexec_enabled_ = false;
     // Attach on its own as soon as a loaded place is detected (on by default).
