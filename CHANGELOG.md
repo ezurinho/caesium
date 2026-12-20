@@ -1,3 +1,9 @@
+## 0.52.3 - 2026-12-20
+
+- **Fixes the red CI since 0.52.0 (`map bcrypt.dll from System32 failed: WriteProcessMemory failed (GetLastError=5)`).** On Windows Server 2025, mapping `winhttp` + `bcrypt` followed deep imports (`wintrust` -> `wldp` -> `sxs` -> ...) into ~500 loader-only system DLLs and the next write failed with error 5. Real mappings now stop at depth 2; deeper missing imports get the no-op or `STATUS_UNSUCCESSFUL` stub, loaded modules still resolve to their real export, and ordinals past that depth get a fail-closed stub instead of aborting the map.
+- **Mapped helper DLLs use the core image's safe write order:** allocate `PAGE_READWRITE`, write in 64 KB chunks with a short retry, then `VirtualProtectEx` per section. A failed write reports offset, size, base, pid and target exit code.
+- **Tests:** `test-inject` 22/22 (bare static-CRT target maps MSVCP140, VCRUNTIME140, ucrtbase, winhttp, bcrypt from System32 and answers through the pipe), `ctest` 4/4.
+
 ## 0.52.2 - 2026-12-20
 
 - **Import stubs no longer have a pool limit.** Every stub has one of two behaviours (success no-op, or `STATUS_UNSUCCESSFUL`), so both now live at two fixed slots in the stub page written once; any number of imports can share them. On a Windows build whose `bcrypt.dll` imports `api-ms-win-service-private-l1-1-0.dll!I_QueryTagInformation`, mapping `winhttp` + `bcrypt` + their dependency tree filled the old per-import stub pool; the next import that needed a stub returned 0 and the whole map aborted with `cannot write a stub`. That cannot happen now.

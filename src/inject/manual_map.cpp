@@ -153,6 +153,17 @@ struct ImportContext {
 
 constexpr size_t kImportStubOffset = 0x800;  // last-resort stubs live after the call stub
 constexpr int kMaxMapDepth = 8;
+// How deep the mapper follows a missing module's own imports with real PE
+// mappings. Depth 0 = a DLL the core imports; depth 1 = a DLL that DLL
+// imports (MSVCP140 -> VCRUNTIME140, winhttp -> schannel, bcrypt ->
+// bcryptprimitives). Deeper imports (wintrust -> wldp -> sxs -> ...) pull in
+// hundreds of loader-only system DLLs on some Windows builds (Windows Server
+// 2025), overflow the target and make the map die with a bare access denied.
+// Past this depth a missing import gets the no-op or STATUS_UNSUCCESSFUL
+// stub; it is only reached on optional code paths (proxy discovery, policy
+// checks) of helper DLLs. A module that is already loaded in the target still
+// resolves to its real export at any depth.
+constexpr int kRealMapDepth = 2;
 
 std::wstring widen(const std::string& text) {
     return std::wstring(text.begin(), text.end());
@@ -276,6 +287,7 @@ uint64_t target_module_base(ImportContext& ctx, const std::string& module) {
 
 uint64_t remote_export(ImportContext& ctx, const std::string& module, const std::string& name,
                        bool by_ordinal, uint16_t ordinal, int depth);
+DWORD section_protection(uint32_t characteristics);
 
 // GetModuleHandleExW thunk for a manually mapped module: a mapped DLL is not
 // in the loader list, so GetModuleHandleExW(FROM_ADDRESS, self, &hmod) fails
@@ -367,13 +379,17 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
     imports.insert(imports.end(), delay_imports.begin(), delay_imports.end());
     const uint64_t preferred = info.image_base;
     SetLastError(0);
+    // Allocate read/write first: the image is written before any page becomes
+    // executable, the same order the core image uses. Writing straight into an
+    // RWX page trips endpoint policies on locked-down machines (GitHub Windows
+    // runners answer ERROR_ACCESS_DENIED to WriteProcessMemory there).
     void* base = VirtualAllocEx(ctx.process, reinterpret_cast<void*>(preferred), info.size_of_image,
-                                MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                                MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     DWORD first_error = base ? 0 : GetLastError();
     if (!base) {
         SetLastError(0);
         base = VirtualAllocEx(ctx.process, nullptr, info.size_of_image, MEM_COMMIT | MEM_RESERVE,
-                              PAGE_EXECUTE_READWRITE);
+                              PAGE_READWRITE);
         if (!base) {
             const DWORD anywhere_error = GetLastError();
             SetLastError(0);
@@ -438,7 +454,7 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
         }
         // remote_export already maps a missing owner module; try one explicit
         // map for the requested module too (forwarder chain).
-        if (map_missing_module(*ctx, mod, self->depth + 2) != 0) {
+        if (self->depth + 2 <= kRealMapDepth && map_missing_module(*ctx, mod, self->depth + 2) != 0) {
             address = remote_export(*ctx, mod, name, by_ord, ord, self->depth + 3);
             if (address != 0) {
                 ctx->map_error = saved_map_error;
@@ -449,7 +465,14 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
         // names the real cause instead of only the outer import.
         const std::string why = ctx->map_error;
         ctx->map_error = why.empty() ? saved_map_error : why;
-        if (by_ord) return 0;
+        if (by_ord) {
+            // An ordinal of a module past the real-map depth (or one that
+            // cannot be loaded locally): fail-closed stub instead of aborting
+            // the whole map for an optional helper DLL.
+            if (self->depth + 1 <= kRealMapDepth) return 0;
+            const std::string ord_key = "#" + std::to_string(ord);
+            return write_import_stub(*ctx, mod, ord_key, 2);
+        }
         return write_import_stub(*ctx, mod, name, generic_stub_kind(name));
     };
     std::string saved_map_error = ctx.map_error;
@@ -459,12 +482,53 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
         return fail(error + (why.empty() ? "" : " (" + why + ")"));
     }
     ctx.map_error = saved_map_error;
-    SIZE_T written = 0;
-    if (!WriteProcessMemory(ctx.process, base, image.data(), image.size(), &written) ||
-        written != image.size()) {
-        return fail("WriteProcessMemory failed (GetLastError=" + std::to_string(GetLastError()) + ")");
+    // Write the image in 64 KB chunks with a short retry: a security product
+    // scanning a freshly written system DLL can refuse one write with
+    // ERROR_ACCESS_DENIED (5) and accept the next one a moment later.
+    {
+        SIZE_T done = 0;
+        DWORD write_error = 0;
+        const SIZE_T total = image.size();
+        while (done < total) {
+            const SIZE_T chunk = (total - done) > 0x10000 ? 0x10000 : (total - done);
+            bool ok = false;
+            for (int attempt = 0; attempt < 6 && !ok; ++attempt) {
+                SIZE_T written = 0;
+                SetLastError(0);
+                ok = WriteProcessMemory(ctx.process,
+                                        static_cast<uint8_t*>(base) + done,
+                                        image.data() + done, chunk, &written) &&
+                     written == chunk;
+                if (!ok) {
+                    write_error = GetLastError();
+                    Sleep(40 * (attempt + 1));
+                }
+            }
+            if (!ok) {
+                DWORD code = 0;
+                GetExitCodeProcess(ctx.process, &code);
+                const std::string why = "WriteProcessMemory failed (GetLastError=" +
+                                        std::to_string(write_error) + ", offset 0x" +
+                                        hex64(done) + " of 0x" + hex64(total) + ", base 0x" +
+                                        hex64(remote_base) + ", target pid " +
+                                        std::to_string(ctx.pid) + ", exit 0x" + hex64(code) + ")";
+                return fail(why);
+            }
+            done += chunk;
+        }
     }
     FlushInstructionCache(ctx.process, base, image.size());
+    // Now give every section the protection its characteristics ask for.
+    for (const auto& sec : info.sections) {
+        const uint32_t extent = sec.virtual_size > 0 ? sec.virtual_size : sec.raw_size;
+        if (extent == 0) continue;
+        DWORD previous = 0;
+        if (!VirtualProtectEx(ctx.process, static_cast<uint8_t*>(base) + sec.virtual_address,
+                              extent, section_protection(sec.characteristics), &previous)) {
+            return fail("VirtualProtectEx(section) failed (GetLastError=" +
+                        std::to_string(GetLastError()) + ")");
+        }
+    }
     // Run DllMain(base, DLL_PROCESS_ATTACH, nullptr) the same way the main
     // image is started. A DLL whose DllMain refuses is not usable.
     // Only the modules the core talks to directly (depth 0: ucrtbase,
@@ -544,7 +608,7 @@ uint64_t remote_export(ImportContext& ctx, const std::string& raw_module, const 
         }
     }
     uint64_t remote_base = target_module_base(ctx, owner_name);
-    if (remote_base == 0 && is_map_candidate(owner_name)) {
+    if (remote_base == 0 && depth <= kRealMapDepth && is_map_candidate(owner_name)) {
         const std::string saved = ctx.map_error;
         remote_base = map_missing_module(ctx, owner_name, depth);
         if (remote_base == 0) ctx.map_error = saved.empty() ? ctx.map_error : saved;
