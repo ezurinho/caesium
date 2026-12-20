@@ -730,7 +730,7 @@ TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
         // timeout says WHY the pipe never opened instead of a bare failure.
         wchar_t temp[MAX_PATH * 2] = {};
         GetTempPathW(MAX_PATH, temp);
-        const std::wstring log_path = std::wstring(temp) + L"caesium\caesium-" +
+        const std::wstring log_path = std::wstring(temp) + L"caesium\\caesium-" +
                                       std::to_wstring(target.pid) + L".log";
         HANDLE log = CreateFileW(log_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                  nullptr, OPEN_EXISTING, 0, nullptr);

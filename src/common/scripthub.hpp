@@ -1,6 +1,8 @@
 #pragma once
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cae::hub {
@@ -78,11 +80,20 @@ bool matches_list(const Entry& entry, const std::string& query, const std::strin
                   bool only_keyless, bool favorites_only, bool recent_only,
                   const std::vector<std::string>& favorites,
                   const std::vector<std::string>& recent);
-// Persisted sidecar (hub.json): {"favorites":[...],"history":[...]}.
+// Per-listing run counts (0.67.0), keyed like the favorites ("source:id") and
+// persisted in hub.json next to them. A listing never run simply is absent.
+using RunCounts = std::map<std::string, int>;
+// Times the listing has been run; 0 when never run.
+int run_count(const RunCounts& runs, const Entry& entry);
+// Increments the listing's counter and returns the new count (first run -> 1).
+int bump_run(RunCounts& runs, const Entry& entry);
+
+// Persisted sidecar (hub.json):
+// {"favorites":[...],"history":[...],"runs":{"source:id":N}}.
 std::string meta_to_json(const std::vector<std::string>& favorites,
-                         const std::vector<std::string>& recent);
-// Reads hub.json; a broken or missing body leaves both lists empty.
+                         const std::vector<std::string>& recent, const RunCounts& runs);
+// Reads hub.json; a broken or missing body leaves all three out empty.
 void meta_from_json(const std::string& text, std::vector<std::string>& favorites,
-                    std::vector<std::string>& recent);
+                    std::vector<std::string>& recent, RunCounts& runs);
 
 } // namespace cae::hub

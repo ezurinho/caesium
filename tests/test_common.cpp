@@ -1137,23 +1137,51 @@ TEST(script_hub_favorites_history_and_filters) {
     CHECK(!matches_list(fruits, "", "", true, false, false, favorites, recent));
     CHECK(matches_list(blade, "", "", false, true, true, favorites, recent));
 
-    // hub.json round trip; broken bodies leave both lists empty.
+    // hub.json round trip; broken bodies leave all three out empty.
     favorites.clear();
     favorites.push_back("roscripts:lst_f25");
     favorites.push_back("scriptblox:abc");
-    const std::string body = meta_to_json(favorites, recent);
+    RunCounts runs;
+    CHECK(run_count(runs, blade) == 0);
+    CHECK(bump_run(runs, blade) == 1);
+    CHECK(bump_run(runs, blade) == 2);
+    CHECK(bump_run(runs, blade) == 3);
+    CHECK(run_count(runs, blade) == 3);
+    CHECK(bump_run(runs, fruits) == 1);
+    CHECK(run_count(runs, anon) == 0);  // never run
+    // A fresh Entry with the same source:id reads the same counter.
+    CHECK(run_count(runs, again) == 3);
+    // An entry with no id keys on the source alone.
+    CHECK(bump_run(runs, anon) == 1);
+    CHECK(runs.count("manual") == 1);
+    const std::string body = meta_to_json(favorites, recent, runs);
     std::vector<std::string> f2;
     std::vector<std::string> r2;
-    meta_from_json(body, f2, r2);
+    RunCounts runs2;
+    meta_from_json(body, f2, r2, runs2);
     CHECK(f2 == favorites);
     CHECK(r2 == recent);
-    meta_from_json("not json", f2, r2);
-    CHECK(f2.empty() && r2.empty());
-    meta_from_json("[1,2,3]", f2, r2);
-    CHECK(f2.empty() && r2.empty());
-    meta_from_json(R"JSON({"favorites":["a","a","",42,"b"],"history":["h1"]})JSON", f2, r2);
+    CHECK(runs2.size() == 3);
+    CHECK(run_count(runs2, blade) == 3);
+    CHECK(run_count(runs2, fruits) == 1);
+    CHECK(run_count(runs2, anon) == 1);
+    meta_from_json("not json", f2, r2, runs2);
+    CHECK(f2.empty() && r2.empty() && runs2.empty());
+    meta_from_json("[1,2,3]", f2, r2, runs2);
+    CHECK(f2.empty() && r2.empty() && runs2.empty());
+    // Junk in the runs object is skipped, not clamped: bad keys, non-number
+    // values, negatives and non-integers never reach the counter map.
+    meta_from_json(R"JSON({"favorites":["a","a","",42,"b"],"history":["h1"],"runs":{"":4,"big":1e9,"neg":-2,"half":1.5,"txt":"x","ok":7}})JSON", f2, r2, runs2);
     CHECK(f2.size() == 2 && f2[0] == "a" && f2[1] == "b");
     CHECK(r2.size() == 1 && r2[0] == "h1");
+    CHECK(runs2.size() == 1);
+    CHECK(runs2["ok"] == 7);
+    // A count of zero is not persisted at all.
+    runs.erase("manual");
+    runs["zero"] = 0;
+    const std::string lean = meta_to_json(favorites, recent, runs);
+    CHECK(lean.find("zero") == std::string::npos);
+    CHECK(lean.find("\"runs\"") != std::string::npos);
 }
 
 #ifdef _WIN32

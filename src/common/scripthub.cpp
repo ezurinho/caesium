@@ -326,7 +326,7 @@ bool matches_list(const Entry& entry, const std::string& query, const std::strin
 }
 
 std::string meta_to_json(const std::vector<std::string>& favorites,
-                         const std::vector<std::string>& recent) {
+                         const std::vector<std::string>& recent, const RunCounts& runs) {
     json::Value root = json::Value::object();
     json::Value favs = json::Value::array();
     for (const auto& key : favorites) favs.push_back(json::Value(key));
@@ -334,13 +334,20 @@ std::string meta_to_json(const std::vector<std::string>& favorites,
     for (const auto& key : recent) hist.push_back(json::Value(key));
     root["favorites"] = std::move(favs);
     root["history"] = std::move(hist);
+    json::Value run_json = json::Value::object();
+    for (const auto& [key, count] : runs) {
+        // A zero or absent count carries no information; keep the file lean.
+        if (count > 0) run_json[key] = static_cast<double>(count);
+    }
+    root["runs"] = std::move(run_json);
     return json::dump(root, true);
 }
 
 void meta_from_json(const std::string& text, std::vector<std::string>& favorites,
-                    std::vector<std::string>& recent) {
+                    std::vector<std::string>& recent, RunCounts& runs) {
     favorites.clear();
     recent.clear();
+    runs.clear();
     std::string error;
     const auto parsed = json::parse(text, error);
     if (!parsed || !parsed->is_object()) return;
@@ -358,6 +365,25 @@ void meta_from_json(const std::string& text, std::vector<std::string>& favorites
     };
     read_keys("favorites", favorites, 500);
     read_keys("history", recent, 20);
+    const auto* run_json = parsed->find("runs");
+    if (!run_json || !run_json->is_object()) return;
+    for (const auto& [key, value] : run_json->fields()) {
+        // Bounded like the rest of the file: junk keys and junk values are
+        // skipped, not clamped, so a corrupted entry cannot pin memory.
+        if (key.empty() || key.size() > 512) continue;
+        if (!value.is_number()) continue;
+        const double count = value.as_number();
+        if (count < 0.0 || count > 1000000.0 || count != static_cast<double>(static_cast<long long>(count)))
+            continue;
+        runs[key] = static_cast<int>(count);
+    }
 }
+
+int run_count(const RunCounts& runs, const Entry& entry) {
+    const auto it = runs.find(entry_key(entry));
+    return it == runs.end() ? 0 : it->second;
+}
+
+int bump_run(RunCounts& runs, const Entry& entry) { return ++runs[entry_key(entry)]; }
 
 } // namespace cae::hub

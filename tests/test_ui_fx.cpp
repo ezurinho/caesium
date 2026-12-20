@@ -1,6 +1,7 @@
 #include "harness.hpp"
 
 #include "common/json.hpp"
+#include "common/scripthub.hpp"
 #include "common/settings_io.hpp"
 #include "common/update_schedule.hpp"
 #include "ui/backup_remind.hpp"
@@ -16,6 +17,7 @@
 #include "ui/theme_cycle.hpp"
 #include "ui/toast_fx.hpp"
 #include "ui/close_guard.hpp"
+#include "ui/hub_search.hpp"
 #include "ui/word_count.hpp"
 
 using namespace cae::ui::fx;
@@ -268,6 +270,87 @@ TEST(settings_row_visibility_matches_any_keyword_case_insensitively) {
 }
 
 // ---------------------------------------------------------------------------
+// Script Hub search: the filter row ranks with the palette scoring
+
+TEST(hub_row_score_reuses_the_palette_scoring) {
+    using cae::hub::Entry;
+    Entry entry;
+    entry.source = "scriptblox";
+    entry.title = "Blox Fruits Auto Farm";
+    entry.game = "Blox Fruits";
+    const std::string blox = palette_lower("blox");   // prefix of title and game
+    const std::string farm = palette_lower("farm");   // word start inside the title
+    const std::string uto = palette_lower("uto");     // substring inside the title
+    const std::string sb = palette_lower("scriptblox");  // prefix of the source
+    CHECK(hub_row_score(entry, blox) == 3);
+    CHECK(hub_row_score(entry, farm) == 2);
+    CHECK(hub_row_score(entry, uto) == 1);
+    CHECK(hub_row_score(entry, sb) == 3);
+    CHECK(hub_row_score(entry, palette_lower("adopt me")) == -1);
+    // An empty query matches neutrally, like the palette.
+    CHECK(hub_row_score(entry, std::string()) == 0);
+    // Word starts after the punctuation the palette treats as separators.
+    CHECK(hub_row_score(entry, palette_lower("fruits")) == 2);
+}
+
+TEST(hub_search_rows_filters_gates_and_ranks) {
+    using cae::hub::Entry;
+    std::vector<Entry> entries;
+    Entry a;
+    a.source = "roscripts";
+    a.id = "a";
+    a.title = "Auto Parry";
+    a.game = "Blade Ball";
+    a.keyless = true;
+    Entry b;
+    b.source = "scriptblox";
+    b.id = "b";
+    b.title = "Blade Ball Auto Farm";
+    b.game = "Blade Ball";
+    Entry c;
+    c.source = "roscripts";
+    c.id = "c";
+    c.title = "Pet Hatch";
+    c.game = "Pet Simulator";
+    c.keyless = true;
+    entries = {a, b, c};
+
+    // An empty query keeps the listing order and shows every row.
+    const auto all = hub_search_rows(entries, "", "", false, false, false, {}, {});
+    CHECK(all == std::vector<int>({0, 1, 2}));
+
+    // "auto" is a prefix of row 0's title but only a word start of row 1's,
+    // so the prefix ranks first; row 2 never matches and is dropped.
+    const auto auto_rows = hub_search_rows(entries, "auto", "", false, false, false, {}, {});
+    CHECK(auto_rows == std::vector<int>({0, 1}));
+
+    // A game query ranks rows whose game starts with it above the rest.
+    const auto pet = hub_search_rows(entries, "pet", "", false, false, false, {}, {});
+    CHECK(pet == std::vector<int>({2}));
+
+    // "ball" is a substring inside both Blade Ball rows: listing order wins
+    // the tie, the non-matching row is hidden.
+    const auto ball = hub_search_rows(entries, "ball", "", false, false, false, {}, {});
+    CHECK(ball == std::vector<int>({0, 1}));
+
+    // The hub's own gates still apply on top of the ranking.
+    const auto keyless = hub_search_rows(entries, "", "", true, false, false, {}, {});
+    CHECK(keyless == std::vector<int>({0, 2}));
+    const auto roscripts = hub_search_rows(entries, "", "roscripts", false, false, false, {}, {});
+    CHECK(roscripts == std::vector<int>({0, 2}));
+    const std::vector<std::string> favorites = {"scriptblox:b"};
+    const auto favs = hub_search_rows(entries, "", "", false, true, false, favorites, {});
+    CHECK(favs == std::vector<int>({1}));
+    const std::vector<std::string> recent = {"roscripts:a", "roscripts:c"};
+    const auto recent_rows = hub_search_rows(entries, "", "", false, false, true, {}, recent);
+    CHECK(recent_rows == std::vector<int>({0, 2}));
+
+    // No row matches: the muted "no scripts match" row draws instead.
+    const auto none = hub_search_rows(entries, "adopt me", "", false, false, false, {}, {});
+    CHECK(none.empty());
+}
+
+// ---------------------------------------------------------------------------
 // Live diagnostics panel and the status-bar uptime clock
 
 #include "ui/diagnostics.hpp"
@@ -307,7 +390,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     DiagSnapshot healthy;
     healthy.has_data = true;
     healthy.pid = "7040";
-    healthy.version = "0.66.0";
+    healthy.version = "0.67.0";
     healthy.mode = "sandbox";
     healthy.pipe = R"(\.\pipe\caesium-workspace-7040)";
     healthy.uptime_ms = (60 * 60 + 23 * 60 + 7) * 1000ULL + 400;
@@ -317,7 +400,7 @@ TEST(diagnostics_rows_order_and_degraded_row) {
     CHECK(rows[0].first == "pid" && rows[0].second == "7040");
     CHECK(rows[1].first == "uptime" && rows[1].second == "1h 23m");
     CHECK(rows[2].first == "mode" && rows[2].second == "sandbox");
-    CHECK(rows[3].first == "version" && rows[3].second == "0.66.0");
+    CHECK(rows[3].first == "version" && rows[3].second == "0.67.0");
     CHECK(rows[4].first == "init" && rows[4].second == "ok");
     CHECK(rows[5].first == "pipe");
 

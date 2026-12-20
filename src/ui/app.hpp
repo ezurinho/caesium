@@ -516,6 +516,7 @@ private:
     std::vector<hub::Entry> hub_entries_;
     std::vector<std::string> hub_favorites_;  // "source:id" keys, persisted in hub.json
     std::vector<std::string> hub_recent_;     // most recently run first, capped at 20
+    hub::RunCounts hub_runs_;                 // per-listing run counts, persisted in hub.json
     bool hub_meta_loaded_ = false;
     bool hub_favs_only_ = false;
     bool hub_recent_only_ = false;

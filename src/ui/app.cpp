@@ -34,6 +34,7 @@
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/font_zoom.hpp"
+#include "ui/hub_search.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/word_count.hpp"
 
@@ -6220,7 +6221,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.66.0";
+        diag_snapshot_.version = "0.67.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6318,11 +6319,24 @@ void App::preview_hub() {
     hub_meta_loaded_ = true;
     hub_favorites_.clear();
     hub_recent_.clear();
+    hub_runs_.clear();
     if (!hub_entries_.empty()) {
         hub::toggle_favorite(hub_favorites_, hub_entries_[0]);
         hub::toggle_favorite(hub_favorites_, hub_entries_[1]);
         hub::remember_recent(hub_recent_, hub_entries_[1]);
         hub::remember_recent(hub_recent_, hub_entries_[0]);
+        // 0.67.0: seeded run counters so the rows show real numbers.
+        hub::bump_run(hub_runs_, hub_entries_[0]);
+        hub::bump_run(hub_runs_, hub_entries_[0]);
+        hub::bump_run(hub_runs_, hub_entries_[0]);
+        hub::bump_run(hub_runs_, hub_entries_[1]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
+        hub::bump_run(hub_runs_, hub_entries_[2]);
     }
     hub_favs_only_ = false;
     hub_recent_only_ = false;
@@ -7414,6 +7428,7 @@ void App::hub_run(int index) {
     }
     hub_confirm_ = -1;
     hub::remember_recent(hub_recent_, entry);
+    hub::bump_run(hub_runs_, entry);
     hub_save_meta();
     hub_view(index);
     execute();
@@ -7424,7 +7439,7 @@ void App::hub_load_meta() {
     hub_meta_loaded_ = true;
     const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
     if (const auto text = paths::read_text(paths::join(root, L"hub.json"))) {
-        hub::meta_from_json(*text, hub_favorites_, hub_recent_);
+        hub::meta_from_json(*text, hub_favorites_, hub_recent_, hub_runs_);
     }
 }
 
@@ -7432,7 +7447,7 @@ void App::hub_save_meta() {
     const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
     std::string error;
     if (!paths::write_text(paths::join(root, L"hub.json"),
-                           hub::meta_to_json(hub_favorites_, hub_recent_), error)) {
+                           hub::meta_to_json(hub_favorites_, hub_recent_, hub_runs_), error)) {
         hub_notice_ = "hub favorites not saved: " + error;
     }
 }
@@ -7798,14 +7813,14 @@ void App::draw_hub_modal() {
         ImGui::Separator();
         ImGui::BeginChild("##hub-list", ImVec2(0, 0), false);
         const char* source = hub_source_ == 1 ? "roscripts" : (hub_source_ == 2 ? "scriptblox" : "");
-        int shown = 0;
-        int matched = 0;
-        for (int i = 0; i < static_cast<int>(hub_entries_.size()); ++i) {
+        // 0.67.0: the filter row is ranked by the palette scoring
+        // (prefix > word start > substring) instead of plain listing order.
+        const std::vector<int> rows = fx::hub_search_rows(
+            hub_entries_, hub_filter_, source, hub_keyless_, hub_favs_only_, hub_recent_only_,
+            hub_favorites_, hub_recent_);
+        const int shown = static_cast<int>(rows.size());
+        for (const int i : rows) {
             const hub::Entry& entry = hub_entries_[static_cast<size_t>(i)];
-            if (!hub::matches_list(entry, hub_filter_, source, hub_keyless_, hub_favs_only_,
-                                   hub_recent_only_, hub_favorites_, hub_recent_)) continue;
-            ++matched;
-            ++shown;
             ImGui::PushID(i);
             const ImVec2 pos = ImGui::GetCursorScreenPos();
             const ImU32 dot = entry.verified ? theme.color(ThemeField::Success)
@@ -7824,6 +7839,10 @@ void App::draw_hub_modal() {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
             ImGui::TextUnformatted(hub::summary_line(entry).c_str());
             ImGui::PopStyleColor();
+            // 0.67.0: per-listing run count, persisted in hub.json.
+            const int runs = hub::run_count(hub_runs_, entry);
+            ImGui::SameLine();
+            ImGui::TextDisabled("\xc2\xb7 %d run%s", runs, runs == 1 ? "" : "s");
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 16);
             ImGui::BeginDisabled(entry.code.empty());
             if (ImGui::Button("Run", ImVec2(54, 22))) hub_run(i);
@@ -7846,8 +7865,8 @@ void App::draw_hub_modal() {
             ImGui::Separator();
             ImGui::PopID();
         }
-        if (matched > 0) {
-            ImGui::TextDisabled("%d of %d scripts shown · filter: %s", matched,
+        if (shown > 0) {
+            ImGui::TextDisabled("%d of %d scripts shown · filter: %s", shown,
                                 static_cast<int>(hub_entries_.size()),
                                 hub_filter_.empty() ? "none" : hub_filter_.c_str());
         }

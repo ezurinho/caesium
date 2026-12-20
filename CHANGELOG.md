@@ -1,3 +1,9 @@
+## 0.67.0 - 2026-12-20
+
+- **Script Hub filter ranked by the palette scoring.** The hub filter box reuses `palette_score` (prefix > word start > substring) over title, game and source; ties keep the listing order and an empty result draws the muted `no scripts match this filter` row. Pure helpers `hub_row_score` / `hub_search_rows` in `src/ui/hub_search.hpp`; test-ui covers the score ladder, the gating (source, keyless, favorites-only, recently-run-only) and the empty result.
+- **Script Hub run counters.** Each row shows `· N runs`; counts live in `hub.json` under `"runs"` keyed `source:id`, incremented on `Run` and never persisted when zero. Pure helpers `run_count` / `bump_run` plus the extended `meta_to_json` / `meta_from_json` in `src/common/scripthub.cpp`; `test-common` covers the counter, the round trip and the junk-value skips.
+- Version bumped to 0.67.0 everywhere; renders regenerated at six sizes with the hub capture showing the run counts.
+
 ## 0.66.0 - 2026-12-20
 
 - **Script Hub opens for real.** `draw_hub_modal()` was defined but never called after `draw_log_modal()`, so the hub window never appeared; the call is wired in and `preview_hub()` closes the Activity log modal left open by the previous capture. The `-hub` render now shows the Script Hub at all six sizes.

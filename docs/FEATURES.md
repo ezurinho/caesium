@@ -179,6 +179,12 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    `tests/test_core_e2e.cpp`.
 8. **Drawing / overlay API.** `Drawing` names exist in the sUNC probe; the
    real overlay window is not implemented.
+- Script Hub filter scoring and run counters (0.67.0): the hub's filter box
+  ranks rows with the command-palette scoring (prefix > word start >
+  substring over title, game and source, ties in listing order) and every
+  row shows its persisted run count (`· N runs`, `hub.json` `"runs"`,
+  incremented on Run); pure helpers in `src/ui/hub_search.hpp` and
+  `src/common/scripthub.cpp`.
 - Script Hub favorites and history (0.66.0): the hub window is drawn again
   from the frame loop; each row has `Star`/`Unstar`, `Run` records the
   listing in a 20-entry history, both kept in `hub.json`, and `Favorites`
