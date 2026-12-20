@@ -45,6 +45,7 @@ enum DirIndex {
     kDebug = 6,
     kTls = 9,
     kIat = 12,
+    kDelayImport = 13,
 };
 
 struct ImportRef {
@@ -79,6 +80,12 @@ bool relocate(std::vector<uint8_t>& image, const Image& info, uint64_t mapped_ba
 // Writes nothing into the image.
 bool collect_imports(const std::vector<uint8_t>& image, const Image& info,
                      std::vector<ImportRef>& out, std::string& error);
+
+// Reads the delay-load import directory (data directory 13) and lists every
+// thunk, with iat_rva pointing at the delay IAT slot. Handles both the modern
+// RVA-based descriptors (attributes bit 0 set) and the legacy VA-based ones.
+bool collect_delay_imports(const std::vector<uint8_t>& image, const Image& info,
+                           std::vector<ImportRef>& out, std::string& error);
 
 // Writes resolved addresses into the IAT slots. Any unresolved import fails
 // with the module and function name.

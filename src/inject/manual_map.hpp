@@ -9,15 +9,17 @@ namespace cae::inject {
 // the module never appears in the loader's module list (the client's
 // anti-tamper unloads LoadLibrary'd modules and kills the load thread).
 // x64 only. Imports are resolved against modules already loaded in the target
-// (module snapshot / PEB loader lists). A module that is absent from the target
-// is never loaded through LoadLibraryW for system DLLs: the import gets a safe
-// stub (no-op for cleanup calls, fail closed otherwise) so the map completes
-// and reports the next real error. Relocations
-// are applied to the real base, TLS callbacks run before DllMain, and the
-// image entry point is called with (base, DLL_PROCESS_ATTACH, nullptr).
-// Bounded: PE size, section count and import counts are capped, unsupported
-// relocation types and unresolved imports fail closed with a readable error.
-// A manually mapped module is not visible to module_loaded().
+// (module snapshot / PEB loader lists) by base + RVA. A module that is absent
+// from the target (MSVCP140, VCRUNTIME140, ucrtbase, winhttp, bcrypt, ...) is
+// never loaded through LoadLibraryW in the target: its PE is mapped from
+// System32 into the target (relocated, imports resolved the same way, DllMain
+// run) and the export resolves by RVA. No fail-closed stub replaces an import
+// the core needs; an import that cannot be resolved fails with a readable
+// error naming the module and the reason. Relocations are applied to the real
+// base, TLS callbacks run before DllMain, and the image entry point is called
+// with (base, DLL_PROCESS_ATTACH, nullptr). Bounded: PE size, section count,
+// import counts and recursion depth are capped. A manually mapped module is
+// not visible to module_loaded().
 // `mapped_base_out` (optional) receives the remote base of the mapped image so
 // the caller can check afterwards that the anti-tamper did not wipe it.
 bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error,
@@ -44,6 +46,13 @@ std::string module_name_lower(const std::string& path);
 // modules a game process already maps (ntdll, kernel32, kernelbase, user32,
 // advapi32, winhttp, ucrtbase and the API-set CRT names).
 bool is_protected_system_module(const std::string& module);
+
+// True when a module absent from the target can be mapped from its System32
+// PE: the file exists in System32 and it is not one of the desktop/UI stacks
+// (user32, gdi32, ole32, d3d*, ...) or a core loader module. MSVCP140.dll,
+// VCRUNTIME140*.dll, ucrtbase.dll, winhttp.dll, bcrypt.dll and other runtime
+// and system libraries return true.
+bool is_map_candidate(const std::string& module);
 
 // Base address of `module` (name only, case-insensitive) already loaded in the
 // target, or 0. Walks the snapshot module list first, then the target PEB

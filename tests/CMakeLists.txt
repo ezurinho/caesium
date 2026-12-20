@@ -19,12 +19,19 @@ if(TARGET caesium-inject)
     target_link_libraries(test-inject PRIVATE caesium-common caesium-inject)
     add_dependencies(test-inject caesium-core)
     add_executable(inject-target inject_target.cpp)
+    # Static CRT target with no GUI or network libraries loaded: the mapper
+    # must map MSVCP140, VCRUNTIME140, ucrtbase, winhttp and bcrypt itself.
+    add_executable(inject-target-bare inject_target_bare.cpp)
+    set_property(TARGET inject-target-bare PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_custom_command(TARGET test-inject POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:caesium-core>
             $<TARGET_FILE_DIR:test-inject>
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:inject-target>
+            $<TARGET_FILE_DIR:test-inject>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:inject-target-bare>
             $<TARGET_FILE_DIR:test-inject>)
     add_test(NAME inject COMMAND test-inject)
 endif()

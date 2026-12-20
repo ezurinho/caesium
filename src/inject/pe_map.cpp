@@ -294,6 +294,91 @@ bool collect_imports(const std::vector<uint8_t>& image, const Image& info,
     return true;
 }
 
+bool collect_delay_imports(const std::vector<uint8_t>& image, const Image& info,
+                           std::vector<ImportRef>& out, std::string& error) {
+    out.clear();
+    error.clear();
+    const DataDir dir = info.dirs[kDelayImport];
+    if (dir.size == 0) return true;
+    if (dir.rva > image.size() || dir.size > image.size() - dir.rva) {
+        error = "delay import directory outside the image";
+        return false;
+    }
+    auto read_cstr = [&](uint32_t rva, std::string& text) -> bool {
+        if (rva >= image.size()) return false;
+        size_t i = rva;
+        while (i < image.size() && image[i] != 0 && text.size() < 512) text.push_back(static_cast<char>(image[i++]));
+        return i < image.size();
+    };
+    size_t descriptors = 0;
+    for (uint32_t at = dir.rva;; at += 32) {
+        if (at > image.size() || image.size() - at < 32) {
+            error = "truncated delay import descriptor";
+            return false;
+        }
+        const uint32_t attributes = rd32(image.data() + at);
+        const uint32_t name_field = rd32(image.data() + at + 4);
+        const uint32_t iat = rd32(image.data() + at + 12);
+        const uint32_t int_field = rd32(image.data() + at + 16);
+        if (name_field == 0 && iat == 0 && int_field == 0) break;
+        if (++descriptors > kMaxImportModules) {
+            error = "too many delay import descriptors";
+            return false;
+        }
+        const bool rva_based = (attributes & 1u) != 0;
+        auto to_rva = [&](uint32_t value) -> uint32_t {
+            if (rva_based) return value;
+            if (value < info.image_base || value - info.image_base > 0xffffffffull) return 0xffffffffu;
+            return static_cast<uint32_t>(value - info.image_base);
+        };
+        const uint32_t name_rva = to_rva(name_field);
+        const uint32_t names_rva = to_rva(int_field);
+        if (name_rva == 0xffffffffu || names_rva == 0xffffffffu || names_rva > image.size() ||
+            iat > image.size()) {
+            error = "delay import descriptor outside the image";
+            return false;
+        }
+        std::string module;
+        if (!read_cstr(name_rva, module) || module.empty()) {
+            error = "bad delay import module name";
+            return false;
+        }
+        for (uint32_t i = 0;; ++i) {
+            if (i >= kMaxThunksPerModule) {
+                error = "too many delay thunks for " + module;
+                return false;
+            }
+            const uint64_t name_slot = static_cast<uint64_t>(names_rva) + i * 8u;
+            const uint64_t iat_slot = static_cast<uint64_t>(iat) + i * 8u;
+            if (name_slot > image.size() - 8 || iat_slot > image.size() - 8) {
+                error = "delay thunk table runs past the image";
+                return false;
+            }
+            const uint64_t entry = rd64(image.data() + name_slot);
+            if (entry == 0) break;
+            ImportRef ref;
+            ref.module = module;
+            ref.iat_rva = static_cast<uint32_t>(iat_slot);
+            if (entry & (1ull << 63)) {
+                ref.by_ordinal = true;
+                ref.ordinal = static_cast<uint16_t>(entry & 0xffff);
+            } else {
+                const uint32_t hint_rva = to_rva(static_cast<uint32_t>(entry & 0xffffffffull));
+                if (hint_rva == 0xffffffffu || hint_rva > image.size() - 2) {
+                    error = "delay hint/name outside the image";
+                    return false;
+                }
+                if (!read_cstr(hint_rva + 2, ref.name) || ref.name.empty()) {
+                    error = "bad delay import name for " + module;
+                    return false;
+                }
+            }
+            out.push_back(std::move(ref));
+        }
+    }
+    return true;
+}
+
 bool resolve_imports(std::vector<uint8_t>& image, const std::vector<ImportRef>& imports,
                      Resolver resolver, void* context, std::string& error) {
     error.clear();

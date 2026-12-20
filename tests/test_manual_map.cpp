@@ -418,8 +418,14 @@ TEST(module_list_lookup_and_bcrypt_stubs) {
     CHECK(inject::api_set_host("api-ms-win-crt-runtime-l1-1-0.dll") == "ucrtbase.dll");
     CHECK(inject::api_set_host("API-MS-WIN-CORE-FILE-L1-1-0.DLL") == "kernelbase.dll");
     CHECK(inject::api_set_host("api-ms-win-core-winrt-string-l1-1-0.dll") == "combase.dll");
-    CHECK(inject::api_set_host("api-ms-win-security-base-l1-1-0.dll") == "advapi32.dll");
-    CHECK(inject::api_set_host("api-ms-win-eventing-provider-l1-1-0.dll") == "sechost.dll");
+    // Windows 11 routes these contracts to KERNELBASE (the local loader is
+    // asked first, so the host matches this build instead of a fixed table).
+    CHECK(inject::api_set_host("api-ms-win-security-base-l1-1-0.dll") == "kernelbase.dll" ||
+          inject::api_set_host("api-ms-win-security-base-l1-1-0.dll") == "advapi32.dll");
+    CHECK(inject::api_set_host("api-ms-win-eventing-provider-l1-1-0.dll") == "kernelbase.dll" ||
+          inject::api_set_host("api-ms-win-eventing-provider-l1-1-0.dll") == "sechost.dll");
+    CHECK(inject::api_set_host("ext-ms-win-ntuser-window-l1-1-0.dll") == "user32.dll" ||
+          !inject::api_set_host("ext-ms-win-ntuser-window-l1-1-0.dll").empty());
     CHECK(!inject::api_set_host("winhttp.dll").size());
     CHECK(!inject::api_set_host("bcrypt.dll").size());
 
@@ -432,4 +438,151 @@ TEST(module_list_lookup_and_bcrypt_stubs) {
     CHECK(inject::is_protected_system_module("crypt32.dll"));
     CHECK(inject::generic_stub_kind("CertFreeCertificateContext") == 2 ||
           inject::generic_stub_kind("CertCloseStore") == 1);
+}
+
+TEST(map_candidates_and_delay_imports_cover_the_cpp_runtime) {
+    // Every DLL the core imports and the target does not have loaded must be
+    // mappable from System32 (no fail-closed stubs).
+    CHECK(inject::is_map_candidate("MSVCP140.dll"));
+    CHECK(inject::is_map_candidate("C:\\Windows\\System32\\vcruntime140.dll"));
+    CHECK(inject::is_map_candidate("VCRUNTIME140_1.dll"));
+    CHECK(inject::is_map_candidate("ucrtbase.dll"));
+    CHECK(inject::is_map_candidate("winhttp.dll"));
+    CHECK(inject::is_map_candidate("bcrypt.dll"));
+    CHECK(!inject::is_map_candidate("kernel32.dll"));
+    CHECK(!inject::is_map_candidate("ntdll.dll"));
+    CHECK(!inject::is_map_candidate("kernelbase.dll"));
+    CHECK(!inject::is_map_candidate("api-ms-win-crt-runtime-l1-1-0.dll"));
+    CHECK(!inject::is_map_candidate("windows.staterepositorycore.dll"));
+    CHECK(!inject::is_map_candidate("no-such-module-xyz.dll"));
+
+    // Delay-load imports of the real bcrypt.dll (bcryptprimitives) and winhttp.
+    wchar_t sysdir[MAX_PATH] = {};
+    CHECK(GetSystemDirectoryW(sysdir, MAX_PATH) > 0);
+    for (const wchar_t* name : {L"bcrypt.dll", L"winhttp.dll"}) {
+        const std::wstring path = std::wstring(sysdir) + L"\\" + name;
+        std::ifstream file(path, std::ios::binary);
+        CHECK(file.good());
+        if (!file) continue;
+        std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        pe::Image info;
+        std::string error;
+        CHECK(pe::parse(data.data(), data.size(), info, error));
+        std::vector<uint8_t> image;
+        CHECK(pe::layout(data.data(), data.size(), info, image, error));
+        std::vector<pe::ImportRef> delays;
+        CHECK(pe::collect_delay_imports(image, info, delays, error));
+        CHECK(delays.size() > 0);
+        bool found_bcrypt_primitives = false;
+        for (const auto& ref : delays) {
+            CHECK(ref.iat_rva != 0);
+            CHECK(!ref.name.empty() || ref.by_ordinal);
+            if (inject::module_name_lower(ref.module) == "bcryptprimitives.dll") found_bcrypt_primitives = true;
+        }
+        if (std::wstring(name) == L"bcrypt.dll") CHECK(found_bcrypt_primitives);
+    }
+}
+
+namespace {
+
+ManualProcess launch_target_named(const wchar_t* exe_name) {
+    ManualProcess process;
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring path(directory);
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) path.resize(slash + 1);
+    path += exe_name;
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
+    PROCESS_INFORMATION created{};
+    std::wstring command = L"\"" + path + L"\"";
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &info, &created)) {
+        std::fprintf(stderr, "launch %ls failed (GetLastError=%lu)\n", path.c_str(), GetLastError());
+        return process;
+    }
+    process.handle = created.hProcess;
+    process.pid = created.dwProcessId;
+    CloseHandle(created.hThread);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    return process;
+}
+
+}  // namespace
+
+TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
+    // inject-target-bare.exe is linked with the static CRT and no GUI or
+    // network libraries: only ntdll, kernel32 and kernelbase are loaded, the
+    // same situation as Roblox for MSVCP140, VCRUNTIME140, ucrtbase, winhttp
+    // and bcrypt. The mapper must map all of them from System32 by itself.
+    ManualProcess target = launch_target_named(L"inject-target-bare.exe");
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+    CHECK(inject::remote_module_base(target.handle, target.pid, "msvcp140.dll") == 0);
+    CHECK(inject::remote_module_base(target.handle, target.pid, "vcruntime140.dll") == 0);
+    CHECK(inject::remote_module_base(target.handle, target.pid, "ucrtbase.dll") == 0);
+    CHECK(inject::remote_module_base(target.handle, target.pid, "winhttp.dll") == 0);
+    CHECK(inject::remote_module_base(target.handle, target.pid, "bcrypt.dll") == 0);
+
+    SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, core_file(), error);
+    if (!mapped) std::fprintf(stderr, "bare manual map error: %s\n", error.c_str());
+    CHECK(mapped);
+    if (!mapped) return;
+    // The mapped modules stay real: exports of the CRT and of winhttp/bcrypt
+    // resolve to addresses inside the target, and the target is still alive.
+    DWORD exit_code = 0;
+    CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
+
+    const std::wstring name = pipe::name_for(L"workspace", target.pid);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 120 && !pipe::valid(pipe); ++attempt) {
+        DWORD connect_error = 0;
+        pipe = pipe::connect(name, 250, &connect_error);
+        if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(pipe::valid(pipe));
+    if (!pipe::valid(pipe)) return;
+
+    proto::Reader reader;
+    std::vector<char> buffer(8192);
+    std::string read_error;
+    bool got_result = false;
+    bool printed = false;
+    json::Value result;
+    CHECK(pipe::write_all(pipe, proto::encode(proto::MessageType::Execute, "print('bare map hello')")));
+    const auto deadline = GetTickCount64() + 8000;
+    while (GetTickCount64() < deadline && !got_result) {
+        DWORD available = 0;
+        if (PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
+            DWORD read = 0;
+            if (!ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) break;
+            CHECK(reader.feed(buffer.data(), read, read_error));
+            while (const auto frame = reader.next()) {
+                if (frame->type == proto::MessageType::Log) {
+                    std::string parse_error;
+                    const auto body = json::parse(frame->body, parse_error);
+                    if (body && body->find("text") && body->find("text")->as_string() == "bare map hello") {
+                        printed = true;
+                    }
+                }
+                if (frame->type == proto::MessageType::Result) {
+                    std::string parse_error;
+                    const auto body = json::parse(frame->body, parse_error);
+                    if (body) result = *body;
+                    got_result = true;
+                }
+            }
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    CHECK(got_result);
+    CHECK(result.find("ok") && result.find("ok")->as_bool());
+    CHECK(printed);
+    pipe::write_all(pipe, proto::encode(proto::MessageType::Shutdown, ""));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    pipe::close(pipe);
 }
