@@ -68,6 +68,8 @@ DWORD WINAPI boot(LPVOID) {
 
 } // namespace
 
+void cae_boot_trace(const char* text) { boot_trace(text); }
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         // Loading happens under the loader lock: spawn the engine and return

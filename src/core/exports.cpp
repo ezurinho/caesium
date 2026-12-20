@@ -13,15 +13,20 @@ std::atomic<int> g_started{0};
 
 CAESIUM_API int CaesiumStart() {
     if (g_started.exchange(1) != 0) return 1;
+    cae_boot_trace("start: new Engine");
     auto* engine = new cae::Engine();
+    cae_boot_trace("start: initialize");
     std::string error;
     if (!engine->initialize(error)) {
+        cae_boot_trace("start: initialize failed");
         delete engine;
         g_started = 0;
         return 0;
     }
+    cae_boot_trace("start: initialize ok, create std::thread");
     g_engine = engine;
     std::thread([engine] { engine->run(); }).detach();
+    cae_boot_trace("start: thread launched");
     return 1;
 }
 
