@@ -1,3 +1,9 @@
+## 0.52.4 - 2026-12-20
+
+- **Fixes the bare-target crash on Windows Server 2025 (CI red in 0.52.3 with `target exit 0xc0000005`).** `msvcrt.dll`, mapped as a child of `winhttp.dll`'s tree, ran its DllMain outside the loader list and crashed the target. Helper modules past depth 0 now skip DllMain for `msvcrt.dll` only; the CRT/CNG family the core calls directly still runs it.
+- **Write failures now report offset, size, base, pid and target exit code.**
+- **Tests:** `test-inject` 22/22, `ctest` 4/4.
+
 ## 0.52.3 - 2026-12-20
 
 - **Fixes the red CI since 0.52.0 (`map bcrypt.dll from System32 failed: WriteProcessMemory failed (GetLastError=5)`).** On Windows Server 2025, mapping `winhttp` + `bcrypt` followed deep imports (`wintrust` -> `wldp` -> `sxs` -> ...) into ~500 loader-only system DLLs and the next write failed with error 5. Real mappings now stop at depth 2; deeper missing imports get the no-op or `STATUS_UNSUCCESSFUL` stub, loaded modules still resolve to their real export, and ordinals past that depth get a fail-closed stub instead of aborting the map.

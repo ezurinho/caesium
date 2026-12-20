@@ -549,7 +549,15 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
     };
     bool desktop_host = false;
     for (const char* entry : kNoEntry) desktop_host = desktop_host || want == entry;
-    const bool run_entry = info.entry_rva != 0 && (crt_family || (depth == 0 && !desktop_host));
+    // The CRT/CNG family (ucrtbase, vcruntime140, msvcp140, bcryptprimitives,
+    // winhttp) needs its DllMain so the core's calls work (ProcessPrng, the
+    // CRT state). The legacy msvcrt.dll is the exception: mapped as a child of
+    // winhttp's tree outside the loader list its DllMain crashes the target
+    // with 0xC0000005 on Windows Server 2025 (CI showed exit 0xc0000005 right
+    // while winhttp was mapped). It is only pulled in for _amsg_exit and
+    // friends on failure paths, so it is mapped for its exports only.
+    const bool crt_entry = crt_family && !(depth > 0 && want == "msvcrt.dll");
+    const bool run_entry = info.entry_rva != 0 && (crt_entry || (depth == 0 && !desktop_host));
     if (run_entry) {
         DWORD exit_code = 0;
         std::string call_error;
