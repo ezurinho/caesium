@@ -1,3 +1,9 @@
+## 0.69.0 - 2026-12-20
+
+- **Session summary export.** A `summary` button in the Activity log footer and a `copy session summary` command in the Ctrl+K palette put one compact JSON line on the clipboard: `{"version":...,"uptime_seconds":...,"session":{"events":...,"errors":...,"warnings":...,"span_seconds":...},"toasts":{"info":...,"success":...,"error":...}}`. Key order is fixed by the builder (`fx::session_export_json` in `src/ui/session_export.hpp`), a negative uptime or span reads as zero, and the toast counts come from the same toast ring the viewer shows. Pure builder with stable-key-order and zero-case tests.
+- **Script Hub sort by runs.** A `Sort by runs` checkbox in the hub modal reorders the visible rows by the per-listing run counter, most run first (`fx::hub_rows_by_runs` in `src/ui/hub_sort.hpp`); ties keep the ranked listing order, never-run listings sort as zero runs, and turning the toggle off restores the filter ranking. Stable-sort helper with tie and zero tests.
+- Version bumped to 0.69.0 everywhere; all renders regenerated at six sizes with the diagnostics capture showing the new version and the hub capture showing the ticked sort toggle with the reordered rows.
+
 ## 0.68.0 - 2026-12-20
 
 - **Toast history in the activity log.** Faded toasts no longer vanish: `App::toast` and the script warn/error drain path record every toast into a `fx::ToastHistory` ring (the last 50, mutex-guarded append + cap in `src/ui/toast_history.hpp`), and the Activity log viewer shows a `recent toasts (N)` section at the bottom — time, tinted kind, text, newest first — with its own `clear` button. Ring tests cover the cap, the drop-oldest order, the fields and clear.

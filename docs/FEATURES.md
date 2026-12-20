@@ -183,6 +183,15 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   mutex-guarded append + cap ring (`src/ui/toast_history.hpp`); the Activity
   log viewer shows a `recent toasts (N)` section at the bottom (time, tinted
   kind, text, newest first) with its own `clear` button.
+- Session summary export (0.69.0): a `summary` button in the Activity log
+  footer and a Ctrl+K `copy session summary` command put one compact JSON
+  line on the clipboard (version, uptime, session events/errors/warns/span,
+  toast counts by kind); pure builder `session_export_json` in
+  `src/ui/session_export.hpp` with a fixed key order.
+- Script Hub sort by runs (0.69.0): a `Sort by runs` checkbox reorders the
+  visible rows by the persisted run counter, most run first, ties keeping
+  the ranking order; pure stable-sort helper `hub_rows_by_runs` in
+  `src/ui/hub_sort.hpp`.
 - Keyboard-first Script Hub (0.68.0): Up/Down move a wrapped, clamped
   selection highlight over the ranked rows and Enter runs the highlighted
   row (top scored when none is set) while a search filter is active; pure

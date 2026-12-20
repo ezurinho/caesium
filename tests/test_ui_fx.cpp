@@ -18,6 +18,8 @@
 #include "ui/toast_fx.hpp"
 #include "ui/close_guard.hpp"
 #include "ui/hub_search.hpp"
+#include "ui/hub_sort.hpp"
+#include "ui/session_export.hpp"
 #include "ui/toast_history.hpp"
 #include "ui/word_count.hpp"
 
@@ -1012,4 +1014,83 @@ TEST(close_confirm_grace_window) {
 TEST(close_confirm_text_singular_and_plural) {
     CHECK(close_confirm_text(1) == "1 unsaved edit \xe2\x80\x94 leave anyway?");
     CHECK(close_confirm_text(3) == "3 unsaved edits \xe2\x80\x94 leave anyway?");
+}
+
+// --- 0.69.0: session summary export (ui/session_export.hpp) -----------------
+
+TEST(session_export_json_has_a_fixed_key_order) {
+    const SessionStats stats{5, 2, 1, 360};
+    const SessionToastCounts toasts{3, 2, 1};
+    const std::string line = session_export_json("0.69.0", 4260, stats, toasts);
+    CHECK(line ==
+          "{\"version\":\"0.69.0\",\"uptime_seconds\":4260,"
+          "\"session\":{\"events\":5,\"errors\":2,\"warnings\":1,\"span_seconds\":360},"
+          "\"toasts\":{\"info\":3,\"success\":2,\"error\":1}}");
+    // Same inputs, same line: the builder never reorders or re-renders keys.
+    CHECK(line == session_export_json("0.69.0", 4260, stats, toasts));
+}
+
+TEST(session_export_json_zero_cases_read_as_zero) {
+    const std::string line = session_export_json("0.69.0", 0, SessionStats{}, SessionToastCounts{});
+    CHECK(line ==
+          "{\"version\":\"0.69.0\",\"uptime_seconds\":0,"
+          "\"session\":{\"events\":0,\"errors\":0,\"warnings\":0,\"span_seconds\":0},"
+          "\"toasts\":{\"info\":0,\"success\":0,\"error\":0}}");
+    // A negative uptime or span is a size, never a debt: it clamps to zero.
+    const std::string clamped = session_export_json("0.69.0", -5, SessionStats{0, 0, 0, -7}, {});
+    CHECK(clamped.find("\"uptime_seconds\":0") != std::string::npos);
+    CHECK(clamped.find("\"span_seconds\":0") != std::string::npos);
+}
+
+TEST(toast_counts_by_kind_buckets_the_three_tints) {
+    const std::vector<ToastHistoryEntry> ring = {
+        {"12:00:01", "info", "a"},    {"12:00:02", "success", "b"},
+        {"12:00:03", "error", "c"},   {"12:00:04", "success", "d"},
+        {"12:00:05", "info", "e"},
+    };
+    const SessionToastCounts counts = toast_counts_by_kind(ring);
+    CHECK(counts.info == 2);
+    CHECK(counts.success == 2);
+    CHECK(counts.error == 1);
+    // An empty ring is three zeros, and an unknown kind never invents a bucket.
+    const SessionToastCounts empty = toast_counts_by_kind({});
+    CHECK(empty.info == 0 && empty.success == 0 && empty.error == 0);
+    const SessionToastCounts odd = toast_counts_by_kind({{"12:00:00", "update", "x"}});
+    CHECK(odd.info == 0 && odd.success == 0 && odd.error == 0);
+}
+
+// --- 0.69.0: hub sort by runs (ui/hub_sort.hpp) ------------------------------
+
+TEST(hub_rows_by_runs_sorts_by_count_descending) {
+    using namespace cae::hub;
+    std::vector<Entry> entries(3);
+    entries[0].source = "roscripts";  entries[0].id = "a";
+    entries[1].source = "scriptblox"; entries[1].id = "b";
+    entries[2].source = "roscripts";  entries[2].id = "c";
+    RunCounts runs;
+    bump_run(runs, entries[0]);
+    bump_run(runs, entries[2]);
+    bump_run(runs, entries[2]);
+    // Most run first: c (2), a (1), b (never run, 0).
+    CHECK(hub_rows_by_runs(entries, runs, {0, 1, 2}) == (std::vector<int>{2, 0, 1}));
+    // The toggle works over the visible rows, whatever order they came in.
+    CHECK(hub_rows_by_runs(entries, runs, {1, 2}) == (std::vector<int>{2, 1}));
+}
+
+TEST(hub_rows_by_runs_ties_keep_the_listing_order) {
+    using namespace cae::hub;
+    std::vector<Entry> entries(3);
+    entries[0].source = "s"; entries[0].id = "a";
+    entries[1].source = "s"; entries[1].id = "b";
+    entries[2].source = "s"; entries[2].id = "c";
+    // All zero counts: the rows come back exactly as they were listed.
+    RunCounts none;
+    CHECK(hub_rows_by_runs(entries, none, {2, 0, 1}) == (std::vector<int>{2, 0, 1}));
+    // Equal nonzero counts are ties too.
+    RunCounts runs;
+    bump_run(runs, entries[1]);
+    bump_run(runs, entries[2]);
+    CHECK(hub_rows_by_runs(entries, runs, {0, 1, 2}) == (std::vector<int>{1, 2, 0}));
+    // An empty visible list stays empty.
+    CHECK(hub_rows_by_runs(entries, runs, {}).empty());
 }

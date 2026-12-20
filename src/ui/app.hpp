@@ -25,6 +25,8 @@
 #include "ui/first_run.hpp"
 #include "ui/session_stats.hpp"
 #include "ui/settings_transfer.hpp"
+#include "ui/session_export.hpp"
+#include "ui/hub_sort.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
 #include "ui/tabs.hpp"
@@ -522,6 +524,7 @@ private:
     bool hub_meta_loaded_ = false;
     bool hub_favs_only_ = false;
     bool hub_recent_only_ = false;
+    bool hub_sort_runs_ = false;  // rows sorted by run count desc instead of the ranking
     std::vector<hub::Entry> hub_pending_;
     std::string hub_pending_status_;
     std::mutex hub_mutex_;
@@ -707,6 +710,7 @@ private:
     void import_settings();
     void copy_settings_clipboard();
     void paste_settings_clipboard();
+    void copy_session_summary();
     void dismiss_first_run_tips();
     void save_presets_file();
     void save_current_preset(const std::string& name);

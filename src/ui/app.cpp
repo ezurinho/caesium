@@ -35,6 +35,8 @@
 #include "ui/focus_mode.hpp"
 #include "ui/font_zoom.hpp"
 #include "ui/hub_search.hpp"
+#include "ui/hub_sort.hpp"
+#include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/word_count.hpp"
 
@@ -3917,6 +3919,18 @@ void App::copy_settings_clipboard() {
     toast("settings copied to clipboard", fx::ToastKind::Success);
 }
 
+// 0.69.0: one JSON line with the session's shape — version, uptime, the
+// activity-log stats and the faded-toast counts — for a bug report or a
+// pasted summary.
+void App::copy_session_summary() {
+    const int uptime = static_cast<int>((GetTickCount64() - process_start_tick_) / 1000ull);
+    const fx::SessionStats stats = fx::session_stats(action_log_.snapshot());
+    const fx::SessionToastCounts toasts = fx::toast_counts_by_kind(toast_history_.snapshot());
+    ImGui::SetClipboardText(fx::session_export_json(CAESIUM_VERSION, uptime, stats, toasts).c_str());
+    log_action("info", "session summary copied to the clipboard");
+    toast("session summary copied to clipboard", fx::ToastKind::Success);
+}
+
 void App::paste_settings_clipboard() {
     const char* clip = ImGui::GetClipboardText();
     if (!clip || *clip == '\0') {
@@ -4321,6 +4335,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
     palette_entries_.push_back({"copy settings to clipboard", "settings as json", {}, "copy_settings_clipboard"});
+    palette_entries_.push_back({"copy session summary", "activity log stats as one json line", {}, "copy_session_summary"});
     palette_entries_.push_back({"paste settings from clipboard", "settings as json", {}, "paste_settings_clipboard"});
     palette_entries_.push_back({"workspace presets...", "save, apply or delete presets", {}, "presets"});
     for (const auto& preset : presets_) {
@@ -4581,6 +4596,8 @@ void App::palette_activate(int match_index) {
         import_settings();
     } else if (chosen.command == "copy_settings_clipboard") {
         copy_settings_clipboard();
+    } else if (chosen.command == "copy_session_summary") {
+        copy_session_summary();
     } else if (chosen.command == "paste_settings_clipboard") {
         paste_settings_clipboard();
     } else if (chosen.command == "presets") {
@@ -6231,7 +6248,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.68.0";
+        diag_snapshot_.version = "0.69.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6346,6 +6363,11 @@ void App::preview_hub() {
         hub::bump_run(hub_runs_, hub_entries_[0]);
         hub::bump_run(hub_runs_, hub_entries_[0]);
         hub::bump_run(hub_runs_, hub_entries_[0]);
+        // The ESP listing gets the top run count so the "sort by runs"
+        // toggle (on in this capture) visibly reorders the ranked rows.
+        hub::bump_run(hub_runs_, hub_entries_[1]);
+        hub::bump_run(hub_runs_, hub_entries_[1]);
+        hub::bump_run(hub_runs_, hub_entries_[1]);
         hub::bump_run(hub_runs_, hub_entries_[1]);
         hub::bump_run(hub_runs_, hub_entries_[2]);
         hub::bump_run(hub_runs_, hub_entries_[2]);
@@ -6357,6 +6379,7 @@ void App::preview_hub() {
     }
     hub_favs_only_ = false;
     hub_recent_only_ = false;
+    hub_sort_runs_ = true;  // the capture shows the sorted rows and the ticked toggle
     hub_row_sel_ = 0;  // the capture shows the keyboard-selection highlight
     hub_status_ = "6 results for \"blade ball\"";
     hub_notice_ = "exported 6 scripts to workspace/hub-saved.json";
@@ -7313,6 +7336,10 @@ void App::draw_log_modal() {
             ImGui::TextUnformatted(footer.c_str());
         }
         ImGui::PopStyleColor();
+        // 0.69.0: the whole session as one JSON line on the clipboard.
+        ImGui::SameLine(ImGui::GetWindowWidth() - 286.0f);
+        if (ImGui::Button("summary", ImVec2(64, 0))) copy_session_summary();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("copy the session summary as json");
         ImGui::SameLine(ImGui::GetWindowWidth() - 214.0f);
         if (ImGui::Button("copy", ImVec2(64, 0))) {
             // Newest first, the order the viewer shows, one row per line.
@@ -7857,6 +7884,9 @@ void App::draw_hub_modal() {
         ImGui::SameLine();
         ImGui::Checkbox("Recently run", &hub_recent_only_);
         ImGui::SameLine();
+        ImGui::Checkbox("Sort by runs", &hub_sort_runs_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("order the rows by the run counter, most run first");
+        ImGui::SameLine();
         ImGui::TextDisabled("%d starred \xc2\xb7 %d recent", static_cast<int>(hub_favorites_.size()),
                             static_cast<int>(hub_recent_.size()));
         if (!hub_notice_.empty()) {
@@ -7869,9 +7899,14 @@ void App::draw_hub_modal() {
         const char* source = hub_source_ == 1 ? "roscripts" : (hub_source_ == 2 ? "scriptblox" : "");
         // 0.67.0: the filter row is ranked by the palette scoring
         // (prefix > word start > substring) instead of plain listing order.
-        const std::vector<int> rows = fx::hub_search_rows(
+        const std::vector<int> ranked_rows = fx::hub_search_rows(
             hub_entries_, hub_filter_, source, hub_keyless_, hub_favs_only_, hub_recent_only_,
             hub_favorites_, hub_recent_);
+        // 0.69.0: "sort by runs" reorders the visible rows by the per-listing
+        // run counter (descending); ties keep the ranking order.
+        const std::vector<int> rows = hub_sort_runs_
+            ? fx::hub_rows_by_runs(hub_entries_, hub_runs_, ranked_rows)
+            : ranked_rows;
         const int shown = static_cast<int>(rows.size());
         // Keyboard-first hub (0.68.0): Up/Down move the selection highlight
         // over the ranked rows and Enter runs it, so the filter box is the
