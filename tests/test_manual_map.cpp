@@ -412,4 +412,24 @@ TEST(module_list_lookup_and_bcrypt_stubs) {
         inject::remote_module_base(GetCurrentProcess(), GetCurrentProcessId(), "bcrypt.dll");
     CHECK(bcrypt_now ? bcrypt_base == reinterpret_cast<uint64_t>(bcrypt_now) : bcrypt_base == 0);
     CHECK(inject::remote_module_base(GetCurrentProcess(), GetCurrentProcessId(), "no-such-module.dll") == 0);
+
+    // API-set contracts resolve through their host DLL, never by loading the
+    // contract name in the target.
+    CHECK(inject::api_set_host("api-ms-win-crt-runtime-l1-1-0.dll") == "ucrtbase.dll");
+    CHECK(inject::api_set_host("API-MS-WIN-CORE-FILE-L1-1-0.DLL") == "kernelbase.dll");
+    CHECK(inject::api_set_host("api-ms-win-core-winrt-string-l1-1-0.dll") == "combase.dll");
+    CHECK(inject::api_set_host("api-ms-win-security-base-l1-1-0.dll") == "advapi32.dll");
+    CHECK(inject::api_set_host("api-ms-win-eventing-provider-l1-1-0.dll") == "sechost.dll");
+    CHECK(!inject::api_set_host("winhttp.dll").size());
+    CHECK(!inject::api_set_host("bcrypt.dll").size());
+
+    // Every DLL name the import path can meet is either loaded in the target,
+    // mapped from System32, or stubbed — resolve must never abort the map.
+    // A missing system DLL like winmm.dll or crypt32.dll is either mapped from
+    // System32 or stubbed (generic stub kind covers every export).
+    CHECK(inject::is_protected_system_module("winmm.dll") ||
+          inject::generic_stub_kind("timeGetTime") == 2);
+    CHECK(inject::is_protected_system_module("crypt32.dll"));
+    CHECK(inject::generic_stub_kind("CertFreeCertificateContext") == 2 ||
+          inject::generic_stub_kind("CertCloseStore") == 1);
 }

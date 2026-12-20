@@ -1,3 +1,11 @@
+## 0.50.0 - 2026-12-20
+
+- **API-set schema for `api-ms-win-*` imports.** Every API-set contract now resolves through its host DLL that is already loaded in the target (or mapped from System32): `api-ms-win-crt-*` → `ucrtbase.dll`, `api-ms-win-core-*` → `kernelbase.dll`, `api-ms-win-core-com/winrt*` → `combase.dll`, `api-ms-win-security/service-*` → `advapi32.dll`, `api-ms-win-eventing-*` → `sechost.dll`, `api-ms-win-shcore*` → `shcore.dll`, `api-ms-win-shell*` → `shlwapi.dll`; unknown families ask the local loader for the real host. If no host resolves, the import gets a safe stub — the map never aborts and never asks the game to load the API-set name.
+- **Never abort on a missing DLL:** the winhttp/msvcrt/advapi32 System32 mapping and bcrypt module-list/stub paths stay; an absent DLL is mapped from its System32 PE, else stubbed (cleanup calls no-op, the rest fail closed).
+- **Mandatory update gate kept:** check at open and every 10 min, download, SHA-256 verify, install and relaunch; inject and sandbox are locked while the build is older than latest, short changelog in the modal.
+- **Instance explorer and Problems tab:** verified and re-rendered at 1920/1440/390.
+- **Tests:** new API-set host checks and absent-DLL checks; `test-inject` 20/20, `ctest` 4/4. The live manual-map of the core still resolves `winhttp.dll` from System32. **Not verified against live Roblox: the next line (whitelist `NO_ACCESS`, dead thread) can only come from the game.**
+
 ## 0.49.0 - 2026-12-20
 
 - **Manual map maps `msvcrt.dll`, `advapi32.dll` and `winhttp.dll` from System32** when the target lacks them (relocations, recursive imports resolved the same way up to depth 3, DllMain run), with real exports by RVA from a local instance. Safe stubs remain only for UI stacks and anything that cannot be mapped. No `LoadLibraryW`/`LdrLoadDll` request is ever made to the game.

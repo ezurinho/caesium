@@ -462,24 +462,28 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
     const std::string module = module_name_lower(raw_module);
     HMODULE local = local_module(*ctx, module);
 
-    // API-set CRT imports (api-ms-win-crt-*) resolve to the host ucrtbase.dll,
-    // which every game process has loaded. Use the loaded host, never a
-    // LoadLibraryW of the API-set name in the target.
-    if (module.rfind("api-ms-win-crt-", 0) == 0) {
-        HMODULE local_ucrt = local_module(*ctx, "ucrtbase.dll");
-        const uint64_t remote_ucrt = target_module_base(*ctx, "ucrtbase.dll");
-        if (local_ucrt && remote_ucrt) {
-            const auto address = reinterpret_cast<uint64_t>(GetProcAddress(
-                local_ucrt, by_ordinal ? reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(ordinal))
-                                       : name.c_str()));
-            if (!address) return 0;
-            note_trace(*ctx, module,
-                       module + " resolved in target ucrtbase.dll at base 0x" + hex64(remote_ucrt));
-            return static_cast<uint64_t>(static_cast<int64_t>(address) +
-                                         (static_cast<int64_t>(remote_ucrt) -
-                                          static_cast<int64_t>(reinterpret_cast<uint64_t>(local_ucrt))));
+    // API-set imports (api-ms-win-*) have no file of their own on disk for the
+    // loader: they forward to a host DLL (api-ms-win-crt-* -> ucrtbase,
+    // api-ms-win-core-* -> kernelbase, ...). Resolve through the host that is
+    // already loaded in the target (or map the host from System32), and only
+    // fall back to a safe stub if no host can be found. Never LoadLibraryW the
+    // API-set name in the target.
+    if (module.rfind("api-ms-win-", 0) == 0) {
+        const std::string host = api_set_host(module);
+        if (!host.empty() && host != module) {
+            std::string saved = ctx->error;
+            const uint64_t resolved = resolve_in_target(raw, host, name, by_ordinal, ordinal);
+            if (resolved != 0) {
+                note_trace(*ctx, module, module + " -> " + host + " (API set, resolved in target)");
+                return resolved;
+            }
+            ctx->error = saved;
         }
-        ctx->error = module + " cannot be resolved: ucrtbase.dll is not loaded in the target";
+        ctx->error.clear();
+        const uint64_t stub =
+            write_import_stub(*ctx, module, name, by_ordinal ? 2 : generic_stub_kind(name));
+        if (stub != 0) return stub;
+        ctx->error = module + "!" + name + " cannot be resolved: no host DLL in the target";
         return 0;
     }
 
@@ -606,6 +610,42 @@ int bcrypt_stub_kind(const std::string& name) {
     // instead of a silently wrong hash or key.
     if (name.rfind("BCrypt", 0) == 0) return 2;
     return 0;
+}
+
+std::string api_set_host(const std::string& module) {
+    const std::string name = module_name_lower(module);
+    if (name.rfind("api-ms-win-", 0) != 0) return std::string();
+    // Contract names are stable per family; the direct table covers every
+    // family the runtime and common game libraries import.
+    static const struct {
+        const char* prefix;
+        const char* host;
+    } kHosts[] = {
+        {"api-ms-win-crt-", "ucrtbase.dll"},
+        {"api-ms-win-core-winrt", "combase.dll"},
+        {"api-ms-win-core-com", "combase.dll"},
+        {"api-ms-win-core-", "kernelbase.dll"},
+        {"api-ms-win-security-", "advapi32.dll"},
+        {"api-ms-win-service-", "advapi32.dll"},
+        {"api-ms-win-shcore", "shcore.dll"},
+        {"api-ms-win-shell", "shlwapi.dll"},
+        {"api-ms-win-eventing", "sechost.dll"},
+        {"api-ms-win-appmodel", "kernelbase.dll"},
+        {"api-ms-win-devices", "kernelbase.dll"},
+    };
+    for (const auto& entry : kHosts) {
+        if (name.rfind(entry.prefix, 0) == 0) return entry.host;
+    }
+    // Unknown family: the local loader resolves the API-set contract to its
+    // real host file, which gives us the host name without a table entry.
+    HMODULE local = LoadLibraryExW(widen(name).c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (local) {
+        wchar_t path[MAX_PATH] = {};
+        if (GetModuleFileNameW(local, path, MAX_PATH) > 0) {
+            return module_name_lower(narrow_lower(path).c_str());
+        }
+    }
+    return "kernelbase.dll";
 }
 
 int generic_stub_kind(const std::string& name) {

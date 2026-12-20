@@ -50,6 +50,12 @@ bool is_protected_system_module(const std::string& module);
 // loader lists (PEB->Ldr) with ReadProcessMemory. Never loads anything.
 uint64_t remote_module_base(void* process, uint32_t pid, const std::string& module);
 
+// Host DLL for an API-set contract name (api-ms-win-crt-* -> ucrtbase.dll,
+// api-ms-win-core-* -> kernelbase.dll, ...). Empty for non API-set names.
+// Used to resolve api-ms-win-* imports in the target without loading the
+// contract name there.
+std::string api_set_host(const std::string& module);
+
 // Safe import stub for bcrypt.dll when it is not loaded in the target.
 // 1 = success no-op (STATUS_SUCCESS), 2 = fail closed (STATUS_UNSUCCESSFUL),
 // 0 = no stub, the import must resolve to a real export.

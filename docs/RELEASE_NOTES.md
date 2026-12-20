@@ -1,3 +1,4 @@
+0.50.0 - API-set imports resolve through their host DLL in the target (schema + local-loader fallback), absent DLLs map from System32 or stub, never abort. Mandatory update gate, explorer, Problems tab. 20/20 inject tests.
 # CAESIUM 0.48.0
 
 - Manual map maps system DLLs missing from the target (winhttp, advapi32, sechost, rpcrt4, msvcrt, ...) from their System32 PE with real exports by RVA; safe stub only as last resort. `CAESIUM_MAP_TRACE=1` prints the per-import trace.
