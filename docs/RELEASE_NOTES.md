@@ -1,3 +1,5 @@
+0.66.0 - Script Hub drawn from the frame loop (was defined but never called), favorites + recently-run history in hub.json, Favorites/Recently run filters, export-table resolver helpers with mangled MSVCP140 exact-name tests and live System32 winhttp/bcrypt/MSVCP140 PE evidence; test-common 49/49, test-inject 24/24, ctest 5/5
+
 0.52.0 - manual map resolves every import for real: MSVCP140/VCRUNTIME140/ucrtbase/winhttp/bcrypt mapped from System32, delay imports and loader-only DllMain quirks handled; test-inject 22/22 (bare static-CRT target), ctest 4/4
 
 0.51.0 - sUNC debug.getstack/setstack real (line, args, locals), getscriptfromthread maps coroutine to script; line info on script compile; ctest 4/4, test-inject 20/20

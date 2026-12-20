@@ -1078,6 +1078,84 @@ TEST(script_hub_parses_roscripts_and_scriptblox) {
     CHECK(!error.empty());
 }
 
+TEST(script_hub_favorites_history_and_filters) {
+    using namespace cae::hub;
+    Entry blade;
+    blade.source = "roscripts";
+    blade.id = "lst_f25";
+    blade.title = "KEYLESS Perfect AUTO PARRY";
+    blade.game = "Blade Ball";
+    blade.keyless = true;
+    Entry fruits;
+    fruits.source = "scriptblox";
+    fruits.id = "Blox-Fruits-OP-Horizon-Hub-243345";
+    fruits.title = "[OP] Horizon Hub";
+    fruits.game = "Blox Fruits";
+    Entry anon;
+    anon.source = "manual";
+    anon.title = "local snippet";
+    CHECK(entry_key(blade) == "roscripts:lst_f25");
+    CHECK(entry_key(anon) == "manual");
+
+    std::vector<std::string> favorites;
+    CHECK(toggle_favorite(favorites, blade));
+    CHECK(toggle_favorite(favorites, fruits));
+    CHECK(is_favorite(favorites, blade));
+    CHECK(!is_favorite(favorites, anon));
+    CHECK(matches_list(blade, "", "", false, true, false, favorites, {}));
+    CHECK(!matches_list(anon, "", "", false, true, false, favorites, {}));
+    // A fresh Entry with the same source:id keeps its star.
+    Entry again = blade;
+    CHECK(is_favorite(favorites, again));
+    CHECK(!toggle_favorite(favorites, blade));
+    CHECK(favorites.size() == 1);
+    CHECK(!is_favorite(favorites, blade));
+    // Star it again for the combined filter checks below.
+    CHECK(toggle_favorite(favorites, blade));
+
+    std::vector<std::string> recent;
+    for (size_t i = 0; i < 25; ++i) {
+        Entry item = blade;
+        item.id = "id" + std::to_string(i);
+        remember_recent(recent, item);
+    }
+    CHECK(recent.size() == 20);
+    CHECK(recent.front() == "roscripts:id24");
+    CHECK(recent.back() == "roscripts:id5");
+    remember_recent(recent, blade);
+    CHECK(recent.size() == 20);
+    CHECK(recent.front() == "roscripts:lst_f25");
+    remember_recent(recent, blade);
+    CHECK(recent.size() == 20);
+    CHECK(recent.front() == "roscripts:lst_f25");
+    CHECK(recent[1] == "roscripts:id24");
+    CHECK(matches_list(blade, "", "", false, false, true, {}, recent));
+    CHECK(!matches_list(fruits, "", "", false, false, true, {}, recent));
+    // Query, source and keyless still apply on top of the switches.
+    CHECK(matches_list(blade, "parry", "", true, true, true, favorites, recent));
+    CHECK(!matches_list(blade, "parry", "scriptblox", false, true, true, favorites, recent));
+    CHECK(!matches_list(fruits, "", "", true, false, false, favorites, recent));
+    CHECK(matches_list(blade, "", "", false, true, true, favorites, recent));
+
+    // hub.json round trip; broken bodies leave both lists empty.
+    favorites.clear();
+    favorites.push_back("roscripts:lst_f25");
+    favorites.push_back("scriptblox:abc");
+    const std::string body = meta_to_json(favorites, recent);
+    std::vector<std::string> f2;
+    std::vector<std::string> r2;
+    meta_from_json(body, f2, r2);
+    CHECK(f2 == favorites);
+    CHECK(r2 == recent);
+    meta_from_json("not json", f2, r2);
+    CHECK(f2.empty() && r2.empty());
+    meta_from_json("[1,2,3]", f2, r2);
+    CHECK(f2.empty() && r2.empty());
+    meta_from_json(R"JSON({"favorites":["a","a","",42,"b"],"history":["h1"]})JSON", f2, r2);
+    CHECK(f2.size() == 2 && f2[0] == "a" && f2[1] == "b");
+    CHECK(r2.size() == 1 && r2[0] == "h1");
+}
+
 #ifdef _WIN32
 namespace {
 

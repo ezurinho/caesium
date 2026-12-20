@@ -97,6 +97,21 @@ bool resolve_imports(std::vector<uint8_t>& image, const std::vector<ImportRef>& 
 bool tls_callbacks(const std::vector<uint8_t>& image, const Image& info, uint64_t mapped_base,
                    std::vector<uint32_t>& callbacks, std::string& error);
 
+// Export table of a laid-out image: every named export, in table order
+// (duplicates preserved, including C++ mangled names such as
+// "?AU_Crt_new_delete@std@@"). Fails only on a malformed table.
+bool export_names(const std::vector<uint8_t>& image, const Image& info,
+                  std::vector<std::string>& names, std::string& error);
+
+// Finds one export by its EXACT name string (case-sensitive, null terminator
+// excluded) — the same bytes an import table carries, so a C++ import such as
+// "?AU_Crt_new_delete@std@@" only matches itself. On success `rva` is the
+// function RVA inside the image; for a forwarder ("NTDLL.RtlFoo") `rva` is 0
+// and `forwarded_to` holds the forwarder string. Returns false when the name
+// is not exported or the table is malformed.
+bool find_export(const std::vector<uint8_t>& image, const Image& info, const std::string& name,
+                 uint32_t& rva, std::string& forwarded_to, std::string& error);
+
 // Little-endian readers exposed for tests.
 uint16_t rd16(const uint8_t* p);
 uint32_t rd32(const uint8_t* p);

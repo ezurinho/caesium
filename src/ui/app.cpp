@@ -6220,7 +6220,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.65.0";
+        diag_snapshot_.version = "0.66.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6287,6 +6287,7 @@ void App::preview_hub() {
     clear_session_banner();
     env_open_ = false;
     diag_open_ = false;
+    log_open_ = false;  // the activity log capture ran just before this one
     hub_entries_.clear();
     const auto add = [&](const char* source, const char* id, const char* title, const char* game,
                          bool keyless, bool verified, int views, bool code) {
@@ -6312,6 +6313,19 @@ void App::preview_hub() {
     hub_source_ = 0;
     hub_keyless_ = false;
     hub_loading_ = false;
+    // 0.66.0: stars and history come from hub.json; the preview fills them
+    // with two known keys so the row stars and the filter chips show.
+    hub_meta_loaded_ = true;
+    hub_favorites_.clear();
+    hub_recent_.clear();
+    if (!hub_entries_.empty()) {
+        hub::toggle_favorite(hub_favorites_, hub_entries_[0]);
+        hub::toggle_favorite(hub_favorites_, hub_entries_[1]);
+        hub::remember_recent(hub_recent_, hub_entries_[1]);
+        hub::remember_recent(hub_recent_, hub_entries_[0]);
+    }
+    hub_favs_only_ = false;
+    hub_recent_only_ = false;
     hub_status_ = "6 results for \"blade ball\"";
     hub_notice_ = "exported 6 scripts to workspace/hub-saved.json";
     hub_open_ = true;
@@ -6780,6 +6794,7 @@ void App::frame() {
     draw_env_modal();
     draw_diag_modal();
     draw_log_modal();
+    draw_hub_modal();  // 0.66.0: the hub window was defined but never called
     draw_explorer_modal();
     draw_problems_modal();
     draw_rename_modal();
@@ -7097,6 +7112,7 @@ void App::draw_env_modal() {
 }
 
 void App::open_hub() {
+    hub_load_meta();
     hub_open_ = true;
     hub_focus_ = true;
     if (hub_entries_.empty() && !hub_loading_) hub_fetch(std::string(), true);
@@ -7397,8 +7413,36 @@ void App::hub_run(int index) {
         return;
     }
     hub_confirm_ = -1;
+    hub::remember_recent(hub_recent_, entry);
+    hub_save_meta();
     hub_view(index);
     execute();
+}
+
+void App::hub_load_meta() {
+    if (hub_meta_loaded_) return;
+    hub_meta_loaded_ = true;
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    if (const auto text = paths::read_text(paths::join(root, L"hub.json"))) {
+        hub::meta_from_json(*text, hub_favorites_, hub_recent_);
+    }
+}
+
+void App::hub_save_meta() {
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    std::string error;
+    if (!paths::write_text(paths::join(root, L"hub.json"),
+                           hub::meta_to_json(hub_favorites_, hub_recent_), error)) {
+        hub_notice_ = "hub favorites not saved: " + error;
+    }
+}
+
+void App::hub_toggle_favorite(int index) {
+    if (index < 0 || index >= static_cast<int>(hub_entries_.size())) return;
+    const hub::Entry& entry = hub_entries_[static_cast<size_t>(index)];
+    const bool now = hub::toggle_favorite(hub_favorites_, entry);
+    hub_notice_ = (now ? "favorite: " : "removed favorite: ") + entry.title;
+    hub_save_meta();
 }
 
 void App::hub_export() {
@@ -7739,6 +7783,13 @@ void App::draw_hub_modal() {
         if (ImGui::Button(narrow ? "export" : "export list", ImVec2(narrow ? 58.0f : 92.0f, 0))) hub_export();
         ImGui::SameLine();
         if (ImGui::Button(narrow ? "import" : "import list", ImVec2(narrow ? 58.0f : 92.0f, 0))) hub_import();
+        // Favorites and recently-run filters (0.66.0): both read hub.json.
+        ImGui::Checkbox("Favorites", &hub_favs_only_);
+        ImGui::SameLine();
+        ImGui::Checkbox("Recently run", &hub_recent_only_);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d starred \xc2\xb7 %d recent", static_cast<int>(hub_favorites_.size()),
+                            static_cast<int>(hub_recent_.size()));
         if (!hub_notice_.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Warning));
             ImGui::TextWrapped("%s", hub_notice_.c_str());
@@ -7751,7 +7802,8 @@ void App::draw_hub_modal() {
         int matched = 0;
         for (int i = 0; i < static_cast<int>(hub_entries_.size()); ++i) {
             const hub::Entry& entry = hub_entries_[static_cast<size_t>(i)];
-            if (!hub::matches(entry, hub_filter_, source, hub_keyless_)) continue;
+            if (!hub::matches_list(entry, hub_filter_, source, hub_keyless_, hub_favs_only_,
+                                   hub_recent_only_, hub_favorites_, hub_recent_)) continue;
             ++matched;
             ++shown;
             ImGui::PushID(i);
@@ -7784,6 +7836,9 @@ void App::draw_hub_modal() {
             ImGui::BeginDisabled(entry.code.empty());
             if (ImGui::Button("Save", ImVec2(60, 22))) hub_save(i);
             ImGui::EndDisabled();
+            ImGui::SameLine(0, 6);
+            const bool starred = hub::is_favorite(hub_favorites_, entry);
+            if (ImGui::Button(starred ? "Unstar" : "Star", ImVec2(60, 22))) hub_toggle_favorite(i);
             if (entry.verified && !entry.keyless) {
                 ImGui::SameLine();
                 ImGui::TextDisabled("needs key at runtime");

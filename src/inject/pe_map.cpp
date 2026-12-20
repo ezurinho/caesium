@@ -1,6 +1,7 @@
 #include "inject/pe_map.hpp"
 
 #include <cstring>
+#include <functional>
 
 namespace cae::inject::pe {
 
@@ -395,6 +396,122 @@ bool resolve_imports(std::vector<uint8_t>& image, const std::vector<ImportRef>& 
             return false;
         }
         wr64(image.data() + ref.iat_rva, address);
+    }
+    return true;
+}
+
+namespace {
+
+// Reads the export directory of a laid-out image and hands every entry to
+// `visit(name, function_rva, is_forwarder, forwarder)`. Every read is bounds
+// checked; a broken table fails closed before any entry is visited.
+bool walk_exports(const std::vector<uint8_t>& image, const Image& info,
+                  const std::function<bool(const std::string&, uint32_t, bool, const std::string&)>& visit,
+                  std::string& error) {
+    error.clear();
+    const DataDir dir = info.dirs[kExport];
+    if (dir.rva == 0 || dir.size == 0) {
+        error = "image has no export directory";
+        return false;
+    }
+    if (dir.rva > image.size() || image.size() - dir.rva < 40) {
+        error = "export directory outside the image";
+        return false;
+    }
+    const uint8_t* base = image.data() + dir.rva;
+    const uint32_t function_count = rd32(base + 20);
+    const uint32_t name_count = rd32(base + 24);
+    const uint32_t functions_rva = rd32(base + 28);
+    const uint32_t names_rva = rd32(base + 32);
+    const uint32_t ordinals_rva = rd32(base + 36);
+    constexpr uint32_t kMaxExports = 262144;
+    if (function_count > kMaxExports || name_count > function_count) {
+        error = "export table counts out of range";
+        return false;
+    }
+    const uint64_t functions_end = static_cast<uint64_t>(functions_rva) + 4ull * function_count;
+    const uint64_t names_end = static_cast<uint64_t>(names_rva) + 4ull * name_count;
+    const uint64_t ordinals_end = static_cast<uint64_t>(ordinals_rva) + 2ull * name_count;
+    if (functions_rva == 0 || names_rva == 0 || ordinals_rva == 0 ||
+        functions_end > image.size() || names_end > image.size() || ordinals_end > image.size()) {
+        error = "export table outside the image";
+        return false;
+    }
+    for (uint32_t i = 0; i < name_count; ++i) {
+        const uint32_t name_rva = rd32(image.data() + names_rva + 4ull * i);
+        if (name_rva >= image.size()) {
+            error = "export name outside the image";
+            return false;
+        }
+        const uint8_t* start = image.data() + name_rva;
+        const void* nul = std::memchr(start, 0, image.size() - name_rva);
+        if (!nul) {
+            error = "export name is not terminated";
+            return false;
+        }
+        const std::string name(reinterpret_cast<const char*>(start),
+                               static_cast<size_t>(static_cast<const uint8_t*>(nul) - start));
+        const uint16_t ordinal = rd16(image.data() + ordinals_rva + 2ull * i);
+        if (ordinal >= function_count) {
+            error = "export ordinal outside the function table";
+            return false;
+        }
+        const uint32_t function_rva = rd32(image.data() + functions_rva + 4ull * ordinal);
+        const bool forwarder = function_rva >= dir.rva &&
+                               static_cast<uint64_t>(function_rva) < static_cast<uint64_t>(dir.rva) + dir.size;
+        std::string forwarded_to;
+        if (forwarder) {
+            const uint8_t* fstart = image.data() + function_rva;
+            const void* fnul = std::memchr(fstart, 0, image.size() - function_rva);
+            if (!fnul) {
+                error = "forwarder string is not terminated";
+                return false;
+            }
+            forwarded_to.assign(reinterpret_cast<const char*>(fstart),
+                                static_cast<size_t>(static_cast<const uint8_t*>(fnul) - fstart));
+        }
+        if (!visit(name, function_rva, forwarder, forwarded_to)) return true;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool export_names(const std::vector<uint8_t>& image, const Image& info,
+                  std::vector<std::string>& names, std::string& error) {
+    names.clear();
+    return walk_exports(
+        image, info,
+        [&](const std::string& name, uint32_t, bool, const std::string&) {
+            names.push_back(name);
+            return true;
+        },
+        error);
+}
+
+bool find_export(const std::vector<uint8_t>& image, const Image& info, const std::string& name,
+                 uint32_t& rva, std::string& forwarded_to, std::string& error) {
+    rva = 0;
+    forwarded_to.clear();
+    bool found = false;
+    const bool ok = walk_exports(
+        image, info,
+        [&](const std::string& entry, uint32_t function_rva, bool forwarder,
+            const std::string& forward) {
+            if (entry != name) return true;
+            found = true;
+            if (forwarder) {
+                forwarded_to = forward;
+            } else {
+                rva = function_rva;
+            }
+            return false;
+        },
+        error);
+    if (!ok) return false;
+    if (!found) {
+        error = "export not found: " + name;
+        return false;
     }
     return true;
 }

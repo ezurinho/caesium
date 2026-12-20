@@ -2,6 +2,7 @@
 
 #include "common/json.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace cae::hub {
@@ -270,6 +271,93 @@ std::string summary_line(const Entry& entry) {
     if (entry.patched) line += " \xc2\xb7 patched";
     line += " \xc2\xb7 " + std::to_string(entry.views) + " views";
     return line;
+}
+
+std::string entry_key(const Entry& entry) {
+    if (entry.id.empty()) return entry.source;
+    return entry.source + ":" + entry.id;
+}
+
+bool is_favorite(const std::vector<std::string>& favorites, const Entry& entry) {
+    const std::string key = entry_key(entry);
+    for (const auto& item : favorites) {
+        if (item == key) return true;
+    }
+    return false;
+}
+
+bool toggle_favorite(std::vector<std::string>& favorites, const Entry& entry) {
+    const std::string key = entry_key(entry);
+    for (auto it = favorites.begin(); it != favorites.end(); ++it) {
+        if (*it == key) {
+            favorites.erase(it);
+            return false;
+        }
+    }
+    favorites.push_back(key);
+    return true;
+}
+
+void remember_recent(std::vector<std::string>& recent, const Entry& entry, size_t limit) {
+    const std::string key = entry_key(entry);
+    recent.erase(std::remove(recent.begin(), recent.end(), key), recent.end());
+    recent.insert(recent.begin(), key);
+    if (recent.size() > limit) recent.resize(limit);
+}
+
+bool matches_list(const Entry& entry, const std::string& query, const std::string& source,
+                  bool only_keyless, bool favorites_only, bool recent_only,
+                  const std::vector<std::string>& favorites,
+                  const std::vector<std::string>& recent) {
+    if (!matches(entry, query, source, only_keyless)) return false;
+    const std::string key = entry_key(entry);
+    if (favorites_only && !is_favorite(favorites, entry)) return false;
+    if (recent_only) {
+        bool seen = false;
+        for (const auto& item : recent) {
+            if (item == key) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) return false;
+    }
+    return true;
+}
+
+std::string meta_to_json(const std::vector<std::string>& favorites,
+                         const std::vector<std::string>& recent) {
+    json::Value root = json::Value::object();
+    json::Value favs = json::Value::array();
+    for (const auto& key : favorites) favs.push_back(json::Value(key));
+    json::Value hist = json::Value::array();
+    for (const auto& key : recent) hist.push_back(json::Value(key));
+    root["favorites"] = std::move(favs);
+    root["history"] = std::move(hist);
+    return json::dump(root, true);
+}
+
+void meta_from_json(const std::string& text, std::vector<std::string>& favorites,
+                    std::vector<std::string>& recent) {
+    favorites.clear();
+    recent.clear();
+    std::string error;
+    const auto parsed = json::parse(text, error);
+    if (!parsed || !parsed->is_object()) return;
+    const auto read_keys = [&](const char* field, std::vector<std::string>& out, size_t limit) {
+        const auto* list = parsed->find(field);
+        if (!list || !list->is_array()) return;
+        for (const auto& item : list->items()) {
+            if (!item.is_string()) continue;
+            const std::string key = item.as_string();
+            if (key.empty() || key.size() > 512) continue;
+            if (std::find(out.begin(), out.end(), key) != out.end()) continue;
+            if (out.size() >= limit) break;
+            out.push_back(key);
+        }
+    };
+    read_keys("favorites", favorites, 500);
+    read_keys("history", recent, 20);
 }
 
 } // namespace cae::hub

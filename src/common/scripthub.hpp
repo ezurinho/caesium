@@ -61,4 +61,28 @@ std::vector<Entry> filtered(const std::vector<Entry>& entries, bool only_keyless
 // Short one-line summary for a row: "Blade Ball · keyless · unverified · 264 views".
 std::string summary_line(const Entry& entry);
 
+// Favorites and recently-run history (0.66.0). A listing is identified by
+// "source:id" (source only when a listing has no id), so the same script from
+// a fresh search, a saved list or an import keeps its star and its history.
+std::string entry_key(const Entry& entry);
+bool is_favorite(const std::vector<std::string>& favorites, const Entry& entry);
+// Adds or removes the entry's key. Returns true when the entry is now a
+// favorite, false when it was removed.
+bool toggle_favorite(std::vector<std::string>& favorites, const Entry& entry);
+// Moves the entry to the front of `recent` (most recent first), drops the
+// oldest keys past `limit` (20 by default) and never stores duplicates.
+void remember_recent(std::vector<std::string>& recent, const Entry& entry, size_t limit = 20);
+// Full hub filter: the original query/source/keyless match plus the
+// favorites-only and recently-run-only switches.
+bool matches_list(const Entry& entry, const std::string& query, const std::string& source,
+                  bool only_keyless, bool favorites_only, bool recent_only,
+                  const std::vector<std::string>& favorites,
+                  const std::vector<std::string>& recent);
+// Persisted sidecar (hub.json): {"favorites":[...],"history":[...]}.
+std::string meta_to_json(const std::vector<std::string>& favorites,
+                         const std::vector<std::string>& recent);
+// Reads hub.json; a broken or missing body leaves both lists empty.
+void meta_from_json(const std::string& text, std::vector<std::string>& favorites,
+                    std::vector<std::string>& recent);
+
 } // namespace cae::hub

@@ -483,6 +483,187 @@ TEST(map_candidates_and_delay_imports_cover_the_cpp_runtime) {
     }
 }
 
+TEST(mangled_msvcp_imports_reach_the_resolver_exactly) {
+    // Real MSVCP140 C++ export spelling: a leading '?', '@@' separators and
+    // '$' in template names. The import table carries this string byte for
+    // byte and the resolver only finds it by exact match — the short display
+    // name "Query_perf_counter" from the old error log resolves nothing.
+    static constexpr const char* kMangled = "?AU_Crt_new_delete@std@@";
+    static constexpr const char* kDisplay = "Query_perf_counter";
+    const std::string mangled = kMangled;
+    const std::string display = kDisplay;
+    CHECK(mangled.find('?') == 0);
+    std::vector<uint8_t> pe = make_pe(0x3000, {{0, 0}, {0x1040, 40}});
+    const size_t imp = 0x400 + (0x1040 - 0x1000);
+    w32(pe, imp + 0, 0x1080);
+    w32(pe, imp + 12, 0x10c0);
+    w32(pe, imp + 16, 0x10a0);
+    const size_t oft = 0x400 + (0x1080 - 0x1000);
+    const size_t ft = 0x400 + (0x10a0 - 0x1000);
+    const size_t dll = 0x400 + (0x10c0 - 0x1000);
+    std::memcpy(&pe[dll], "MSVCP140.dll", 13);
+    const size_t hiname = 0x400 + (0x10e0 - 0x1000);
+    w16(pe, hiname, 0);
+    std::memcpy(&pe[hiname + 2], mangled.c_str(), mangled.size() + 1);
+    w64(pe, oft, 0x10e0);
+    w64(pe, oft + 8, 0);
+    w64(pe, ft, 0x10e0);
+    w64(pe, ft + 8, 0);
+
+    pe::Image info;
+    std::string error;
+    CHECK(pe::parse(pe.data(), pe.size(), info, error));
+    std::vector<uint8_t> image;
+    CHECK(pe::layout(pe.data(), pe.size(), info, image, error));
+    std::vector<pe::ImportRef> refs;
+    CHECK(pe::collect_imports(image, info, refs, error));
+    CHECK(refs.size() == 1);
+    CHECK(refs[0].module == "MSVCP140.dll");
+    CHECK(refs[0].name == mangled);
+    CHECK(!refs[0].by_ordinal);
+
+    struct Ctx {
+        std::string seen;
+        int exact = 0;
+        int loose = 0;
+    } ctx;
+    const auto resolver = [](void* raw, const std::string& module, const std::string& name,
+                             bool by_ordinal, uint16_t ordinal) -> uint64_t {
+        auto* c = static_cast<Ctx*>(raw);
+        if (module == "MSVCP140.dll" && !by_ordinal && name == kMangled) {
+            c->seen = name;
+            ++c->exact;
+            return 0x7ff812345678ull;
+        }
+        if (name == "Query_perf_counter" || name == "_Query_perf_counter") ++c->loose;
+        (void)ordinal;
+        return 0;
+    };
+    CHECK(pe::resolve_imports(image, refs, resolver, &ctx, error));
+    CHECK(ctx.seen == mangled);
+    CHECK(ctx.exact == 1);
+    CHECK(ctx.loose == 0);
+    CHECK(pe::rd64(image.data() + 0x10a0) == 0x7ff812345678ull);
+
+    // A resolver that only knows the stripped display name must fail with the
+    // full mangled name in the error, never silently write a stub.
+    const auto short_only = [](void*, const std::string&, const std::string& name, bool,
+                               uint16_t) -> uint64_t {
+        return name == kDisplay ? 0x1234ull : 0ull;
+    };
+    CHECK(!pe::resolve_imports(image, refs, short_only, nullptr, error));
+    CHECK(error.find(mangled) != std::string::npos);
+}
+
+TEST(real_system32_exports_resolve_mangled_names_and_forwarders) {
+    wchar_t sysdir[MAX_PATH] = {};
+    CHECK(GetSystemDirectoryW(sysdir, MAX_PATH) > 0);
+    const auto load = [&](const wchar_t* file, std::vector<uint8_t>& image, pe::Image& info) -> bool {
+        std::ifstream in(std::wstring(sysdir) + L"\\" + file, std::ios::binary);
+        if (!in) return false;
+        std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+        std::string error;
+        if (!pe::parse(data.data(), data.size(), info, error)) return false;
+        if (!pe::layout(data.data(), data.size(), info, image, error)) return false;
+        return true;
+    };
+
+    // MSVCP140: the mangled C++ exports the old resolver log showed as plain
+    // names (Query_perf_counter). Exact-string lookup must find them.
+    std::vector<uint8_t> msvcp;
+    pe::Image msvcp_info;
+    if (load(L"msvcp140.dll", msvcp, msvcp_info)) {
+        std::vector<std::string> names;
+        std::string error;
+        CHECK(pe::export_names(msvcp, msvcp_info, names, error));
+        CHECK(names.size() > 200);
+        int mangled_count = 0;
+        std::string perf_name;
+        std::string first_mangled;
+        for (const auto& name : names) {
+            if (!name.empty() && name[0] == '?') {
+                ++mangled_count;
+                if (first_mangled.empty()) first_mangled = name;
+            }
+            if (name == "_Query_perf_counter" || name.rfind("?Query_perf_counter@", 0) == 0 ||
+                name.rfind("?_Query_perf_counter@", 0) == 0) {
+                perf_name = name;
+            }
+        }
+        CHECK(mangled_count > 100);
+        CHECK(!first_mangled.empty());
+        uint32_t rva = 0;
+        std::string forward;
+        CHECK(pe::find_export(msvcp, msvcp_info, first_mangled, rva, forward, error));
+        CHECK(rva != 0 && rva < msvcp.size());
+        CHECK(forward.empty());
+        // This PC's redistributable exports it; older/newer ones may not.
+        if (!perf_name.empty()) {
+            CHECK(pe::find_export(msvcp, msvcp_info, perf_name, rva, forward, error));
+            CHECK(rva != 0 && rva < msvcp.size());
+            std::size_t pos = perf_name.find("Query_perf_counter");
+            CHECK(pos != std::string::npos);
+            const std::string stripped = perf_name.substr(perf_name[0] == '?' ? 1 : 0);
+            CHECK((!perf_name.empty() && perf_name[0] == '?') || stripped == "_Query_perf_counter");
+        }
+        // The stripped display name is not an export of the mangled table.
+        if (!first_mangled.empty() && first_mangled != "Query_perf_counter") {
+            uint32_t bogus = 0;
+            std::string bogus_forward;
+            CHECK(!pe::find_export(msvcp, msvcp_info, "Query_perf_counter", bogus, bogus_forward, error));
+            CHECK(error.find("export not found") != std::string::npos);
+        }
+    }
+
+    // winhttp and bcrypt: the two modules the owner's error named. They must
+    // be real mapped PEs, so their exports resolve by name from the image.
+    for (const auto& item :
+         {std::pair<const wchar_t*, const char*>{L"winhttp.dll", "WinHttpAddRequestHeaders"},
+          std::pair<const wchar_t*, const char*>{L"bcrypt.dll", "BCryptGenRandom"},
+          std::pair<const wchar_t*, const char*>{L"bcrypt.dll", "BCryptDestroyHash"}}) {
+        std::vector<uint8_t> image;
+        pe::Image info;
+        CHECK(load(item.first, image, info));
+        uint32_t rva = 0;
+        std::string forward;
+        std::string error;
+        CHECK(pe::find_export(image, info, item.second, rva, forward, error));
+        CHECK(rva != 0 && rva < image.size());
+        CHECK(forward.empty());
+        CHECK(inject::is_map_candidate("winhttp.dll"));
+        CHECK(inject::is_map_candidate("bcrypt.dll"));
+    }
+
+    // Forwarded exports (kernel32 -> kernelbase/ntdll) are reported as
+    // forwarders with their owner, never as an RVA inside kernel32.
+    std::vector<uint8_t> k32;
+    pe::Image k32_info;
+    if (load(L"kernel32.dll", k32, k32_info)) {
+        std::vector<std::string> names;
+        std::string error;
+        CHECK(pe::export_names(k32, k32_info, names, error));
+        int forwarders = 0;
+        std::string sample;
+        for (const auto& name : names) {
+            uint32_t rva = 0;
+            std::string forward;
+            if (!pe::find_export(k32, k32_info, name, rva, forward, error)) continue;
+            if (!forward.empty()) {
+                ++forwarders;
+                sample = forward;
+                CHECK(rva == 0);
+                CHECK(forward.find('.') != std::string::npos);
+                if (forwarders >= 3) break;
+            } else {
+                CHECK(rva < k32.size());
+            }
+        }
+        CHECK(forwarders >= 1);
+        CHECK(!sample.empty());
+    }
+}
+
 namespace {
 
 ManualProcess launch_target_named(const wchar_t* exe_name) {

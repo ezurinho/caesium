@@ -278,6 +278,9 @@ private:
     void hub_save(int index);
     void hub_export();
     void hub_import();
+    void hub_load_meta();
+    void hub_save_meta();
+    void hub_toggle_favorite(int index);
     void draw_toasts();
     void draw_theme_panel();
     void draw_encoding_modal();
@@ -511,6 +514,11 @@ private:
     int hub_confirm_ = -1;
     int hub_selected_ = -1;
     std::vector<hub::Entry> hub_entries_;
+    std::vector<std::string> hub_favorites_;  // "source:id" keys, persisted in hub.json
+    std::vector<std::string> hub_recent_;     // most recently run first, capped at 20
+    bool hub_meta_loaded_ = false;
+    bool hub_favs_only_ = false;
+    bool hub_recent_only_ = false;
     std::vector<hub::Entry> hub_pending_;
     std::string hub_pending_status_;
     std::mutex hub_mutex_;

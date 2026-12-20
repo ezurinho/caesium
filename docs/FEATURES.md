@@ -179,3 +179,12 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    `tests/test_core_e2e.cpp`.
 8. **Drawing / overlay API.** `Drawing` names exist in the sUNC probe; the
    real overlay window is not implemented.
+- Script Hub favorites and history (0.66.0): the hub window is drawn again
+  from the frame loop; each row has `Star`/`Unstar`, `Run` records the
+  listing in a 20-entry history, both kept in `hub.json`, and `Favorites`
+  / `Recently run` filter checkboxes read it; pure helpers in
+  `src/common/scripthub.cpp`.
+- Exact mangled export lookup (0.66.0): `pe::export_names` / `pe::find_export`
+  in `src/inject/pe_map.cpp` read the export directory of a laid-out image
+  (bounds checked, forwarders reported with RVA 0) so a C++ import like
+  `?AU_Crt_new_delete@std@@` matches only itself.
