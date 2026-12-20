@@ -30,6 +30,7 @@
 #include "ui/hub_sort.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
+#include "ui/tab_reopen.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
 #include "ui/theme_cycle.hpp"
@@ -130,6 +131,20 @@ public:
         new_tab();
         pin_tab(1, true);
         pin_tab(2, true);
+    }
+    // --render: reopen the just-closed scratch tab — the strip gets it back
+    // with its content and the success toast names it.
+    void preview_reopen() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        new_tab();
+        close_tab(static_cast<int>(tabs_.count()) - 1);
+        reopen_closed_tab();
     }
     // --render: the backup reminder strip over a dirty buffer born well past
     // the threshold, with no autosave snapshot to cover it.
@@ -334,6 +349,8 @@ private:
     void new_tab();
     void select_tab(int index);
     void close_tab(int index);
+    void reopen_closed_tab();
+    void refresh_title_uptime();
     void pin_tab(int index, bool pin);
     void sync_active_tab();
     void open_script();
@@ -428,6 +445,9 @@ private:
 
     Tabs tabs_;
     std::vector<std::unique_ptr<TextEditor>> editors_;
+    // Closed-tab stack for Ctrl+Shift+T: snapshots in close order, newest on
+    // the back, capped in ui/tab_reopen.hpp. Session-only, never persisted.
+    reopen::ClosedTabStack closed_tabs_;
     int theme_index_ = theme_index_for("carbon", 0);
     // Accent preset from the themes panel (-1 = theme default) and the RGB
     // accent cycling toggle; both are saved in settings.json. Cycling recolours
@@ -565,6 +585,8 @@ private:
     // Backup now: the last run's ms tick, 0 until the first one. Only the
     // 60 s gate in ui/backup_now.hpp reads it; never persisted.
     unsigned long long backup_now_last_ms_ = 0;
+    // Title-bar uptime: last tick the window title was refreshed (every 30 s).
+    ULONGLONG title_uptime_at_ = 0;
     // Close safeguard: the confirm strip behind the window X while any buffer
     // is dirty. Confirming starts a five-minute grace window (session-only,
     // never persisted); within it a second close just closes.

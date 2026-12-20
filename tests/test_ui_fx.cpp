@@ -23,6 +23,8 @@
 #include "ui/backup_now.hpp"
 #include "ui/log_filter.hpp"
 #include "ui/session_export.hpp"
+#include "ui/tab_reopen.hpp"
+#include "ui/title_uptime.hpp"
 #include "ui/toast_history.hpp"
 #include "ui/word_count.hpp"
 
@@ -1349,4 +1351,94 @@ TEST(action_log_copy_text_matches_the_kind_filter_the_viewer_shows) {
     CHECK(action_log_copy_text(rows, log_kind_filter(rows, all, no_info)) ==
           "12:02:48  warn: core pipe timeout\n"
           "12:02:31  error: run failed: attempt to index nil\n");
+}
+
+TEST(closed_tab_stack_pushes_and_pops_lifo) {
+    cae::ui::reopen::ClosedTabStack stack;
+    CHECK(stack.empty());
+    cae::ui::EditorTab first;
+    first.name = "farm.lua";
+    first.path = "C:/scripts/farm.lua";
+    first.text = "print('farm')";
+    first.bookmarks.push_back(3);
+    cae::ui::EditorTab second;
+    second.name = "script-2.lua";
+    second.text = "-- scratch";
+    stack.push(first, 2);
+    stack.push(second, 4);
+    CHECK(stack.size() == 2);
+    cae::ui::reopen::ClosedTab out;
+    CHECK(stack.pop(out));
+    CHECK(out.index == 4);
+    CHECK(out.tab.name == "script-2.lua");
+    CHECK(stack.pop(out));
+    CHECK(out.index == 2);
+    // The whole snapshot rides along: path, content, bookmarks.
+    CHECK(out.tab.path == "C:/scripts/farm.lua");
+    CHECK(out.tab.text == "print('farm')");
+    CHECK(out.tab.bookmarks == std::vector<int>{3});
+    CHECK(stack.empty());
+    // Popping past the end is a no-op, not a crash.
+    CHECK(!stack.pop(out));
+}
+
+TEST(closed_tab_stack_caps_at_ten_and_drops_the_oldest) {
+    cae::ui::reopen::ClosedTabStack stack;
+    for (int i = 0; i < 12; ++i) {
+        cae::ui::EditorTab tab;
+        tab.name = "tab-" + std::to_string(i) + ".lua";
+        stack.push(tab, i);
+    }
+    CHECK(stack.size() == cae::ui::reopen::kMaxClosed);
+    // The oldest six are gone; the pop order runs newest first.
+    cae::ui::reopen::ClosedTab out;
+    CHECK(stack.pop(out));
+    CHECK(out.tab.name == "tab-11.lua");
+    CHECK(out.index == 11);
+    CHECK(stack.pop(out));
+    CHECK(out.tab.name == "tab-10.lua");
+    // Skipping to what would have been the cap boundary: tab-2 is the oldest
+    // survivor, tab-0 and tab-1 dropped with the cap holding the line.
+    for (int i = 9; i >= 2; --i) {
+        CHECK(stack.pop(out));
+        CHECK(out.tab.name == "tab-" + std::to_string(i) + ".lua");
+    }
+    CHECK(stack.empty());
+}
+
+TEST(reopen_insert_index_clamps_over_the_live_count) {
+    // The old spot still exists.
+    CHECK(cae::ui::reopen::reopen_insert_index(2, 5) == 2);
+    // The strip shrank while the tab was closed.
+    CHECK(cae::ui::reopen::reopen_insert_index(4, 2) == 2);
+    // An empty strip appends at the front.
+    CHECK(cae::ui::reopen::reopen_insert_index(3, 0) == 0);
+    // Junk closed positions snap inside the range.
+    CHECK(cae::ui::reopen::reopen_insert_index(-1, 3) == 0);
+    CHECK(cae::ui::reopen::reopen_insert_index(-7, 0) == 0);
+}
+
+TEST(title_uptime_zero_reads_bare_minutes) {
+    CHECK(title_uptime_suffix(0) == " \xc2\xb7 up 0m");
+    CHECK(format_title_uptime(0) == "0m");
+    // Under a minute rounds down to the minute only.
+    CHECK(format_title_uptime(59 * 1000) == "0m");
+}
+
+TEST(title_uptime_minutes_reads_unpadded) {
+    CHECK(format_title_uptime(5 * 60 * 1000) == "5m");
+    CHECK(format_title_uptime(59 * 60 * 1000 + 59 * 1000) == "59m");
+}
+
+TEST(title_uptime_hours_zero_pad_the_minutes) {
+    CHECK(format_title_uptime((1ULL * 3600 + 2 * 60) * 1000) == "1h 02m");
+    CHECK(format_title_uptime((10ULL * 3600 + 5 * 60) * 1000) == "10h 05m");
+    CHECK(format_title_uptime(1ULL * 3600 * 1000) == "1h 00m");
+}
+
+TEST(title_uptime_days_zero_pad_the_hours) {
+    CHECK(format_title_uptime((2ULL * 86400 + 3 * 3600) * 1000) == "2d 03h");
+    CHECK(format_title_uptime(1ULL * 86400 * 1000) == "1d 00h");
+    // The suffix carries the middle dot for the title join.
+    CHECK(title_uptime_suffix((1ULL * 3600 + 2 * 60) * 1000) == " \xc2\xb7 up 1h 02m");
 }

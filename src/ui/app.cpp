@@ -41,6 +41,8 @@
 #include "ui/log_filter.hpp"
 #include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
+#include "ui/tab_reopen.hpp"
+#include "ui/title_uptime.hpp"
 #include "ui/word_count.hpp"
 
 #include <TextEditor.h>
@@ -1171,6 +1173,9 @@ void App::select_tab(int index) {
 void App::close_tab(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
     if (index == tabs_.active_index()) sync_active_tab();
+    // Closed-tab stack: snapshot after the sync so the buffer text is the
+    // latest, with the strip position to restore it at.
+    closed_tabs_.push(tabs_.items()[static_cast<size_t>(index)], index);
     tabs_.close(index);
     if (index < static_cast<int>(editors_.size())) {
         editors_.erase(editors_.begin() + index);
@@ -1179,6 +1184,38 @@ void App::close_tab(int index) {
         new_tab();
     }
     touch_state();
+}
+
+// Ctrl+Shift+T: the most recently closed tab comes back at its old strip
+// position (clamped over the live count) with its content, path, pin and
+// bookmarks. An empty stack is a warning, not a crash.
+void App::reopen_closed_tab() {
+    reopen::ClosedTab closed;
+    if (!closed_tabs_.pop(closed)) {
+        push("warn", "no closed tab to reopen");
+        return;
+    }
+    if (tabs_.count() >= Tabs::kMaxTabs) {
+        push("warn", "tab limit reached");
+        return;
+    }
+    const int index =
+        reopen::reopen_insert_index(closed.index, static_cast<int>(tabs_.count()));
+    // Keep the active tab pointing at the same tab when the insert lands
+    // before or on it; select_tab then moves to the reopened one.
+    if (tabs_.active_index() >= index) {
+        tabs_.set_active(tabs_.active_index() + 1);
+    }
+    tabs_.items().insert(tabs_.items().begin() + index, std::move(closed.tab));
+    auto editor = std::make_unique<TextEditor>();
+    apply_editor_palette(*editor, active_theme_);
+    editor->SetText(tabs_.items()[static_cast<size_t>(index)].text);
+    editors_.insert(editors_.begin() + index, std::move(editor));
+    select_tab(index);
+    touch_state();
+    push("app", "reopened " + tabs_.items()[static_cast<size_t>(index)].name);
+    toast("reopened " + tabs_.items()[static_cast<size_t>(index)].name,
+          fx::ToastKind::Success);
 }
 
 void App::update_tab_name(EditorTab& tab, const std::wstring& path) {
@@ -2120,7 +2157,7 @@ void App::draw_settings_modal() {
         ImGui::Dummy(ImVec2(0, 2));
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
-            {"Ctrl+W", "close tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
+            {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
@@ -2273,6 +2310,7 @@ void App::draw_sidebar() {
         }
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
             if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
+            if (ImGui::MenuItem("reopen closed tab")) reopen_closed_tab();
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
@@ -2483,6 +2521,7 @@ void App::draw_tab_strip() {
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) close_tab(i);
         if (ImGui::BeginPopupContextItem("##tab-menu")) {
             if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
+            if (ImGui::MenuItem("reopen closed tab")) reopen_closed_tab();
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
@@ -4356,6 +4395,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"check updates...", "current version and the newest release", {}, "open_updates"});
     palette_entries_.push_back({"close other tabs", "", {}, "close_other_tabs"});
     palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
+    palette_entries_.push_back({"reopen closed tab", "Ctrl+Shift+T · most recently closed", {}, "reopen_tab"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
     palette_entries_.push_back({"copy settings to clipboard", "settings as json", {}, "copy_settings_clipboard"});
@@ -4614,6 +4654,8 @@ void App::palette_activate(int match_index) {
     } else if (chosen.command == "close_all_tabs") {
         while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
         close_tab(0);
+    } else if (chosen.command == "reopen_tab") {
+        reopen_closed_tab();
     } else if (chosen.command == "export_settings") {
         export_settings();
     } else if (chosen.command == "import_settings") {
@@ -6272,7 +6314,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.71.0";
+        diag_snapshot_.version = "0.72.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -6711,6 +6753,19 @@ void App::preview_recent_palette() {
 // ---------------------------------------------------------------------------
 // Frame
 
+// Title-bar refresh: base title plus the compact uptime suffix from
+// ui/title_uptime.hpp, at most every 30 s (the zero stamp means never run,
+// so the first frame paints the suffix immediately).
+void App::refresh_title_uptime() {
+    if (!window_) return;
+    const ULONGLONG now = GetTickCount64();
+    if (title_uptime_at_ != 0 && now - title_uptime_at_ < 30000) return;
+    title_uptime_at_ = now;
+    const std::string title =
+        "Caesium" + fx::title_uptime_suffix(now - process_start_tick_);
+    SetWindowTextW(window_, wide(title).c_str());
+}
+
 void App::frame() {
     if (!state_load_attempted_) load_state();
     // Overlay opacity: the alpha of everything the menu draws. ImGui multiplies
@@ -6721,6 +6776,9 @@ void App::frame() {
     poll_targets();
     drain_actions();
     retry_pending_core();
+    // Title-bar uptime: the window title gains "· up 1h 02m", refreshed every
+    // 30 s so Alt-Tab and the taskbar read current without per-frame churn.
+    refresh_title_uptime();
     // Keep the offsets line for the status bar fresh without opening the
     // Environment panel: ask the core for diagnostics every 5 s while
     // attached, every 2 s while the diagnostics panel is open.
@@ -6949,6 +7007,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Tab)) cycle_tab(-1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_T)) reopen_closed_tab();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_S)) save_script(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F)) open_tab_search();

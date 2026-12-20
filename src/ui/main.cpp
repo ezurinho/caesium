@@ -521,6 +521,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_tab_pins();
             draw(3);
             if (!capture(L"-pins")) ++failures;
+            // Reopen closed tab: the just-closed scratch tab back on the
+            // strip, named in the success toast.
+            app.preview_reopen();
+            draw(3);
+            if (!capture(L"-reopen")) ++failures;
             // Backup reminder strip: a dirty buffer past the threshold with
             // no autosave snapshot covering it.
             app.preview_backup_remind();

@@ -1,3 +1,9 @@
+## 0.72.0 - 2026-12-20
+
+- **Reopen closed tab.** `Ctrl+Shift+T` brings back the most recently closed tab: content (unsaved edits included), name, path, pin state and bookmarks, reinserted at the strip position it closed at — clamped over the live count when the strip kept moving. Pure LIFO stack `reopen::ClosedTabStack` (cap 10, drop-oldest; an empty pop is a no-op) and `reopen::reopen_insert_index` in `src/ui/tab_reopen.hpp`; wiring in `App::close_tab` (push) and `App::reopen_closed_tab` (pop), the chord, a `reopen closed tab` palette command and both tab context menus. A success toast names the restored tab. Stack, cap, clamp and no-op tests.
+- **Title-bar uptime.** The window title gains a compact " · up 1h 02m" suffix, refreshed every 30 s (`fx::format_title_uptime` / `title_uptime_suffix` in `src/ui/title_uptime.hpp`; the minor unit zero-pads next to a major one — `1h 02m`, `2d 03h` — minutes-only reads unpadded). Formatter tests for the zero, minutes, hours and days cases.
+- Version bumped to 0.72.0 everywhere; all renders regenerated at six sizes with the new version and a new `-reopen` capture showing the restored tab strip with its success toast.
+
 ## 0.71.0 - 2026-12-20
 
 - **Activity log kind filter.** Three toggle chips (`info` / `warn` / `error`) at the top of the Activity log viewer: a lit chip shows its kind, a dim one hides it. The info chip covers the non-warning non-error kinds (info, success, update), so a future kind shows by default. Pure pass `log_kind_filter` over the palette-filtered indices (`fx::log_kind_filter` / `log_kind_group` / `LogKindChips` in `src/ui/log_filter.hpp`): stable, order-keeping, out-of-range indices dropped, an empty result falls back to the muted "nothing matches the filters" row. Mapping, hiding, composition-with-the-text-filter and all-off tests.
