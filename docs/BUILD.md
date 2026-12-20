@@ -39,7 +39,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
-`build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 288 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-format` preview, the `-shortcuts` sheet and the first-run `-tips` captures.
+`build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 342 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-format` preview, the `-shortcuts` sheet and the first-run `-tips` captures.
 
 ## Run without the window
 

@@ -13,8 +13,10 @@
 #include "ui/toast_fx.hpp"
 #include "ui/toast_copy.hpp"
 #include "ui/toast_dismiss.hpp"
+#include "ui/tab_dot.hpp"
 #include "ui/wc_popover.hpp"
 #include "ui/word_count.hpp"
+#include "ui/zoom_badge.hpp"
 
 #include "common/color.hpp"
 #include "common/encoding.hpp"
@@ -1252,7 +1254,12 @@ void App::draw_tab_strip() {
                              : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
                       tab.name.c_str());
         draw->PopClipRect();
-        if (tab.dirty) {
+        // Unsaved-changes dot (0.78.0): the visibility decision rides the
+        // pure helper — a pinned tab keeps its dot (pin bar left, dot
+        // right), an overflowing label hides it, a rename hides it too.
+        const bool dot_overflow = dots::tab_dot_overflows(ImGui::CalcTextSize(tab.name.c_str()).x, tab_width);
+        const bool dot_renaming = tab_rename_active_ && tab_rename_strip_ && i == tab_rename_index_;
+        if (dots::tab_dot_visible(tab.dirty, tab.pinned, dot_renaming, dot_overflow)) {
             draw->AddCircleFilled(ImVec2(pos.x + tab_width - 31.0f, pos.y + tab_h * 0.5f), 3.0f,
                                   theme.color(ThemeField::Accent));
         }
@@ -1736,9 +1743,29 @@ void App::draw_status_bar() {
                                                           : "F5 run · Ctrl+P files";
             const float hw = ImGui::CalcTextSize(hint).x;
             const float hx = bx - hw - 16.0f;
-            if (hx > x + 12.0f) {
+            const bool hint_drawn = hx > x + 12.0f;
+            if (hint_drawn) {
                 draw->AddText(ImVec2(org.x + hx, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
                               theme.color(ThemeField::TextFaint), hint);
+            }
+            // Zoom badge (0.78.0): a tiny percentage chip while the font
+            // ladder sits off 100 %, held two seconds after the last zoom
+            // change, then faded over the tail. Rides left of the hint —
+            // the strip's only zoom reference is the Ctrl+= it names.
+            // Reduced motion is a plain show/hide. The compact bar skips it.
+            const std::string zoom_label = fx::zoom_percent_label(font_size_);
+            const ULONGLONG zoom_now = GetTickCount64();
+            if (!zoom_label.empty() && fx::zoom_badge_visible(zoom_badge_born_, zoom_now)) {
+                const float zw = ImGui::CalcTextSize(zoom_label.c_str()).x + 14.0f;
+                const float zx = (hint_drawn ? hx : bx) - zw - 12.0f;
+                if (zx > x + 12.0f) {
+                    const float alpha = fx::zoom_badge_alpha(zoom_badge_born_, zoom_now, reduce_motion_);
+                    const ImVec2 zpos(org.x + zx, org.y + 4.0f);
+                    draw->AddRectFilled(zpos, ImVec2(zpos.x + zw, zpos.y + 22),
+                                        fade(theme.color(ThemeField::Accent), 0.14f * alpha), 8.0f);
+                    draw->AddText(ImVec2(zpos.x + 7.0f, zpos.y + 3.0f),
+                                  fade(theme.color(ThemeField::Accent), 0.95f * alpha), zoom_label.c_str());
+                }
             }
         }
     }

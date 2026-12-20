@@ -37,6 +37,8 @@
 #include "ui/hub_game.hpp"
 #include "ui/toast_dismiss.hpp"
 #include "ui/wc_popover.hpp"
+#include "ui/zoom_badge.hpp"
+#include "ui/tab_dot.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -1965,4 +1967,104 @@ TEST(wc_popover_rows_label_and_value) {
     CHECK(one.size() == 5);
     CHECK(one[0].second == "1");
     CHECK(cae::ui::fx::wc_popover_rows("").empty());
+}
+
+// --- 0.78.0: zoom badge (ui/zoom_badge.hpp) ----------------------------------
+
+TEST(zoom_percent_rounds_half_up_over_the_ladder) {
+    // Every ladder rung against the 16 px base: 75, 81, 88, 100, 113, 125,
+    // 138, 150, 163 and 175 — the half-percent rungs round up (14 px is
+    // 87.5 %, 18 px is 112.5 %, 26 px is 162.5 %).
+    CHECK(cae::ui::fx::zoom_percent(12) == 75);
+    CHECK(cae::ui::fx::zoom_percent(13) == 81);
+    CHECK(cae::ui::fx::zoom_percent(14) == 88);
+    CHECK(cae::ui::fx::zoom_percent(16) == 100);
+    CHECK(cae::ui::fx::zoom_percent(18) == 113);
+    CHECK(cae::ui::fx::zoom_percent(20) == 125);
+    CHECK(cae::ui::fx::zoom_percent(22) == 138);
+    CHECK(cae::ui::fx::zoom_percent(24) == 150);
+    CHECK(cae::ui::fx::zoom_percent(26) == 163);
+    CHECK(cae::ui::fx::zoom_percent(28) == 175);
+    // Doubling the base doubles the percentage.
+    CHECK(cae::ui::fx::zoom_percent(32) == 200);
+    CHECK(cae::ui::fx::zoom_percent(8) == 50);
+    // A non-positive size or base reads as 100 % rather than inventing a
+    // negative or zero chip.
+    CHECK(cae::ui::fx::zoom_percent(0) == 100);
+    CHECK(cae::ui::fx::zoom_percent(-4) == 100);
+    CHECK(cae::ui::fx::zoom_percent(16, 0) == 100);
+}
+
+TEST(zoom_percent_label_hides_at_100) {
+    // The badge never draws at the default zoom: empty label.
+    CHECK(cae::ui::fx::zoom_percent_label(16).empty());
+    CHECK(cae::ui::fx::zoom_percent_label(16, 0).empty());
+    CHECK(cae::ui::fx::zoom_percent_label(0).empty());
+    // Off the default, the label names the rounded percentage.
+    CHECK(cae::ui::fx::zoom_percent_label(20) == "125%");
+    CHECK(cae::ui::fx::zoom_percent_label(12) == "75%");
+    CHECK(cae::ui::fx::zoom_percent_label(28) == "175%");
+    CHECK(cae::ui::fx::zoom_percent_label(14) == "88%");
+    CHECK(cae::ui::fx::zoom_percent_label(18) == "113%");
+}
+
+TEST(zoom_badge_flashes_for_two_seconds_then_fades) {
+    // A never-zoomed session never shows the badge.
+    CHECK(!cae::ui::fx::zoom_badge_visible(0, 999999));
+    CHECK(cae::ui::fx::zoom_badge_alpha(0, 999999) == 0.0f);
+    // The hold window: born at 1000, on from the same tick to just under
+    // two seconds, gone at exactly the hold.
+    CHECK(cae::ui::fx::zoom_badge_visible(1000, 1000));
+    CHECK(cae::ui::fx::zoom_badge_visible(1000, 2999));
+    CHECK(!cae::ui::fx::zoom_badge_visible(1000, 3000));
+    // A clock reading behind the stamp shows nothing (no negative age).
+    CHECK(!cae::ui::fx::zoom_badge_visible(1000, 999));
+    // Alpha runs full until the fade tail, then down to zero across it.
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 1000) == 1.0f);
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 2700) == 1.0f);  // age 1700: fade not started
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 2800) < 0.67f);  // age 1800: 100 ms into the 300 ms tail
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 2850) == 0.5f);  // age 1850: halfway down the tail
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 2999) < 0.01f);
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 3000) == 0.0f);  // past the hold
+    // Reduced motion is a plain show/hide at full opacity — no fade tail.
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 2800, true) == 1.0f);
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 2999, true) == 1.0f);
+    CHECK(cae::ui::fx::zoom_badge_alpha(1000, 3000, true) == 0.0f);
+}
+
+// --- 0.78.0: unsaved-changes dot (ui/tab_dot.hpp) ----------------------------
+
+TEST(tab_dot_shows_on_dirty_tabs_pinned_or_not) {
+    // The whole story is dirty: an unpinned dirty tab shows the dot.
+    CHECK(cae::ui::dots::tab_dot_visible(true, false, false, false));
+    // A pin never suppresses the dot — the pin bar lives on the left edge,
+    // the dot on the right, both read at once.
+    CHECK(cae::ui::dots::tab_dot_visible(true, true, false, false));
+    // A clean tab never shows one.
+    CHECK(!cae::ui::dots::tab_dot_visible(false, false, false, false));
+    CHECK(!cae::ui::dots::tab_dot_visible(false, true, false, false));
+}
+
+TEST(tab_dot_hides_while_renaming_or_overflowing) {
+    // The inline rename replaces the label the dot would ride beside.
+    CHECK(!cae::ui::dots::tab_dot_visible(true, false, true, false));
+    CHECK(!cae::ui::dots::tab_dot_visible(true, true, true, false));
+    // An overflowing label hides the dot rather than rendering it over the
+    // clipped glyphs.
+    CHECK(!cae::ui::dots::tab_dot_visible(true, false, false, true));
+    // But a clean rename or overflow stays hidden regardless — dirty is
+    // the gate, the rest only suppress.
+    CHECK(!cae::ui::dots::tab_dot_visible(false, false, true, true));
+}
+
+TEST(tab_dot_overflow_follows_the_strip_clip) {
+    // The strip clips the label 32 px short of the tab's right edge; the
+    // dot is painted just right of that clip. A label at or under the clip
+    // leaves a clear gap, past it collides.
+    CHECK(!cae::ui::dots::tab_dot_overflows(80.0f, 124.0f));  // 80 <= 92: fits
+    CHECK(cae::ui::dots::tab_dot_overflows(93.0f, 124.0f));   // past the clip
+    CHECK(!cae::ui::dots::tab_dot_overflows(100.0f, 132.0f)); // exact fit
+    CHECK(cae::ui::dots::tab_dot_overflows(101.0f, 132.0f));  // one px over
+    // A degenerate tab width overflows.
+    CHECK(cae::ui::dots::tab_dot_overflows(0.0f, 0.0f));
 }

@@ -353,6 +353,77 @@ public:
     // Word-count popover (0.77.0): the status segment clicked, the detail
     // counts open above the bar.
     void preview_wc_popover();
+    // --render: the zoom badge (0.78.0) — the status bar chip at 125 %,
+    // freshly inside its two-second hold.
+    void preview_zoom_badge() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        presets_open_ = false;
+        history_open_ = false;
+        stats_open_ = false;
+        goto_open_ = false;
+        complete_open_ = false;
+        find_open_ = false;
+        palette_is_open_ = false;
+        tab_search_open_ = false;
+        problems_open_ = false;
+        wc_popover_open_ = false;  // the -wcpop capture ran just before
+        toasts_.clear();
+        font_size_ = 20;  // 125 % — three ladder rungs above the default
+        zoom_badge_born_ = GetTickCount64() - 400;
+    }
+    // --render cleanup: back to the default zoom so no later capture keeps
+    // the badge alive.
+    void preview_zoom_badge_clear() {
+        font_size_ = settings_io::kDefaultFontSize;
+        zoom_badge_born_ = 0;
+    }
+    // --render: the unsaved-changes dot (0.78.0) — a pinned dirty tab with
+    // the dot beside its label, and a dirty label so long it overflows and
+    // hides its dot.
+    void preview_tab_dot() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        problems_open_ = false;
+        wc_popover_open_ = false;  // the -wcpop capture ran just before
+        clear_session_banner();
+        toasts_.clear();
+        tab_dot_saved_name_.clear();
+        new_tab();
+        const int fresh = static_cast<int>(tabs_.count()) - 1;
+        if (fresh < 0) return;
+        const ULONGLONG now = GetTickCount64();
+        if (fresh >= 1) {
+            EditorTab& wide = tabs_.items()[static_cast<size_t>(fresh - 1)];
+            tab_dot_saved_name_ = wide.name;
+            wide.name = "auto-reap-replay-long-session-script.lua";
+            wide.dirty = true;
+            wide.dirty_since_ms = now;
+        }
+        EditorTab& fresh_tab = tabs_.items()[static_cast<size_t>(fresh)];
+        fresh_tab.dirty = true;
+        fresh_tab.dirty_since_ms = now;
+        tabs_.pin(fresh, nullptr);  // pinned + dirty: the dot stays
+    }
+    // --render cleanup: clear the dirty flags and restore the borrowed name
+    // so no later capture keeps the dot or the long label.
+    void preview_tab_dot_clear() {
+        for (EditorTab& tab : tabs_.items()) {
+            tab.dirty = false;
+            tab.dirty_since_ms = 0;
+            if (!tab_dot_saved_name_.empty() &&
+                tab.name == "auto-reap-replay-long-session-script.lua") {
+                tab.name = tab_dot_saved_name_;
+            }
+        }
+        tab_dot_saved_name_.clear();
+    }
     // --render: the Ctrl+K command palette with its recents section — the
     // last executed commands on top, newest first, under the muted header.
     void preview_command_recent() {
@@ -872,6 +943,8 @@ private:
     void zoom_font(int delta);
     void zoom_font_ladder(int direction);
     void reset_font();
+    // Zoom badge (0.78.0): restart the two-second hold after a zoom change.
+    void zoom_badge_touch();
     void toggle_focus_mode();
     void toggle_word_wrap();
     void refresh_workspace_scripts();
@@ -919,6 +992,12 @@ private:
     char log_filter_[64] = "";
     fx::LogKindChips log_chips_{};  // info / warn / error visibility toggles
     int font_size_ = settings_io::kDefaultFontSize;
+    // Zoom badge (0.78.0): the tick of the last zoom change, 0 when the size
+    // sits at 100 % (the chip never draws at the default).
+    ULONGLONG zoom_badge_born_ = 0;
+    // Unsaved-changes dot (0.78.0): the tab name borrowed for the overflow
+    // case in the -tabdot capture, restored once the capture is taken.
+    std::string tab_dot_saved_name_;
     bool autoexec_enabled_ = false;
     // Attach on its own as soon as a loaded place is detected (on by default).
     bool auto_attach_enabled_ = true;

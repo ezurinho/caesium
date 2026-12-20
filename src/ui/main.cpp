@@ -507,6 +507,19 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_wc_popover();
             draw(3);
             if (!capture(L"-wcpop")) ++failures;
+            // Zoom badge (0.78.0): the status bar chip at 125 %, freshly
+            // inside its two-second hold after the ladder stepped up.
+            app.preview_zoom_badge();
+            draw(3);
+            if (!capture(L"-zoombadge")) ++failures;
+            app.preview_zoom_badge_clear();
+            // Unsaved-changes dot (0.78.0): the pinned dirty tab wears the
+            // dot beside its label; the dirty label so long it overflows
+            // hides its own dot.
+            app.preview_tab_dot();
+            draw(3);
+            if (!capture(L"-tabdot")) ++failures;
+            app.preview_tab_dot_clear();
             // Attach handshake while the core pipe is still being retried: amber
             // strip with the live countdown and the attach toast.
             app.preview_attach_wait(12);

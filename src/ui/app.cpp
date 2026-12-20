@@ -39,6 +39,7 @@
 #include "ui/word_wrap.hpp"
 #include "ui/hub_clear.hpp"
 #include "ui/font_zoom.hpp"
+#include "ui/zoom_badge.hpp"
 #include "ui/hub_search.hpp"
 #include "ui/hub_sort.hpp"
 #include "ui/hub_transfer.hpp"
@@ -3949,6 +3950,7 @@ void App::zoom_font(int delta) {
         return;
     }
     font_size_ = next;
+    zoom_badge_touch();
     touch_state();
     toast("font " + std::to_string(font_size_) + " px");
 }
@@ -3960,6 +3962,7 @@ void App::zoom_font_ladder(int direction) {
         return;
     }
     font_size_ = next;
+    zoom_badge_touch();
     touch_state();
     // Muted and short: naming the new size is the whole message.
     toast("font " + std::to_string(font_size_) + " px", fx::ToastKind::Info, 2000);
@@ -3975,8 +3978,15 @@ void App::toggle_focus_mode() {
 
 void App::reset_font() {
     font_size_ = settings_io::kDefaultFontSize;
+    zoom_badge_touch();
     touch_state();
     toast("font 16 px · default");
+}
+
+// Zoom badge (0.78.0): restart the two-second hold after a zoom change. At
+// 100 % the chip never shows, so the stamp clears instead of counting down.
+void App::zoom_badge_touch() {
+    zoom_badge_born_ = fx::zoom_percent_label(font_size_).empty() ? 0 : GetTickCount64();
 }
 
 void App::refresh_workspace_scripts() {
@@ -6465,7 +6475,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.77.0";
+        diag_snapshot_.version = "0.78.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
