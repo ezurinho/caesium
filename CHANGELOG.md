@@ -1,3 +1,9 @@
+## 0.56.0 - 2026-12-20
+
+- **Command palette (Ctrl+K).** Centered overlay with every command and action: switch theme (one row per skin), cycle accent preset, toggle rgb cycling, open the themes panel, open each tab, check for updates, save settings, keyboard shortcuts. Type-to-filter with prefix > word-start > substring scoring, arrow keys move the selection, Enter runs, Esc closes; every action confirms with a toast. Pure filtering/scoring logic lives in `src/ui/command_palette.hpp` with unit tests (`test-ui`).
+- **Tab history.** The last visited tab is saved as `last_tab` in `settings.json`, restored clamped on launch (`clamp_last_tab` refuses junk and empty states) and shown as a toast-free `last tab: X` status-bar hint.
+- Version bumped to 0.56.0 everywhere; renders regenerated at all six sizes with a new `-commands` capture.
+
 ## 0.55.0 - 2026-12-20
 
 - **Toast notifications.** Success/info/error toasts (green tick, accent dot, red edge) stack bottom-right, auto-dismiss after ~4 s and fade out over the final 350 ms — opacity only, no transform, and `reduce motion` skips the fade. Fired when settings are saved, themes or accent presets change, RGB cycling toggles, presets/exports land and an update is found. Pure timing lives in `src/ui/toast_fx.hpp` with unit tests (`test-ui`).

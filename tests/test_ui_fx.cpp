@@ -1,5 +1,6 @@
 #include "harness.hpp"
 
+#include "ui/command_palette.hpp"
 #include "ui/toast_fx.hpp"
 
 using namespace cae::ui::fx;
@@ -82,4 +83,83 @@ TEST(accent_preset_cycle_wraps_through_default) {
     CHECK(accent_preset_next(9, 8) == -1);
     CHECK(accent_preset_next(-3, 8) == -1);
     CHECK(accent_preset_next(0, 0) == -1);
+}
+
+TEST(palette_score_ranks_prefix_over_word_start_over_substring) {
+    CHECK(palette_score("save settings", "save") == 3);
+    CHECK(palette_score("switch theme", "theme") == 2);
+    CHECK(palette_score("save settings", "sett") == 2);
+    CHECK(palette_score("save settings", "ings") == 1);
+    CHECK(palette_score("save settings", "nosuch") == -1);
+    // An empty query matches everything neutrally so the palette opens on the
+    // full list in its natural order.
+    CHECK(palette_score("anything", "") == 0);
+    // Matching is case-insensitive, done on already-lowercased inputs.
+    CHECK(palette_score(palette_lower("Switch Theme: Carbon"), palette_lower("switch")) == 3);
+}
+
+TEST(palette_matches_filter_and_rank) {
+    const std::vector<CommandEntry> entries = {
+        {"switch theme: carbon", "skin", "theme:carbon"},
+        {"toggle rgb cycling", "accent", "toggle_rgb"},
+        {"check for updates...", "current version", "updates"},
+        {"save settings", "settings.json", "save_settings"},
+        {"go to tab: settings.lua", "tab 2", "tab:1"},
+    };
+    // Empty query keeps the natural order and caps at max_shown.
+    const std::vector<int> all = command_palette_matches(entries, "", 3);
+    CHECK(all.size() == 3);
+    CHECK(all[0] == 0);
+    CHECK(all[1] == 1);
+    CHECK(all[2] == 2);
+    // "the" only prefixes the theme row.
+    const std::vector<int> theme = command_palette_matches(entries, "the", 10);
+    CHECK(theme.size() == 1);
+    CHECK(entries[static_cast<size_t>(theme[0])].command == "theme:carbon");
+    // "tab" matches only the tab row, over label or detail.
+    const std::vector<int> tab = command_palette_matches(entries, "tab", 10);
+    CHECK(tab.size() == 1);
+    CHECK(entries[static_cast<size_t>(tab[0])].command == "tab:1");
+    // Detail-only matches rank with their detail score.
+    const std::vector<int> json = command_palette_matches(entries, "json", 10);
+    CHECK(json.size() == 1);
+    CHECK(entries[static_cast<size_t>(json[0])].command == "save_settings");
+    // A word-start match outranks a plain substring match.
+    const std::vector<CommandEntry> ranked = {
+        {"unsave", "", "a"}, {"save", "", "b"},
+    };
+    const std::vector<int> save = command_palette_matches(ranked, "sav", 10);
+    CHECK(save.size() == 2);
+    CHECK(save[0] == 1);
+    CHECK(save[1] == 0);
+    // Ties keep the original order (stable sort).
+    const std::vector<CommandEntry> tied = {{"save a", "", "a"}, {"save b", "", "b"}};
+    const std::vector<int> tie = command_palette_matches(tied, "save", 10);
+    CHECK(tie.size() == 2);
+    CHECK(tie[0] == 0);
+    CHECK(tie[1] == 1);
+    // A non-positive cap returns nothing.
+    CHECK(command_palette_matches(entries, "save", 0).empty());
+}
+
+TEST(palette_selection_step_wraps_both_ways) {
+    CHECK(command_palette_step(0, 5, 1) == 1);
+    CHECK(command_palette_step(4, 5, 1) == 0);
+    CHECK(command_palette_step(0, 5, -1) == 4);
+    CHECK(command_palette_step(0, 5, 5) == 0);
+    // Empty and single-row lists pin the selection to zero.
+    CHECK(command_palette_step(3, 0, 1) == 0);
+    CHECK(command_palette_step(0, 1, 1) == 0);
+    CHECK(command_palette_step(0, 1, -1) == 0);
+}
+
+TEST(last_tab_restore_clamps) {
+    CHECK(clamp_last_tab(2, 5) == 2);
+    // Corrupted or oversized values fall back to the first tab.
+    CHECK(clamp_last_tab(-1, 5) == 0);
+    CHECK(clamp_last_tab(5, 5) == 0);
+    CHECK(clamp_last_tab(999, 5) == 0);
+    // No tabs means no tab.
+    CHECK(clamp_last_tab(0, 0) == -1);
+    CHECK(clamp_last_tab(3, 0) == -1);
 }

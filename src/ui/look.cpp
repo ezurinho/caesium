@@ -1665,6 +1665,7 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+S", "save"},
         {"Ctrl+Alt+S", "save as"},
         {"Ctrl+P", "command palette: files, recent, symbols, commands"},
+        {"Ctrl+K", "command palette: commands, themes, tabs"},
         {"Ctrl+Shift+F", "find in all tabs"},
     };
     static const KeyRow kEdit[] = {

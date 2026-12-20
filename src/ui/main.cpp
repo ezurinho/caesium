@@ -375,7 +375,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_recent_palette();
             draw(3);
             if (!capture(L"-palette")) ++failures;
-            // Runs the real save path: the snapshot file lands in workspace/.
+            // Ctrl+K command palette: every command, theme and open tab in one
+            // centered overlay.
+            app.preview_command_palette();
+            draw(3);
+            if (!capture(L"-commands")) ++failures;
             app.preview_save_output();
             draw(3);
             if (!capture(L"-saved")) ++failures;

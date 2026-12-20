@@ -313,12 +313,26 @@ void App::load_state() {
                 overlay && overlay->is_number()) {
                 overlay_opacity_ = fx::clamp_overlay_opacity(static_cast<float>(overlay->as_number()));
             }
+            if (const auto* last_tab = settings->find("last_tab");
+                last_tab && last_tab->is_number()) {
+                last_tab_ = static_cast<int>(last_tab->as_number());
+            }
         }
     }
 
     TabsState state;
     if (load_tabs(paths::join(root, L"tabs.json"), state)) {
         tabs_.restore(state);
+    }
+    // Tab history: the persisted last visited tab wins over tabs.json "active"
+    // when it is still in range; the clamp refuses junk and empty states.
+    const int restored_tab = fx::clamp_last_tab(last_tab_, tabs_.count());
+    if (restored_tab >= 0) {
+        tabs_.set_active(restored_tab);
+        last_tab_hint_ = tabs_.items()[static_cast<size_t>(restored_tab)].name;
+    } else {
+        last_tab_ = -1;
+        last_tab_hint_.clear();
     }
     if (const auto text = paths::read_text(paths::join(root, L"presets.json"))) {
         std::string preset_error;
@@ -362,6 +376,7 @@ void App::save_state() {
     settings.set("format_indent", json::Value(static_cast<double>(format_indent_width_)));
     settings.set("window_opacity", json::Value(static_cast<double>(window_opacity_)));
     settings.set("overlay_opacity", json::Value(static_cast<double>(overlay_opacity_)));
+    settings.set("last_tab", json::Value(last_tab_));
     paths::write_text(paths::join(root, L"settings.json"), json::dump(settings), error);
 
     save_tabs(paths::join(root, L"tabs.json"), tabs_.snapshot(), error);
@@ -1029,6 +1044,10 @@ void App::select_tab(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
     sync_active_tab();
     tabs_.set_active(index);
+    // Tab history: remember the visited tab for the "last tab: X" status hint
+    // and the "last_tab" entry in settings.json (restored clamped on launch).
+    last_tab_ = index;
+    last_tab_hint_ = tabs_.items()[static_cast<size_t>(index)].name;
     touch_state();
 }
 
@@ -1813,7 +1832,7 @@ void App::draw_settings_modal() {
         ImGui::Dummy(ImVec2(0, 2));
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
-            {"Ctrl+W", "close tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+F", "find"},
+            {"Ctrl+W", "close tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
@@ -2531,6 +2550,13 @@ void App::draw_status_bar() {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Accent));
         ImGui::Text(" · %s", queue_text.c_str());
         ImGui::PopStyleColor();
+        mark_left_end();
+    }
+    // Tab history hint: the tab restored at launch and updated on every switch.
+    // Deliberately toast-free: it is ambient state, not an event.
+    if (!last_tab_hint_.empty()) {
+        ImGui::SameLine();
+        ImGui::Text(" · last tab: %s", last_tab_hint_.c_str());
         mark_left_end();
     }
 
@@ -4148,6 +4174,164 @@ std::string ellipsize_text(const std::string& text, float max_width, bool keep_t
         if (keep_tail) drop_front(); else drop_back();
     }
     return "..." + out;
+}
+
+// ---------------------------------------------------------------------------
+// Command palette (Ctrl+K)
+
+void App::command_refresh() {
+    command_entries_.clear();
+    for (const Theme& skin : themes()) {
+        const bool current = &skin == &theme_at(theme_index_);
+        command_entries_.push_back({std::string("switch theme: ") + skin.name,
+                                    current ? "current skin" : "skin",
+                                    "theme:" + skin.id});
+    }
+    command_entries_.push_back({"cycle accent preset", "Ctrl+T", "cycle_accent"});
+    command_entries_.push_back({"toggle rgb cycling", "Ctrl+Shift+R", "toggle_rgb"});
+    command_entries_.push_back(
+        {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
+    for (size_t i = 0; i < tabs_.count(); ++i) {
+        const EditorTab& tab = tabs_.items()[i];
+        command_entries_.push_back({"open tab: " + tab.name + (tab.dirty ? " *" : ""),
+                                    "tab " + std::to_string(i + 1),
+                                    "tab:" + std::to_string(i)});
+    }
+    command_entries_.push_back(
+        {"check for updates...", "current version and the newest release", "open_updates"});
+    command_entries_.push_back({"save settings", "writes settings.json now", "save_settings"});
+    command_entries_.push_back(
+        {"keyboard shortcuts", "F1 · every shortcut in the workspace", "open_shortcuts"});
+}
+
+void App::command_open() {
+    command_refresh();
+    command_open_ = true;
+    command_focus_ = true;
+    command_query_.clear();
+    command_selected_ = 0;
+}
+
+void App::command_activate(int match_index) {
+    if (match_index < 0 || match_index >= static_cast<int>(command_matches_.size())) return;
+    const fx::CommandEntry chosen =
+        command_entries_[static_cast<size_t>(command_matches_[static_cast<size_t>(match_index)])];
+    command_open_ = false;
+    if (chosen.command.rfind("theme:", 0) == 0) {
+        preview_theme(chosen.command.substr(6));
+        touch_state();
+        toast("theme · " + active_theme_.name, fx::ToastKind::Success);
+    } else if (chosen.command == "cycle_accent") {
+        cycle_accent_preset();
+    } else if (chosen.command == "toggle_rgb") {
+        toggle_rgb_cycle();
+    } else if (chosen.command == "open_theme_panel") {
+        theme_panel_open_ = true;
+    } else if (chosen.command.rfind("tab:", 0) == 0) {
+        select_tab(std::atoi(chosen.command.c_str() + 4));
+    } else if (chosen.command == "open_updates") {
+        updates_open_ = true;
+    } else if (chosen.command == "save_settings") {
+        save_state();
+        toast("settings saved", fx::ToastKind::Success);
+    } else if (chosen.command == "open_shortcuts") {
+        shortcuts_open_ = true;
+    }
+}
+
+void App::draw_command_palette() {
+    if (!command_open_) return;
+    const Theme& theme = active_theme_;
+
+    command_matches_ = fx::command_palette_matches(command_entries_, command_query_, 10);
+    const int shown = static_cast<int>(command_matches_.size());
+    command_selected_ = std::clamp(command_selected_, 0, std::max(0, shown - 1));
+
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(600.0f, viewport->WorkSize.x - 32.0f);
+    const float height =
+        std::min(76.0f + std::max(1, shown) * 34.0f, viewport->WorkSize.y - 32.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(width, height));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    if (ImGui::Begin("##commands", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextUnformatted("commands");
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::SetNextItemWidth(-1.0f);
+        if (command_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            command_focus_ = false;
+        }
+        const bool submitted = ImGui::InputTextWithHint("##commands-input", "type a command...",
+                                                        &command_query_,
+                                                        ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            command_open_ = false;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) && shown > 0) {
+            command_selected_ = fx::command_palette_step(command_selected_, shown, 1);
+        } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true) && shown > 0) {
+            command_selected_ = fx::command_palette_step(command_selected_, shown, -1);
+        } else if ((submitted || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) && shown > 0) {
+            command_activate(command_selected_);
+        }
+
+        ImGui::Dummy(ImVec2(0, 2));
+        if (shown == 0) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted("no commands match");
+            ImGui::PopStyleColor();
+        }
+        for (int row = 0; row < shown; ++row) {
+            const fx::CommandEntry& entry =
+                command_entries_[static_cast<size_t>(command_matches_[static_cast<size_t>(row)])];
+            ImGui::PushID(row);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const bool selected = row == command_selected_;
+            ImGui::PushStyleColor(ImGuiCol_Header, color_of(theme, ThemeField::Accent));
+            if (ImGui::Selectable("##row", selected, ImGuiSelectableFlags_None, ImVec2(0, 28))) {
+                command_activate(row);
+            }
+            ImGui::PopStyleColor();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            if (selected) {
+                draw->AddRectFilled(ImVec2(pos.x, pos.y), ImVec2(pos.x + 3, pos.y + 28),
+                                    ImGui::GetColorU32(color_of(theme, ThemeField::Accent)), 1.0f);
+            }
+            const float row_width = ImGui::GetWindowWidth() - 28.0f;
+            const float max_detail = row_width * 0.55f;
+            const std::string detail_shown = entry.detail.empty()
+                                                 ? std::string()
+                                                 : ellipsize_text(entry.detail, max_detail, true);
+            const float detail_width =
+                detail_shown.empty() ? 0.0f : ImGui::CalcTextSize(detail_shown.c_str()).x;
+            const float max_label = std::max(
+                40.0f, row_width - (detail_width > 0.0f ? detail_width + 28.0f : 8.0f));
+            const std::string label_shown = ellipsize_text(entry.label, max_label, false);
+            draw->AddText(ImVec2(pos.x + 12, pos.y + 6),
+                          ImGui::GetColorU32(color_of(theme, selected ? ThemeField::AccentText
+                                                                       : ThemeField::Text)),
+                          label_shown.c_str());
+            if (!detail_shown.empty()) {
+                draw->AddText(ImVec2(pos.x + row_width - detail_width, pos.y + 6),
+                              ImGui::GetColorU32(color_of(theme, selected ? ThemeField::AccentText
+                                                                          : ThemeField::TextFaint)),
+                              detail_shown.c_str());
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
 }
 
 void App::draw_palette() {
@@ -6029,6 +6213,7 @@ void App::frame() {
     draw_problems_modal();
     draw_rename_modal();
     draw_palette();
+    draw_command_palette();
     draw_complete();
     draw_goto();
     draw_tab_search();
@@ -6049,6 +6234,11 @@ void App::frame() {
     if (shortcuts_open_) {
         // The shortcuts sheet owns the keyboard while it is visible.
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) shortcuts_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (command_open_) {
+        // The Ctrl+K command palette owns the keyboard while it is visible.
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
@@ -6082,6 +6272,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_R)) attach_roblox();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_T)) cycle_accent_preset();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) new_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_K)) command_open();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) palette_open();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Tab)) cycle_tab(-1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);

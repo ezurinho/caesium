@@ -19,6 +19,7 @@
 #include "common/scripthub.hpp"
 #include "common/transform_history.hpp"
 #include "inject/inject.hpp"
+#include "ui/command_palette.hpp"
 #include "ui/tabs.hpp"
 #include "ui/theme.hpp"
 #include "ui/toast_fx.hpp"
@@ -102,8 +103,22 @@ public:
         goto_status_.clear();
     }
     void preview_recent_palette();
+    // --render: the Ctrl+K command palette over the full command list.
+    void preview_command_palette() {
+        palette_is_open_ = false;
+        complete_open_ = false;
+        find_open_ = false;
+        goto_open_ = false;
+        command_open();
+        command_focus_ = false;
+        // Show the tab-history status hint in the capture when a tab exists.
+        if (last_tab_hint_.empty()) {
+            if (const EditorTab* tab = tabs_.active()) last_tab_hint_ = tab->name;
+        }
+    }
     void preview_save_output() {
         palette_is_open_ = false;
+        command_open_ = false;
         save_console_output();
     }
     void preview_duplicate_line();
@@ -473,7 +488,7 @@ private:
     std::vector<std::string> tab_search_names_;
     int tab_search_selected_ = 0;
 
-    // Quick open palette.
+    // Quick open palette (Ctrl+P).
     void draw_palette();
     void palette_open();
     void palette_refresh();
@@ -492,6 +507,21 @@ private:
     std::string palette_query_;
     ULONGLONG palette_refreshed_at_ = 0;
 
+    // Command palette (Ctrl+K): every command and action in one centered
+    // overlay — switch theme, toggle rgb, open each tab, check for updates,
+    // save settings. Filtering, scoring and selection wrapping live in
+    // ui/command_palette.hpp so test-ui drives them without a window.
+    void draw_command_palette();
+    void command_open();
+    void command_refresh();
+    void command_activate(int match_index);
+    std::vector<fx::CommandEntry> command_entries_;
+    std::vector<int> command_matches_;
+    bool command_open_ = false;
+    bool command_focus_ = false;
+    int command_selected_ = 0;
+    std::string command_query_;
+
     // Files dropped on the window, queued from the window procedure.
     std::vector<std::wstring> pending_drops_;
     void open_path(const std::wstring& file);
@@ -501,6 +531,12 @@ private:
     void cycle_tab(int step);
     void save_console_output();
     std::vector<std::string> recent_;
+
+    // Last visited tab: persisted as settings.json "last_tab", restored
+    // clamped on launch (ui/command_palette.hpp clamp_last_tab) and shown as a
+    // toast-free "last tab: X" hint in the status bar.
+    int last_tab_ = -1;
+    std::string last_tab_hint_;
 
     // Editor font zoom, autoexec folder, settings export/import and the
     // workspace scripts list in the sidebar.
