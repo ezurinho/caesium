@@ -1,9 +1,9 @@
 # CAESIUM
 
-[![Download Caesium 0.78.0](https://img.shields.io/badge/Download-Caesium%200.78.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.78.0-setup.exe)
+[![Download Caesium 0.79.0](https://img.shields.io/badge/Download-Caesium%200.79.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.79.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 
-One click: download `caesium-0.78.0-setup.exe` and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in `%APPDATA%\Caesium`, and updates itself at open and every 10 minutes (checks, downloads, verifies SHA-256, installs and restarts).
+One click: download `caesium-0.79.0-setup.exe` and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in `%APPDATA%\Caesium`, and updates itself at open and every 10 minutes (checks, downloads, verifies SHA-256, installs and restarts).
 
 Caesium is a Roblox script workspace for Windows: a tabbed Luau editor with syntax highlighting, in-file search and themes, a live console, a real Luau sandbox with an executor-style file/console/clipboard API, and an injector that starts its core inside the target process. It is built as an honest executor foundation, not a rebrand of somebody else's DLL.
 
@@ -300,7 +300,7 @@ The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, t
 
 ## Quickstart
 
-1. Download `caesium-0.78.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest) and run it: it installs to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and opens the app. Prefer a portable copy? Download `caesium.exe`, `caesium-core.dll` and the zip and keep the exe and the DLL in one folder.
+1. Download `caesium-0.79.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest) and run it: it installs to `%LOCALAPPDATA%\Caesium`, adds a Start Menu shortcut and opens the app. Prefer a portable copy? Download `caesium.exe`, `caesium-core.dll` and the zip and keep the exe and the DLL in one folder.
 2. Run `caesium.exe --sandbox` to open the workspace with the in-process Luau runtime attached, or press **Open sandbox**.
 3. Press **F5** to run the active tab. `Ctrl+T` opens a tab, `Ctrl+P` opens the command palette, `Ctrl+F` finds in the file.
 4. For the Player route, start Roblox, join a game, press **Attach Roblox**, then **Diagnose**. If Roblox is open on its home screen, Caesium says so and waits for a game.
