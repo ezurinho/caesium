@@ -8,6 +8,7 @@
 #include "ui/app.hpp"
 #include "ui/backup_now.hpp"
 #include "ui/tab_rename.hpp"
+#include "ui/script_menu.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/fonts.hpp"
 #include "ui/toast_fx.hpp"
@@ -963,6 +964,14 @@ void App::draw_sidebar() {
                 if (ImGui::MenuItem("save")) {
                     open_path(copy_path);
                     save_script(false);
+                }
+                if (ImGui::MenuItem("copy path")) {
+                    const std::string full = inject::wide_to_utf8(copy_path);
+                    const std::string clip = fx::script_copy_path(script.relative, full);
+                    if (!clip.empty()) {
+                        ImGui::SetClipboardText(clip.c_str());
+                        push("app", fx::script_copy_toast(script.relative, full));
+                    }
                 }
                 if (ImGui::MenuItem("duplicate")) {
                     std::filesystem::path source(copy_path);

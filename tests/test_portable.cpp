@@ -23,6 +23,7 @@
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
 #include "common/update_feed.hpp"
+#include "ui/script_menu.hpp"
 #include "common/update_schedule.hpp"
 
 #include "common/workspace_presets.hpp"
@@ -918,4 +919,21 @@ TEST(sunc_coverage_counts_documented_names) {
     std::vector<std::string> all = names;
     const auto full = cae::sunc::coverage(all);
     CHECK(full.present == 81 && full.missing.empty());
+}
+
+TEST(script_copy_path_trims_and_falls_back_to_the_relative_name) {
+    // 0.85.0: "copy path" in the script rail context menu. The clipboard gets
+    // the full path with no stray whitespace; a missing full path falls back
+    // to the relative name; nothing to copy produces no toast line.
+    using namespace cae::ui::fx;
+    const std::string win = "C:\\scripts\\auto farm.lua";
+    CHECK(script_copy_path("auto farm.lua", win) == win);
+    CHECK(script_copy_path("auto farm.lua", "  " + win + " \r\n") == win);
+    CHECK(script_copy_path(" auto farm.lua ", "") == "auto farm.lua");
+    CHECK(script_copy_path("auto farm.lua", "   ") == "auto farm.lua");
+    CHECK(script_copy_path("", "").empty());
+    CHECK(script_copy_toast("auto farm.lua", win) == "path copied \xc2\xb7 auto farm.lua");
+    CHECK(script_copy_toast("", win) == "path copied");
+    CHECK(script_copy_toast("", "").empty());
+    CHECK(script_copy_toast("  ", "  ").empty());
 }

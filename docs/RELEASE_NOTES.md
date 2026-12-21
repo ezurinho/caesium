@@ -1,3 +1,4 @@
+0.85.0 - Script rail copy path: right-click a script and copy its full path to the clipboard (script_copy_path/script_copy_toast in src/ui/script_menu.hpp, test-portable 28/28); version 0.85.0 everywhere.
 0.84.0 - Target card copy diag: version, attach preflight, elevation and target counts on the clipboard (diagnostics_text in src/inject/preflight.hpp, App::copy_diagnostics_clipboard, palette entry, test-inject 27/27); version 0.84.0 everywhere.
 0.83.0 - Release notes are plain text: notes_plain / notes_headline in common/update_feed drop markdown markers (heading hashes, bold stars, backticks, link targets) so the updates panel body and the update chip tooltip read '0.82.1 - attach preflight' and not '## 0.82.1 - attach preflight'; chip line capped at 96 chars; new portable test 27/27; verified the update chip already hides unless a newer release is known, Range resume with retries and SHA-256 check before install; version 0.83.0 everywhere.
 
