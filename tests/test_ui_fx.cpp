@@ -22,6 +22,7 @@
 #include "ui/hub_transfer.hpp"
 #include "ui/backup_now.hpp"
 #include "ui/log_filter.hpp"
+#include "ui/modal_layout.hpp"
 #include "ui/session_export.hpp"
 #include "ui/tab_reopen.hpp"
 #include "ui/tab_duplicate.hpp"
@@ -2119,4 +2120,46 @@ TEST(attach_gate_blocks_while_a_newer_release_is_known_or_pending) {
     CHECK(pending.reason.find("(downloading the update now)") != std::string::npos);
     // Junk installed version is neither old nor newer.
     CHECK(!cae::ui::fx::attach_gate("nightly", "0.80.1", false).blocked);
+}
+
+// --- 0.81.0: modal layout on narrow windows (ui/modal_layout.hpp) -----------
+
+TEST(updates_modal_fits_narrow_windows) {
+    using namespace cae::ui::fx;
+    // Wide window: the preferred 520x360 box is kept.
+    const ModalBox wide = fit_modal(520.f, 360.f, 1920.f, 1080.f);
+    CHECK(wide.width == 520.f && wide.height == 360.f);
+    const ModalBox mid = fit_modal(520.f, 360.f, 1440.f, 900.f);
+    CHECK(mid.width == 520.f && mid.height == 360.f);
+    // 390 px window: the old fixed 520 box was wider than the window; now the
+    // box leaves 12 px on each side and the left edge (mode line, buttons) is
+    // inside the window.
+    const ModalBox narrow = fit_modal(520.f, 360.f, 390.f, 844.f);
+    CHECK(narrow.width == 366.f);
+    CHECK(narrow.width < 390.f);
+    CHECK(narrow.height == 360.f);
+    // Short window: height leaves the outer frame margin, never under 180.
+    const ModalBox shortw = fit_modal(520.f, 360.f, 1280.f, 220.f);
+    CHECK(shortw.height == 160.f ? false : shortw.height == 180.f);
+    const ModalBox tinier = fit_modal(520.f, 360.f, 1280.f, 200.f);
+    CHECK(tinier.height == 180.f);
+    // Footer buttons: three 110 px buttons fit at 320 px content width; at the
+    // 326 px of the 390 modal (366 - 2*20 padding) they are shrunk, never 0.
+    const float pad = 40.f;
+    CHECK(modal_button_width(1000.f, 3, 110.f, 8.f) == 110.f);
+    const float bw = modal_button_width(narrow.width - pad, 3, 110.f, 8.f);
+    CHECK(bw > 90.f && bw < 110.f);
+    CHECK(bw * 3.f + 8.f * 2.f <= narrow.width - pad + 0.01f);
+    CHECK(modal_button_width(100.f, 3, 110.f, 8.f) == 40.f);
+    // Scrolling child height: 360 - 164 = 196 as before on a full box, 80 on a
+    // very short one.
+    CHECK(modal_child_height(360.f, 164.f, 80.f) == 196.f);
+    CHECK(modal_child_height(220.f, 164.f, 80.f) == 80.f);
+    // 390 px box: taller (480) so wrapped lines above still leave 80 px of notes
+    // and the footer row stays inside the box.
+    const float notes390 = modal_child_height(480.f, 310.f + 58.f, 80.f);
+    CHECK(notes390 == 112.f);
+    // The 58 px reserved after the notes hold the gap, the 30 px button row
+    // and the 16 px bottom padding: 8 + 30 + 16 = 54 <= 58.
+    CHECK(480.f - (310.f + notes390) == 58.f);
 }

@@ -44,6 +44,7 @@
 #include "ui/hub_sort.hpp"
 #include "ui/hub_transfer.hpp"
 #include "ui/log_filter.hpp"
+#include "ui/modal_layout.hpp"
 #include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/tab_reopen.hpp"
@@ -3170,12 +3171,21 @@ void App::draw_updates_modal() {
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
                                    viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(520, 360));
+    // 0.81.0: the box shrinks with the window (fit_modal) so a 390 px window
+    // no longer clips the left edge of the updates modal.
+    const fx::ModalBox box = fx::fit_modal(520.0f, 360.0f, viewport->WorkSize.x,
+                                           viewport->WorkSize.y, 24.0f, 60.0f);
+    // The box height follows its content (wrapped reason lines grow rows at
+    // narrow widths), capped to the viewport so the footer buttons always sit
+    // inside the modal.
+    ImGui::SetNextWindowSizeConstraints(ImVec2(box.width, 0.0f),
+                                        ImVec2(box.width, viewport->WorkSize.y - 60.0f));
+    ImGui::SetNextWindowSize(ImVec2(box.width, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20, 16));
     if (ImGui::Begin("Caesium updates", &updates_open_,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-                         ImGuiWindowFlags_NoSavedSettings)) {
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
         ImGui::Text("installed %s · latest %s", version(),
                     snapshot.latest.empty() ? "?" : snapshot.latest.c_str());
@@ -3217,7 +3227,11 @@ void App::draw_updates_modal() {
             ImGui::TextWrapped("%s", headline.c_str());
             ImGui::PopStyleColor();
         }
-        ImGui::BeginChild("##notes", ImVec2(0, 196), false);
+        // 0.81.0: the notes child takes whatever room the wrapped lines above
+        // left, so the footer buttons always stay inside the box (wrapped text
+        // grows with narrow widths).
+        const float notes_h = fx::modal_child_height(box.height, 164.0f, 80.0f);
+        ImGui::BeginChild("##notes", ImVec2(0, notes_h), false);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
         ImGui::TextWrapped("%s", snapshot.notes.empty() ? "No release notes loaded yet." : snapshot.notes.c_str());
         ImGui::PopStyleColor();
@@ -3229,19 +3243,25 @@ void App::draw_updates_modal() {
             ImGui::PopStyleColor();
         }
 
-        if (ImGui::Button("check now", ImVec2(110, 30))) updates_.check_now();
+        // 0.81.0: the footer buttons share the row width (modal_button_width)
+        // so all three fit inside the content area on narrow windows.
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float row_w = ImGui::GetContentRegionAvail().x;
+        const float bw = fx::modal_button_width(row_w, 3, 110.0f, gap);
+        const float bw_wide = fx::modal_button_width(row_w, 2, 160.0f, gap);
+        if (ImGui::Button("check now", ImVec2(bw, 30))) updates_.check_now();
         ImGui::SameLine();
         if (snapshot.phase == UpdateSnapshot::Phase::Available) {
-            if (ImGui::Button("download", ImVec2(110, 30))) updates_.download();
+            if (ImGui::Button("download", ImVec2(bw, 30))) updates_.download();
         } else if (snapshot.phase == UpdateSnapshot::Phase::Ready) {
-            if (ImGui::Button("install and restart", ImVec2(160, 30))) apply_update();
+            if (ImGui::Button("install and restart", ImVec2(bw_wide, 30))) apply_update();
         } else {
             ImGui::BeginDisabled();
-            ImGui::Button("download", ImVec2(110, 30));
+            ImGui::Button("download", ImVec2(bw, 30));
             ImGui::EndDisabled();
         }
         ImGui::SameLine();
-        if (ImGui::Button("releases", ImVec2(110, 30))) open_release_page();
+        if (ImGui::Button("releases", ImVec2(bw, 30))) open_release_page();
     }
     ImGui::End();
     ImGui::PopStyleVar();

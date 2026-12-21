@@ -312,6 +312,12 @@
 - **Not verified here:** live Roblox attach and the official sUNC test still need Roblox on the PC.
 
 # Changelog
+## 0.81.0 - 2026-12-21
+
+- **Updates modal fits narrow windows.** The modal was a fixed 520x360 box: at 390 px wide its left edge was cut off. `fx::fit_modal` in `src/ui/modal_layout.hpp` clamps the box to the viewport (12 px margin each side, outer frame room on top), the release-notes child height follows the box (`modal_child_height`) and the footer buttons share the row width (`modal_button_width`: three equal buttons, at least 40 px, `install and restart` sized for two), so `check now`, `download` and `releases` stay inside the content area at every size.
+- Tests: new `updates_modal_fits_narrow_windows` in `tests/test_ui_fx.cpp`; renders at six sizes, viewed `caesium-390x844-updategate.png`.
+- Version bumped to 0.81.0 everywhere.
+
 
 ## 0.53.1 - 2026-12-20
 

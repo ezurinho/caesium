@@ -237,3 +237,7 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   (tooltip = the reason) and the updates panel prints the reason line
   (`fx::attach_gate` / `fx::gate_chip_label` in `src/ui/update_gate.hpp`,
   `is_below_min_supported` in `src/common/version.cpp`).
+- Narrow-window modals (0.81.0): the updates modal shrinks with the window
+  instead of a fixed 520x360 box (`fx::fit_modal`, `fx::modal_button_width`,
+  `fx::modal_child_height` in `src/ui/modal_layout.hpp`), so the mode line and
+  the `check now` / `download` / `releases` buttons stay visible at 390 px.
