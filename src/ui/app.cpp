@@ -2459,15 +2459,10 @@ void App::draw_sidebar() {
         ImGui::TextUnformatted("no .lua scripts yet");
         ImGui::PopStyleColor();
     }
-    std::string filter = script_filter_;
-    for (char& ch : filter) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    std::string filter = fx::palette_lower(script_filter_);
     for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
         const auto& script = workspace_scripts_[i];
-        if (!filter.empty()) {
-            std::string relative = script.relative;
-            for (char& ch : relative) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (relative.find(filter) == std::string::npos) continue;
-        }
+        if (!fx::script_filter_match(script.relative, filter)) continue;
         ImGui::PushID(static_cast<int>(1000 + i));
         if (ImGui::Selectable(script.relative.c_str(), false,
                               ImGuiSelectableFlags_AllowOverlap,

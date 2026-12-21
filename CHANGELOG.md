@@ -1,3 +1,8 @@
+## 0.86.0 - 2026-12-21
+
+- **Smarter script rail search and live match count.** The workspace rail search now ranks and matches like the Script Hub and the Ctrl+K palette (prefix, word start after a space, slash, dash or colon, or substring anywhere), so `farm` finds `auto farm.lua` and `esp` finds `hubs/esp.lua`. While a filter is typed the WORKSPACE header shows `shown/total` (`1/3`) instead of the plain total, and both the rail and the older sidebar use the same helper. Built by `script_filter_match`, `script_filter_count`, `script_filter_label` and `script_filter_empty` in `src/ui/script_menu.hpp`; new portable test, `test-portable` 29/29.
+- Version bumped to 0.86.0 everywhere.
+
 ## 0.85.0 - 2026-12-21
 
 - **Copy path in the script rail.** Right-click a script in the workspace rail and pick `copy path`: the full script path goes on the clipboard with no stray whitespace and the log reads `path copied · <name>`. Built by `script_copy_path` / `script_copy_toast` in `src/ui/script_menu.hpp`; new portable test 28/28.

@@ -928,21 +928,18 @@ void App::draw_sidebar() {
 
     if (GetTickCount64() - last_scripts_scan_ > 2500) refresh_workspace_scripts();
     y += 6.0f;
+    std::string filter = fx::palette_lower(script_filter_);
+    const int shown_scripts = fx::script_filter_count(workspace_scripts_, filter);
     rail_label(theme, x, y, inner, "WORKSPACE",
-               std::to_string(workspace_scripts_.size()).c_str());
+               fx::script_filter_label(shown_scripts, static_cast<int>(workspace_scripts_.size()), filter)
+                   .c_str());
     y += 22.0f;
-    std::string filter = script_filter_;
-    for (char& ch : filter) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     {
         bool any = false;
         for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
             if (org.y + y + 28.0f > rows_bottom) break;
             const auto& script = workspace_scripts_[i];
-            if (!filter.empty()) {
-                std::string relative = script.relative;
-                for (char& ch : relative) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (relative.find(filter) == std::string::npos) continue;
-            }
+            if (!fx::script_filter_match(script.relative, filter)) continue;
             any = true;
             ImGui::PushID(static_cast<int>(1000 + i));
             const ImVec2 pos(org.x + x, org.y + y);

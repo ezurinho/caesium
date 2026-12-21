@@ -937,3 +937,33 @@ TEST(script_copy_path_trims_and_falls_back_to_the_relative_name) {
     CHECK(script_copy_toast("", "").empty());
     CHECK(script_copy_toast("  ", "  ").empty());
 }
+
+TEST(script_filter_matches_word_starts_and_counts_visible_scripts) {
+    // 0.86.0: the workspace rail search ranks like the hub and the palette
+    // (prefix, word start, substring), and the WORKSPACE label shows
+    // shown/total while a filter hides scripts.
+    using namespace cae::ui::fx;
+    struct Row { std::string relative; };
+    CHECK(script_filter_match("auto farm.lua", ""));
+    CHECK(script_filter_match("auto farm.lua", "auto"));
+    CHECK(script_filter_match("auto farm.lua", "farm"));
+    CHECK(script_filter_match("auto farm.lua", "arm"));
+    CHECK(script_filter_match("hubs/esp.lua", "esp"));
+    CHECK(script_filter_match("hubs/esp.lua", "hubs"));
+    CHECK(!script_filter_match("auto farm.lua", "zzz"));
+    CHECK(!script_filter_match("auto farm.lua", "af"));
+    CHECK(script_filter_match("Auto Farm.lua", palette_lower("FARM")));
+    const std::vector<Row> rows = {{"auto farm.lua"}, {"hubs/esp.lua"}, {"walkspeed.lua"}};
+    CHECK(script_filter_count(rows, "") == 3);
+    CHECK(script_filter_count(rows, "lua") == 3);
+    CHECK(script_filter_count(rows, "farm") == 1);
+    CHECK(script_filter_count(rows, "zzz") == 0);
+    CHECK(script_filter_label(3, 3, "") == "3");
+    CHECK(script_filter_label(1, 3, "farm") == "1/3");
+    CHECK(script_filter_label(0, 3, "zzz") == "0/3");
+    CHECK(script_filter_label(-2, 3, "zzz") == "0/3");
+    CHECK(script_filter_label(5, 3, "farm") == "5/5");
+    CHECK(script_filter_empty(2, "farm").empty());
+    CHECK(script_filter_empty(0, "zzz") == "no scripts match · zzz");
+    CHECK(script_filter_empty(0, "") == "no scripts match");
+}
