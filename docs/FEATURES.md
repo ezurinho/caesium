@@ -230,3 +230,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   (bounds checked, forwarders reported with RVA 0) so a C++ import like
   `?AU_Crt_new_delete@std@@` matches only itself.
 - Loaded-module import resolution (0.75.0): manual-map imports resolve against the DLLs the target already has loaded: `remote_module_base` merges Toolhelp, the three PEB loader lists and Psapi, `remote_loaded_export` parses the loaded module's export table inside the target (exact mangled names, ordinals, forwarders) and `scan_loaded_export_in_target` checks every loaded module for the function before any System32 mapping; a map or DllMain failure falls back to a fail-closed stub instead of aborting the inject.
+- Mandatory update gate (0.80.0): a build below the minimum supported
+  version (0.75.0) is refused at attach and sandbox even offline and with
+  no cached answer; a newer release or pending download keeps the gate
+  closed as before. The top bar shows an amber `update required` chip
+  (tooltip = the reason) and the updates panel prints the reason line
+  (`fx::attach_gate` / `fx::gate_chip_label` in `src/ui/update_gate.hpp`,
+  `is_below_min_supported` in `src/common/version.cpp`).

@@ -520,6 +520,12 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             draw(3);
             if (!capture(L"-tabdot")) ++failures;
             app.preview_tab_dot_clear();
+            // Mandatory-update gate (0.80.0): amber `update required` chip in the
+            // top bar and the updates panel open with the gate reason.
+            app.preview_update_gate();
+            draw(3);
+            if (!capture(L"-updategate")) ++failures;
+            app.preview_update_gate_clear();
             // Attach handshake while the core pipe is still being retried: amber
             // strip with the live countdown and the attach toast.
             app.preview_attach_wait(12);

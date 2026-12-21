@@ -65,6 +65,13 @@ bool is_newer(std::string_view candidate, std::string_view current) {
     return compare_versions(*next, *installed) > 0;
 }
 
+bool is_below_min_supported(std::string_view installed) {
+    const auto current = parse_version(installed);
+    const auto minimum = parse_version(kMinSupportedVersion);
+    if (!current || !minimum) return false;
+    return compare_versions(*current, *minimum) < 0;
+}
+
 const char* version() { return CAESIUM_VERSION; }
 
 } // namespace cae

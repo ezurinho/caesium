@@ -1,3 +1,10 @@
+## 0.80.0 - 2026-12-21
+
+- **Minimum supported build (0.75.0) and a visible update gate.** A build below `kMinSupportedVersion` (0.75.0, the loaded-module import resolver and the thread-hijack fallback) is refused at attach and sandbox even with no cached answer and no network, so an old 0.4x exe can never load the core; any known newer release or pending download keeps the gate closed as before. Pure `attach_gate(installed, latest, pending, state)` and `gate_chip_label` in `src/ui/update_gate.hpp` with `is_below_min_supported` in `src/common/version.cpp`; `App::update_blocks_attach` reads them.
+- **Top-bar gate chip and modal reason.** When the build is below the minimum the header shows an amber `update required` chip (instead of the accent `update <ver>` chip) whose tooltip is the gate reason; the updates panel now prints the same reason line (`update required · v0.40.0 is below the minimum supported v0.75.0 · inject is locked until Caesium updates (...)`).
+- Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
+- Version bumped to 0.80.0 everywhere.
+
 ## 0.79.0 - 2026-12-20
 
 - **Hyperion thread-hijack fallback (inject fix).** Roblox builds guard thread starts: any remote thread whose start address lives in private memory is killed with exit code 0xC000071C before it runs a byte, so the mapped core died at DllMain on real game clients (the self-inject harness passed because it has no guard). Every remote call now retries on a **hijacked main-module thread** when the guard fires: a stub saves every register, the flags and xmm0-5, calls the target, stores the result and a done flag, restores everything and jumps back to the exact parked RIP (thread chosen by suspended-RIP inside the main module, ntdll waiters skipped; CreateRemoteThread-refused falls into the same road). The stub page is re-armed executable before each call because Hyperion turns private exec pages NO_ACCESS asynchronously, and the stub layout is computed while emitting, not hand-numbered. Sources: thorioum.net/blog/robloxmmap and thorioum.net/blog/robloxhyp1.

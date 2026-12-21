@@ -60,6 +60,26 @@ TEST(version_parses_and_compares) {
     CHECK(version_text({4, 5, 6}) == "4.5.6");
 }
 
+TEST(min_supported_version_blocks_old_builds) {
+    // 0.80.0: the minimum supported build is where the loaded-module import
+    // resolver and the thread-hijack fallback landed (0.75.0). Older builds
+    // are refused even offline and with no cached update answer.
+    CHECK(kMinSupportedVersion == "0.75.0");
+    CHECK(is_below_min_supported("0.40.0"));
+    CHECK(is_below_min_supported("v0.40.0"));
+    CHECK(is_below_min_supported("0.74.9"));
+    CHECK(is_below_min_supported("0.7.0"));
+    CHECK(!is_below_min_supported("0.75.0"));
+    CHECK(!is_below_min_supported("0.75.1"));
+    CHECK(!is_below_min_supported("0.79.0"));
+    CHECK(!is_below_min_supported("0.80.0"));
+    CHECK(!is_below_min_supported("1.0.0"));
+    // Junk never raises a false alarm.
+    CHECK(!is_below_min_supported(""));
+    CHECK(!is_below_min_supported("nightly"));
+    CHECK(!is_below_min_supported("0.4"));
+}
+
 TEST(json_parses_objects_and_arrays) {
     std::string error;
     const auto value = json::parse(R"({

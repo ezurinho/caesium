@@ -241,6 +241,14 @@ public:
     }
     // --render: the degraded-core banner with the init error the diagnostics
     // reported, and the settings modal filtered by the search field.
+    // --render: the mandatory-update gate (0.80.0) — a newer release is known,
+    // so the top-bar chip turns amber and the updates panel opens with the
+    // gate reason.
+    void preview_update_gate();
+    void preview_update_gate_clear() {
+        updates_open_ = false;
+        updates_.preview(UpdateSnapshot{});
+    }
     void preview_degraded_banner() {
         settings_open_ = false;
         problems_open_ = false;

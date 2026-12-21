@@ -38,6 +38,7 @@
 #include "ui/toast_dismiss.hpp"
 #include "ui/wc_popover.hpp"
 #include "ui/zoom_badge.hpp"
+#include "ui/update_gate.hpp"
 #include "ui/tab_dot.hpp"
 
 using namespace cae::ui::fx;
@@ -2067,4 +2068,55 @@ TEST(tab_dot_overflow_follows_the_strip_clip) {
     CHECK(cae::ui::dots::tab_dot_overflows(101.0f, 132.0f));  // one px over
     // A degenerate tab width overflows.
     CHECK(cae::ui::dots::tab_dot_overflows(0.0f, 0.0f));
+}
+
+// --- 0.80.0: mandatory-update gate (ui/update_gate.hpp) ---------------------
+
+TEST(attach_gate_blocks_a_build_below_the_minimum_offline) {
+    // 0.40.0 is refused even with no cached answer, no network and no pending
+    // update: the old exe never reaches the core.
+    const auto old = cae::ui::fx::attach_gate("0.40.0", "", false);
+    CHECK(old.blocked);
+    CHECK(old.below_minimum);
+    CHECK(old.reason.find("v0.40.0") != std::string::npos);
+    CHECK(old.reason.find("minimum supported v0.75.0") != std::string::npos);
+    CHECK(old.reason.find("0.75.0") != std::string::npos);
+    CHECK(old.reason.find("update required") == 0);
+    // The state phrase rides in the parentheses when the updater is working.
+    const auto working = cae::ui::fx::attach_gate("0.40.0", "0.80.0", true, "downloading the update now");
+    CHECK(working.blocked && working.below_minimum);
+    CHECK(working.reason.find("(downloading the update now)") != std::string::npos);
+    // The chip reads `update required` for a too-old build, `update` otherwise.
+    CHECK(cae::ui::fx::gate_chip_label(old) == "update required");
+    CHECK(cae::ui::fx::gate_chip_label(working) == "update required");
+    // 0.74.9 is the last build below the line; 0.75.0 is the first allowed one.
+    CHECK(cae::ui::fx::attach_gate("0.74.9", "", false).below_minimum);
+    CHECK(!cae::ui::fx::attach_gate("0.75.0", "", false).blocked);
+}
+
+TEST(attach_gate_blocks_while_a_newer_release_is_known_or_pending) {
+    // A current build with no answer is open.
+    const auto idle = cae::ui::fx::attach_gate("0.80.0", "", false);
+    CHECK(!idle.blocked);
+    CHECK(!idle.below_minimum);
+    CHECK(idle.reason.empty());
+    CHECK(cae::ui::fx::gate_chip_label(idle).empty());
+    // Same version known: open.
+    CHECK(!cae::ui::fx::attach_gate("0.80.0", "0.80.0", false).blocked);
+    // A newer release known: blocked with the old wording.
+    const auto newer = cae::ui::fx::attach_gate("0.80.0", "0.80.1", false, "downloading the update now");
+    CHECK(newer.blocked);
+    CHECK(!newer.below_minimum);
+    // ASCII-only checks: the middle dots are UTF-8 bytes and must not depend on source encoding.
+    CHECK(newer.reason.rfind("update required ", 0) == 0);
+    CHECK(newer.reason.find("v0.80.1 is newer than v0.80.0") != std::string::npos);
+    CHECK(newer.reason.find("inject is locked until Caesium updates (downloading the update now)") != std::string::npos);
+    CHECK(cae::ui::fx::gate_chip_label(newer) == "update");
+    // Pending with no latest string: still blocked, generic target.
+    const auto pending = cae::ui::fx::attach_gate("0.80.0", "", true);
+    CHECK(pending.blocked);
+    CHECK(pending.reason.find("a newer release is newer than v0.80.0") != std::string::npos);
+    CHECK(pending.reason.find("(downloading the update now)") != std::string::npos);
+    // Junk installed version is neither old nor newer.
+    CHECK(!cae::ui::fx::attach_gate("nightly", "0.80.1", false).blocked);
 }

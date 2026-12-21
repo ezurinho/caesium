@@ -47,6 +47,7 @@
 #include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/tab_reopen.hpp"
+#include "ui/update_gate.hpp"
 #include "ui/title_uptime.hpp"
 #include "ui/word_count.hpp"
 
@@ -984,23 +985,24 @@ void App::disconnect() {
 }
 
 bool App::update_blocks_attach(std::string& reason) {
-    // Mandatory update gate: a newer release (available, downloading, staged or
-    // any cached answer newer than this build) blocks inject and sandbox until
-    // the app is running the new build. Never let an old exe talk to the core.
+    // Mandatory update gate: a build below the minimum supported version is
+    // blocked even with no cached answer or no network (0.40.0 can never load
+    // the core), and any known newer release (available, downloading, staged)
+    // blocks inject and sandbox until the app runs the new build.
     const UpdateSnapshot up = updates_.snapshot();
-    const bool newer = !up.latest.empty() && is_newer(up.latest, version());
     const bool pending = up.phase == UpdateSnapshot::Phase::Available ||
                          up.phase == UpdateSnapshot::Phase::Downloading ||
                          up.phase == UpdateSnapshot::Phase::Ready;
-    if (!newer && !pending) return false;
-    const std::string target = up.latest.empty() ? std::string("a newer release") : "v" + up.latest;
     const std::string state = up.phase == UpdateSnapshot::Phase::Ready
                                   ? "verified download ready: installing and restarting now"
                               : up.phase == UpdateSnapshot::Phase::Downloading
                                   ? "downloading and verifying the update now"
-                                  : "downloading the update now";
-    reason = "update required \xc2\xb7 " + target + " is newer than v" + version() +
-             " \xc2\xb7 inject is locked until Caesium updates (" + state + ")";
+                              : up.phase == UpdateSnapshot::Phase::Available
+                                  ? "downloading the update now"
+                                  : "";
+    const fx::AttachGate gate = fx::attach_gate(version(), up.latest, pending, state);
+    if (!gate.blocked) return false;
+    reason = gate.reason;
     updates_open_ = true;
     return true;
 }
@@ -1615,33 +1617,51 @@ void App::draw_chrome() {
     }
     right -= theme_width + 8.0f;
 
-    // The update chip exists only when a newer release is really there. Idle,
-    // checking, up to date and failed checks stay invisible; the version in the
-    // status bar opens the updates panel for a manual check.
+    // The update chip appears when a newer release is there, and a stronger
+    // amber `update required` chip when the build sits below the minimum
+    // supported version (blocked even offline). Checking, up to date and
+    // failed checks stay invisible; the version in the status bar opens the
+    // updates panel for a manual check.
     const bool has_update = update.phase == UpdateSnapshot::Phase::Available ||
                             update.phase == UpdateSnapshot::Phase::Downloading ||
                             update.phase == UpdateSnapshot::Phase::Ready;
-    if (has_update) {
-        const std::string update_label = compact
-            ? std::string(phase_label(update.phase))
-            : std::string(phase_label(update.phase)) + " " + update.latest;
-        const float update_width = compact ? 92.0f : 150.0f;
+    const fx::AttachGate gate = fx::attach_gate(version(), update.latest, has_update);
+    if (has_update || gate.below_minimum) {
+        const std::string update_label = gate.below_minimum
+            ? std::string(fx::gate_chip_label(gate))
+            : compact ? std::string(phase_label(update.phase))
+                      : std::string(phase_label(update.phase)) + " " + update.latest;
+        const float update_width = gate.below_minimum ? (compact ? 112.0f : 132.0f)
+                                   : compact         ? 92.0f
+                                                     : 150.0f;
         ImGui::SetCursorPos(ImVec2(right - update_width, top));
-        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Accent));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
+        if (gate.below_minimum) {
+            ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Warning));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::Warning));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Accent));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::AccentHover));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::AccentText));
+        }
         if (ImGui::Button(update_label.c_str(), ImVec2(update_width, 28))) updates_open_ = true;
         ImGui::PopStyleColor(3);
         if (ImGui::IsItemHovered()) {
-            // Short changelog on the chip: the first line of the release notes.
-            std::string headline = update.notes;
-            const size_t newline = headline.find('\n');
-            if (newline != std::string::npos) headline.resize(newline);
-            if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+            if (gate.below_minimum) {
+                ImGui::SetTooltip("%s", gate.reason.c_str());
+            } else {
+                // Short changelog on the chip: the first line of the release notes.
+                std::string headline = update.notes;
+                const size_t newline = headline.find('\n');
+                if (newline != std::string::npos) headline.resize(newline);
+                if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
+            }
         }
-        draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
-                                     ImGui::GetItemRectMin().y + 14),
-                              3.0f, phase_color(theme, update.phase));
+        if (!gate.below_minimum) {
+            draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMin().x + 11,
+                                         ImGui::GetItemRectMin().y + 14),
+                                  3.0f, phase_color(theme, update.phase));
+        }
         right -= update_width + 8.0f;
     }
 
@@ -3183,6 +3203,7 @@ void App::draw_updates_modal() {
                 ImGui::TextWrapped("inject locked until the update is installed");
                 ImGui::PopStyleColor();
                 ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+                ImGui::TextWrapped("%s", reason.c_str());
                 ImGui::TextWrapped("Caesium checks at open and every 10 minutes, downloads, verifies the SHA-256, installs over the old exe and restarts by itself. Your settings and scripts are kept.");
                 ImGui::PopStyleColor();
             }
@@ -6555,6 +6576,32 @@ void App::preview_attach_wait(unsigned seconds) {
         toast("core did not open its pipe in 45 s; press attach again or use sandbox", fx::ToastKind::Error, 9000);
         attach_status_ = "core pipe timeout";
     }
+}
+
+void App::preview_update_gate() {
+    // 0.80.0: the gate closed because a newer release is known. The chip in
+    // the top bar turns amber (`update required`) and the updates panel opens
+    // with the gate reason. The capture runs with the real version string, so
+    // `latest` is picked above any 0.80.x build.
+    format_preview_open_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    settings_open_ = false;
+    log_open_ = false;
+    clear_session_banner();
+    toasts_.clear();
+    UpdateSnapshot fake;
+    fake.phase = UpdateSnapshot::Phase::Available;
+    fake.installed = version();
+    fake.latest = "0.80.1";
+    fake.release_url = "https://github.com/ezurinho/caesium/releases/tag/v0.80.1";
+    fake.notes = "0.80.1 \xe2\x80\x94 inject fix and editor polish\n- loads modules already in the target\n- faster attach on the home screen";
+    fake.auto_check = true;
+    fake.checked_at = "just now";
+    updates_.preview(fake);
+    last_update_check_at_ = static_cast<int64_t>(std::time(nullptr));
+    updates_open_ = true;
 }
 
 void App::preview_hub() {

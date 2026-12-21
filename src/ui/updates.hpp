@@ -4,6 +4,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace cae::ui {
 
@@ -40,6 +41,10 @@ public:
 
     UpdateSnapshot snapshot() const;
     bool busy() const;
+
+    // --render only: replace the snapshot with a fixed one so a capture can
+    // show the update chip and the updates panel without a network check.
+    void preview(UpdateSnapshot next) { set(std::move(next)); }
 
 private:
     void check_worker(bool force);
