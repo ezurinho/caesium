@@ -1,3 +1,9 @@
+## 0.83.0 - 2026-12-21
+
+- **Release notes are plain text.** The update chip tooltip and the updates panel read GitHub release bodies that are markdown, so they used to show `## 0.82.1 - attach preflight` and `**Attach preflight.**`. New `notes_plain` and `notes_headline` in `common/update_feed`: heading hashes, blockquote signs, bold stars, backticks and link targets are dropped, CRLF is folded, rules and blank lines skipped, bullets stay `- item`, the panel body is the cleaned text and the chip shows the first cleaned line capped at 96 characters on a word boundary. New test `update_feed_notes_to_plain_text_and_headline`; `test-portable` 27/27.
+- **Reviewed, no change needed:** the update chip already stays hidden unless a newer release is known (`Available`, `Downloading`, `Ready`; below-minimum gate aside); the feed checks at open and every 10 minutes, on focus, and caches the answer; the download resumes with `Range` and four attempts; the staged exe and sums are verified against `SHA256SUMS.txt` before install. No `RobloxPlayerBeta.exe` was running on the build machine, so still no live attach or sUNC run.
+- Version bumped to 0.83.0 everywhere.
+
 ## 0.82.1 - 2026-12-21
 
 - **Preflight fix.** `preflight_line` reads `attach_stage` before `pick_target`: a home-screen copy is ranked by `pick_target` but is not attachable, so the line now reads `preflight · home screen · join a game to attach` (same for `game_detected_label`). `test-inject` 26/26 locally. The v0.82.0 release workflow failed on this check and uploaded no assets; v0.82.1 is the release with assets.

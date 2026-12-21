@@ -24,6 +24,7 @@
 #include "common/runqueue.hpp"
 #include "common/http.hpp"
 #include "common/update_schedule.hpp"
+#include "common/update_feed.hpp"
 
 #include <ctime>
 #include "common/scripthub.hpp"
@@ -1656,10 +1657,8 @@ void App::draw_chrome() {
             if (gate.below_minimum) {
                 ImGui::SetTooltip("%s", gate.reason.c_str());
             } else {
-                // Short changelog on the chip: the first line of the release notes.
-                std::string headline = update.notes;
-                const size_t newline = headline.find('\n');
-                if (newline != std::string::npos) headline.resize(newline);
+                // Short changelog on the chip: first plain line of the notes, markdown dropped.
+                const std::string headline = update_feed::notes_headline(update.notes);
                 if (!headline.empty()) ImGui::SetTooltip("%s", headline.c_str());
             }
         }
@@ -3225,13 +3224,14 @@ void App::draw_updates_modal() {
             }
         }
         ImGui::Separator();
+        const std::string plain_notes = update_feed::notes_plain(snapshot.notes);
         if (!snapshot.notes.empty()) {
-            std::string headline = snapshot.notes;
-            const size_t newline = headline.find('\n');
-            if (newline != std::string::npos) headline.resize(newline);
-            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
-            ImGui::TextWrapped("%s", headline.c_str());
-            ImGui::PopStyleColor();
+            const std::string headline = update_feed::notes_headline(snapshot.notes);
+            if (!headline.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+                ImGui::TextWrapped("%s", headline.c_str());
+                ImGui::PopStyleColor();
+            }
         }
         // 0.81.0: the notes child takes whatever room the wrapped lines above
         // left, so the footer buttons always stay inside the box (wrapped text
@@ -3239,7 +3239,7 @@ void App::draw_updates_modal() {
         const float notes_h = fx::modal_child_height(box.height, 164.0f, 80.0f);
         ImGui::BeginChild("##notes", ImVec2(0, notes_h), false);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
-        ImGui::TextWrapped("%s", snapshot.notes.empty() ? "No release notes loaded yet." : snapshot.notes.c_str());
+                    ImGui::TextWrapped("%s", snapshot.notes.empty() ? "No release notes loaded yet." : plain_notes.c_str());
         ImGui::PopStyleColor();
         ImGui::EndChild();
 

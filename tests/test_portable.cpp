@@ -143,6 +143,36 @@ TEST(update_feed_parses_release_and_assets) {
     CHECK(!broken.ok && !broken.error.empty());
 }
 
+TEST(update_feed_notes_to_plain_text_and_headline) {
+    // GitHub release bodies are markdown; the chip tooltip and the updates panel
+    // draw plain text, so heading hashes, bold stars, backticks and link
+    // targets never reach the screen.
+    const std::string body =
+        "\r\n## 0.82.1 - attach preflight\r\n\r\n- **Attach preflight.** One line names the loader.\r\n- Fix: [notes](https://example.test/x) and `code`.\r\n---\r\n";
+    const std::string plain = update_feed::notes_plain(body);
+    CHECK(plain ==
+          "0.82.1 - attach preflight\n- Attach preflight. One line names the loader.\n- Fix: notes and code.");
+    CHECK(update_feed::notes_headline(body) == "0.82.1 - attach preflight");
+    // A body with no heading: the first real line wins; rules and blanks are skipped.
+    CHECK(update_feed::notes_headline("\n\n---\n\n0.84.0 - faster attach\nmore text") ==
+          "0.84.0 - faster attach");
+    // A bullet body keeps the dash and loses the bold markers.
+    CHECK(update_feed::notes_headline("- **Faster attach.** Now 20 ms\n- second") ==
+          "- Faster attach. Now 20 ms");
+    // Empty, whitespace and marker-only bodies have no headline.
+    CHECK(update_feed::notes_plain("").empty());
+    CHECK(update_feed::notes_headline("").empty());
+    CHECK(update_feed::notes_headline("## \n---\n").empty());
+    // Long lines are capped at 96 characters on a word boundary, with "...".
+    std::string long_line = "## ";
+    for (int i = 0; i < 30; ++i) long_line += "word ";
+    const std::string head = update_feed::notes_headline(long_line);
+    CHECK(head.size() <= 96);
+    CHECK(head.size() >= 80);
+    CHECK(head.compare(head.size() - 3, 3, "...") == 0);
+    CHECK(head.find("  ") == std::string::npos);
+}
+
 TEST(update_feed_checksum_lookup) {
     const std::string digest(64, 'a');
     const std::string sums = "\xEF\xBB\xBF" + digest + "  caesium.exe\r\n" +

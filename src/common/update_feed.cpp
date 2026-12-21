@@ -166,4 +166,95 @@ std::string checksum_for(std::string_view sums_text, std::string_view asset_name
     return {};
 }
 
+namespace {
+
+// Inline markdown markers that carry no meaning as plain text: emphasis stars
+// and inline code backticks. A link [label](target) keeps the label.
+std::string strip_inline_markdown(std::string_view line) {
+    std::string out;
+    out.reserve(line.size());
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == '`' || c == '*') continue;
+        if (c == '[') {
+            const size_t close = line.find(']', i + 1);
+            if (close != std::string_view::npos && close + 1 < line.size() && line[close + 1] == '(') {
+                const size_t end = line.find(')', close + 2);
+                if (end != std::string_view::npos) {
+                    out.append(line.substr(i + 1, close - i - 1));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
+// One body line to plain text; empty when the line is only markers (a rule
+// like "---" or a bare "##").
+std::string clean_note_line(std::string_view raw) {
+    std::string line = trim_ascii(raw);
+    if (line.empty()) return {};
+    bool heading = false;
+    size_t start = 0;
+    while (start < line.size() && (line[start] == '#' || line[start] == '>')) {
+        if (line[start] == '#') heading = true;
+        ++start;
+    }
+    while (start < line.size() && (line[start] == ' ' || line[start] == '\t')) ++start;
+    line = line.substr(start);
+    if (line.size() >= 2 && (line.compare(0, 2, "- ") == 0 || line.compare(0, 2, "* ") == 0 ||
+                             line.compare(0, 2, "+ ") == 0)) {
+        line = "- " + line.substr(2);
+    }
+    line = strip_inline_markdown(line);
+    line = trim_ascii(line);
+    // A rule ("---", "***") shrinks to "--"/"" after marker stripping; drop it.
+    bool only_rule = !line.empty();
+    for (const char c : line) {
+        if (c != '-' && c != ' ' && c != '_' && c != '=') {
+            only_rule = false;
+            break;
+        }
+    }
+    if (only_rule || (heading && line.empty())) return {};
+    return line;
+}
+
+} // namespace
+
+std::string notes_plain(std::string_view notes) {
+    std::string out;
+    size_t position = 0;
+    while (position < notes.size()) {
+        const size_t end = notes.find('\n', position);
+        const std::string_view raw =
+            notes.substr(position, end == std::string_view::npos ? std::string_view::npos
+                                                                 : end - position);
+        position = end == std::string_view::npos ? notes.size() : end + 1;
+        const std::string line = clean_note_line(raw);
+        if (line.empty()) continue;
+        if (!out.empty()) out.push_back('\n');
+        out += line;
+    }
+    return out;
+}
+
+std::string notes_headline(std::string_view notes) {
+    const std::string plain = notes_plain(notes);
+    if (plain.empty()) return {};
+    const size_t newline = plain.find('\n');
+    std::string line = newline == std::string::npos ? plain : plain.substr(0, newline);
+    constexpr size_t kCap = 96;
+    if (line.size() <= kCap) return line;
+    size_t cut = line.rfind(' ', kCap - 3);
+    if (cut == std::string::npos || cut < kCap / 2) cut = kCap - 3;
+    line.resize(cut);
+    while (!line.empty() && line.back() == ' ') line.pop_back();
+    line += "...";
+    return line;
+}
+
 } // namespace cae::update_feed

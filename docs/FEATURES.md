@@ -251,3 +251,7 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   Caesium is elevated.
 - Preflight fix (0.82.1): `preflight_line` and `game_detected_label` read the
   attach stage first, so a home-screen copy never reads `attach ready`.
+- Plain release notes (0.83.0): `notes_plain` and `notes_headline` in
+  `common/update_feed` drop markdown markers from GitHub bodies; the updates
+  panel body and the update chip tooltip show clean text, chip line capped at
+  96 characters.

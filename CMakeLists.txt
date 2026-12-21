@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(caesium VERSION 0.82.1 LANGUAGES CXX)
+project(caesium VERSION 0.83.0 LANGUAGES CXX)
 
 option(CAESIUM_BUILD_TESTS "Build the test suites" OFF)
 
