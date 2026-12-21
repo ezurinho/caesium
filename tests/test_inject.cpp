@@ -483,6 +483,24 @@ TEST(preflight_names_loader_signal_and_next_step) {
     CHECK(game_detected_label(both) == "game detected \xc2\xb7 fishstrap \xc2\xb7 pid 4820 - press attach");
 }
 
+TEST(diagnostics_text_carries_version_preflight_elevation_and_counts) {
+    using namespace cae::inject;
+    CHECK(diagnostics_text("0.84.0", {}, false) ==
+          "Caesium 0.84.0 diagnostics\npreflight \xc2\xb7 no Roblox Player process\nelevated: no\ntargets: 0 players, 0 helpers\n");
+    Target home;
+    home.pid = 11; home.kind = RobloxKind::Player; home.home = true; home.accessible = true;
+    Target fish;
+    fish.pid = 4820; fish.kind = RobloxKind::Player; fish.accessible = true;
+    fish.bootstrapper = "fishstrap"; fish.in_game_log = true;
+    Target tray;
+    tray.pid = 12; tray.kind = RobloxKind::Player; tray.tray = true;
+    CHECK(diagnostics_text("0.84.0", {home, fish, tray}, true) ==
+          "Caesium 0.84.0 diagnostics\n"
+          "preflight \xc2\xb7 fishstrap \xc2\xb7 client log \xc2\xb7 pid 4820 \xc2\xb7 attach ready\n"
+          "elevated: yes\n"
+          "targets: 2 players, 1 helper\n");
+}
+
 TEST(log_state_detects_loaded_place_with_roblox_and_bootstrapper_titles) {
     using namespace cae::inject;
     // Real client log lines (Roblox alt managers parse the same markers).

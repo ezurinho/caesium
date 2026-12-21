@@ -2393,6 +2393,9 @@ void App::draw_sidebar() {
     }
     ImGui::PopStyleColor();
 
+    ImGui::SetCursorScreenPos(ImVec2(card.x + card_width - 78, card.y + 5));
+    if (ImGui::Button("copy diag", ImVec2(70, 20))) copy_diagnostics_clipboard();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy version, preflight and target counts for a bug report");
     ImGui::SetCursorScreenPos(ImVec2(card.x + 8, card.y + 68));
     if (connected_.load()) {
         if (ImGui::Button("disconnect", ImVec2(card_width - 16, 22))) disconnect();
@@ -4154,6 +4157,15 @@ void App::copy_session_summary() {
     toast("session summary copied to clipboard", fx::ToastKind::Success);
 }
 
+// 0.84.0: target card copy diag — version, preflight, elevation and target
+// counts on the clipboard for a bug report.
+void App::copy_diagnostics_clipboard() {
+    ImGui::SetClipboardText(
+        inject::diagnostics_text(CAESIUM_VERSION, targets_, inject::is_elevated()).c_str());
+    log_action("info", "diagnostics copied to the clipboard");
+    toast("diagnostics copied to clipboard", fx::ToastKind::Success);
+}
+
 void App::paste_settings_clipboard() {
     const char* clip = ImGui::GetClipboardText();
     if (!clip || *clip == '\0') {
@@ -4563,6 +4575,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
     palette_entries_.push_back({"copy settings to clipboard", "settings as json", {}, "copy_settings_clipboard"});
     palette_entries_.push_back({"copy session summary", "activity log stats as one json line", {}, "copy_session_summary"});
+    palette_entries_.push_back({"copy diagnostics", "version, attach preflight and target counts", {}, "copy_diagnostics_clipboard"});
     palette_entries_.push_back({"paste settings from clipboard", "settings as json", {}, "paste_settings_clipboard"});
     palette_entries_.push_back({"workspace presets...", "save, apply or delete presets", {}, "presets"});
     for (const auto& preset : presets_) {
@@ -4827,6 +4840,8 @@ void App::palette_activate(int match_index) {
         export_settings();
     } else if (chosen.command == "import_settings") {
         import_settings();
+    } else if (chosen.command == "copy_diagnostics_clipboard") {
+        copy_diagnostics_clipboard();
     } else if (chosen.command == "copy_settings_clipboard") {
         copy_settings_clipboard();
     } else if (chosen.command == "copy_session_summary") {

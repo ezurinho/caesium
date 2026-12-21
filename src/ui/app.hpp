@@ -974,6 +974,7 @@ private:
     void copy_settings_clipboard();
     void paste_settings_clipboard();
     void copy_session_summary();
+    void copy_diagnostics_clipboard();
     void dismiss_first_run_tips();
     void save_presets_file();
     void save_current_preset(const std::string& name);

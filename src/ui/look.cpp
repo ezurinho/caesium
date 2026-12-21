@@ -781,6 +781,16 @@ void App::draw_sidebar() {
             draw->PopClipRect();
         }
     }
+    // 0.84.0: copy diag — version, preflight, elevation and target counts for
+    // a bug report, top right of the card.
+    {
+        ImGui::SetCursorScreenPos(ImVec2(card_end.x - 78.0f, card.y + 8.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        if (ImGui::Button("copy diag", ImVec2(68, 22))) copy_diagnostics_clipboard();
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy version, preflight and target counts for a bug report");
+    }
     // Card buttons: two halves.
     {
         const float half = (inner - 20.0f) * 0.5f;

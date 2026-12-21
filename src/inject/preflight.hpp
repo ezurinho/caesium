@@ -76,4 +76,23 @@ inline std::string game_detected_label(const std::vector<Target>& targets) {
            " - press attach";
 }
 
+// 0.84.0: one text block for a bug report, from the target card's copy diag
+// button. Version, the same preflight line the card prints, elevation and how
+// many player copies and helper copies are alive. No paths, no serials.
+inline std::string diagnostics_text(std::string_view version, const std::vector<Target>& targets,
+                                    bool self_elevated) {
+    size_t players = 0;
+    size_t helpers = 0;
+    for (const auto& t : targets) {
+        if (t.kind == RobloxKind::Player && !t.tray && !t.secondary) ++players;
+        else ++helpers;
+    }
+    std::string text = "Caesium " + std::string(version) + " diagnostics\n";
+    text += preflight_line(targets, self_elevated) + "\n";
+    text += "elevated: " + std::string(self_elevated ? "yes" : "no") + "\n";
+    text += "targets: " + std::to_string(players) + (players == 1 ? " player" : " players") +
+            ", " + std::to_string(helpers) + (helpers == 1 ? " helper" : " helpers") + "\n";
+    return text;
+}
+
 } // namespace cae::inject
