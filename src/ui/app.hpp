@@ -453,6 +453,12 @@ public:
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
+    // --render: attach preflight (0.82.0) — a Fishstrap copy in a loaded place
+    // by its client log, so the status bar and the target card print the
+    // loader, the signal and the pid. preview_preflight_clear restores the
+    // live target list after the capture.
+    void preview_preflight();
+    void preview_preflight_clear();
 
 private:
     void draw_chrome();
@@ -619,6 +625,10 @@ private:
     bool session_banner_error_ = false;
     // --render only: keep the pending core handshake on screen for the capture.
     bool preview_hold_pending_core_ = false;
+    // --render only: hold the seeded target list so the 2 s poll never swaps
+    // it out between the preflight capture frames.
+    bool preview_targets_frozen_ = false;
+    std::vector<inject::Target> preview_saved_targets_;
     // --render: never attach to a live game during offscreen frame capture.
     bool render_mode_ = false;
     void set_session_banner(std::string text, bool error = false);

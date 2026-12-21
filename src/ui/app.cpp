@@ -45,6 +45,7 @@
 #include "ui/hub_transfer.hpp"
 #include "ui/log_filter.hpp"
 #include "ui/modal_layout.hpp"
+#include "inject/preflight.hpp"
 #include "ui/session_export.hpp"
 #include "ui/settings_transfer.hpp"
 #include "ui/tab_reopen.hpp"
@@ -551,6 +552,7 @@ void App::apply_current_theme() {
 // Targets and session
 
 void App::poll_targets() {
+    if (preview_targets_frozen_) return;
     const ULONGLONG now = GetTickCount64();
     if (now - last_target_poll_ < 2000) return;
     last_target_poll_ = now;
@@ -1018,6 +1020,9 @@ bool App::attach_roblox() {
         }
     }
     poll_targets();
+    // 0.82.0: log the preflight (loader, signal, pid, next step) before every
+    // attach attempt, so a failure names the launcher and the reason.
+    push("info", inject::preflight_line(targets_, inject::is_elevated()));
     switch (inject::attach_stage(targets_)) {
         case inject::AttachStage::NoProcess:
             attach_status_ = inject::kNoRobloxHint;
@@ -2366,7 +2371,8 @@ void App::draw_sidebar() {
     } else if (!attach_status_.empty()) {
         ImGui::TextUnformatted(attach_status_.c_str());
     } else {
-        ImGui::TextUnformatted("pick a process above.");
+        const std::string preflight = inject::preflight_line(targets_, inject::is_elevated());
+        ImGui::TextWrapped("%s", preflight.c_str());
     }
     ImGui::PopStyleColor();
 
@@ -3068,7 +3074,7 @@ void App::draw_status_bar() {
     if (connected_.load()) {
         ImGui::Text("attached · pid %u · %s", copy.pid, copy.mode.empty() ? "core" : copy.mode.c_str());
     } else if (inject::game_loaded(targets_)) {
-        ImGui::TextUnformatted("disconnected · game detected - press attach");
+        ImGui::TextUnformatted(("disconnected · " + inject::game_detected_label(targets_)).c_str());
     } else {
         ImGui::TextUnformatted("disconnected · F5 runs in the sandbox");
     }
@@ -6596,6 +6602,54 @@ void App::preview_attach_wait(unsigned seconds) {
         toast("core did not open its pipe in 45 s; press attach again or use sandbox", fx::ToastKind::Error, 9000);
         attach_status_ = "core pipe timeout";
     }
+}
+
+void App::preview_preflight() {
+    // 0.82.0: a Fishstrap copy in a loaded place, detected by its client log
+    // while its window title still reads "Roblox". The target card and the
+    // status bar print the loader, the signal and the pid.
+    format_preview_open_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    settings_open_ = false;
+    log_open_ = false;
+    clear_session_banner();
+    toasts_.clear();
+    attach_status_.clear();
+    wait_started_ = 0;
+    pending_core_pid_ = 0;
+    preview_saved_targets_ = targets_;
+    preview_targets_frozen_ = true;
+    targets_.clear();
+    inject::Target target;
+    target.pid = 4820;
+    target.name = L"RobloxPlayerBeta.exe";
+    target.path = L"C:\\Users\\Ezur\\AppData\\Local\\Fishstrap\\Versions\\version-abc\\RobloxPlayerBeta.exe";
+    target.kind = inject::RobloxKind::Player;
+    target.home = false;
+    target.accessible = true;
+    target.has_window = true;
+    target.window_area = 1280LL * 720LL;
+    target.window_title = L"Roblox";
+    target.game_window = false;
+    target.in_game_log = true;
+    target.started_at = 133000000000000000ULL;
+    target.bootstrapper = "fishstrap";
+    targets_.push_back(target);
+    selected_target_ = 0;
+    // The compact layouts hide the sidebar, so the banner strip carries the
+    // same preflight line the target card and the activity log print.
+    set_session_banner(inject::preflight_line(targets_, false));
+}
+
+void App::preview_preflight_clear() {
+    clear_session_banner();
+    preview_targets_frozen_ = false;
+    targets_ = preview_saved_targets_;
+    preview_saved_targets_.clear();
+    selected_target_ = 0;
+    last_target_poll_ = 0;
 }
 
 void App::preview_update_gate() {

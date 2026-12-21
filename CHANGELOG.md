@@ -1,3 +1,9 @@
+## 0.82.0 - 2026-12-21
+
+- **Attach preflight.** One readable line before every attach attempt (logged to the console and shown in the target card, plus the status bar when a game is detected): the loader that owns the picked copy (`roblox`, `bloxstrap`, `fishstrap`, `rbxstrap`, `voidstrap`), the signal that calls it a loaded place (`client log`, `window title`, `join command line`, `home screen`), the pid and the next step. Access denied now names the fix: `restart Caesium as administrator` when Caesium is not elevated, `the client is protected` when it is. Pure `loader_label` / `game_signal` / `preflight_line` / `game_detected_label` in `src/inject/preflight.hpp` with a new `preflight_names_loader_signal_and_next_step` test; new `-preflight` render capture at six sizes.
+- Note: no `RobloxPlayerBeta.exe` was running on the build machine, so this version was verified by unit tests and offscreen renders only; no live attach or sUNC run.
+- Version bumped to 0.82.0 everywhere.
+
 ## 0.80.0 - 2026-12-21
 
 - **Minimum supported build (0.75.0) and a visible update gate.** A build below `kMinSupportedVersion` (0.75.0, the loaded-module import resolver and the thread-hijack fallback) is refused at attach and sandbox even with no cached answer and no network, so an old 0.4x exe can never load the core; any known newer release or pending download keeps the gate closed as before. Pure `attach_gate(installed, latest, pending, state)` and `gate_chip_label` in `src/ui/update_gate.hpp` with `is_below_min_supported` in `src/common/version.cpp`; `App::update_blocks_attach` reads them.

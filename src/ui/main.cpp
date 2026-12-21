@@ -535,6 +535,13 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_attach_wait(45);
             draw(1);
             if (!capture(L"-attach-timeout")) ++failures;
+            // Attach preflight (0.82.0): a Fishstrap copy in a loaded place by
+            // its client log; the target card and the status bar name the
+            // loader, the signal and the pid.
+            app.preview_preflight();
+            draw(3);
+            if (!capture(L"-preflight")) ++failures;
+            app.preview_preflight_clear();
             // Degraded-core banner: the init error the diagnostics reported,
             // with the dismiss X pinned to the right edge.
             app.preview_degraded_banner();

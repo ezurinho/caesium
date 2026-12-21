@@ -241,3 +241,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   instead of a fixed 520x360 box (`fx::fit_modal`, `fx::modal_button_width`,
   `fx::modal_child_height` in `src/ui/modal_layout.hpp`), so the mode line and
   the `check now` / `download` / `releases` buttons stay visible at 390 px.
+
+- Attach preflight (0.82.0): every attach logs and the target card shows one
+  line naming the loader (`roblox`, `bloxstrap`, `fishstrap`, `rbxstrap`,
+  `voidstrap`), the signal that marks the picked copy as a loaded place
+  (`client log`, `window title`, `join command line`, `home screen`), the pid
+  and the next step (`preflight_line`, `game_detected_label` in
+  `src/inject/preflight.hpp`); access denied names the fix depending on whether
+  Caesium is elevated.

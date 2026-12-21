@@ -4,6 +4,7 @@
 #include "common/json.hpp"
 #include "common/pipe.hpp"
 #include "inject/inject.hpp"
+#include "inject/preflight.hpp"
 
 #include <windows.h>
 
@@ -413,6 +414,73 @@ TEST(bootstrappers_and_loaded_game_detection) {
     list.push_back(loaded);
     CHECK(attach_stage(list) == AttachStage::Ready);
     CHECK(pick_target(list) == 1);
+}
+
+TEST(preflight_names_loader_signal_and_next_step) {
+    using namespace cae::inject;
+    // No process at all.
+    CHECK(preflight_line({}, false) == "preflight \xc2\xb7 no Roblox Player process");
+    CHECK(game_detected_label({}) == "game detected - press attach");
+
+    // Fishstrap copy in a loaded place: title still "Roblox", the client log
+    // says a DataModel started. The log wins as the signal.
+    Target fish;
+    fish.pid = 4820; fish.kind = RobloxKind::Player; fish.home = false; fish.accessible = true;
+    fish.has_window = true; fish.window_title = L"Roblox"; fish.in_game_log = true;
+    fish.bootstrapper = "fishstrap";
+    CHECK(loader_label(fish) == "fishstrap");
+    CHECK(game_signal(fish) == "client log");
+    CHECK(preflight_line({fish}, false) ==
+          "preflight \xc2\xb7 fishstrap \xc2\xb7 client log \xc2\xb7 pid 4820 \xc2\xb7 attach ready");
+    CHECK(game_detected_label({fish}) == "game detected \xc2\xb7 fishstrap \xc2\xb7 pid 4820 - press attach");
+
+    // Same copy without the log: the experience title in the caption wins.
+    Target blox = fish;
+    blox.pid = 7001; blox.in_game_log = false; blox.game_window = true;
+    blox.window_title = L"Blox Fruits"; blox.bootstrapper = "bloxstrap";
+    CHECK(game_signal(blox) == "window title");
+    CHECK(preflight_line({blox}, false) ==
+          "preflight \xc2\xb7 bloxstrap \xc2\xb7 window title \xc2\xb7 pid 7001 \xc2\xb7 attach ready");
+
+    // Classic launcher with a join command line (no window yet).
+    Target join = fish;
+    join.pid = 10; join.in_game_log = false; join.game_window = false; join.has_window = false;
+    join.bootstrapper.clear();
+    CHECK(loader_label(join) == "roblox");
+    CHECK(game_signal(join) == "join command line");
+    CHECK(preflight_line({join}, false) ==
+          "preflight \xc2\xb7 roblox \xc2\xb7 join command line \xc2\xb7 pid 10 \xc2\xb7 attach ready");
+
+    // Home screen copy: signal says home, the line says join a game.
+    Target home = join;
+    home.pid = 11; home.home = true;
+    CHECK(game_signal(home) == "home screen");
+    CHECK(preflight_line({home}, false) ==
+          "preflight \xc2\xb7 home screen \xc2\xb7 join a game to attach");
+
+    // Access denied: the hint depends on whether Caesium is elevated. A
+    // non-elevated Caesium is told to restart as administrator; an elevated one
+    // reads that the client is protected.
+    Target denied;
+    denied.pid = 900; denied.kind = RobloxKind::Player; denied.accessible = false;
+    denied.bootstrapper = "fishstrap"; denied.in_game_log = true;
+    CHECK(preflight_line({denied}, false) ==
+          "preflight \xc2\xb7 fishstrap \xc2\xb7 pid 900 \xc2\xb7 access denied \xc2\xb7 restart Caesium as administrator");
+    CHECK(preflight_line({denied}, true) ==
+          "preflight \xc2\xb7 fishstrap \xc2\xb7 pid 900 \xc2\xb7 access denied \xc2\xb7 the client is protected");
+
+    // Helper copies only (tray / crash handler): no game yet.
+    Target tray = join;
+    tray.pid = 12; tray.tray = true;
+    CHECK(preflight_line({tray}, false) ==
+          "preflight \xc2\xb7 only helper copies \xc2\xb7 join a game first");
+
+    // Two copies: a home screen one and a Fishstrap game. The game is picked
+    // and the preflight names it, not the first row in the list.
+    std::vector<Target> both = {home, fish};
+    CHECK(preflight_line(both, false) ==
+          "preflight \xc2\xb7 fishstrap \xc2\xb7 client log \xc2\xb7 pid 4820 \xc2\xb7 attach ready");
+    CHECK(game_detected_label(both) == "game detected \xc2\xb7 fishstrap \xc2\xb7 pid 4820 - press attach");
 }
 
 TEST(log_state_detects_loaded_place_with_roblox_and_bootstrapper_titles) {
