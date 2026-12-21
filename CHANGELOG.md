@@ -1,3 +1,8 @@
+## 0.82.1 - 2026-12-21
+
+- **Preflight fix.** `preflight_line` reads `attach_stage` before `pick_target`: a home-screen copy is ranked by `pick_target` but is not attachable, so the line now reads `preflight · home screen · join a game to attach` (same for `game_detected_label`). `test-inject` 26/26 locally. The v0.82.0 release workflow failed on this check and uploaded no assets; v0.82.1 is the release with assets.
+- Version bumped to 0.82.1 everywhere.
+
 ## 0.82.0 - 2026-12-21
 
 - **Attach preflight.** One readable line before every attach attempt (logged to the console and shown in the target card, plus the status bar when a game is detected): the loader that owns the picked copy (`roblox`, `bloxstrap`, `fishstrap`, `rbxstrap`, `voidstrap`), the signal that calls it a loaded place (`client log`, `window title`, `join command line`, `home screen`), the pid and the next step. Access denied now names the fix: `restart Caesium as administrator` when Caesium is not elevated, `the client is protected` when it is. Pure `loader_label` / `game_signal` / `preflight_line` / `game_detected_label` in `src/inject/preflight.hpp` with a new `preflight_names_loader_signal_and_next_step` test; new `-preflight` render capture at six sizes.

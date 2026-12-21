@@ -33,13 +33,16 @@ inline std::string game_signal(const Target& target) {
 // not elevated, the line names the likely fix (restart as administrator)
 // instead of repeating "access denied" alone.
 inline std::string preflight_line(const std::vector<Target>& targets, bool self_elevated) {
+    // pick_target also ranks a home-screen copy, so the stage decides first: a
+    // home-only list must read "join a game", never "attach ready".
+    const AttachStage stage = attach_stage(targets);
     const int pick = pick_target(targets);
-    if (pick >= 0) {
+    if (stage == AttachStage::Ready && pick >= 0) {
         const Target& t = targets[static_cast<size_t>(pick)];
         return "preflight \xc2\xb7 " + loader_label(t) + " \xc2\xb7 " + game_signal(t) +
                " \xc2\xb7 pid " + std::to_string(t.pid) + " \xc2\xb7 attach ready";
     }
-    switch (attach_stage(targets)) {
+    switch (stage) {
         case AttachStage::NoProcess:
             return "preflight \xc2\xb7 no Roblox Player process";
         case AttachStage::SecondaryOnly:
@@ -67,7 +70,7 @@ inline std::string preflight_line(const std::vector<Target>& targets, bool self_
 // attached: "game detected · fishstrap · pid 4820 - press attach".
 inline std::string game_detected_label(const std::vector<Target>& targets) {
     const int pick = pick_target(targets);
-    if (pick < 0) return "game detected - press attach";
+    if (pick < 0 || attach_stage(targets) != AttachStage::Ready) return "game detected - press attach";
     const Target& t = targets[static_cast<size_t>(pick)];
     return "game detected \xc2\xb7 " + loader_label(t) + " \xc2\xb7 pid " + std::to_string(t.pid) +
            " - press attach";

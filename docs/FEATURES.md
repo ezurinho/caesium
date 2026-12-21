@@ -249,3 +249,5 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
   and the next step (`preflight_line`, `game_detected_label` in
   `src/inject/preflight.hpp`); access denied names the fix depending on whether
   Caesium is elevated.
+- Preflight fix (0.82.1): `preflight_line` and `game_detected_label` read the
+  attach stage first, so a home-screen copy never reads `attach ready`.
