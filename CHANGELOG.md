@@ -1,3 +1,13 @@
+## 0.85.0 - 2026-12-21
+
+- **Copy path in the script rail.** Right-click a script in the workspace rail and pick `copy path`: the full script path goes on the clipboard with no stray whitespace and the log reads `path copied · <name>`. Built by `script_copy_path` / `script_copy_toast` in `src/ui/script_menu.hpp`; new portable test 28/28.
+- Version bumped to 0.85.0 everywhere.
+
+## 0.84.0 - 2026-12-21
+
+- **Copy diagnostics from the target card.** The target card gains a `copy diag` button (also a command palette entry) that copies the version, the attach preflight line, elevation and target counts for a bug report; the text is built by `diagnostics_text` in `src/inject/preflight.hpp`, and `test-inject` is 27/27.
+- Version bumped to 0.84.0 everywhere.
+
 ## 0.83.0 - 2026-12-21
 
 - **Release notes are plain text.** The update chip tooltip and the updates panel read GitHub release bodies that are markdown, so they used to show `## 0.82.1 - attach preflight` and `**Attach preflight.**`. New `notes_plain` and `notes_headline` in `common/update_feed`: heading hashes, blockquote signs, bold stars, backticks and link targets are dropped, CRLF is folded, rules and blank lines skipped, bullets stay `- item`, the panel body is the cleaned text and the chip shows the first cleaned line capped at 96 characters on a word boundary. New test `update_feed_notes_to_plain_text_and_headline`; `test-portable` 27/27.

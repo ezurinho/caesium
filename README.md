@@ -39,7 +39,7 @@ The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, t
 
 - **Plain release notes:** the updates panel body and the update chip tooltip drop GitHub markdown (`##`, `**`, backticks, link targets) via `notes_plain` / `notes_headline` in `common/update_feed`; the chip line is capped at 96 characters. New portable test 27/27.
 - **Copy diagnostics.** Target card gains a `copy diag` button (and palette entry) that copies version, the preflight line, elevation and target counts for a bug report (`diagnostics_text` in `src/inject/preflight.hpp`, new `test-inject` 27/27).
-- Version 0.85.0 everywhere.
+- Version 0.84.0 everywhere.
 
 ## What 0.82.1 changes
 
