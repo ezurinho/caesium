@@ -1,3 +1,4 @@
+0.87.0 - Rail search feedback: clear button inside the field, Esc clears, Enter opens the first visible script, and no-match names the query (script_first_match / script_filter_empty in ui/script_menu.hpp); test-portable 30/30, test-ui 137/137; 366 renders at 0.87.0.
 0.86.0 - Script rail filter ranks like the hub and shows shown/total in the WORKSPACE header (script_filter_match/count/label/empty in ui/script_menu.hpp).
 0.85.0 - Script rail copy path: right-click a script and copy its full path to the clipboard (script_copy_path/script_copy_toast in src/ui/script_menu.hpp, test-portable 28/28); version 0.85.0 everywhere.
 0.84.0 - Target card copy diag: version, attach preflight, elevation and target counts on the clipboard (diagnostics_text in src/inject/preflight.hpp, App::copy_diagnostics_clipboard, palette entry, test-inject 27/27); version 0.84.0 everywhere.

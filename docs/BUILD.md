@@ -39,7 +39,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
-`build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 342 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-format` preview, the `-shortcuts` sheet and the first-run `-tips` captures.
+`build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 366 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-format` preview, the `-scriptfilter` and `-scriptfilter-none` rail search captures, the `-shortcuts` sheet and the first-run `-tips` captures.
 
 ## Run without the window
 
@@ -140,4 +140,4 @@ It accepts `--api-url` for a local fixture server and `--expected-version`.
 
 ## Headless renders
 
-`caesium.exe --render docs\renders` draws 288 real workspace frames into PNG files (1920x1080, 1366x768, 1280x720 and 1024x768: default carbon, `-rgb`, `-complete`, `-replace`, `-replaced`, `-goto`, `-palette`, `-saved`, `-duplicate`, `-comment`, `-search`, `-presets`, `-queue`, `-bookmarks`, `-outline`, `-linetools`, `-history`, `-case`, `-stats`, `-encoding`, `-replacepreview`, `-qhistory`) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window. It uses its own temporary data folder, so `%APPDATA%\Caesium` is not read or written.
+`caesium.exe --render docs\renders` draws 366 real workspace frames into PNG files (1920x1080, 1366x768, 1280x720 and 1024x768: default carbon, `-rgb`, `-complete`, `-replace`, `-replaced`, `-goto`, `-palette`, `-saved`, `-duplicate`, `-comment`, `-search`, `-presets`, `-queue`, `-bookmarks`, `-outline`, `-linetools`, `-history`, `-case`, `-stats`, `-encoding`, `-replacepreview`, `-qhistory`, `-scriptfilter`, `-scriptfilter-none`) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window. It uses its own temporary data folder, so `%APPDATA%\Caesium` is not read or written.

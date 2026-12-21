@@ -364,6 +364,16 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             if (!capture(L"-rgb2")) ++failures;
             SetEnvironmentVariableW(L"CAESIUM_RGB_AT_MS", nullptr);
             app.preview_theme("carbon");
+            // Workspace rail search (0.87.0): a query narrows the list, the
+            // header reads shown/total and the field shows its clear button;
+            // a query with no match names itself in the empty line.
+            app.preview_script_filter("farm");
+            draw(3);
+            if (!capture(L"-scriptfilter")) ++failures;
+            app.preview_script_filter("zzz");
+            draw(3);
+            if (!capture(L"-scriptfilter-none")) ++failures;
+            app.preview_script_filter_clear();
             // And the Ctrl+Space completion popup, opened the same way the key does.
             app.preview_completion();
             draw(3);

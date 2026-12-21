@@ -829,14 +829,44 @@ void App::draw_sidebar() {
     y += 22.0f;
 
     // New tab + search share one row: a ghost square and a rounded field.
+    // 0.87.0: Enter opens the first match, Esc clears the field, and while a
+    // query is typed a small clear button sits inside its right edge so a
+    // filter is never a trap on a narrow rail.
+    bool filter_enter = false;
+    bool filter_active = false;
+    bool filter_clear = false;
     {
         ImGui::SetCursorScreenPos(ImVec2(org.x + x, org.y + y));
         if (ImGui::Button("+", ImVec2(30, 30))) new_tab();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+N");
         ImGui::SameLine(0, 6);
         ImGui::SetNextItemWidth(inner - 36.0f);
-        ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_,
-                                 sizeof(script_filter_));
+        filter_enter = ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_,
+                                                sizeof(script_filter_), ImGuiInputTextFlags_EnterReturnsTrue);
+        filter_active = ImGui::IsItemActive();
+        if (script_filter_[0] != '\0') {
+            const ImVec2 lo = ImGui::GetItemRectMin();
+            const ImVec2 hi = ImGui::GetItemRectMax();
+            const float side = hi.y - lo.y;
+            ImGui::SetCursorScreenPos(ImVec2(hi.x - side, lo.y));
+            if (ImGui::InvisibleButton("##script-filter-clear", ImVec2(side, side))) filter_clear = true;
+            const bool over = ImGui::IsItemHovered();
+            if (over) ImGui::SetTooltip("clear search · Esc");
+            const ImU32 tick = over ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim);
+            const float cx = hi.x - side * 0.5f;
+            const float cy = lo.y + side * 0.5f;
+            draw->AddLine(ImVec2(cx - 3.5f, cy - 3.5f), ImVec2(cx + 3.5f, cy + 3.5f), tick, 1.4f);
+            draw->AddLine(ImVec2(cx + 3.5f, cy - 3.5f), ImVec2(cx - 3.5f, cy + 3.5f), tick, 1.4f);
+        }
+    }
+    if (filter_clear || (filter_active && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        script_filter_[0] = '\0';
+        filter_enter = false;
+    }
+    std::string filter = fx::palette_lower(script_filter_);
+    if (filter_enter) {
+        const int first = fx::script_first_match(workspace_scripts_, filter);
+        if (first >= 0) open_path(workspace_scripts_[static_cast<size_t>(first)].path);
     }
     y += 38.0f;
 
@@ -928,7 +958,6 @@ void App::draw_sidebar() {
 
     if (GetTickCount64() - last_scripts_scan_ > 2500) refresh_workspace_scripts();
     y += 6.0f;
-    std::string filter = fx::palette_lower(script_filter_);
     const int shown_scripts = fx::script_filter_count(workspace_scripts_, filter);
     rail_label(theme, x, y, inner, "WORKSPACE",
                fx::script_filter_label(shown_scripts, static_cast<int>(workspace_scripts_.size()), filter)
@@ -1025,8 +1054,15 @@ void App::draw_sidebar() {
             y += 28.0f;
         }
         if (workspace_scripts_.empty() || !any) {
+            // 0.87.0: the empty line uses the same wording the tests pin, so a
+            // filter with no hits names the query instead of a bare blank list.
+            const std::string empty_line = workspace_scripts_.empty()
+                ? std::string("no .lua scripts yet")
+                : fx::script_filter_empty(shown_scripts, filter);
+            draw->PushClipRect(ImVec2(org.x + x, org.y + y), ImVec2(org.x + x + inner, org.y + y + 22.0f), true);
             draw->AddText(ImVec2(org.x + x + 2.0f, org.y + y + 2.0f), theme.color(ThemeField::TextFaint),
-                          workspace_scripts_.empty() ? "no .lua scripts yet" : "no script matches");
+                          empty_line.c_str());
+            draw->PopClipRect();
             y += 22.0f;
         }
     }

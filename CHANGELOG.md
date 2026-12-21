@@ -1,3 +1,10 @@
+## 0.87.0 - 2026-12-21
+
+- **Workspace rail search feedback and quick clear.** While a query is typed the search field draws a small `x` clear button inside its right edge (`clear search · Esc`), Esc clears the field when it is focused, and Enter opens the first visible script (`script_first_match`). The empty state now names the query (`no scripts match · zzz`) through `script_filter_empty`, clipped to the rail width so a long query cannot spill out. Built in `src/ui/look.cpp` on top of `src/ui/script_menu.hpp`; new portable test, `test-portable` 30/30, `test-ui` 137/137. New `--render` captures `-scriptfilter` and `-scriptfilter-none` at six sizes (366 frames).
+- **README truth fixes.** The download badge read 0.85.0 while linking the 0.86.0 installer; badge, installer names and the release line now match the shipped version.
+- Research note `docs/research/round-0.87.0.md` compares Wave, Potassium, Xeno and Caesium on workspace search and editor UX.
+- Version bumped to 0.87.0 everywhere.
+
 ## 0.86.0 - 2026-12-21
 
 - **Smarter script rail search and live match count.** The workspace rail search now ranks and matches like the Script Hub and the Ctrl+K palette (prefix, word start after a space, slash, dash or colon, or substring anywhere), so `farm` finds `auto farm.lua` and `esp` finds `hubs/esp.lua`. While a filter is typed the WORKSPACE header shows `shown/total` (`1/3`) instead of the plain total, and both the rail and the older sidebar use the same helper. Built by `script_filter_match`, `script_filter_count`, `script_filter_label` and `script_filter_empty` in `src/ui/script_menu.hpp`; new portable test, `test-portable` 29/29.

@@ -967,3 +967,21 @@ TEST(script_filter_matches_word_starts_and_counts_visible_scripts) {
     CHECK(script_filter_empty(0, "zzz") == "no scripts match · zzz");
     CHECK(script_filter_empty(0, "") == "no scripts match");
 }
+
+TEST(script_first_match_picks_the_top_row_and_handles_empty_lists) {
+    // 0.87.0: Enter in the rail search opens the first visible workspace
+    // script; nothing matches or an empty workspace is -1.
+    using namespace cae::ui::fx;
+    struct Row { std::string relative; };
+    const std::vector<Row> rows = {{"auto farm.lua"}, {"hubs/esp.lua"}, {"walkspeed.lua"}};
+    CHECK(script_first_match(rows, "") == 0);
+    CHECK(script_first_match(rows, "esp") == 1);
+    CHECK(script_first_match(rows, "lua") == 0);
+    CHECK(script_first_match(rows, "zzz") == -1);
+    CHECK(script_first_match(rows, palette_lower("FARM")) == 0);
+    const std::vector<Row> none;
+    CHECK(script_first_match(none, "farm") == -1);
+    const std::vector<Row> first_hidden = {{"walkspeed.lua"}, {"hubs/esp.lua"}};
+    CHECK(script_first_match(first_hidden, "lua") == 0);
+    CHECK(script_first_match(first_hidden, "esp") == 1);
+}

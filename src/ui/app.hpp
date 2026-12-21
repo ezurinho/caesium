@@ -448,6 +448,12 @@ public:
     }
     void preview_hub();
     void preview_hub_game_filter();
+    // --render: the workspace rail with a search typed (0.87.0) \u2014 shown/total
+    // header, the clear button inside the field and, when nothing matches, the
+    // empty line naming the query. Seeds three scripts in the render data
+    // folder and switches to the advanced layout so the rail is in the shot.
+    void preview_script_filter(const char* query);
+    void preview_script_filter_clear();
     void preview_explorer();
     void preview_problems();
     // --render: show the attach handshake while the core pipe is still being

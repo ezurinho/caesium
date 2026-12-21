@@ -6772,6 +6772,49 @@ void App::preview_hub_game_filter() {
     toasts_.clear();
 }
 
+void App::preview_script_filter(const char* query) {
+    // 0.87.0: the rail search after typing a filter. Three scripts are written
+    // into the render data folder (never %APPDATA%) so the rail has real rows,
+    // the WORKSPACE header reads shown/total and the clear button is drawn.
+    format_preview_open_ = false;
+    clear_session_banner();
+    env_open_ = false;
+    diag_open_ = false;
+    log_open_ = false;
+    hub_open_ = false;
+    settings_open_ = false;
+    shortcuts_open_ = false;
+    tips_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    focus_mode_ = false;
+    editor_focused_ = false;
+    simple_mode_ = false;
+    toasts_.clear();
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code dir_error;
+    std::filesystem::create_directories(std::filesystem::path(folder), dir_error);
+    const std::pair<const wchar_t*, const char*> seeds[] = {
+        {L"auto farm.lua", "-- demo: auto farm\nprint(\"farm\")\n"},
+        {L"hubs/esp.lua", "-- demo: esp\nprint(\"esp\")\n"},
+        {L"walkspeed.lua", "-- demo: walkspeed\nprint(\"speed\")\n"},
+    };
+    for (const auto& seed : seeds) {
+        const std::wstring path = paths::join(folder, seed.first);
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path(), dir_error);
+        std::string write_error;
+        paths::write_text(path, seed.second, write_error);
+    }
+    refresh_workspace_scripts();
+    std::snprintf(script_filter_, sizeof(script_filter_), "%s", query ? query : "");
+}
+
+void App::preview_script_filter_clear() {
+    script_filter_[0] = '\0';
+    simple_mode_ = true;
+}
+
 void App::preview_wc_popover() {
     presets_open_ = false;
     history_open_ = false;

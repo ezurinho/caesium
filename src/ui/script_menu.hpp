@@ -63,6 +63,17 @@ inline int script_filter_count(const Scripts& scripts, std::string_view query_lo
     return shown;
 }
 
+// Index of the first workspace script that stays visible under the filter, or
+// -1 when nothing matches. Enter in the rail search box opens that script
+// (0.87.0), so the top row is one key away without reaching for the mouse.
+template <typename Scripts>
+inline int script_first_match(const Scripts& scripts, std::string_view query_lower) {
+    for (std::size_t i = 0; i < scripts.size(); ++i) {
+        if (script_filter_match(scripts[i].relative, query_lower)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 // Label shown next to WORKSPACE in the rail header: the plain total when no
 // filter is typed, else "shown/total" so a filter that hides half the list
 // says so at a glance.
