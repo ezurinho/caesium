@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.95.0](https://img.shields.io/badge/Download-Caesium%200.95.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.95.0-setup.exe)
+[![Download Caesium 0.96.0](https://img.shields.io/badge/Download-Caesium%200.96.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.96.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -12,12 +12,12 @@ starts its own core inside the target process.
 
 ## Install
 
-Download `caesium-0.95.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.96.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes
 (downloads, verifies SHA-256, installs and restarts).
 
-Prefer the zip? Grab `caesium-0.95.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.96.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does

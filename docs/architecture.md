@@ -16,7 +16,7 @@ caesium-core.dll                │
 
 The UI is immediate mode, so state lives in `App`. Each open tab owns a `TextEditor` (ImGuiColorTextEdit) and a `EditorTab` with name, path, text and dirty flag; switching tabs syncs the editor into the model first, and the model is written to `%APPDATA%\Caesium\tabs.json` after a short debounce. Text is normalised to one trailing newline so a restart does not grow blank lines.
 
-`Theme` is one table of semantic colours plus an editor palette. Four themes ship (Caesium, Carbon, Midnight, Daylight); `apply_theme` writes the ImGui style and DWM title-bar hint, `apply_editor_palette` writes the editor, and the chosen id is stored in `settings.json` with the console height and follow flag.
+`Theme` is one table of semantic colours plus an editor palette. Nine themes ship (caesium, carbon, midnight, rgb, daylight, catppuccin mocha, tokyo night, gruvbox, sakura drift); `apply_theme` writes the ImGui style and DWM title-bar hint, `apply_editor_palette` writes the editor, and the chosen id is stored in `settings.json` with the console height and follow flag.
 
 The chrome lays its right cluster out from the right edge inward, so the session pill can grow with the pid without colliding with the theme and update controls. The attach pill is the detach button.
 
