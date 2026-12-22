@@ -8,6 +8,7 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -118,6 +119,14 @@ std::vector<uint8_t> result_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c
 
 constexpr DWORD kHyperionThreadKill = 0xC000071C; // STATUS_INVALID_THREAD
 
+// Suspend/resume storms are exactly what a game guard punishes: every
+// hijacked call suspends a game thread. Imports resolve locally in the
+// common case, so a normal inject spends only a handful of hijacks (TLS
+// callbacks, DllMain, the odd missing-module thunk); the budget below keeps
+// a pathological fan-out from hammering the target. When it runs out the
+// inject fails with the reason instead of crashing the game.
+std::atomic<int> g_hijack_budget{8};
+
 // The emitter records the RIP-relative displacement fields and the trailing
 // data slots as it goes: hand-computed offsets are how injectors brick games.
 struct HijackStub {
@@ -206,6 +215,10 @@ bool main_module_range(HANDLE process, uint64_t* base, uint64_t* size) {
 // Runs fn(a, b, c) on a hijacked main-module thread of the target.
 bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
                    uint64_t b, uint64_t c, uint64_t* result, std::string& error) {
+    if (g_hijack_budget.fetch_sub(1) <= 0) {
+        error = "hijack: budget spent (too many guarded calls for one inject)";
+        return false;
+    }
     uint64_t main_base = 0, main_size = 0;
     if (!main_module_range(process, &main_base, &main_size)) {
         error = "hijack: cannot read the target's main module range";
@@ -294,9 +307,12 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     ResumeThread(chosen.get());
 
     // Poll for the stub's done flag; the hijacked thread jumps straight back
-    // to its parked RIP once the call lands.
+    // to its parked RIP once the call lands. 3 s, not 20: a hijack that has
+    // not landed in 3 s means the parked thread is wedged somewhere the stub
+    // cannot reach, and every extra suspended second is exposure the game's
+    // guard can punish.
     DWORD done = 0;
-    for (int spins = 0; spins < 2000; ++spins) {
+    for (int spins = 0; spins < 300; ++spins) {
         if (ReadProcessMemory(process, reinterpret_cast<void*>(data_done), &done,
                               sizeof(done), &got) &&
             got == sizeof(done) && done == 1)
@@ -304,7 +320,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         Sleep(10);
     }
     if (done != 1) {
-        error = "hijack: the call never finished (20 s)";
+        error = "hijack: the call never finished (3 s)";
         return false;
     }
     uint64_t value = 0;

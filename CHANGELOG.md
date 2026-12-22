@@ -44,6 +44,13 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.88.0 - 2026-12-21
+
+- **Blank-window fix: the blocking inject left the UI thread.** With the 0.79.0 hijack fallback a guarded inject could hold the UI thread for many seconds (thread enumeration, suspend, poll), and Windows white-washes a window that stops pumping - exactly the blank caesium seen while the game was being suspended repeatedly. inject::inject now runs on a worker thread; the frame pumps the result (success hands the pipe wait to the existing 45 s pending-core machinery, retryable failures re-arm attach after the usual backoff), connect_pipe waits dropped from 15 s / 3 s to 500 ms quick tries, and a close mid-inject detaches instead of terminating.
+- **Hijack budget.** Every hijacked call suspends a game thread, and a suspend/resume storm is exactly what a game guard punishes (the Roblox crash report). The injector now allows at most 8 hijacked calls per process; after that the inject fails with 'hijack: budget spent' instead of crashing the game. The hijack poll dropped from 20 s to 3 s.
+- Version bumped to 0.88.0 everywhere; test-ui 134/134, test-inject 25/25, test-core-e2e 1/1, build clean at /W4 /permissive-.
+
+
 ## 0.79.0 - 2026-12-20
 
 - **Hyperion thread-hijack fallback (inject fix).** Roblox builds guard thread starts: any remote thread whose start address lives in private memory is killed with exit code 0xC000071C before it runs a byte, so the mapped core died at DllMain on real game clients (the self-inject harness passed because it has no guard). Every remote call now retries on a **hijacked main-module thread** when the guard fires: a stub saves every register, the flags and xmm0-5, calls the target, stores the result and a done flag, restores everything and jumps back to the exact parked RIP (thread chosen by suspended-RIP inside the main module, ntdll waiters skipped; CreateRemoteThread-refused falls into the same road). The stub page is re-armed executable before each call because Hyperion turns private exec pages NO_ACCESS asynchronously, and the stub layout is computed while emitting, not hand-numbered. Sources: thorioum.net/blog/robloxmmap and thorioum.net/blog/robloxhyp1.

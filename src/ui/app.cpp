@@ -73,6 +73,9 @@ namespace cae::ui {
 
 std::string ellipsize_text(const std::string& text, float max_width, bool keep_tail);
 
+// 0.80.0: attach retry ceiling shared by attach_roblox and finish_inject_worker.
+constexpr int kAttachMaxTries = 5;
+
 namespace {
 
 TextEditor::Coordinates coordinates_for_offset(const std::string& text, size_t offset);
@@ -256,6 +259,13 @@ bool App::initialize(HWND window, std::string& error) {
     }
     error.clear();
     return true;
+}
+
+// A close mid-inject must not terminate: a joinable std::thread destructor
+// calls std::terminate. Detach instead; the bounded inject finishes or fails
+// alone and the process is tearing down anyway.
+App::~App() {
+    if (inject_worker_.joinable()) inject_worker_.detach();
 }
 
 void App::shutdown() {
@@ -562,6 +572,10 @@ void App::poll_targets() {
     else if (selected_target_ >= static_cast<int>(targets_.size())) {
         selected_target_ = static_cast<int>(targets_.size()) - 1;
     }
+    // 0.80.0: the inject + pipe-wait used to run right here on the UI thread
+    // (a slow inject white-washed the window). Drain any finished worker first.
+    pump_inject_worker();
+
     // Armed "wait for game": attach the moment a loaded copy shows up, give up
     // after kWaitForGameMs. Runs from the 2 s poll so the UI never blocks.
     if (wait_started_ != 0 && !connected_.load()) {
@@ -1057,57 +1071,111 @@ bool App::attach_roblox() {
         return false;
     }
     // The client can refuse the first remote thread while a place is still
-    // loading. Retry five times with a growing pause (350 ms up to 1.8 s) and
-    // re-scan between tries so a copy that just finished loading is picked up.
+    // loading. inject::inject itself now runs on a worker (0.80.0) so the UI
+    // keeps drawing; retries re-arm here from pump_inject_worker after the
+    // usual backoff. Prep stays synchronous: every call below is a fast
+    // process/module poll.
     constexpr int kAttachTries = 5;
-    std::string error;
-    for (int attempt = 1; attempt <= kAttachTries; ++attempt) {
-        const auto& target = targets_[static_cast<size_t>(pick)];
-        selected_target_ = pick;
-        // A previous attach may have loaded the core and only missed the pipe
-        // (slow load, old timeout). Injecting again would just bump the DLL
-        // refcount without running DllMain, so connect to the existing core.
-        std::string loaded_error;
-        if (inject::module_loaded(target.pid, core_path(), loaded_error)) {
-            attach_status_.clear();
-            wait_started_ = 0;
-            connect_pipe(target.pid, 3000);
-            if (!connected_.load()) {
-                pending_core_pid_ = target.pid;
-                pending_core_at_ = GetTickCount64();
-                pending_core_last_try_ = 0;
-                push("warn", "core already loaded in pid " + std::to_string(target.pid) +
-                                  " - waiting for its pipe");
-            }
-            return true;
-        }
-        if (inject::inject(target.pid, core_path(), error)) {
-            attach_status_.clear();
-            wait_started_ = 0;
-            push("app", "core injected into pid " + std::to_string(target.pid) + "; waiting for its pipe");
-            connect_pipe(target.pid, 15000);
-            if (!connected_.load()) {
-                pending_core_pid_ = target.pid;
-                pending_core_at_ = GetTickCount64();
-                pending_core_last_try_ = 0;
-                push("warn", "core pipe not up yet for pid " + std::to_string(target.pid) +
-                                  " - still trying for 45 s on " + pending_core_error_);
-            }
-            return true;
-        }
-        if (!inject::is_retryable_inject_error(error) || attempt == kAttachTries) break;
-        attach_status_ = "retrying attach (" + std::to_string(attempt) + "/" +
-                         std::to_string(kAttachTries) + "): " + error;
-        push("warn", attach_status_);
-        Sleep(static_cast<DWORD>(inject::retry_delay_ms(attempt)));
-        last_target_poll_ = 0;
-        poll_targets();
-        pick = inject::pick_target(targets_);
-        if (pick < 0) break;
+    if (inject_phase_.load() == 3) {
+        // Waiting to retry; leave the banner as the retry status set it.
+        return true;
     }
-    attach_status_ = "inject failed: " + error;
+    const int attempt = inject_attempts_ + 1;
+    if (attempt > kAttachTries) return false; // pump guards this; belt and braces
+    const auto& target = targets_[static_cast<size_t>(pick)];
+    selected_target_ = pick;
+    // A previous attach may have loaded the core and only missed the pipe
+    // (slow load, old timeout). Injecting again would just bump the DLL
+    // refcount without running DllMain, so connect to the existing core.
+    std::string loaded_error;
+    if (inject::module_loaded(target.pid, core_path(), loaded_error)) {
+        attach_status_.clear();
+        wait_started_ = 0;
+        // 0.80.0: no 3 s blocking wait on the UI thread - try quickly, then
+        // hand the wait to the 45 s pending-core machinery.
+        connect_pipe(target.pid, 500);
+        if (!connected_.load()) {
+            pending_core_pid_ = target.pid;
+            pending_core_at_ = GetTickCount64();
+            pending_core_last_try_ = 0;
+            push("warn", "core already loaded in pid " + std::to_string(target.pid) +
+                              " - waiting for its pipe");
+        }
+        return true;
+    }
+    inject_attempts_ = attempt;
+    inject_worker_pid_ = target.pid;
+    attach_status_ = "injecting into pid " + std::to_string(target.pid) +
+                     " (attempt " + std::to_string(attempt) + "/" +
+                     std::to_string(kAttachTries) + ")";
+    push("app", attach_status_);
+    wait_started_ = 0;
+    if (inject_worker_.joinable()) inject_worker_.join();
+    inject_worker_ok_.store(false);
+    inject_phase_.store(1);
+    inject_worker_ = std::thread([this, pid = target.pid, path = core_path()]() {
+        std::string err;
+        const bool ok = inject::inject(pid, path, err);
+        {
+            std::lock_guard lock(console_mutex_);
+            inject_worker_error_ = std::move(err);
+        }
+        inject_worker_ok_.store(ok);
+        inject_phase_.store(2);
+    });
+    return true;
+}
+
+// 0.80.0: picks up a finished inject worker. Success hands the pipe wait to
+// the pending-core machinery (45 s of frame-friendly retries); a retryable
+// failure re-arms attach_roblox after the usual backoff.
+void App::finish_inject_worker() {
+    if (inject_worker_.joinable()) inject_worker_.join();
+    inject_phase_.store(0);
+    const uint32_t pid = inject_worker_pid_;
+    std::string err;
+    {
+        std::lock_guard lock(console_mutex_);
+        err = std::move(inject_worker_error_);
+        inject_worker_error_.clear();
+    }
+    if (inject_worker_ok_.load()) {
+        attach_status_.clear();
+        wait_started_ = 0;
+        push("app", "core injected into pid " + std::to_string(pid) + "; waiting for its pipe");
+        pending_core_pid_ = pid;
+        pending_core_at_ = GetTickCount64();
+        pending_core_last_try_ = 0;
+        connect_pipe(pid, 500);
+        if (!connected_.load()) {
+            push("warn", "core pipe not up yet for pid " + std::to_string(pid) +
+                              " - still trying for 45 s");
+        }
+        inject_attempts_ = 0;
+        return;
+    }
+    if (inject::is_retryable_inject_error(err) && inject_attempts_ < kAttachMaxTries) {
+        attach_status_ = "retrying attach (" + std::to_string(inject_attempts_) + "/" +
+                         std::to_string(kAttachMaxTries) + "): " + err;
+        push("warn", attach_status_);
+        inject_next_retry_ = GetTickCount64() + inject::retry_delay_ms(inject_attempts_);
+        last_target_poll_ = 0;
+        inject_phase_.store(3);
+        return;
+    }
+    attach_status_ = "inject failed: " + err;
     push("error", attach_status_);
-    return false;
+    inject_attempts_ = 0;
+}
+
+void App::pump_inject_worker() {
+    const int phase = inject_phase_.load();
+    if (phase == 2) {
+        finish_inject_worker();
+    } else if (phase == 3 && GetTickCount64() >= inject_next_retry_) {
+        inject_phase_.store(0);
+        attach_roblox();
+    }
 }
 
 bool App::attach_sandbox() {
@@ -6532,7 +6600,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.79.0";
+        diag_snapshot_.version = "0.88.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

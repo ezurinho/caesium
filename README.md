@@ -73,6 +73,12 @@ The 0.20.0 line adds a Luau formatter (reindent blocks and multiline brackets, t
 - **Amber `update required` chip** in the top bar when the build is below the minimum (tooltip = the gate reason), and the updates panel now prints the reason line itself.
 - 348 renders at six sizes, new `-updategate` capture; `test-ui` 136/136, `test-common` 50/50, ctest 5/5; version 0.80.0 everywhere.
 
+## What 0.80.0 changes
+
+- **Blank-window fix.** The guarded-inject fallback could hold the UI thread for seconds, white-washing the window; inject now runs on a worker thread the frame pumps, pipe waits are 500 ms quick tries backed by the 45 s pending-core machinery, and retries re-arm off-thread.
+- **Hijack budget.** At most 8 hijacked calls per inject (each one suspends a game thread — storms are what get games crashed), 3 s hijack poll, clear 'budget spent' error instead of a game crash.
+- Version bumped to 0.80.0 everywhere.
+
 ## What 0.79.0 changes
 
 - **Hyperion thread-hijack fallback (inject fix).** The manual-map path died on real Roblox clients with `manual map: DllMain failed (exit code 0xC000071C)` — Hyperion kills remote threads that start in private memory. Every remote call (imports, TLS callbacks, DllMain) now retries the same call on a hijacked main-module thread: full register/flags/xmm0-5 preservation, call, result + done flag stored, jump back to the parked RIP. Stub page re-armed executable per call; thread picked by suspended-RIP inside the main module, ntdll waiters skipped.

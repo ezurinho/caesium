@@ -79,6 +79,7 @@ struct Session {
 
 class App {
 public:
+    ~App();
     bool initialize(HWND window, std::string& error);
     void shutdown();
     void frame();
@@ -554,6 +555,9 @@ private:
     bool home_only_targets() const;
     void connect_pipe(uint32_t pid, int timeout_ms = 15000, bool quiet = false);
     void retry_pending_core();
+    // 0.80.0: the blocking inject runs on a worker; the frame pumps results.
+    void pump_inject_worker();
+    void finish_inject_worker();
     void draw_settings_modal();
     void draw_degraded_banner();
     void cycle_accent_preset();
@@ -770,6 +774,16 @@ private:
     // open its pipe. The UI keeps trying in the background for 45 s instead
     // of failing once and leaving RUN dead.
     uint32_t pending_core_pid_ = 0;
+    // 0.80.0: background inject state. 0 idle, 1 running, 2 result ready,
+    // 3 waiting to retry. Everything the worker touches is captured by value;
+    // the error string goes through console_mutex_.
+    std::thread inject_worker_;
+    std::atomic<int> inject_phase_{0};
+    std::atomic<bool> inject_worker_ok_{false};
+    uint32_t inject_worker_pid_ = 0;
+    int inject_attempts_ = 0;
+    unsigned long long inject_next_retry_ = 0;
+    std::string inject_worker_error_;
     ULONGLONG pending_core_at_ = 0;
     ULONGLONG pending_core_last_try_ = 0;
     std::string pending_core_error_;
