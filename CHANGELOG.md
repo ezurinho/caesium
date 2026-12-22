@@ -44,6 +44,12 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.91.0 - 2026-12-21
+
+- **Close other tabs.** The tab context menu gains `close other tabs`: every non-pinned tab except the clicked one closes through the regular close path (reopen snapshots and the recently closed stack stay consistent), the kept tab becomes active, and a `closed 3 tabs` toast names the count — the toast skips a single closure (`close_other_indices` in `src/ui/close_others.hpp`; pinned tabs are never victims).
+- **Close-guard summary.** The close-confirmation dialog gains a second line naming what is at stake — `1 of 5 tabs has unsaved edits` — muted under the prompt, drawn only when there is something to lose (`close_guard_session_summary` in `src/ui/close_guard.hpp`).
+- Version bumped to 0.91.0 everywhere; 5 new tests (test-ui 157/157), ctest 5/5, 366 renders regenerated.
+
 ## 0.90.0 - 2026-12-21
 
 - **Idle auto-save.** The active tab saves itself after the edit goes quiet for the autosave interval (default ON, persisted as the `auto_save` setting in the snapshot, profile export/restore and the settings modal checkbox next to autosave). Scratch tabs never save; a tab with no path is skipped; the `autosaved <name>` toast fires only when the write actually cleared the dirty flag (`auto_save_should_fire` / `auto_save_label` in `src/ui/auto_save.hpp`).
