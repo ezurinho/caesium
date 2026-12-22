@@ -330,6 +330,7 @@ public:
     }
     void preview_settings_search() {
         settings_open_ = true;
+        simple_mode_ = false;
         clear_session_banner();
         fx::degraded_banner_dismiss(degraded_banner_);
         degraded_banner_.message.clear();

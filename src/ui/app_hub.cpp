@@ -561,6 +561,7 @@ void App::draw_hub_modal() {
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
             hub_fetch(hub_query_, hub_query_.empty());
         }
+        draw_focus_ring(theme, ImGui::IsItemActive());
         query_has_focus = ImGui::IsItemFocused();
         ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##hub-search", "search", 78.0f, 30.0f, 1, false, reduce_motion_)) {
@@ -580,6 +581,7 @@ void App::draw_hub_modal() {
         // Row 2: filter field and game picker.
         ImGui::SetNextItemWidth(avail - 150.0f);
         ImGui::InputTextWithHint("##hub-filter", "filter list (title, game, source)", &hub_filter_);
+        draw_focus_ring(theme, ImGui::IsItemActive());
         ImGui::SameLine(0.0f, 6.0f);
         const std::vector<std::string> game_choices = fx::hub_game_choices(hub_entries_);
         if (hub_game_index_ > static_cast<int>(game_choices.size()) - 1) hub_game_index_ = 0;
@@ -630,6 +632,7 @@ void App::draw_hub_modal() {
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
             hub_fetch(hub_query_, hub_query_.empty());
         }
+        draw_focus_ring(theme, ImGui::IsItemActive());
         query_has_focus = ImGui::IsItemFocused();
         ImGui::Dummy(ImVec2(avail, 2.0f));
         row_x = 0.0f;
@@ -649,6 +652,7 @@ void App::draw_hub_modal() {
         ImGui::Dummy(ImVec2(avail, 2.0f));
         ImGui::SetNextItemWidth(avail);
         ImGui::InputTextWithHint("##hub-filter", "filter list (title, game, source)", &hub_filter_);
+        draw_focus_ring(theme, ImGui::IsItemActive());
         ImGui::Dummy(ImVec2(avail, 2.0f));
         const std::vector<std::string> game_choices = fx::hub_game_choices(hub_entries_);
         if (hub_game_index_ > static_cast<int>(game_choices.size()) - 1) hub_game_index_ = 0;

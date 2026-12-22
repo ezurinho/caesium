@@ -151,6 +151,7 @@ void App::draw_find_bar() {
     const bool submitted =
         ImGui::InputTextWithHint("##find-input", "find in file", &find_buffer_,
                                  ImGuiInputTextFlags_EnterReturnsTrue);
+    draw_focus_ring(theme, ImGui::IsItemActive());
     if (ImGui::IsItemEdited()) refresh_count();
     if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         find_open_ = false;
@@ -187,6 +188,7 @@ void App::draw_find_bar() {
     const bool replace_submitted =
         ImGui::InputTextWithHint("##replace-input", "replace with", &replace_buffer_,
                                  ImGuiInputTextFlags_EnterReturnsTrue);
+    draw_focus_ring(theme, ImGui::IsItemActive());
     if (replace_submitted) replace_one();
     ImGui::SameLine(0.0f, 6.0f);
     if (ui_button(theme, "##find-replace", "replace", 64.0f, 28.0f, 0, false, reduce_motion_)) replace_one();
@@ -729,6 +731,7 @@ void App::draw_goto() {
         const bool submitted = ImGui::InputTextWithHint(
             "##goto-input", "go to line · enter jumps · esc closes", &goto_query_,
             ImGuiInputTextFlags_EnterReturnsTrue);
+        draw_focus_ring(theme, ImGui::IsItemActive());
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) goto_open_ = false;
         if (submitted && goto_open_) {
             const int idx = tabs_.active_index();
@@ -827,6 +830,7 @@ void App::draw_tab_search() {
     ImGui::SetNextItemWidth(avail - 56.0f);
     const bool edited = ImGui::InputTextWithHint("##tab-search-input", "type a word to find in every open tab",
                                                  &tab_search_query_);
+    draw_focus_ring(theme, ImGui::IsItemActive());
     if (edited) refresh_tab_search();
     ImGui::SameLine(0.0f, 6.0f);
     if (ui_button(theme, "##tab-search-case", "Aa", 46.0f, 28.0f, tab_search_match_case_ ? 4 : 0, false, reduce_motion_)) {
@@ -1616,8 +1620,10 @@ void App::draw_complete() {
             ImGui::SetKeyboardFocusHere();
             complete_focus_ = false;
         }
-        if (ImGui::InputTextWithHint("##complete-query", "filter · enter inserts · esc closes",
-                                     &complete_query_)) {
+        const bool complete_edited = ImGui::InputTextWithHint(
+            "##complete-query", "filter · enter inserts · esc closes", &complete_query_);
+        draw_focus_ring(theme, ImGui::IsItemActive());
+        if (complete_edited) {
             complete::Query query;
             query.trigger = complete_trigger_;
             query.receiver = complete_receiver_;

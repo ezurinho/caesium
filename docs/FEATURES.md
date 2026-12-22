@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.106.0 - UI polish: depth, hierarchy and clearer states
+
+- Top bar: the target picker is a rounded field with a status dot (green with a breathing ring when a loaded game is found, amber on the home screen, faint when nothing is running) and the same 32 px height as its buttons. The live session pill gets a breathing ring; the brand mark gets a soft accent glow; the version pill, mode switch thumb and update chip get top highlights.
+- Sidebar: a vertical surface gradient, a hairline rule after every section label, rounded icon tiles on workspace script rows, rounded icon containers on the tool tiles (accent tinted when the toggle is on), and a soft accent glow behind the active tab row. The tab list stops above the pinned tool grid and the `Workspace` section is skipped when there is no room, so a long tab list never draws over the tools.
+- Tab strip and console: the active tab gets a soft accent wash under a 3 px rounded bar; inactive tabs get a hover border; the run button gets a top highlight. The console header gets a sheen and a hairline, the log well gets an inner shadow, warning and error rows get a tinted background and a 2 px left bar, and the empty state is a rounded tile with a terminal or filter glyph.
+- Status bar, dialogs and inputs: a breathing ring on the live dot, accent borders on the backup-now, version and color-swatch chips, a 2 px accent top line on every dialog and palette, a border and glow bar on the selected palette row, and one accent focus ring around every focused text field.
+- Welcome panel and toasts: a faint dot grid, a soft rounded card with a top highlight, an accent glow behind the brand mark and a short accent line under the tagline; toasts get a 1 px top highlight.
+- Simple and advanced modes: the header switch (`simple | advanced`) is visible at every width and saves the choice in `settings.json`. Simple keeps the basic workspace (no sidebar, no rgb chip, no rgb cycle toggle, basic settings rows only); advanced shows every panel, fine setting and debug tool (focus mode, window and overlay opacity, Environment, Diagnostics, Activity, Presets, History, Stats, settings export/import, full shortcut table). The settings search hides advanced rows in simple mode and the section headers follow.
+- Tests: test-common 55/55, test-portable 50/50, test-ui 167/167, test-core-e2e 1/1, test-inject 34/34, test-update 3/3, ctest 6/6; 390 hidden renders at six sizes including `-settings-advanced`, 0 failures.
+
 ## 0.105.0 - Editor helpers: quick fix, breadcrumbs, color swatches
 
 - Quick fix: `fix deprecated calls` in the palette (Ctrl+P and Ctrl+K) and the editor context menu rewrites bare `wait(`, `spawn(` and `delay(` calls to `task.wait(`, `task.spawn(` and `task.delay(`. The linter and the fix share one finder, so the count matches the findings; `return wait(1)` and `print(wait(1))` are now flagged too, and backtick interpolated strings are skipped. The fix lands in the edit history and can be repeated.

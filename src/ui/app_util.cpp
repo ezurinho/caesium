@@ -98,6 +98,14 @@ ImVec4 color_of(const Theme& theme, ThemeField field, float alpha) {
 
 ImU32 with_alpha(ImU32 value, float alpha) { return ImGui::GetColorU32(v4(value, alpha)); }
 
+void draw_focus_ring(const Theme& theme, bool active) {
+    if (!active) return;
+    const ImVec2 lo = ImGui::GetItemRectMin();
+    const ImVec2 hi = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(ImVec2(lo.x - 1.0f, lo.y - 1.0f), ImVec2(hi.x + 1.0f, hi.y + 1.0f),
+                                        with_alpha(theme.color(ThemeField::Accent), 0.85f), 9.0f, 0, 1.5f);
+}
+
 ImU32 level_color(const Theme& theme, const std::string& level) {
     if (level == "error") return theme.color(ThemeField::Danger);
     if (level == "warn") return theme.color(ThemeField::Warning);

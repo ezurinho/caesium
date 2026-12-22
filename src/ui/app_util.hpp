@@ -25,6 +25,8 @@ std::wstring current_executable();
 ImVec4 v4(ImU32 value, float alpha = 1.0f);
 ImVec4 color_of(const Theme& theme, ThemeField field, float alpha = 1.0f);
 ImU32 with_alpha(ImU32 value, float alpha);
+// Accent ring around the last ImGui item while it owns keyboard focus.
+void draw_focus_ring(const Theme& theme, bool active);
 ImU32 level_color(const Theme& theme, const std::string& level);
 const char* phase_label(UpdateSnapshot::Phase phase);
 ImU32 phase_color(const Theme& theme, UpdateSnapshot::Phase phase);
