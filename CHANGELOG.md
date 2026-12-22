@@ -44,6 +44,11 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.93.0 - 2026-12-21
+
+- **Inject fix: never manual-map the network stack into a game.** The crash in the field report was the resolver failing to see `winhttp.dll` in the target (the PSAPI module-list merge only ran when the Toolhelp + PEB snapshot returned fewer than 8 entries — under Hyperion both come back partial), falling through to mapping `firewallapi.dll` from System32 into the game, whose DllMain took Roblox down with exit 0xc0000005. The PSAPI list now merges unconditionally, so a module the game itself loaded (winhttp is) resolves against the real copy and nothing is mapped. A network-stack module that is genuinely absent (`winhttp`, `wininet`, `firewallapi`, `webio`, `urlmon`, `fwpuclnt`, ...) is never mapped — its import gets the fail-closed stub, the feature that needed it fails at runtime (an HttpGet returns empty with an error) and the game lives.
+- Version bumped to 0.93.0 everywhere; test-inject 27/27, test-ui 161/161, test-core-e2e 1/1, build clean at /W4 /permissive-.
+
 ## 0.92.0 - 2026-12-21
 
 - **Crash recovery snapshots.** Every dirty tab with content writes itself to a `recovery-<name>.lua` file in the Caesium temp directory at most every 10 s (`recovery_file_name` / `recovery_should_snapshot` in `src/ui/recovery.hpp`; a tab already ending in `.lua` never gets a double extension). Saving a tab deletes its recovery file; starting the app after a crash toasts `N unsaved tabs recovered` once; the palette gains `open last recovery file` and `clear recovery files` (`recovery files cleared`) — nothing opens explorer.

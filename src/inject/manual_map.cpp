@@ -399,6 +399,22 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
     return true;
 }
 
+// 1.93: modules whose DllMain touches the network stack or COM. Mapping
+// these into a guarded target kills it (firewallapi.dll's DllMain took a
+// Roblox process down with exit 0xc0000005 mid-inject). A copy loaded by the
+// game itself is fine; a manual copy never is.
+bool is_network_stack_module(const std::string& module_lower) {
+    static const char* const kNames[] = {
+        "winhttp.dll", "wininet.dll", "firewallapi.dll", "webio.dll",
+        "urlmon.dll", "fwpuclnt.dll", "ondemandconnroutehelper.dll",
+        "rasapi32.dll", "winrnr.dll", "pnrpnsp.dll", "napinsp.dll",
+    };
+    for (const char* name : kNames) {
+        if (module_lower == name) return true;
+    }
+    return false;
+}
+
 struct ImportContext {
     HANDLE process = nullptr;
     uint32_t pid = 0;
@@ -636,7 +652,14 @@ void list_remote_modules(HANDLE process, uint32_t pid, std::vector<std::pair<std
             }
         }
     }
-    if (out.size() < 8) {
+    {
+        // 1.93: merged unconditionally. Under Hyperion the Toolhelp snapshot
+        // and the PEB walk return partial lists, and the old out.size() < 8
+        // guard skipped the one enumeration that still works — winhttp.dll is
+        // loaded in Roblox, the resolver could not see it, and fell through to
+        // manual-mapping the network stack into the game, whose DllMain
+        // (firewallapi) crashed the process. Late-loaded modules (winhttp
+        // loads on first HTTP use) are missed by a one-shot snapshot too.
         HMODULE modules[1024] = {};
         DWORD needed = 0;
         if (EnumProcessModulesEx(process, modules, sizeof(modules), &needed, LIST_MODULES_ALL)) {
@@ -1259,11 +1282,6 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
     // fails (winhttp.dll refuses with 0xC000071C when mapped into a target
     // that does not have it loaded), the import gets a fail-closed stub (a
     // no-op for release calls) instead of aborting the whole inject.
-    if (!is_map_candidate(module)) {
-        ctx->error = "cannot resolve " + module + "!" + name +
-                     " (the module is not loaded in the target and cannot be mapped from System32)";
-        return 0;
-    }
     if (!local) local = local_module(*ctx, module);
     if (!local) {
         ctx->error = "cannot resolve " + module + "!" + name +
@@ -1271,10 +1289,17 @@ uint64_t resolve_in_target(void* raw, const std::string& raw_module, const std::
         return 0;
     }
     ctx->map_error.clear();
-    const uint64_t mapped = map_missing_module(*ctx, module, 0);
+    // 1.93: a network-stack module that is not loaded in the target is never
+    // mapped — its DllMain crashes guarded processes (firewallapi.dll's DllMain
+    // took a Roblox process down with exit 0xc0000005). The fail-closed stub
+    // below makes the feature that needed it fail at runtime (an HttpGet
+    // returns empty with an error) while the game lives.
+    const bool no_map = !is_map_candidate(module) || is_network_stack_module(module);
+    const uint64_t mapped = no_map ? 0 : map_missing_module(*ctx, module, 0);
     if (mapped == 0) {
-        const std::string why =
-            ctx->map_error.empty() ? std::string("unknown reason") : ctx->map_error;
+        const std::string why = no_map
+            ? std::string("(the module is not loaded in the target and cannot be mapped from System32)")
+            : (ctx->map_error.empty() ? std::string("unknown reason") : ctx->map_error);
         const int stub_kind = by_ordinal ? 2 : generic_stub_kind(name);
         const uint64_t stub = write_import_stub(*ctx, module, name, stub_kind);
         if (stub != 0) {
