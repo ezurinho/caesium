@@ -470,6 +470,14 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_stats();
             draw(3);
             if (!capture(L"-stats")) ++failures;
+            // Color swatches: Color3 literals of the active tab with hex and line.
+            app.preview_colors();
+            draw(3);
+            if (!capture(L"-colors")) ++failures;
+            // Breadcrumbs: the block chain above the cursor, clickable to jump.
+            app.preview_crumbs();
+            draw(3);
+            if (!capture(L"-crumbs")) ++failures;
             // Encoding and BOM modal: detected encoding, BOM, endings and actions.
             app.preview_encoding();
             draw(3);

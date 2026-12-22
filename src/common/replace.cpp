@@ -89,13 +89,17 @@ Preview preview(const std::string& text, const std::string& needle,
     size_t position = 0;
     size_t last_line = 0;
     bool has_line = false;
+    // The line counter walks forward with the matches instead of rescanning
+    // the text from byte 0 for every hit, so a big file with many matches
+    // stays linear.
+    size_t line = 1;
+    size_t counted_to = 0;
     while (position < haystack.size()) {
         const size_t found = haystack.find(target, position);
         if (found == std::string::npos) break;
         ++out.count;
-        size_t line = 1;
-        for (size_t i = 0; i < found; ++i) {
-            if (text[i] == '\n') ++line;
+        for (; counted_to < found; ++counted_to) {
+            if (text[counted_to] == '\n') ++line;
         }
         if (!has_line || line != last_line) {
             ++out.lines;

@@ -1,8 +1,10 @@
 #include "harness.hpp"
 
 #include "common/bookmarks.hpp"
+#include "common/breadcrumb.hpp"
 #include "common/caseops.hpp"
 #include "common/color.hpp"
+#include "common/colors.hpp"
 #include "common/complete.hpp"
 #include "common/roblox_api.hpp"
 #include "common/docstats.hpp"
@@ -1379,3 +1381,165 @@ TEST(completion_uses_roblox_api_and_type_hints) {
     CHECK(closed.text == "local p = game:GetService(\"Players\")");
     CHECK(closed.cursor == closed.text.size());
 }
+
+TEST(breadcrumb_path_follows_nested_blocks) {
+    using namespace cae::breadcrumb;
+    const std::string src =
+        "local function farm()\n"          // 1
+        "  if ready then\n"                // 2
+        "    for i = 1, 10 do\n"           // 3
+        "      print(i)\n"                 // 4
+        "    end\n"                        // 5
+        "  end\n"                          // 6
+        "end\n";                           // 7
+    const auto inner = path(src, src.find("print(i)"));
+    CHECK(inner.size() == 3);
+    CHECK(inner[0].line == 1 && inner[0].text == "local function farm()");
+    CHECK(inner[1].line == 2 && inner[1].text == "if ready then");
+    CHECK(inner[2].line == 3 && inner[2].text == "for i = 1, 10 do");
+    // On the opener line the block is already part of the path.
+    const auto opener = path(src, src.find("if ready"));
+    CHECK(opener.size() == 2 && opener[1].line == 2);
+    // On the closing `end` line the block has closed.
+    const auto closer = path(src, src.find("  end\n  end"));
+    CHECK(closer.size() == 2 && closer[1].line == 2);
+    // Outside every block the path is empty.
+    CHECK(path("local a = 1\nprint(a)\n", 5).empty());
+    CHECK(path("", 0).empty());
+    CHECK(join(inner) == "local function farm() > if ready then > for i = 1, 10 do");
+}
+
+TEST(breadcrumb_skips_strings_comments_and_expressions) {
+    using namespace cae::breadcrumb;
+    const std::string src =
+        "-- if fake then\n"                // 1 comment
+        "local s = \"function fake()\"\n"  // 2 string
+        "local long = [[\n"                // 3 long string opens
+        "  while fake do\n"                // 4 inside long string
+        "]]\n"                             // 5 long string closes
+        "local pick = if a then b else c\n"// 6 if expression, not a block
+        "repeat\n"                         // 7
+        "  do\n"                           // 8 standalone do
+        "    print(pick)\n"                // 9
+        "  until done\n"                   // 10 closes do? until closes repeat
+        "until ready\n";                   // 11
+    const auto at_print = path(src, src.find("print(pick)"));
+    CHECK(at_print.size() == 2);
+    CHECK(at_print[0].line == 7 && at_print[0].text == "repeat");
+    CHECK(at_print[1].line == 8 && at_print[1].text == "do");
+    const auto at_expr = path(src, src.find("local pick"));
+    CHECK(at_expr.empty());
+    // One-line blocks open and close on the same line.
+    const std::string one_line = "if a then print(1) end\nprint(2)\n";
+    CHECK(path(one_line, one_line.find("print(2)")).empty());
+    // else and elseif keep the same if block.
+    const std::string branches = "if a then\n  x()\nelseif b then\n  y()\nelse\n  z()\nend\n";
+    const auto in_else = path(branches, branches.find("z()"));
+    CHECK(in_else.size() == 1 && in_else[0].line == 1);
+    // A multi-line for still owns its `do` on the next line.
+    const std::string split = "for i = 1, 3\n do\n  print(i)\n end\n";
+    const auto in_split = path(split, split.find("print(i)"));
+    CHECK(in_split.size() == 1 && in_split[0].line == 1);
+}
+
+TEST(breadcrumb_join_caps_long_chains) {
+    using namespace cae::breadcrumb;
+    std::vector<Crumb> crumbs;
+    crumbs.push_back({1, "function very_long_function_name()"});
+    crumbs.push_back({2, "if first_condition then"});
+    crumbs.push_back({3, "for index = 1, 10 do"});
+    const std::string joined = join(crumbs, 40);
+    CHECK(joined.size() <= 40);
+    CHECK(joined.rfind("...", 0) == 0);
+    CHECK(joined.find("for index = 1, 10 do") != std::string::npos);
+    CHECK(join({}).empty());
+}
+
+TEST(colors_scan_finds_color3_literals) {
+    using namespace cae::colors;
+    const std::string src =
+        "local red = Color3.fromRGB(255, 64, 64)\n"
+        "local teal = Color3.fromHex(\"#3BE8C8\")\n"
+        "local short = Color3.fromHex('fa0')\n"
+        "local sky = Color3.fromHSV(0.55, 0.6, 1)\n"
+        "local dark = Color3.new(0.1, 0.1, 0.14)\n"
+        "local clamped = Color3.fromRGB(300, -5, 127.6)\n";
+    const auto hits = scan(src);
+    CHECK(hits.size() == 6);
+    if (hits.size() == 6) {
+        CHECK(hits[0].line == 1 && hits[0].column == 12 && hits[0].hex == "#FF4040");
+        CHECK(hits[0].r == 255 && hits[0].g == 64 && hits[0].b == 64);
+        CHECK(hits[0].text == "Color3.fromRGB(255, 64, 64)");
+        CHECK(hits[0].length == static_cast<int>(hits[0].text.size()));
+        CHECK(hits[1].line == 2 && hits[1].hex == "#3BE8C8");
+        CHECK(hits[2].line == 3 && hits[2].hex == "#FFAA00");
+        CHECK(hits[3].line == 4 && hits[3].hex == "#66D1FF");
+        CHECK(hits[4].line == 5 && hits[4].hex == "#1A1A24");
+        CHECK(hits[5].line == 6 && hits[5].hex == "#FF0080");
+    }
+    // Pure hues and the hue wrap.
+    const auto hsv = scan("Color3.fromHSV(0, 1, 1) Color3.fromHSV(1/3, 1, 1) Color3.fromHSV(2/3, 1, 1)");
+    CHECK(hsv.size() == 1);  // the 1/3 expressions are not literals
+    CHECK(hsv[0].hex == "#FF0000");
+    const auto green = scan("Color3.fromHSV(0.333333, 1, 1)");
+    CHECK(green.size() == 1 && green[0].hex == "#00FF00");
+    const auto blue = scan("Color3.fromHSV(0.666667, 1, 1)");
+    CHECK(blue.size() == 1 && blue[0].hex == "#0000FF");
+    const auto wrap = scan("Color3.fromHSV(1, 1, 1)");
+    CHECK(wrap.size() == 1 && wrap[0].hex == "#FF0000");
+    const auto white = scan("Color3.new(1, 1, 1)");
+    CHECK(white.size() == 1 && white[0].hex == "#FFFFFF");
+    CHECK(hex_of(0, 0, 0) == "#000000");
+}
+
+TEST(colors_scan_skips_comments_strings_and_code_args) {
+    using namespace cae::colors;
+    const std::string src =
+        "-- Color3.fromRGB(1, 2, 3)\n"
+        "--[[ Color3.new(1, 0, 0) ]]\n"
+        "local s = \"Color3.fromRGB(4, 5, 6)\"\n"
+        "local t = [[\nColor3.fromRGB(7, 8, 9)\n]]\n"
+        "local r, g, b = 1, 2, 3\n"
+        "local dynamic = Color3.fromRGB(r, g, b)\n"
+        "local bad = Color3.fromHex(\"zzzzzz\")\n"
+        "local ok = Color3.fromRGB(10, 20, 30)\n";
+    const auto hits = scan(src);
+    CHECK(hits.size() == 1);
+    if (!hits.empty()) {
+        CHECK(hits[0].line == 10 && hits[0].hex == "#0A141E");
+    }
+    CHECK(scan("", 10).empty());
+    CHECK(scan("Color3.fromRGB(1, 2, 3) Color3.fromRGB(4, 5, 6)", 1).size() == 1);
+}
+
+TEST(replace_preview_stays_linear_on_big_files) {
+    std::string text;
+    text.reserve(20000 * 12);
+    for (int i = 0; i < 20000; ++i) text += "print a\n";
+    const auto preview = replace::preview(text, "print", "warn", true, 3);
+    CHECK(preview.count == 20000);
+    CHECK(preview.lines == 20000);
+    CHECK(preview.rows.size() == 3);
+    CHECK(preview.rows[0].line == 1 && preview.rows[2].line == 3);
+    // Line numbers still follow the matches across uneven lines.
+    const std::string uneven = "a\n\nb a\nc\na a\n";
+    const auto mixed = replace::preview(uneven, "a", "x", true, 10);
+    CHECK(mixed.count == 4 && mixed.lines == 3);
+    CHECK(mixed.rows.size() == 4);
+    CHECK(mixed.rows[0].line == 1 && mixed.rows[1].line == 3 && mixed.rows[2].line == 5 &&
+          mixed.rows[3].line == 5);
+}
+
+TEST(sticky_header_detects_repeat_and_do) {
+    using namespace cae::sticky;
+    const std::string src = "repeat\n  local x = 1\n  print(x)\nuntil done\n";
+    const Header h = header_above(src, src.find("print(x)"));
+    CHECK(h.line == 1 && h.text == "repeat");
+    const std::string block = "do\n  local y = 2\n  print(y)\nend\n";
+    const Header d = header_above(block, block.find("print(y)"));
+    CHECK(d.line == 1 && d.text == "do");
+    // A word that only starts with "do" is not a block opener.
+    const std::string not_do = "double = 1\nprint(double)\n";
+    CHECK(header_above(not_do, not_do.find("print")).text.empty());
+}
+

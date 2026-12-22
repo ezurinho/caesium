@@ -22,6 +22,18 @@ inline bool is_function_open(const std::string& line) {
     while (b < line.size() && (line[b] == ' ' || line[b] == '\t')) ++b;
     const std::string s = line.substr(b);
     auto starts = [&s](const char* kw) { return s.rfind(kw, 0) == 0; };
+    auto starts_word = [&s](const char* kw) {
+        size_t i = 0;
+        while (kw[i] != '\0') {
+            if (i >= s.size() || s[i] != kw[i]) return false;
+            ++i;
+        }
+        if (i >= s.size()) return true;
+        const char next = s[i];
+        const bool ident = (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') ||
+                           (next >= '0' && next <= '9') || next == '_';
+        return !ident;
+    };
     auto has_block_end = [&s](size_t from) {
         const size_t e = s.find(")", from);
         const size_t t = s.find("then", from);
@@ -34,6 +46,8 @@ inline bool is_function_open(const std::string& line) {
     if (starts("for ") && s.find(" do", 4) != std::string::npos) return true;
     if (starts("while ") && s.find(" do", 6) != std::string::npos) return true;
     if (starts("if ") && s.find(" then", 3) != std::string::npos) return true;
+    if (starts_word("repeat")) return true;
+    if (starts_word("do")) return true;
     return false;
 }
 

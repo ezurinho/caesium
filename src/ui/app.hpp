@@ -3,7 +3,9 @@
 #include "common/autoexec.hpp"
 #include "common/bookmarks.hpp"
 #include "common/brackets.hpp"
+#include "common/breadcrumb.hpp"
 #include "common/caseops.hpp"
+#include "common/colors.hpp"
 #include "common/complete.hpp"
 #include "common/docstats.hpp"
 #include "common/encoding.hpp"
@@ -388,6 +390,8 @@ public:
     void preview_line_tools();
     void preview_caseops();
     void preview_stats();
+    void preview_colors();
+    void preview_crumbs();
     void preview_encoding();
     void preview_format();
     void preview_replace_preview();
@@ -438,6 +442,7 @@ public:
         presets_open_ = false;
         history_open_ = false;
         stats_open_ = false;
+        colors_open_ = false;
         goto_open_ = false;
         complete_open_ = false;
         find_open_ = false;
@@ -1097,6 +1102,9 @@ private:
     void caseops_current(caseops::Mode mode);
     void open_stats();
     void draw_stats_modal();
+    void fix_deprecated_current();
+    void open_colors();
+    void draw_colors_modal();
     void save_history_file();
     void record_transform(const std::string& op, const std::string& label,
                           const std::string& param, size_t bytes_before, double ms);
@@ -1149,6 +1157,14 @@ private:
     bool stats_open_ = false;
     docstats::Stats stats_;
     std::string stats_status_;
+
+    // Color3 literals of the active tab: swatches, hex and line numbers.
+    bool colors_open_ = false;
+    std::vector<colors::Hit> colors_hits_;
+    std::string colors_status_;
+
+    // Block headers above the cursor, drawn as a clickable bar over the editor.
+    std::vector<breadcrumb::Crumb> breadcrumbs_;
 
     // Encoding and BOM inspection/conversion (UTF-8 BOM, UTF-16 decode).
     bool encoding_open_ = false;

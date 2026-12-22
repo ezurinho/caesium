@@ -32,4 +32,17 @@ LintResult lint_luau(std::string_view source);
 // "line 3: wait() is deprecated; use task.wait()" for one finding.
 std::string lint_message(const LintFinding& finding);
 
+// Outcome of the quick fix: the rewritten script and how many calls changed.
+struct FixResult {
+    bool changed = false;
+    int count = 0;
+    std::string text;
+};
+
+// Rewrites every deprecated bare global call the linter reports:
+// wait( -> task.wait(, spawn( -> task.spawn(, delay( -> task.delay(.
+// Comments, strings, members and definitions stay untouched. The count
+// matches lint_luau(...).deprecated.
+FixResult fix_deprecated(std::string_view source);
+
 } // namespace cae

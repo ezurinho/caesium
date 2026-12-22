@@ -23,6 +23,7 @@
 #include "ui/zoom_badge.hpp"
 
 #include "common/color.hpp"
+#include "common/colors.hpp"
 #include "common/encoding.hpp"
 #include "common/runqueue.hpp"
 #include "common/version.hpp"
@@ -2058,6 +2059,38 @@ void App::draw_status_bar() {
             if (!encoding_badge.empty()) {
                 x += 6.0f;
                 put(encoding_badge, theme.color(ThemeField::Accent));
+            }
+            // Color3 swatch chip: when the cursor line holds a Color3 literal,
+            // a small swatch and its hex ride the bar; a click copies the hex.
+            const std::vector<colors::Hit> line_colors = colors::scan(editor.GetCurrentLineText(), 1);
+            if (!line_colors.empty()) {
+                const colors::Hit& hit = line_colors.front();
+                const std::string hex = hit.hex;
+                const float chip_w = 16.0f + 6.0f + text_w(hex) + 8.0f;
+                x += 8.0f;
+                const ImVec2 chip_pos(org.x + x, org.y + 4.0f);
+                ImGui::PushID("##status-color");
+                ImGui::SetCursorScreenPos(chip_pos);
+                if (ImGui::InvisibleButton("##color-chip", ImVec2(chip_w, 22.0f))) {
+                    ImGui::SetClipboardText(hex.c_str());
+                    toast("copied " + hex, fx::ToastKind::Success);
+                }
+                const bool chip_hover = ImGui::IsItemHovered();
+                if (chip_hover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                draw->AddRectFilled(chip_pos, ImVec2(chip_pos.x + chip_w, chip_pos.y + 22.0f),
+                                    mix(fade(theme.color(ThemeField::Accent), 0.08f),
+                                        fade(theme.color(ThemeField::Accent), 0.22f),
+                                        chip_hover ? 1.0f : 0.0f), 8.0f);
+                const ImVec2 sw(chip_pos.x + 7.0f, chip_pos.y + 5.0f);
+                draw->AddRectFilled(sw, ImVec2(sw.x + 12.0f, sw.y + 12.0f),
+                                    IM_COL32(hit.r, hit.g, hit.b, 255), 3.0f);
+                draw->AddRect(sw, ImVec2(sw.x + 12.0f, sw.y + 12.0f),
+                              fade(theme.color(ThemeField::BorderStrong), 0.9f), 3.0f);
+                draw->AddText(ImVec2(sw.x + 18.0f, chip_pos.y + 3.0f), theme.color(ThemeField::Text),
+                              hex.c_str());
+                if (chip_hover) ImGui::SetTooltip("click to copy %s", hex.c_str());
+                ImGui::PopID();
+                x += chip_w;
             }
             const EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
             const size_t marks = cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines()).size();

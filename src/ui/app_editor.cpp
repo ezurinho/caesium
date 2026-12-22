@@ -958,6 +958,7 @@ void App::preview_caseops() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     goto_open_ = false;
     complete_open_ = false;
     find_open_ = false;
@@ -982,6 +983,7 @@ void App::open_encoding() {
     encoding_info_ = encoding::detect(text);
     encoding_open_ = true;
     stats_open_ = false;
+    colors_open_ = false;
     presets_open_ = false;
     history_open_ = false;
     palette_is_open_ = false;
@@ -1095,6 +1097,7 @@ void App::open_format_preview() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     encoding_open_ = false;
     replace_preview_open_ = false;
     queue_history_open_ = false;
@@ -1192,6 +1195,143 @@ bool App::apply_format_on_save(EditorTab* tab) {
     return true;
 }
 
+void App::fix_deprecated_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_deprecated(text);
+    if (!result.changed) {
+        toast("no deprecated calls");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "fixed " + std::to_string(result.count) +
+                                (result.count == 1 ? " deprecated call" : " deprecated calls");
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_deprecated", "fix deprecated calls", {}, before, now_ms() - t0);
+}
+
+void App::open_colors() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    colors_hits_ = colors::scan(editor_at(index).GetText());
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    tab_search_open_ = false;
+    goto_open_ = false;
+    colors_open_ = true;
+    const EditorTab* tab = tabs_.active();
+    const std::string name = tab ? tab->name : std::string("untitled");
+    if (colors_hits_.empty()) {
+        colors_status_ = name + " · no Color3 literals";
+    } else {
+        colors_status_ = name + " · " + std::to_string(colors_hits_.size()) +
+                         (colors_hits_.size() == 1 ? " color" : " colors");
+    }
+}
+
+void App::draw_colors_modal() {
+    if (!colors_open_) return;
+    const Theme& theme = active_theme_;
+    const ModalSpec spec{"##colors", "Colors in file", colors_status_.c_str(), 580.0f, 460.0f,
+                         &colors_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 42.0f);
+    int jump_line = -1;
+    std::string copy_hex;
+    ImGui::BeginChild("##colors-list", ImVec2(avail, list_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    if (colors_hits_.empty()) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 90.0f), row_w, "no Color3 literals",
+                 "use Color3.fromRGB, Color3.new, Color3.fromHSV or Color3.fromHex");
+    }
+    for (size_t i = 0; i < colors_hits_.size(); ++i) {
+        const colors::Hit& hit = colors_hits_[i];
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+        const float row_h = 46.0f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                          with_alpha(theme.color(ThemeField::SurfaceRaised), 0.55f), 10.0f);
+        dl->AddRect(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                    with_alpha(theme.color(ThemeField::Border), 0.8f), 10.0f);
+        const ImVec2 sw(row_pos.x + 12.0f, row_pos.y + 11.0f);
+        dl->AddRectFilled(sw, ImVec2(sw.x + 24.0f, sw.y + 24.0f),
+                          IM_COL32(hit.r, hit.g, hit.b, 255), 6.0f);
+        dl->AddRect(sw, ImVec2(sw.x + 24.0f, sw.y + 24.0f),
+                    with_alpha(theme.color(ThemeField::BorderStrong), 0.9f), 6.0f);
+        dl->AddText(ImVec2(row_pos.x + 46.0f, row_pos.y + 6.0f), theme.color(ThemeField::Text),
+                    hit.hex.c_str());
+        const std::string where =
+            "line " + std::to_string(hit.line) + " · col " + std::to_string(hit.column + 1);
+        dl->AddText(ImVec2(row_pos.x + 46.0f, row_pos.y + 24.0f), theme.color(ThemeField::TextFaint),
+                    where.c_str());
+        const float copy_w = 58.0f;
+        const float text_x = row_pos.x + 46.0f +
+                             std::max(ImGui::CalcTextSize(hit.hex.c_str()).x,
+                                      ImGui::CalcTextSize(where.c_str()).x) +
+                             14.0f;
+        const float text_max = row_pos.x + row_w - copy_w - 16.0f - text_x;
+        if (text_max > 40.0f) {
+            const std::string literal = ellipsize_text(hit.text, text_max, false);
+            dl->AddText(ImVec2(text_x, row_pos.y + 14.0f), theme.color(ThemeField::TextDim),
+                        literal.c_str());
+        }
+        ImGui::SetCursorScreenPos(ImVec2(row_pos.x + row_w - copy_w - 10.0f, row_pos.y + 9.0f));
+        if (ui_button(theme, "##copy-hex", "copy", copy_w, 28.0f, 0, false, reduce_motion_)) {
+            copy_hex = hit.hex;
+        }
+        ImGui::SetCursorScreenPos(row_pos);
+        ImGui::InvisibleButton("##color-row", ImVec2(row_w - copy_w - 14.0f, row_h));
+        if (ImGui::IsItemClicked()) jump_line = hit.line;
+        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::SetCursorScreenPos(ImVec2(row_pos.x, row_pos.y + row_h + 6.0f));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    modal_footer_hint(theme, "Esc closes · click a row to jump · copy puts the hex on the clipboard");
+    end_modal();
+    if (!copy_hex.empty()) {
+        ImGui::SetClipboardText(copy_hex.c_str());
+        toast("copied " + copy_hex, fx::ToastKind::Success);
+    }
+    if (jump_line > 0) {
+        colors_open_ = false;
+        const int active = tabs_.active_index();
+        if (active >= 0 && active < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(active);
+            const int target =
+                std::clamp(jump_line - 1, 0, std::max(0, editor.GetTotalLines() - 1));
+            editor.SetCursorPosition(TextEditor::Coordinates(target, 0));
+            ImGui::SetWindowFocus("##text");
+        }
+    }
+}
+
 void App::draw_format_modal() {
     if (!format_preview_open_) return;
     const Theme& theme = active_theme_;
@@ -1278,6 +1418,7 @@ void App::preview_format() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     encoding_open_ = false;
     replace_preview_open_ = false;
     queue_history_open_ = false;

@@ -2362,6 +2362,45 @@ void App::draw_editor() {
         const bool show_welcome =
             welcome_tab && design::welcome_visible(true, !welcome_tab->path.empty(),
                                                    !normalize_text(before_text).empty(), welcome_tab->dirty);
+        // Breadcrumbs: the block headers that hold the cursor, clickable to
+        // jump back to the opener line. Drawn above the editor; the sticky
+        // header below shifts down by the bar height.
+        breadcrumbs_ = breadcrumb::path(before_text, before_offset);
+        float crumb_h = 0.0f;
+        if (!breadcrumbs_.empty()) {
+            crumb_h = 24.0f;
+            int jump_crumb = -1;
+            const float max_x = ImGui::GetWindowWidth() - 16.0f;
+            float cx = 10.0f;
+            for (size_t c = 0; c < breadcrumbs_.size(); ++c) {
+                const std::string label = ellipsize_text(breadcrumbs_[c].text, 190.0f, true);
+                const float bw = ImGui::CalcTextSize(label.c_str()).x + 14.0f;
+                const float sep_w = c > 0 ? ImGui::CalcTextSize(">").x + 8.0f : 0.0f;
+                if (cx + sep_w + bw > max_x) break;
+                if (c > 0) {
+                    ImGui::SetCursorPos(ImVec2(cx + 4.0f, 5.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+                    ImGui::TextUnformatted(">");
+                    ImGui::PopStyleColor();
+                    cx += sep_w;
+                }
+                ImGui::SetCursorPos(ImVec2(cx, 2.0f));
+                ImGui::PushID(static_cast<int>(c));
+                if (ui_button(theme, "##crumb", label.c_str(), bw, 22.0f, 2, false, reduce_motion_)) {
+                    jump_crumb = static_cast<int>(c);
+                }
+                ImGui::PopID();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("line %d", breadcrumbs_[c].line);
+                cx += bw;
+            }
+            if (jump_crumb >= 0) {
+                const int target = std::clamp(breadcrumbs_[static_cast<size_t>(jump_crumb)].line - 1, 0,
+                                              std::max(0, editor.GetTotalLines() - 1));
+                editor.SetCursorPosition(TextEditor::Coordinates(target, 0));
+                ImGui::SetWindowFocus("##text");
+            }
+            ImGui::SetCursorPos(ImVec2(0.0f, crumb_h));
+        }
         if (show_welcome) ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
         editor.Render("##text");
@@ -2382,11 +2421,11 @@ void App::draw_editor() {
             if (cursor_line - sticky_header_.line >= 6) {
                 const float row_h = static_cast<float>(font_size_) * scale + 2.0f;
                 const float pad_x = 12.0f;
-                ImGui::SetCursorPos(ImVec2(pad_x, 1.0f));
+                ImGui::SetCursorPos(ImVec2(pad_x, crumb_h + 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Text, color_of(active_theme_, ThemeField::TextFaint));
-                ImGui::PushClipRect(ImVec2(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y),
+                ImGui::PushClipRect(ImVec2(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y + crumb_h),
                                     ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(),
-                                           ImGui::GetWindowPos().y + row_h), true);
+                                           ImGui::GetWindowPos().y + crumb_h + row_h), true);
                 ImGui::Text("%d %s", sticky_header_.line, sticky_header_.text.c_str());
                 ImGui::PopClipRect();
                 ImGui::PopStyleColor();
@@ -2516,6 +2555,8 @@ void App::draw_editor() {
             ImGui::Separator();
             if (ImGui::MenuItem("format luau", "Shift+Alt+F")) format_current(true);
             if (ImGui::MenuItem("format preview...")) open_format_preview();
+            if (ImGui::MenuItem("fix deprecated calls")) fix_deprecated_current();
+            if (ImGui::MenuItem("colors in file...")) open_colors();
             ImGui::Separator();
             if (ImGui::MenuItem("sort lines a-z")) sort_lines_current(false);
             if (ImGui::MenuItem("sort lines z-a")) sort_lines_current(true);
@@ -3188,6 +3229,7 @@ bool App::repeat_transform(const cae::txn::Entry& entry) {
     else if (entry.op == "enc_add_bom") encoding_current(encoding::Action::AddBom);
     else if (entry.op == "enc_utf16_utf8") encoding_current(encoding::Action::DecodeUtf16);
     else if (entry.op == "format") format_current(false);
+    else if (entry.op == "fix_deprecated") fix_deprecated_current();
     else return false;
     return true;
 }
@@ -3297,6 +3339,56 @@ void App::draw_stats_modal() {
     end_modal();
 }
 
+
+void App::preview_colors() {
+    presets_open_ = false;
+    history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(
+        "-- demo.lua: color swatches\n"
+        "local red = Color3.fromRGB(255, 64, 64)\n"
+        "local teal = Color3.fromHex(\"#3BE8C8\")\n"
+        "local sky = Color3.fromHSV(0.55, 0.6, 1)\n"
+        "local dark = Color3.new(0.1, 0.1, 0.14)\n"
+        "part.Color = red\n");
+    sync_active_tab();
+    open_colors();
+    toasts_.clear();
+}
+
+void App::preview_crumbs() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(
+        "local function farm(place)\n"
+        "    for _, item in ipairs(place:GetChildren()) do\n"
+        "        if item:IsA(\"Part\") then\n"
+        "            item.Color = Color3.fromRGB(255, 64, 64)\n"
+        "        end\n"
+        "    end\n"
+        "end\n");
+    editor.SetCursorPosition(TextEditor::Coordinates(3, 12));
+    sync_active_tab();
+    toasts_.clear();
+}
 
 void App::preview_stats() {
     presets_open_ = false;
@@ -3471,6 +3563,7 @@ void App::open_replace_preview() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     goto_open_ = false;
     complete_open_ = false;
     palette_is_open_ = false;
@@ -3574,6 +3667,7 @@ void App::open_queue_history() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     goto_open_ = false;
     complete_open_ = false;
     palette_is_open_ = false;
@@ -3665,6 +3759,7 @@ void App::preview_replace_preview() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     encoding_open_ = false;
     queue_history_open_ = false;
     goto_open_ = false;
@@ -3690,6 +3785,7 @@ void App::preview_queue_history() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     encoding_open_ = false;
     replace_preview_open_ = false;
     goto_open_ = false;
@@ -3931,6 +4027,7 @@ void App::preview_wc_popover() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     goto_open_ = false;
     complete_open_ = false;
     find_open_ = false;
@@ -3949,6 +4046,7 @@ void App::preview_encoding() {
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
+    colors_open_ = false;
     goto_open_ = false;
     complete_open_ = false;
     find_open_ = false;
@@ -4240,9 +4338,9 @@ void App::frame() {
     const bool any_modal = updates_open_ || env_open_ || diag_open_ || log_open_ || hub_open_ ||
                            explorer_open_ || problems_open_ || rename_open_ || palette_is_open_ ||
                            command_open_ || complete_open_ || goto_open_ || tab_search_open_ ||
-                           presets_open_ || history_open_ || stats_open_ || encoding_open_ ||
-                           format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
-                           shortcuts_open_ || tips_open_;
+                           presets_open_ || history_open_ || stats_open_ || colors_open_ ||
+                           encoding_open_ || format_preview_open_ || replace_preview_open_ ||
+                           queue_history_open_ || shortcuts_open_ || tips_open_;
     if (any_modal) {
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -4277,6 +4375,7 @@ void App::frame() {
     draw_presets_modal();
     draw_history_modal();
     draw_stats_modal();
+    draw_colors_modal();
     draw_encoding_modal();
     draw_format_modal();
     draw_replace_preview_modal();
