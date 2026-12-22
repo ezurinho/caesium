@@ -9,6 +9,7 @@
 #include "common/editops.hpp"
 #include "common/frame.hpp"
 #include "common/linediff.hpp"
+#include "common/sticky.hpp"
 #include "ui/updates.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
@@ -197,6 +198,24 @@ TEST(staged_digest_apply_time_check) {
     CHECK(!staged_digest_ok(std::string(64, 'a'), "abc"));                // short
 }
 
+TEST(sticky_header_above) {
+    using namespace cae::sticky;
+    const std::string src = "local a = 1\n"
+                            "local function farm()\n"
+                            "  local b = 2\n"
+                            "  if b then\n"
+                            "    print(b)\n"
+                            "  end\n"
+                            "end\n";
+    const size_t cursor = src.find("print(b)");
+    const Header h = header_above(src, cursor);
+    CHECK(h.line == 4 && h.text == "if b then");  // the innermost opener wins
+    const Header top = header_above(src, 0);
+    CHECK(top.line == 0 && top.text.empty());     // nothing above line 1
+    const Header from_two = header_above(src, src.find("local b = 2"));
+    CHECK(from_two.line == 2 && from_two.text == "local function farm()");
+    CHECK(header_above("", 0).text.empty());
+}
 TEST(linediff_compare_bounded_and_correct) {
     using namespace cae::linediff;
     Summary s;

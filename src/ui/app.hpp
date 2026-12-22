@@ -21,6 +21,7 @@
 #include "inject/inject.hpp"
 #include "ui/action_log.hpp"
 #include "common/linediff.hpp"
+#include "common/sticky.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/palette_recents.hpp"
 #include "ui/toast_copy.hpp"
@@ -161,6 +162,11 @@ public:
     // --render: duplicate the active tab — the clone lands right after the
     // original, named " (copy)", with the success toast.
     void compare_tabs();
+    // 0.99.0: the block header above the cursor (VS Code sticky scroll, one
+    // line), drawn over the editor's top edge when the cursor is deep in a
+    // function.
+    sticky::Header sticky_header_;
+    void refresh_sticky_header();
     void draw_tab_diff_modal();
     // --render: the tab-diff panel over a two-tab session.
     void preview_tab_diff() {

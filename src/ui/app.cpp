@@ -3027,6 +3027,9 @@ void App::draw_editor() {
         const std::string before_text = editor.GetText();
         const size_t before_offset =
             offset_for_coordinates(before_text, editor.GetCursorPosition());
+        // 0.99.0: keep the sticky header current; drawn after the editor so
+        // it overlaps the top line when the cursor is deep in a block.
+        sticky_header_ = sticky::header_above(before_text, before_offset);
         if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
         editor.Render("##text");
         if (mono) ImGui::PopFont();
@@ -3035,6 +3038,26 @@ void App::draw_editor() {
         editor_focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
             apply_typing_helpers(editor, before_text, before_offset);
+        }
+        // 0.99.0: sticky header over the editor's first line, only when the
+        // cursor sits at least 6 lines below the header (near the top it
+        // would just duplicate what is already visible).
+        if (!sticky_header_.text.empty() && sticky_header_.line > 0) {
+            const int cursor_line = 1 + static_cast<int>(std::count(before_text.begin(),
+                before_text.begin() + static_cast<std::ptrdiff_t>(std::min(before_offset, before_text.size())), '\n'));
+            if (cursor_line - sticky_header_.line >= 6) {
+                const float row_h = static_cast<float>(font_size_) * scale + 2.0f;
+                const float pad_x = 12.0f;
+                ImGui::SetCursorPos(ImVec2(pad_x, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, color_of(active_theme_, ThemeField::TextFaint));
+                ImGui::PushClipRect(ImVec2(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y),
+                                    ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(),
+                                           ImGui::GetWindowPos().y + row_h), true);
+                ImGui::Text("%d %s", sticky_header_.line, sticky_header_.text.c_str());
+                ImGui::PopClipRect();
+                ImGui::PopStyleColor();
+                ImGui::SetCursorPos(ImVec2(0, 0));
+            }
         }
         const bool over_editor = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
         if (over_editor && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -6886,7 +6909,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.98.0";
+        diag_snapshot_.version = "0.99.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
