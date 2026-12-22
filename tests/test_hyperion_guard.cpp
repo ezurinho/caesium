@@ -153,21 +153,40 @@ TEST(hyperion_memory_scan_and_guard_check) {
     CHECK(before.regions > 0);
     CHECK(before.private_exec >= 1);
     CHECK(before.images >= 1);
-    CHECK(image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page)));
+    CHECK(image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page), 0x1000));
+
+    // Every page of the image is checked. A later page marked NO_ACCESS must
+    // fail the check even when the first page is still readable.
+    void* two_pages = VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    CHECK(two_pages != nullptr);
+    if (two_pages) {
+        CHECK(image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(two_pages),
+                                   0x2000));
+        DWORD old_second = 0;
+        CHECK(VirtualProtect(static_cast<uint8_t*>(two_pages) + 0x1000, 0x1000, PAGE_NOACCESS,
+                             &old_second) != 0);
+        uint32_t second_protect = 0;
+        CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(two_pages),
+                                    0x2000, &second_protect));
+        CHECK((second_protect & 0xffu) == kProtNoAccess);
+        VirtualFree(two_pages, 0, MEM_RELEASE);
+    }
 
     // Turn it into the Hyperion wipe state: the guard check must refuse it.
     DWORD old = 0;
     CHECK(VirtualProtect(page, 0x1000, PAGE_NOACCESS, &old) != 0);
     uint32_t protect = 0;
-    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page), &protect));
+    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page), 0x1000,
+                                &protect));
     CHECK((protect & 0xffu) == kProtNoAccess);
     const ScanSummary after = scan_process_memory(GetCurrentProcessId());
     CHECK(after.no_access >= 1);
 
     // A freed page and address 0 are never readable.
     VirtualFree(page, 0, MEM_RELEASE);
-    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page)));
-    CHECK(!image_still_readable(GetCurrentProcessId(), 0));
+    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page), 0x1000));
+    CHECK(!image_still_readable(GetCurrentProcessId(), 0, 0x1000));
+    CHECK(!image_still_readable(GetCurrentProcessId(), reinterpret_cast<uint64_t>(page), 0));
 
     // Suspending watchers in a process with no anti-tamper module is a no-op.
     SuspendedThreads none = suspend_watcher_threads(GetCurrentProcessId());

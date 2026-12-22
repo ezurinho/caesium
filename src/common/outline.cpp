@@ -42,6 +42,27 @@ size_t skip_spaces(const std::string& text, size_t pos) {
     return pos;
 }
 
+// Long bracket level at `at` (`[[` is 0, `[=[` is 1, ...). Returns -1
+// when `at` is not a long bracket.
+int long_bracket_level(const std::string& line, size_t at) {
+    if (at >= line.size() || line[at] != '[') return -1;
+    size_t i = at + 1;
+    int level = 0;
+    while (i < line.size() && line[i] == '=') {
+        ++level;
+        ++i;
+    }
+    if (i < line.size() && line[i] == '[') return level;
+    return -1;
+}
+
+// True when the close (`]`, level `=` signs, `]`) is on this line at or
+// after `from`.
+bool has_long_close(const std::string& line, size_t from, int level) {
+    const std::string closer = "]" + std::string(static_cast<size_t>(level), '=') + "]";
+    return line.find(closer, from) != std::string::npos;
+}
+
 // True when what follows the parsed name is the parameter list (or, for the
 // `= function` forms, a space followed by '('). A path followed by anything
 // else — `function = 3`, `foo = function_call()` — is not a definition.
@@ -69,6 +90,7 @@ std::vector<Symbol> scan(const std::string& text, size_t max_symbols) {
     int line_number = 0;
     size_t start = 0;
     bool in_long_comment = false;
+    int long_level = 0;
     while (start <= text.size()) {
         size_t end = text.find('\n', start);
         if (end == std::string::npos) end = text.size();
@@ -80,18 +102,16 @@ std::vector<Symbol> scan(const std::string& text, size_t max_symbols) {
 
         const size_t indent = skip_spaces(line, 0);
         if (in_long_comment) {
-            if (line.find("]]", indent) != std::string::npos) in_long_comment = false;
+            if (has_long_close(line, indent, long_level)) in_long_comment = false;
             continue;
         }
         if (starts_with(line, indent, "--[")) {
             // --[[ or --[==[ opens a long comment; a -- line comment does not.
-            const size_t bracket = line.find('[', indent + 2);
-            if (bracket != std::string::npos) {
-                bool all_equals = bracket + 1 < line.size();
-                for (size_t i = indent + 3; i < bracket; ++i) {
-                    if (line[i] != '=') all_equals = false;
-                }
-                in_long_comment = all_equals && line.find("]]", bracket) == std::string::npos;
+            const int level = long_bracket_level(line, indent + 2);
+            if (level >= 0) {
+                const size_t body = indent + 4 + static_cast<size_t>(level);
+                in_long_comment = !has_long_close(line, body, level);
+                long_level = level;
                 continue;
             }
         }

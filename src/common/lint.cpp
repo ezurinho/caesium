@@ -39,17 +39,21 @@ std::string strip_comments_and_strings(std::string_view source) {
         const bool comment = c == '-' && i + 1 < n && out[i + 1] == '-';
         const bool long_open = c == '[' && i + 1 < n && (out[i + 1] == '[' || out[i + 1] == '=');
         if (comment && long_open == false) {
-            // Check for a long comment `--[=[` after the dashes.
+            // Check for a long comment `--[=[` after the dashes: `[`, then
+            // `=` signs, then `[`. The close has the same number of `=` signs.
             size_t eq = 0;
             size_t p = i + 2;
-            while (p < n && out[p] == '=') { ++eq; ++p; }
             if (p < n && out[p] == '[') {
-                const size_t start = i;
-                i = p + 1;
-                while (i < n && !long_bracket_at(out, i, eq, ']')) ++i;
-                i = i < n ? i + eq + 2 : n;
-                blank(out, start, i);
-                continue;
+                ++p;
+                while (p < n && out[p] == '=') { ++eq; ++p; }
+                if (p < n && out[p] == '[') {
+                    const size_t start = i;
+                    i = p + 1;
+                    while (i < n && !long_bracket_at(out, i, eq, ']')) ++i;
+                    i = i < n ? i + eq + 2 : n;
+                    blank(out, start, i);
+                    continue;
+                }
             }
             const size_t start = i;
             while (i < n && out[i] != '\n') ++i;

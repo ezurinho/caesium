@@ -64,7 +64,7 @@ std::string sanitize_name(const std::string& input) {
         }
         const bool allowed = std::isalnum(ch) || ch == '-' || ch == '_';
         if (!allowed) continue;
-        if (pending_space && out.size() < kMaxNameLength) out.push_back(' ');
+        if (pending_space && out.size() + 1 < kMaxNameLength) out.push_back(' ');
         pending_space = false;
         if (out.size() >= kMaxNameLength) break;
         out.push_back(static_cast<char>(std::tolower(ch)));

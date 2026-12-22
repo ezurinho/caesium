@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -335,8 +336,51 @@ constexpr uint64_t kHijackMaxWaitMs = 60000;
 constexpr DWORD kHijackPollMs = 40;
 constexpr DWORD kHijackFastPollMs = 10;
 
+// The hijacked thread is still inside a call after the wait window.
+// Keep the watcher threads paused until the stub's done flag is set or the
+// thread exits. Then resume them. If we resume early, the guard can
+// re-protect the stub page under the returning thread. The process and
+// thread handles are duplicated because manual_inject closes its own
+// handles on the way out.
+void watch_in_flight_call(HANDLE process, HANDLE thread, SuspendedThreads watchers,
+                          uintptr_t data_done) {
+    HANDLE process_copy = nullptr;
+    HANDLE thread_copy = nullptr;
+    const bool duplicated =
+        DuplicateHandle(GetCurrentProcess(), process, GetCurrentProcess(), &process_copy, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS) &&
+        DuplicateHandle(GetCurrentProcess(), thread, GetCurrentProcess(), &thread_copy, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS);
+    CloseHandle(thread);
+    if (!duplicated) {
+        if (process_copy) CloseHandle(process_copy);
+        if (thread_copy) CloseHandle(thread_copy);
+        resume_watcher_threads(watchers);
+        return;
+    }
+    std::thread([process_copy, thread_copy, watchers = std::move(watchers), data_done]() mutable {
+        const uint64_t deadline = GetTickCount64() + 120000;
+        while (GetTickCount64() < deadline) {
+            if (WaitForSingleObject(thread_copy, 0) == WAIT_OBJECT_0) break;
+            DWORD done = 0;
+            SIZE_T got = 0;
+            if (ReadProcessMemory(process_copy, reinterpret_cast<void*>(data_done), &done,
+                                  sizeof(done), &got) &&
+                got == sizeof(done) && done == 1) {
+                break;
+            }
+            Sleep(20);
+        }
+        resume_watcher_threads(watchers);
+        CloseHandle(thread_copy);
+        CloseHandle(process_copy);
+    }).detach();
+}
+
 bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
-                   uint64_t b, uint64_t c, uint64_t* result, std::string& error) {
+                   uint64_t b, uint64_t c, uint64_t* result, std::string& error,
+                   bool* call_in_flight = nullptr) {
+    if (call_in_flight) *call_in_flight = false;
     if (g_hijack_budget.fetch_sub(1) <= 0) {
         error = "hijack: budget spent (too many guarded calls for one inject)";
         return false;
@@ -407,10 +451,19 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
                 if (te.th32OwnerProcessID != pid) continue;
                 ++threads_seen;
                 Handle thread(OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
-                                             THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                             THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION |
+                                             SYNCHRONIZE,
                                          FALSE, te.th32ThreadID));
                 if (!thread.valid()) continue;
-                if (SuspendThread(thread.get()) == static_cast<DWORD>(-1)) continue;
+                const DWORD previous_suspend = SuspendThread(thread.get());
+                if (previous_suspend == static_cast<DWORD>(-1)) continue;
+                if (previous_suspend > 0) {
+                    // Already suspended by someone else. Our single
+                    // ResumeThread would leave it suspended, so the stub would
+                    // never run. Undo our extra suspend and skip this thread.
+                    ResumeThread(thread.get());
+                    continue;
+                }
                 CONTEXT ctx{};
                 ctx.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
                 if (!GetThreadContext(thread.get(), &ctx)) {
@@ -486,15 +539,30 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         Sleep(10);
     }
     if (done != 1) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        const SIZE_T probe = VirtualQueryEx(process, stub_memory, &mbi, sizeof(mbi));
-        std::string why = "hijack: the call never finished (6 s)";
-        if (probe == sizeof(mbi) && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
-            why += "; the guard re-protected the stub page mid-call";
+        // One last read: the flag can be set between the last poll and here.
+        if (!(ReadProcessMemory(process, reinterpret_cast<void*>(data_done), &done,
+                                sizeof(done), &got) &&
+              got == sizeof(done) && done == 1)) {
+            // The hijacked thread may still be inside the call (a slow DllMain
+            // or LoadLibrary). Say so clearly: the caller must not free the
+            // image or map the core again while this thread can still return
+            // into the stub.
+            if (WaitForSingleObject(chosen.get(), 0) != WAIT_OBJECT_0) {
+                if (call_in_flight) *call_in_flight = true;
+                error = "hijack: the call is still running on the hijacked thread after 6 s";
+                watch_in_flight_call(process, chosen.release(), std::move(watchers), data_done);
+                return false;
+            }
+            MEMORY_BASIC_INFORMATION mbi{};
+            const SIZE_T probe = VirtualQueryEx(process, stub_memory, &mbi, sizeof(mbi));
+            std::string why = "hijack: the call never finished (6 s)";
+            if (probe == sizeof(mbi) && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                why += "; the guard re-protected the stub page mid-call";
+            }
+            error = why;
+            resume_watcher_threads(watchers);
+            return false;
         }
-        error = why;
-        resume_watcher_threads(watchers);
-        return false;
     }
     uint64_t value = 0;
     if (!ReadProcessMemory(process, reinterpret_cast<void*>(data_result), &value,
@@ -510,7 +578,9 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
 }
 
 bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uint64_t b,
-                 uint64_t c, uint64_t* result, DWORD* exit_code, std::string& error) {
+                 uint64_t c, uint64_t* result, DWORD* exit_code, std::string& error,
+                 bool* call_in_flight = nullptr) {
+    if (call_in_flight) *call_in_flight = false;
     // 0.88.0: on a protected client (RobloxPlayerBeta.exe) Hyperion terminates
     // every remote thread that starts in private memory with 0xC000071C
     // (STATUS_INVALID_THREAD), so trying CreateRemoteThread first only adds
@@ -538,7 +608,10 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
         } else {
             const DWORD wait = WaitForSingleObject(thread.get(), 20000);
             if (wait != WAIT_OBJECT_0) {
-                error = wait == WAIT_TIMEOUT ? "remote call timed out after 20 s"
+                // The remote thread can still be running the call inside the
+                // mapped image. The caller must not free the image under it.
+                if (call_in_flight) *call_in_flight = true;
+                error = wait == WAIT_TIMEOUT ? "remote call is still running after 20 s"
                                              : step_error("WaitForSingleObject");
                 return false;
             }
@@ -568,7 +641,7 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
     // A hijacked game thread (0.88.0: polls up to 5 s for a RIP parked in a
     // Roblox/Hyperion module instead of sampling once).
     std::string hijack_error;
-    if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error)) {
+    if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error, call_in_flight)) {
         if (exit_code) *exit_code = 1;
         error.clear();
         return true;
@@ -1167,20 +1240,32 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
                 if (thunk != 0) return thunk;
             }
         }
+        const bool prng_name = !by_ord && (name == "ProcessPrng" || name == "ProcessPrng2");
+        bool force_prng_fallback = false;
+        if (prng_name) {
+            // Test hook: force the fallback below even when bcryptprimitives
+            // can be mapped. On Windows 11 the CRT does not import ProcessPrng.
+            char value[8] = {};
+            const DWORD n = GetEnvironmentVariableA("CAESIUM_PRNG_FALLBACK", value, sizeof(value));
+            force_prng_fallback = n > 0 && value[0] == '1';
+        }
         std::string saved_map_error = ctx->map_error;
         ctx->map_error.clear();
-        uint64_t address = remote_export(*ctx, mod, name, by_ord, ord, self->depth + 1);
-        if (address != 0) {
-            ctx->map_error = saved_map_error;
-            return address;
-        }
-        // remote_export already maps a missing owner module; try one explicit
-        // map for the requested module too (forwarder chain).
-        if (self->depth + 2 <= kRealMapDepth && map_missing_module(*ctx, mod, self->depth + 2) != 0) {
-            address = remote_export(*ctx, mod, name, by_ord, ord, self->depth + 3);
+        uint64_t address = 0;
+        if (!force_prng_fallback) {
+            address = remote_export(*ctx, mod, name, by_ord, ord, self->depth + 1);
             if (address != 0) {
                 ctx->map_error = saved_map_error;
                 return address;
+            }
+            // remote_export already maps a missing owner module. Try one
+            // explicit map for the requested module too (forwarder chain).
+            if (self->depth + 2 <= kRealMapDepth && map_missing_module(*ctx, mod, self->depth + 2) != 0) {
+                address = remote_export(*ctx, mod, name, by_ord, ord, self->depth + 3);
+                if (address != 0) {
+                    ctx->map_error = saved_map_error;
+                    return address;
+                }
             }
         }
         // The real export was not found in a loaded module and mapping a
@@ -1202,16 +1287,6 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
             if (!why.empty()) ctx->map_error = why;
             return 0;
         }
-        const int stub_kind = generic_stub_kind(name);
-        const uint64_t child_stub = write_import_stub(*ctx, mod, name, stub_kind);
-        if (child_stub != 0) {
-            note_trace(*ctx, mod + "!stub",
-                       mod + "!" + name + " -> " + (stub_kind == 1 ? "no-op" : "fail closed") +
-                           " stub (not resolvable in the target" + (why.empty() ? "" : ": " + why) + ")");
-            return child_stub;
-        }
-        if (!why.empty()) ctx->map_error = why;
-        return 0;
         // ProcessPrng is the OS random source VCRUNTIME/MSVCP call for
         // security cookies and std::thread state. A fail-closed stub there
         // stops the core's worker thread before it opens its pipe (seen on
@@ -1219,7 +1294,7 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
         // (RtlGenRandom) in the target's advapi32 instead:
         // BOOL ProcessPrng(BYTE*, SIZE_T) and BOOLEAN SystemFunction036(PVOID, ULONG)
         // share the first two arguments and both return success as non-zero.
-        if (!by_ord && (name == "ProcessPrng" || name == "ProcessPrng2")) {
+        if (prng_name) {
             std::string saved = ctx->map_error;
             const uint64_t prng = remote_export(*ctx, "advapi32.dll", "SystemFunction036", false, 0,
                                                 self->depth + 1);
@@ -1230,7 +1305,16 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
                 return prng;
             }
         }
-        return write_import_stub(*ctx, mod, name, generic_stub_kind(name));
+        const int stub_kind = generic_stub_kind(name);
+        const uint64_t child_stub = write_import_stub(*ctx, mod, name, stub_kind);
+        if (child_stub != 0) {
+            note_trace(*ctx, mod + "!stub",
+                       mod + "!" + name + " -> " + (stub_kind == 1 ? "no-op" : "fail closed") +
+                           " stub (not resolvable in the target" + (why.empty() ? "" : ": " + why) + ")");
+            return child_stub;
+        }
+        if (!why.empty()) ctx->map_error = why;
+        return 0;
     };
     std::string saved_map_error = ctx.map_error;
     if (!pe::resolve_imports(image, imports, resolver, &child, error)) {
@@ -1827,10 +1911,13 @@ bool manual_map_forced() {
 }
 
 bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error,
-                   uint64_t* mapped_base_out) {
+                   uint64_t* mapped_base_out, uint64_t* mapped_size_out,
+                   bool* call_in_flight) {
     error.clear();
     g_hijack_budget.store(64);  // one budget per inject, not per process
     if (mapped_base_out) *mapped_base_out = 0;
+    if (mapped_size_out) *mapped_size_out = 0;
+    if (call_in_flight) *call_in_flight = false;
     if (pid == 0 || pid == GetCurrentProcessId()) {
         error = "refusing to inject into pid 0 or the workspace itself";
         return false;
@@ -1976,8 +2063,16 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
 
     for (const uint32_t cb_rva : tls) {
         DWORD exit_code = 0;
+        bool in_flight = false;
         if (!remote_call(process.get(), stub, mapped_base + cb_rva, mapped_base, 1, 0, nullptr,
-                         &exit_code, error)) {
+                         &exit_code, error, &in_flight)) {
+            if (in_flight) {
+                // The call can still return into the mapped image and the
+                // stub. Freeing either would crash the target. Leak them on
+                // purpose and let the caller stop the strategy chain.
+                if (call_in_flight) *call_in_flight = true;
+                return false;
+            }
             cleanup();
             return false;
         }
@@ -1989,8 +2084,13 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         return false;
     }
     DWORD dll_main_result = 0;
+    bool in_flight = false;
     if (!remote_call(process.get(), stub, mapped_base + info.entry_rva, mapped_base, 1, 0,
-                     nullptr, &dll_main_result, error)) {
+                     nullptr, &dll_main_result, error, &in_flight)) {
+        if (in_flight) {
+            if (call_in_flight) *call_in_flight = true;
+            return false;
+        }
         cleanup();
         return false;
     }
@@ -2005,6 +2105,7 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
     // The stub/thunk page stays allocated in the target on purpose: mapped
     // system DLLs keep pointers to no-op helpers and self-module thunks there.
     if (mapped_base_out) *mapped_base_out = mapped_base;
+    if (mapped_size_out) *mapped_size_out = static_cast<uint64_t>(info.size_of_image);
     return true;
 }
 

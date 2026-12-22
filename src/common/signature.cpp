@@ -84,11 +84,12 @@ std::optional<size_t> find(const uint8_t* data, size_t size, const Pattern& patt
     for (size_t position = start; position + width <= size; ++position) {
         const size_t candidate = position + anchor;
         const uint8_t* cursor = data + candidate;
-        const uint8_t* end = data + position + width;
+        const uint8_t* end = data + size;
         const uint8_t* found = cursor;
         while (found < end && *found != first) ++found;
         if (found == end) break;
         position = static_cast<size_t>(found - data) - anchor;
+        if (position + width > size) break;
 
         bool matched = true;
         for (size_t i = 0; i < width; ++i) {

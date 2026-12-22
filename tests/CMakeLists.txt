@@ -32,7 +32,25 @@ if(TARGET caesium-inject)
     add_library(inject-seh-payload SHARED inject_seh_payload.cpp)
     set_property(TARGET inject-seh-payload PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set_target_properties(inject-seh-payload PROPERTIES PREFIX "" OUTPUT_NAME "inject-seh-payload")
-    add_dependencies(test-inject caesium-core inject-target-game inject-seh-payload)
+    # Payload that imports ProcessPrng from bcryptprimitives.dll. The
+    # manual-map test forces the advapi32!SystemFunction036 fallback and
+    # checks that DllMain ran. The SDK has no bcryptprimitives.lib, so a
+    # one-export import library is generated from a .def file.
+    set(PRNG_DEF ${CMAKE_CURRENT_BINARY_DIR}/bcryptprimitives.def)
+    set(PRNG_LIB ${CMAKE_CURRENT_BINARY_DIR}/bcryptprimitives.lib)
+    file(WRITE ${PRNG_DEF} "LIBRARY bcryptprimitives.dll\nEXPORTS\n    ProcessPrng\n")
+    add_custom_command(
+        OUTPUT ${PRNG_LIB}
+        COMMAND ${CMAKE_AR} /nologo /machine:x64 /def:${PRNG_DEF} /out:${PRNG_LIB}
+        DEPENDS ${PRNG_DEF}
+        VERBATIM)
+    add_custom_target(prng-import-lib DEPENDS ${PRNG_LIB})
+    add_library(inject-prng-payload SHARED inject_prng_payload.cpp)
+    add_dependencies(inject-prng-payload prng-import-lib)
+    target_link_libraries(inject-prng-payload PRIVATE ${PRNG_LIB})
+    set_property(TARGET inject-prng-payload PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    set_target_properties(inject-prng-payload PROPERTIES PREFIX "" OUTPUT_NAME "inject-prng-payload")
+    add_dependencies(test-inject caesium-core inject-target-game inject-seh-payload inject-prng-payload)
     add_custom_command(TARGET test-inject POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:caesium-core>
@@ -48,6 +66,9 @@ if(TARGET caesium-inject)
             $<TARGET_FILE_DIR:test-inject>
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:inject-seh-payload>
+            $<TARGET_FILE_DIR:test-inject>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:inject-prng-payload>
             $<TARGET_FILE_DIR:test-inject>)
     add_test(NAME inject COMMAND test-inject)
 endif()

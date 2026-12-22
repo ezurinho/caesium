@@ -35,6 +35,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sddl.h>
 #include <thread>
 #include <vector>
 
@@ -226,6 +227,12 @@ TEST(sha256_matches_known_vectors) {
     CHECK(empty && *empty == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     const auto abc = sha256_bytes("abc");
     CHECK(abc && *abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    const std::wstring file = paths::join(paths::temp_directory(), L"caesium-sha-test.bin");
+    std::string error;
+    CHECK(paths::write_text(file, "abc", error));
+    const auto from_file = sha256_file(file);
+    CHECK(from_file && abc && *from_file == *abc);
+    CHECK(!sha256_file(paths::join(paths::temp_directory(), L"caesium-sha-missing.bin")).has_value());
 }
 
 TEST(paths_round_trip_text) {
@@ -272,6 +279,64 @@ TEST(named_pipe_round_trips) {
     if (!pipe::valid(client)) {
         host.join();
         return;
+    }
+    {
+        // The pipe DACL gives the current user and AppContainer clients
+        // access, not Everyone. Any local process could otherwise send
+        // Execute frames.
+        PSECURITY_DESCRIPTOR descriptor = pipe::pipe_descriptor();
+        CHECK(descriptor != nullptr);
+        if (descriptor) {
+            BOOL present = FALSE;
+            PACL dacl = nullptr;
+            BOOL defaulted = FALSE;
+            CHECK(GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) != FALSE);
+            CHECK(present && dacl != nullptr);
+            HANDLE token = nullptr;
+            std::vector<unsigned char> user_buffer;
+            PSID user_sid = nullptr;
+            if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+                DWORD size = 0;
+                GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+                user_buffer.resize(size);
+                if (size > 0 &&
+                    GetTokenInformation(token, TokenUser, user_buffer.data(), size, &size)) {
+                    user_sid = reinterpret_cast<TOKEN_USER*>(user_buffer.data())->User.Sid;
+                }
+                CloseHandle(token);
+            }
+            CHECK(user_sid != nullptr);
+            unsigned char app_buffer[SECURITY_MAX_SID_SIZE] = {};
+            DWORD app_size = sizeof(app_buffer);
+            PSID app_sid = CreateWellKnownSid(WinBuiltinAnyPackageSid, nullptr, app_buffer,
+                                              &app_size)
+                               ? app_buffer
+                               : nullptr;
+            unsigned char world_buffer[SECURITY_MAX_SID_SIZE] = {};
+            DWORD world_size = sizeof(world_buffer);
+            PSID world_sid = CreateWellKnownSid(WinWorldSid, nullptr, world_buffer, &world_size)
+                                 ? world_buffer
+                                 : nullptr;
+            CHECK(app_sid != nullptr && world_sid != nullptr);
+            bool has_user = false;
+            bool has_app = false;
+            bool has_world = false;
+            if (dacl) {
+                for (DWORD i = 0; i < dacl->AceCount; ++i) {
+                    void* raw = nullptr;
+                    if (!GetAce(dacl, i, &raw)) continue;
+                    auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
+                    if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE) continue;
+                    PSID sid = reinterpret_cast<PSID>(&ace->SidStart);
+                    if (user_sid && EqualSid(sid, user_sid)) has_user = true;
+                    if (app_sid && EqualSid(sid, app_sid)) has_app = true;
+                    if (world_sid && EqualSid(sid, world_sid)) has_world = true;
+                }
+            }
+            CHECK(has_user);
+            CHECK(has_app);
+            CHECK(!has_world);
+        }
     }
     CHECK(pipe::write_all(client, proto::encode(proto::MessageType::Ping, "hello")));
 
@@ -360,6 +425,7 @@ TEST(arg_value_reads_a_flag_and_its_value) {
     CHECK(paths::arg_value(L"caesium.exe --profile-extra name", L"--profile").empty());
     CHECK(paths::arg_value(L"caesium.exe --sandbox", L"--profile").empty());
     CHECK(paths::arg_value(L"caesium.exe --profile=alt-2", L"--profile") == L"alt-2");
+    CHECK(paths::arg_value(L"caesium.exe --profile-x --profile alt", L"--profile") == L"alt");
 }
 
 TEST(profile_directory_is_its_own_folder) {
