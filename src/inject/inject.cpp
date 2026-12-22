@@ -753,7 +753,11 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
     // unload retry), then manual map, then manual map with the client's
     // anti-tamper threads paused (the Charon/thorioum race). Every strategy
     // maps the same core; the first one that survives wins.
-    const std::vector<InjectStrategy> chain = inject_strategy_chain(inject_mode_env());
+    // 0.100.0: on RobloxPlayerBeta.exe / RobloxPlayer.exe skip the
+    // LoadLibrary remote thread entirely; Hyperion kills it with 0xC000071C
+    // (STATUS_INVALID_THREAD) before any code runs.
+    const bool protected_target = protected_target_pid(pid);
+    const std::vector<InjectStrategy> chain = inject_strategy_chain(inject_mode_env(), protected_target);
     std::string last_error;
     for (const InjectStrategy strategy : chain) {
         if (strategy == InjectStrategy::LoadLibraryThread) {

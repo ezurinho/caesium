@@ -75,6 +75,14 @@ TEST(hyperion_strategy_chain) {
     CHECK(auto_chain[0] == S::LoadLibraryThread);
     CHECK(auto_chain[1] == S::ManualMapImage);
     CHECK(auto_chain[2] == S::ManualMapPaused);
+    // On a protected target (RobloxPlayerBeta.exe) the doomed LoadLibrary
+    // remote thread is skipped; an explicit mode still runs.
+    const auto guarded = inject_strategy_chain("", true);
+    CHECK(guarded.size() == 2);
+    CHECK(guarded[0] == S::ManualMapImage);
+    CHECK(guarded[1] == S::ManualMapPaused);
+    const auto forced_load = inject_strategy_chain("loadlibrary", true);
+    CHECK(forced_load.size() == 1 && forced_load[0] == S::LoadLibraryThread);
     CHECK(inject_strategy_chain("auto") == auto_chain);
     CHECK(inject_strategy_chain("nonsense") == auto_chain);
     const auto load = inject_strategy_chain("loadlibrary");
@@ -108,16 +116,32 @@ TEST(hijack_thread_policy_accepts_only_game_modules) {
     CHECK(classify_thread_rip(modules, 0x7ff300000100) == ThreadPickKind::Other);
     CHECK(classify_thread_rip(modules, 0x1234) == ThreadPickKind::NotImage);
     CHECK(thread_pick_acceptable(ThreadPickKind::MainExe));
-    CHECK(thread_pick_acceptable(ThreadPickKind::Engine));
+    CHECK(!thread_pick_acceptable(ThreadPickKind::Engine));
     CHECK(!thread_pick_acceptable(ThreadPickKind::System));
     CHECK(!thread_pick_acceptable(ThreadPickKind::Other));
     CHECK(!thread_pick_acceptable(ThreadPickKind::NotImage));
     const std::string line = hijack_no_thread_error(4, 300, 250, 40, 10, 5010);
     CHECK(line.find("after 5010 ms") != std::string::npos);
+    CHECK(line.find("main executable") != std::string::npos);
     CHECK(line.find("300 thread samples") != std::string::npos);
     CHECK(line.find("250 in system/wait modules") != std::string::npos);
     CHECK(line.find("40 in other modules") != std::string::npos);
     CHECK(line.find("10 not in an image") != std::string::npos);
+}
+
+TEST(hijack_wait_budget_reads_the_env_and_clamps) {
+    using namespace cae::inject;
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
+    CHECK(hijack_wait_budget_ms() == 15000);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "nonsense");
+    CHECK(hijack_wait_budget_ms() == 15000);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "250");
+    CHECK(hijack_wait_budget_ms() == 1000);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "20000");
+    CHECK(hijack_wait_budget_ms() == 20000);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "999999");
+    CHECK(hijack_wait_budget_ms() == 60000);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
 }
 
 TEST(hyperion_memory_scan_and_guard_check) {

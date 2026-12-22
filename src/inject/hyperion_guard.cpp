@@ -88,7 +88,7 @@ bool watcher_module_matches(const std::wstring& name_or_path) {
     return lower_w(name_or_path).find(L"hyperion") != std::wstring::npos;
 }
 
-std::vector<InjectStrategy> inject_strategy_chain(const std::string& mode_env) {
+std::vector<InjectStrategy> inject_strategy_chain(const std::string& mode_env, bool protected_target) {
     std::string mode;
     mode.reserve(mode_env.size());
     for (char ch : mode_env) {
@@ -102,6 +102,10 @@ std::vector<InjectStrategy> inject_strategy_chain(const std::string& mode_env) {
         return {InjectStrategy::ManualMapImage, InjectStrategy::ManualMapPaused};
     }
     // auto and anything unknown: the historical order plus the watcher pause.
+    // On a protected target the remote-thread LoadLibrary attempt is doomed
+    // (Hyperion terminates it with 0xC000071C before any code runs), so the
+    // chain starts at manual map instead of spending that failed attempt.
+    if (protected_target) return {InjectStrategy::ManualMapImage, InjectStrategy::ManualMapPaused};
     return {InjectStrategy::LoadLibraryThread, InjectStrategy::ManualMapImage,
             InjectStrategy::ManualMapPaused};
 }

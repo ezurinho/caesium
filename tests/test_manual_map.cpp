@@ -924,6 +924,35 @@ TEST(manual_map_registers_seh_unwind_tables_for_mapped_code) {
     CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
 }
 
+TEST(manual_map_hijack_waits_past_a_delayed_main_module_window) {
+    // The target worker stays in ntdll for 6 s before its first main-module
+    // burst: longer than the old 5 s window. With the 0.100.0 15 s budget
+    // (or CAESIUM_HIJACK_WAIT_MS) the hijack still finds it and maps the
+    // core; the bot-like target is not RobloxPlayerBeta.exe, so the test
+    // forces the hijack-only path with CAESIUM_HIJACK_ONLY=1.
+    SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", "6000");
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "11000");
+    SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", "1");
+    ManualProcess target = launch_target_named(L"inject-target-game.exe");
+    CHECK(target.pid != 0);
+    if (target.pid == 0) {
+        SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
+        SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
+        SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", nullptr);
+        return;
+    }
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, core_file(), error);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
+    SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", nullptr);
+    CHECK(mapped);
+    CHECK(error.empty());
+    if (!mapped) return;
+    DWORD exit_code = 0;
+    CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
+}
+
 TEST(manual_map_hijack_path_polls_for_a_game_thread_without_remote_thread) {
     // inject-target-game.exe runs a worker thread that alternates ntdll Sleep
     // waits with bursts of code in the main module. With CAESIUM_HIJACK_ONLY=1

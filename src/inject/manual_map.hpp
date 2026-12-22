@@ -65,10 +65,20 @@ enum class ThreadPickKind {
 // Classifies a suspended thread's RIP against the target's module ranges.
 ThreadPickKind classify_thread_rip(const std::vector<TargetModuleInfo>& modules, uint64_t rip);
 
-// True for MainExe and Engine: the only kinds the injector hijacks.
+// 0.100.0: only MainExe is safe. Engine covers RobloxPlayerBeta.dll,
+// Hyperion and Byfron, whose threads run the anti-tamper checks; hijacking
+// one of them (or an ntdll wait) crashes or freezes the client.
 bool thread_pick_acceptable(ThreadPickKind kind);
 
-// Diagnostic line for the "no thread parked in a Roblox module" failure.
+// How long the hijack pass waits for a thread parked in the main
+// executable: CAESIUM_HIJACK_WAIT_MS clamped to 1000..60000, default 15000.
+uint64_t hijack_wait_budget_ms();
+
+// True when the pid's first module is RobloxPlayerBeta.exe or RobloxPlayer.exe
+// (same rule as the injector's protected-target detection).
+bool protected_target_pid(uint32_t pid);
+
+// Diagnostic line for the "no thread parked in the main executable" failure.
 std::string hijack_no_thread_error(int passes, int threads_seen, int system_seen, int other_seen,
                                    int not_image_seen, uint64_t waited_ms);
 

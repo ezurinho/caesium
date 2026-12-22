@@ -1,3 +1,16 @@
+## 0.100.0 - 2026-12-22
+
+- **Protected-target inject: real fixes from the Hyperion research.** On `RobloxPlayerBeta.exe` / `RobloxPlayer.exe` the auto chain no longer calls `CreateRemoteThread(LoadLibraryW)` (Hyperion kills it with `0xC000071C` `STATUS_INVALID_THREAD`), the hijack accepts only threads parked in the main executable (not ntdll/kernel32/Hyperion/Byfron watcher threads), the poll window is 15 s (`CAESIUM_HIJACK_WAIT_MS`, 1-60 s) with 10 ms polling for the first 500 ms, and the timeout line says "main executable". New test `manual_map_hijack_waits_past_a_delayed_main_module_window` uses a helper that waits 6 s before bursting; `test-inject` 33/33. Research in `docs/research/round-0.100.0.md`. No live Roblox client was driven by the test machine and the inject remains unproven in a real session.
+- README and `docs/limitations.md` now separate what is tested headless from what is not tested in-game; README download badge/install lines updated to 0.100.0.
+
+## 0.99.0 - 2026-12-22
+
+- Sticky block header: the nearest opener above the cursor stays pinned over the editor's first line when the cursor is 6+ lines into a block (`src/common/sticky.hpp`); test-portable 33/33, test-ui 161/161, test-common 51/51, test-inject 31/31, test-core-e2e 1/1.
+
+## 0.98.0 - 2026-12-22
+
+- Tab diff: compare the active tab with the next one (`Ctrl+Alt+D`, palette entry, diff panel with +/- counts; LCS in `src/common/linediff.hpp`).
+
 ## 0.97.0 - 2026-12-21
 
 - **The staged update is re-verified at apply time.** The staged exe was verified at download, but the cache can sit for hours before the install button is pressed. `apply_update` now re-hashes the staged file and compares it against the digest recorded at staging (`staged_sha` on the snapshot, pure `staged_digest_ok` in `common/update_schedule.hpp`); drift re-stages with a warning instead of installing a corrupt exe.

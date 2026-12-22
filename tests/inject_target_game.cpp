@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
 
 // Protected-target stand-in used by the manual-map test. It runs under the
 // name RobloxPlayerBeta.exe, so the injector takes the Hyperion path (no
@@ -25,6 +26,13 @@ __declspec(noinline) void spin_in_main_module() {
 }
 
 DWORD WINAPI worker_thread(LPVOID) {
+    // CAESIUM_TARGET_DELAY_MS makes the worker wait in ntdll first, which
+    // models a client that is still loading when the injector starts.
+    char delay_text[16] = {};
+    if (GetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", delay_text, sizeof(delay_text)) > 0) {
+        const unsigned long delay = std::strtoul(delay_text, nullptr, 10);
+        if (delay > 0) Sleep(delay > 60000 ? 60000 : delay);
+    }
     for (int i = 0; i < 400; ++i) {
         spin_in_main_module();
         Sleep(50);

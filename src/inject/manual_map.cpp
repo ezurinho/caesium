@@ -324,10 +324,16 @@ bool is_protected_target(HANDLE process) {
 }
 
 // Runs fn(a, b, c) on a hijacked game thread of the target. Polls for up to
-// kHijackWaitMs because at any instant most game threads sit in ntdll waits;
-// a single sample fails whenever the game is in a menu or loading screen.
-constexpr uint64_t kHijackWaitMs = 5000;
+// kHijackDefaultWaitMs (CAESIUM_HIJACK_WAIT_MS overrides it) because at any
+// instant most game threads sit in ntdll waits; a single sample fails
+// whenever the game is in a menu or loading screen, and a 5 s window is
+// short for a client that is still loading. The first 500 ms poll every
+// 10 ms so a short main-module window is not missed between samples.
+constexpr uint64_t kHijackDefaultWaitMs = 15000;
+constexpr uint64_t kHijackMinWaitMs = 1000;
+constexpr uint64_t kHijackMaxWaitMs = 60000;
 constexpr DWORD kHijackPollMs = 40;
+constexpr DWORD kHijackFastPollMs = 10;
 
 bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
                    uint64_t b, uint64_t c, uint64_t* result, std::string& error) {
@@ -374,6 +380,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
 
     Handle chosen;
     CONTEXT chosen_ctx{};
+    const uint64_t wait_budget_ms = hijack_wait_budget_ms();
     const uint64_t started_ms = GetTickCount64();
     int passes = 0;
     int threads_seen = 0;
@@ -415,7 +422,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
                     // ntdll/wow64/CRT waits, non-game modules and private
                     // memory (including our own stub) are never hijacked.
                     if (kind == ThreadPickKind::System) ++system_seen;
-                    else if (kind == ThreadPickKind::Other) ++other_seen;
+                    else if (kind == ThreadPickKind::Other || kind == ThreadPickKind::Engine) ++other_seen;
                     else ++not_image_seen;
                     ResumeThread(thread.get());
                     continue;
@@ -437,13 +444,13 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         }
         if (chosen.valid()) break;
         const uint64_t elapsed = GetTickCount64() - started_ms;
-        if (elapsed >= kHijackWaitMs) {
+        if (elapsed >= wait_budget_ms) {
             error = hijack_no_thread_error(passes, threads_seen, system_seen, other_seen,
                                            not_image_seen, elapsed);
             resume_watcher_threads(watchers);
             return false;
         }
-        Sleep(kHijackPollMs);
+        Sleep(elapsed < 500 ? kHijackFastPollMs : kHijackPollMs);
     }
 
     SIZE_T got = 0;
@@ -1612,13 +1619,35 @@ ThreadPickKind classify_thread_rip(const std::vector<TargetModuleInfo>& modules,
     return ThreadPickKind::NotImage;
 }
 
+uint64_t hijack_wait_budget_ms() {
+    char value[16] = {};
+    const DWORD n = GetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", value, sizeof(value));
+    if (n == 0 || n >= sizeof(value)) return kHijackDefaultWaitMs;
+    char* end = nullptr;
+    const unsigned long long parsed = std::strtoull(value, &end, 10);
+    if (end == value) return kHijackDefaultWaitMs;
+    if (parsed < kHijackMinWaitMs) return kHijackMinWaitMs;
+    if (parsed > kHijackMaxWaitMs) return kHijackMaxWaitMs;
+    return static_cast<uint64_t>(parsed);
+}
+
+bool protected_target_pid(uint32_t pid) {
+    if (pid == 0 || pid == GetCurrentProcessId()) return false;
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid));
+    if (!process.valid()) return false;
+    return is_protected_target(process.get());
+}
+
 bool thread_pick_acceptable(ThreadPickKind kind) {
-    return kind == ThreadPickKind::MainExe || kind == ThreadPickKind::Engine;
+    // 0.100.0: main executable only. RobloxPlayerBeta.dll/Hyperion threads
+    // run the guard itself and ntdll/kernelbase threads are wait stubs;
+    // hijacking either crashes or freezes the client.
+    return kind == ThreadPickKind::MainExe;
 }
 
 std::string hijack_no_thread_error(int passes, int threads_seen, int system_seen, int other_seen,
                                    int not_image_seen, uint64_t waited_ms) {
-    return "hijack: no game thread was parked in a Roblox module after " +
+    return "hijack: no game thread was parked in the main executable after " +
            std::to_string(waited_ms) + " ms (" + std::to_string(passes) + " passes, " +
            std::to_string(threads_seen) + " thread samples: " + std::to_string(system_seen) +
            " in system/wait modules, " + std::to_string(other_seen) + " in other modules, " +

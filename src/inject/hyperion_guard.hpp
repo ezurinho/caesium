@@ -92,7 +92,13 @@ enum class InjectStrategy {
 // ManualMap, ManualMapWatchersSuspended (first success wins). "loadlibrary":
 // only LoadLibrary. "manual": only ManualMap. "manual-suspend": only
 // ManualMapWatchersSuspended. Unknown values behave like auto.
-std::vector<InjectStrategy> inject_strategy_chain(const std::string& mode_env);
+// When `protected_target` is true (RobloxPlayerBeta.exe / RobloxPlayer.exe),
+// LoadLibraryThread is dropped from an auto chain: Hyperion hooks
+// NtCreateThread/NtCreateThreadEx and kills the thread with 0xC000071C
+// (STATUS_INVALID_THREAD), so that attempt only adds noise. An explicit
+// "loadlibrary" mode is still honoured.
+std::vector<InjectStrategy> inject_strategy_chain(const std::string& mode_env,
+                                                   bool protected_target = false);
 const char* strategy_name(InjectStrategy strategy);
 
 // Win32: scans the target address space with VirtualQueryEx (bounded to
