@@ -6,6 +6,13 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.104.0 - Pipe security and UI modules
+
+- Pipe token: the host writes a random 32-byte token to `%APPDATA%\Caesium\session-<pid>.token` before it loads or injects the core. The core requires that token in the first frame (`Auth`, 12). A wrong token or a skipped Auth gets an error and a disconnect; the core keeps the pipe and accepts the next client. The file stays while the core runs so the workspace can reconnect; stale files for dead processes are removed on start.
+- Pipe rights: the DACL grants the current user and ALL APPLICATION PACKAGES individual rights (read/write data, read/write attributes, synchronize) instead of `GENERIC_READ | GENERIC_WRITE`. No client gets `FILE_CREATE_PIPE_INSTANCE`. The client opens the pipe with `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`.
+- UI split: `app.cpp` went from 9,445 lines to 5,032. Shared helpers live in `ui/app_util.cpp`, the script hub in `ui/app_hub.cpp`, the palettes and presets in `ui/app_palette.cpp`, and the editor actions (find/replace, bookmarks, goto, tab search, encoding, format, completion) in `ui/app_editor.cpp`. The five dead `#if 0` blocks from 0.36.0 (946 lines) are removed. Behavior is unchanged.
+- Tests: token round trip and compare, DACL rights (no pipe-instance right), auth rejection (wrong token and skipped Auth) inside `test-core-e2e`, and the sandbox CLI plus the inject tests send Auth. test-common 52/52, test-portable 43/43, test-ui 167/167, test-core-e2e 1/1, test-inject 34/34, test-update 3/3, ctest 6/6.
+
 ## 0.103.0 - Sandbox scheduler, Roblox datatypes, API completion
 
 - Sandbox scheduler: `task.wait` yields the script thread and the engine wakes it after the real delay; `task.spawn` runs until the first yield; `task.defer` runs at the end of the cycle; `task.delay` waits real time; `task.cancel` stops a waiting thread. A script that waits at top level returns its `Result` with a `pending` count and keeps running while the pipe is idle; the new `Drain` message waits for the queue and `caesium-sandbox.exe --wait <seconds>` sends it. Errors in spawned threads go to the console.

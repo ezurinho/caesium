@@ -1,0 +1,1564 @@
+// Editor actions: find and replace, bookmarks, line tools, goto, tab search, encoding, format and completion.
+
+#include "ui/app.hpp"
+#include "ui/app_util.hpp"
+#include "ui/fonts.hpp"
+
+#include "common/bookmarks.hpp"
+#include "common/caseops.hpp"
+#include "common/color.hpp"
+#include "common/complete.hpp"
+#include "common/docstats.hpp"
+#include "common/editops.hpp"
+#include "common/json.hpp"
+#include "common/lint.hpp"
+#include "common/luau_format.hpp"
+#include "common/paths.hpp"
+#include "common/sha256.hpp"
+#include "common/nav.hpp"
+#include "common/outline.hpp"
+#include "common/outfmt.hpp"
+#include "common/pipe.hpp"
+#include "common/recent.hpp"
+#include "common/replace.hpp"
+#include "common/queue_history.hpp"
+#include "common/search.hpp"
+#include "common/version.hpp"
+#include "common/workspace_presets.hpp"
+#include "common/runqueue.hpp"
+#include "common/http.hpp"
+#include "common/update_schedule.hpp"
+#include "common/update_feed.hpp"
+#include "common/update_apply.hpp"
+
+#include <ctime>
+#include "common/scripthub.hpp"
+#include "common/sunc.hpp"
+#include "common/transform_history.hpp"
+#include "ui/auto_save.hpp"
+#include "ui/design.hpp"
+#include "ui/recovery.hpp"
+#include "ui/backup_now.hpp"
+#include "ui/backup_remind.hpp"
+#include "ui/session_words.hpp"
+#include "ui/close_guard.hpp"
+#include "ui/close_others.hpp"
+#include "ui/first_run.hpp"
+#include "ui/focus_mode.hpp"
+#include "ui/tab_duplicate.hpp"
+#include "ui/tab_rename.hpp"
+#include "ui/word_wrap.hpp"
+#include "ui/hub_clear.hpp"
+#include "ui/font_zoom.hpp"
+#include "ui/zoom_badge.hpp"
+#include "ui/hub_search.hpp"
+#include "ui/hub_sort.hpp"
+#include "ui/hub_transfer.hpp"
+#include "ui/log_filter.hpp"
+#include "ui/modal_layout.hpp"
+#include "inject/preflight.hpp"
+#include "ui/session_export.hpp"
+#include "ui/settings_transfer.hpp"
+#include "ui/tab_reopen.hpp"
+#include "ui/update_gate.hpp"
+#include "ui/title_uptime.hpp"
+#include "ui/word_count.hpp"
+#include "ui/session_words.hpp"
+
+#include <TextEditor.h>
+#include <imgui.h>
+#include <imgui_stdlib.h>
+
+#include <commdlg.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string_view>
+
+
+namespace cae::ui {
+
+// Find bar
+
+void App::find_next(bool backwards) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size()) || find_buffer_.empty()) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const std::string haystack = find_match_case_ ? text : lower_ascii(text);
+    const std::string needle = find_match_case_ ? find_buffer_ : lower_ascii(find_buffer_);
+    const size_t length = needle.size();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    constexpr size_t kNone = std::string::npos;
+
+    size_t position = kNone;
+    const bool at_match_end = cursor >= length && cursor <= text.size() &&
+                              haystack.compare(cursor - length, length, needle) == 0;
+    if (backwards) {
+        const size_t limit = at_match_end ? cursor - length : cursor;
+        if (limit > 0) position = haystack.rfind(needle, limit - 1);
+        if (position == kNone) position = haystack.rfind(needle);
+    } else {
+        if (cursor < haystack.size()) position = haystack.find(needle, cursor);
+        if (position == kNone) position = haystack.find(needle, 0);
+    }
+    if (position == kNone) {
+        find_status_ = "no matches";
+        return;
+    }
+
+    const TextEditor::Coordinates start = coordinates_for_offset(text, position);
+    const TextEditor::Coordinates end = coordinates_for_offset(text, position + length);
+    editor.SetSelection(start, end);
+    editor.SetCursorPosition(end);
+    find_status_ = "line " + std::to_string(start.mLine + 1);
+}
+
+void App::draw_find_bar() {
+    const Theme& theme = active_theme_;
+    const float width = std::min(460.0f, ImGui::GetWindowWidth() - 24.0f);
+    const float x = std::max(10.0f, ImGui::GetWindowWidth() - width - 14.0f);
+    ImGui::SetCursorPos(ImVec2(x, 10.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface, 0.98f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
+    ImGui::BeginChild("##find-bar", ImVec2(width, 108), true,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    auto refresh_count = [&]() {
+        const int idx = tabs_.active_index();
+        if (find_buffer_.empty() || idx < 0 || idx >= static_cast<int>(editors_.size())) {
+            find_status_.clear();
+            return;
+        }
+        const size_t count = replace::count_matches(editor_at(idx).GetText(), find_buffer_,
+                                                    find_match_case_);
+        find_status_ = count == 0 ? "no matches"
+                                  : std::to_string(count) + (count == 1 ? " match" : " matches");
+    };
+
+    ImGui::SetNextItemWidth(width - 200.0f);
+    if (find_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        find_focus_ = false;
+    }
+    const bool submitted =
+        ImGui::InputTextWithHint("##find-input", "find in file", &find_buffer_,
+                                 ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemEdited()) refresh_count();
+    if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        find_open_ = false;
+        ImGui::SetWindowFocus("##text");
+    }
+    if (submitted) {
+        find_next(!ImGui::GetIO().KeyShift);
+        find_focus_ = true;
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##find-case", "Aa", 34.0f, 28.0f, find_match_case_ ? 4 : 0, false, reduce_motion_)) {
+        find_match_case_ = !find_match_case_;
+        refresh_count();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ui_button(theme, "##find-up", "up", 36.0f, 28.0f, 0, false, reduce_motion_)) {
+        find_next(true);
+        find_focus_ = true;
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ui_button(theme, "##find-down", "down", 46.0f, 28.0f, 0, false, reduce_motion_)) {
+        find_next(false);
+        find_focus_ = true;
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ui_button(theme, "##find-close", "x", 28.0f, 28.0f, 2, false, reduce_motion_)) find_open_ = false;
+
+    ImGui::SetNextItemWidth(width - 240.0f);
+    if (replace_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        replace_focus_ = false;
+    }
+    const bool replace_submitted =
+        ImGui::InputTextWithHint("##replace-input", "replace with", &replace_buffer_,
+                                 ImGuiInputTextFlags_EnterReturnsTrue);
+    if (replace_submitted) replace_one();
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##find-replace", "replace", 64.0f, 28.0f, 0, false, reduce_motion_)) replace_one();
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ui_button(theme, "##find-all", "all", 36.0f, 28.0f, 0, false, reduce_motion_)) replace_all_matches();
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ui_button(theme, "##find-preview", "preview", 66.0f, 28.0f, 2, false, reduce_motion_)) open_replace_preview();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("replace preview · matches, lines and rows");
+
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    if (find_status_.empty()) {
+        ImGui::TextUnformatted("enter next · F3 next · Shift+F3 back · Ctrl+H replace");
+    } else {
+        ImGui::TextUnformatted(find_status_.c_str());
+    }
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+void App::replace_one() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size()) || find_buffer_.empty()) {
+        find_status_ = "enter text to find";
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t search_from = cursor;
+    if (editor.HasSelection()) {
+        const std::string selected = editor.GetSelectedText();
+        const bool same = find_match_case_ ? selected == find_buffer_
+                                           : lower_ascii(selected) == lower_ascii(find_buffer_);
+        if (same && cursor >= selected.size()) search_from = cursor - selected.size();
+    }
+    const replace::Result result =
+        replace::replace_next(text, search_from, find_buffer_, replace_buffer_, find_match_case_);
+    if (!result.ok) {
+        find_status_ = "no matches";
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start = coordinates_for_offset(result.text, result.offset);
+    const TextEditor::Coordinates end =
+        coordinates_for_offset(result.text, result.offset + result.length);
+    editor.SetSelection(start, end);
+    editor.SetCursorPosition(end);
+    sync_active_tab();
+    touch_state();
+    find_status_ = "replaced · line " + std::to_string(start.mLine + 1);
+}
+
+void App::replace_all_matches() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size()) || find_buffer_.empty()) {
+        find_status_ = "enter text to find";
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const replace::Result result =
+        replace::replace_all(text, find_buffer_, replace_buffer_, find_match_case_);
+    if (!result.ok || result.count == 0) {
+        find_status_ = "no matches";
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start = coordinates_for_offset(result.text, result.offset);
+    const TextEditor::Coordinates end =
+        coordinates_for_offset(result.text, result.offset + result.length);
+    editor.SetSelection(start, end);
+    editor.SetCursorPosition(end);
+    sync_active_tab();
+    touch_state();
+    find_status_ = std::to_string(result.count) + " replaced";
+    toast(find_status_, fx::ToastKind::Success);
+    while (toasts_.size() > 4) toasts_.erase(toasts_.begin());
+    const std::string param = find_buffer_ + '\x1f' + replace_buffer_ + '\x1f' +
+                              (find_match_case_ ? "1" : "0");
+    record_transform("replace_all", "replace all", param, before, now_ms() - t0);
+}
+
+void App::duplicate_current_line() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    const editops::DupResult result = editops::duplicate_line(text, cursor);
+    if (!result.ok) return;
+    editor.SetText(result.text);
+    editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
+    sync_active_tab();
+    touch_state();
+}
+
+void App::apply_bookmark_markers(int tab_index) {
+    if (tab_index < 0 || tab_index >= static_cast<int>(editors_.size())) return;
+    if (tab_index >= static_cast<int>(tabs_.count())) return;
+    TextEditor& editor = editor_at(tab_index);
+    const EditorTab& tab = tabs_.items()[static_cast<size_t>(tab_index)];
+    TextEditor::Breakpoints marks;
+    for (int line : cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines())) {
+        marks.insert(line + 1); // the widget keys its markers by 1-based line
+    }
+    editor.SetBreakpoints(marks);
+}
+
+void App::toggle_bookmark() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    const int line = editor_at(index).GetCursorPosition().mLine;
+    const bool was_marked = std::find(tab.bookmarks.begin(), tab.bookmarks.end(), line) != tab.bookmarks.end();
+    const bool marked = cae::bookmarks::toggle(tab.bookmarks, line);
+    if (!marked && !was_marked) {
+        toast("bookmark list full (64)");
+        return;
+    }
+    apply_bookmark_markers(index);
+    touch_state();
+    const std::string what = "line " + std::to_string(line + 1);
+    toast(marked ? "bookmark " + what : "bookmark removed " + what);
+}
+
+void App::bookmark_step(int direction) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    const EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    const int line_count = editor_at(index).GetTotalLines();
+    const std::vector<int> lines = cae::bookmarks::inside(tab.bookmarks, line_count);
+    if (lines.empty()) {
+        toast("no bookmarks");
+        return;
+    }
+    const int from = editor_at(index).GetCursorPosition().mLine;
+    const int target = direction < 0 ? cae::bookmarks::previous(lines, from)
+                                     : cae::bookmarks::next(lines, from);
+    if (target < 0) return;
+    editor_at(index).SetCursorPosition(TextEditor::Coordinates(target, 0));
+    toast("bookmark line " + std::to_string(target + 1));
+}
+
+void App::clear_bookmarks() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(index)];
+    if (tab.bookmarks.empty()) {
+        toast("no bookmarks");
+        return;
+    }
+    cae::bookmarks::clear(tab.bookmarks);
+    apply_bookmark_markers(index);
+    touch_state();
+    toast("bookmarks cleared");
+}
+
+void App::jump_to_line_in_tab(int tab_index, int line) {
+    if (tab_index < 0 || tab_index >= static_cast<int>(tabs_.count())) return;
+    select_tab(tab_index);
+    if (tab_index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(tab_index);
+    const int target = std::clamp(line, 0, std::max(0, editor.GetTotalLines() - 1));
+    editor.SetCursorPosition(TextEditor::Coordinates(target, 0));
+}
+
+void App::open_outline() {
+    palette_open();
+    palette_query_ = "fn ";
+    palette_focus_ = true;
+}
+
+void App::selection_range(TextEditor& editor, const std::string& text, size_t& start, size_t& end) {
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    start = cursor;
+    end = cursor;
+    if (!editor.HasSelection()) return;
+    const std::string selected = editor.GetSelectedText();
+    if (cursor + selected.size() <= text.size() &&
+        text.compare(cursor, selected.size(), selected) == 0) {
+        start = cursor;
+        end = cursor + selected.size();
+    } else if (cursor >= selected.size() &&
+               text.compare(cursor - selected.size(), selected.size(), selected) == 0) {
+        start = cursor - selected.size();
+        end = cursor;
+    }
+}
+
+void App::toggle_comment_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::CommentResult result = editops::toggle_comment(text, start, end);
+    if (!result.ok) return;
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast(result.commented ? "commented" : "uncommented", fx::ToastKind::Success, 1600);
+    record_transform("comment", "toggle comment", {}, before, now_ms() - t0);
+}
+
+void App::goto_matching_bracket() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    const brackets::Match found = brackets::match(text, cursor);
+    if (!found.ok) {
+        toast(found.error.empty() ? "no matching bracket" : found.error);
+        return;
+    }
+    editor.SetCursorPosition(coordinates_for_offset(text, found.to));
+    toast(std::string("matched ") + found.open + " ... " + found.close);
+}
+
+void App::sort_lines_current(bool descending) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::sort_lines(text, start, end, descending);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("already in order");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(start_pos);
+    sync_active_tab();
+    touch_state();
+    toast(descending ? "sorted z-a" : "sorted a-z");
+    record_transform(descending ? "sort_za" : "sort_az",
+                     descending ? "sort lines z-a" : "sort lines a-z", {}, before,
+                     now_ms() - t0);
+}
+
+void App::sort_lines_by_length_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::sort_lines_by_length(text, start, end, false);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("already sorted by length");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(start_pos);
+    sync_active_tab();
+    touch_state();
+    toast("sorted by length");
+    record_transform("sort_length", "sort lines by length", {}, before, now_ms() - t0);
+}
+
+void App::dedupe_lines_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::dedupe_lines(text, start, end);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("no duplicate lines");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(start_pos);
+    sync_active_tab();
+    touch_state();
+    toast("removed " + std::to_string(result.removed) +
+          (result.removed == 1 ? " duplicate line" : " duplicate lines"));
+    record_transform("dedupe", "remove duplicate lines", {}, before, now_ms() - t0);
+}
+
+void App::trim_whitespace_current() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::trim_trailing_whitespace(text, start, end);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast("no trailing whitespace");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast("trimmed trailing whitespace");
+    record_transform("trim", "trim trailing whitespace", {}, before, now_ms() - t0);
+}
+
+void App::move_lines_current(int direction) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::move_lines(text, start, end, direction);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(direction < 0 ? "already at the top" : "already at the bottom");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    const bool has_range = result.sel_start != result.sel_end;
+    if (has_range) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(has_range ? end_pos : start_pos);
+    sync_active_tab();
+    touch_state();
+    toast(direction < 0 ? "moved lines up" : "moved lines down");
+}
+
+void App::indent_current(bool outdent) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result =
+        outdent ? editops::outdent_lines(text, start, end) : editops::indent_lines(text, start, end);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(outdent ? "no indent to remove" : "nothing to indent");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    const bool has_range = result.sel_start != result.sel_end;
+    if (has_range) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(has_range ? end_pos : start_pos);
+    sync_active_tab();
+    touch_state();
+    toast(outdent ? "outdented" : "indented");
+}
+
+void App::line_endings_current(bool crlf) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::normalize_line_endings(text, start, end, crlf);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(crlf ? "already crlf" : "already lf");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast(crlf ? "line endings: crlf" : "line endings: lf");
+    record_transform(crlf ? "line_crlf" : "line_lf",
+                     crlf ? "line endings: crlf" : "line endings: lf", {}, before,
+                     now_ms() - t0);
+}
+
+void App::final_newline_current(bool present) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    const editops::LinesResult result = editops::final_newline(text, start, end, present);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(present ? "final newline is already there" : "no final newline to remove");
+        return;
+    }
+    editor.SetText(result.text);
+    const TextEditor::Coordinates start_pos = coordinates_for_offset(result.text, result.sel_start);
+    const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+    if (result.sel_start != result.sel_end) editor.SetSelection(start_pos, end_pos);
+    editor.SetCursorPosition(end_pos);
+    sync_active_tab();
+    touch_state();
+    toast(present ? "final newline added" : "final newline removed");
+    record_transform(present ? "final_newline" : "final_no_newline",
+                     present ? "ensure final newline" : "remove final newline", {}, before,
+                     now_ms() - t0);
+}
+
+void App::preview_duplicate_line() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetCursorPosition(TextEditor::Coordinates(1, 4));
+    duplicate_current_line();
+}
+
+void App::preview_comment_toggle() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetSelection(TextEditor::Coordinates(0, 0), TextEditor::Coordinates(2, 0));
+    toggle_comment_current();
+}
+
+void App::apply_typing_helpers(TextEditor& editor, const std::string& before_text,
+                                size_t before_offset) {
+    const std::string after_text = editor.GetText();
+    const size_t after_offset = offset_for_coordinates(after_text, editor.GetCursorPosition());
+    editops::TypingResult result;
+    char typed = 0;
+    if (after_text.size() == before_text.size() + 1) {
+        // One character was typed (or replaced a selection): only auto-pair a
+        // pure single-character insertion at the cursor.
+        size_t at = 0;
+        while (at < before_text.size() && before_text[at] == after_text[at]) ++at;
+        if (at == before_offset && after_offset == at + 1 &&
+            after_text.compare(0, at, before_text, 0, at) == 0 &&
+            after_text.compare(at + 1, std::string::npos, before_text, at, std::string::npos) == 0) {
+            typed = after_text[at];
+            result = editops::auto_pair(after_text, after_offset, typed);
+        }
+    } else if (before_text.size() == after_text.size() + 1) {
+        size_t at = 0;
+        while (at < after_text.size() && before_text[at] == after_text[at]) ++at;
+        if (before_offset == at + 1 && after_offset == at &&
+            before_text.compare(0, at, after_text, 0, at) == 0 &&
+            before_text.compare(at + 1, std::string::npos, after_text, at, std::string::npos) == 0) {
+            result = editops::pair_backspace(after_text, after_offset, before_text[at]);
+        }
+    }
+    if (!result.changed && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
+        result = editops::auto_indent(after_text, after_offset);
+    }
+    if (result.ok && result.changed) {
+        editor.SetText(result.text);
+        editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
+        sync_active_tab();
+        touch_state();
+    }
+    // Typing a dot, a colon or a quote opens the suggestion list when there
+    // is something to suggest (members, services, classes).
+    if (typed == '.' || typed == ':' || typed == '"' || typed == '\'') {
+        complete_open_at_cursor(true);
+    }
+}
+
+void App::open_goto() {
+    goto_open_ = true;
+    goto_focus_ = true;
+    goto_query_.clear();
+    goto_status_.clear();
+}
+
+void App::draw_goto() {
+    if (!goto_open_) return;
+    const Theme& theme = active_theme_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(420.0f, viewport->WorkSize.x - 40.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + 96.0f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, 400.0f));
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    if (ImGui::Begin("##goto", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::SetNextItemWidth(-1.0f);
+        if (goto_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            goto_focus_ = false;
+        }
+        const bool submitted = ImGui::InputTextWithHint(
+            "##goto-input", "go to line · enter jumps · esc closes", &goto_query_,
+            ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) goto_open_ = false;
+        if (submitted && goto_open_) {
+            const int idx = tabs_.active_index();
+            if (idx < 0 || idx >= static_cast<int>(editors_.size())) {
+                goto_status_ = "no tab open";
+            } else {
+                TextEditor& editor = editor_at(idx);
+                const int line = nav::goto_line(goto_query_, editor.GetTotalLines());
+                if (line < 0) {
+                    goto_status_ =
+                        "enter a line from 1 to " + std::to_string(std::max(1, editor.GetTotalLines()));
+                } else {
+                    editor.SetCursorPosition(TextEditor::Coordinates(line, 0));
+                    goto_open_ = false;
+                    toast("line " + std::to_string(line + 1), fx::ToastKind::Info, 1800);
+                }
+            }
+        }
+        if (goto_open_) {
+            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            if (goto_status_.empty()) {
+                ImGui::TextUnformatted("the cursor moves to the first column");
+            } else {
+                ImGui::TextUnformatted(goto_status_.c_str());
+            }
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
+// ---------------------------------------------------------------------------
+// Find in all tabs (Ctrl+Shift+F)
+
+std::vector<cae::search::Source> App::tab_search_sources() {
+    std::vector<cae::search::Source> sources;
+    const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
+                                    static_cast<int>(editors_.size()));
+    tab_search_names_.clear();
+    sources.reserve(static_cast<size_t>(std::max(0, count)));
+    for (int i = 0; i < count; ++i) {
+        const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        tab_search_names_.push_back(tab.name + (tab.dirty ? " *" : ""));
+        sources.push_back({tab.name, editor_at(i).GetText()});
+    }
+    return sources;
+}
+
+void App::refresh_tab_search() {
+    tab_search_result_ = search::find_all(tab_search_sources(), tab_search_query_,
+                                          tab_search_match_case_);
+    tab_search_status_ = tab_search_query_.empty() ? "type to search every open tab"
+                                                   : search::summarize(tab_search_result_);
+    const int shown = static_cast<int>(tab_search_result_.matches.size());
+    if (tab_search_selected_ >= shown) tab_search_selected_ = std::max(0, shown - 1);
+}
+
+void App::open_tab_search() {
+    tab_search_open_ = true;
+    tab_search_focus_ = true;
+    refresh_tab_search();
+}
+
+void App::jump_to_tab_match(int match_index) {
+    if (match_index < 0 || match_index >= static_cast<int>(tab_search_result_.matches.size())) return;
+    const search::Match match = tab_search_result_.matches[static_cast<size_t>(match_index)];
+    if (match.source >= tabs_.count() || match.source >= editors_.size()) return;
+    select_tab(static_cast<int>(match.source));
+    TextEditor& editor = editor_at(static_cast<int>(match.source));
+    editor.SetCursorPosition(TextEditor::Coordinates(match.line, match.column));
+    tab_search_open_ = false;
+    const std::string where =
+        (match.source < tab_search_names_.size() ? tab_search_names_[match.source]
+                                                 : std::string("tab")) +
+        ":" + std::to_string(match.line + 1);
+    toast(where);
+}
+
+void App::draw_tab_search() {
+    if (!tab_search_open_) return;
+    const Theme& theme = active_theme_;
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(660.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(440.0f, viewport->WorkSize.y - 140.0f);
+    const ModalSpec spec{"##tab-search", "Find in all tabs", "Enter jumps · Esc closes", width, height,
+                         &tab_search_open_, false, false, 96.0f};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    if (tab_search_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        tab_search_focus_ = false;
+    }
+    ImGui::SetNextItemWidth(avail - 56.0f);
+    const bool edited = ImGui::InputTextWithHint("##tab-search-input", "type a word to find in every open tab",
+                                                 &tab_search_query_);
+    if (edited) refresh_tab_search();
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##tab-search-case", "Aa", 46.0f, 28.0f, tab_search_match_case_ ? 4 : 0, false, reduce_motion_)) {
+        tab_search_match_case_ = !tab_search_match_case_;
+        refresh_tab_search();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
+    ImGui::Dummy(ImVec2(avail, 2.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::TextUnformatted(tab_search_status_.c_str());
+    ImGui::PopStyleColor();
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) && !tab_search_result_.matches.empty()) {
+        tab_search_selected_ =
+            (tab_search_selected_ + 1) % static_cast<int>(tab_search_result_.matches.size());
+    } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true) && !tab_search_result_.matches.empty()) {
+        tab_search_selected_ =
+            (tab_search_selected_ + static_cast<int>(tab_search_result_.matches.size()) - 1) %
+            static_cast<int>(tab_search_result_.matches.size());
+    } else if ((ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) &&
+               !tab_search_result_.matches.empty()) {
+        jump_to_tab_match(tab_search_selected_);
+    }
+    ImGui::Dummy(ImVec2(avail, 4.0f));
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 40.0f);
+    ImGui::BeginChild("##tab-search-list", ImVec2(avail, list_h), false);
+    const int total = static_cast<int>(tab_search_result_.matches.size());
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    if (total == 0) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 70.0f), row_w,
+                 tab_search_query_.empty() ? "search every open tab" : "no matches",
+                 tab_search_query_.empty() ? "the active tab and every other open tab are scanned"
+                                           : "try a shorter word or turn off match case");
+    }
+    for (int row = 0; row < total; ++row) {
+        const search::Match& match = tab_search_result_.matches[static_cast<size_t>(row)];
+        const std::string name = match.source < tab_search_names_.size()
+                                     ? tab_search_names_[match.source]
+                                     : std::string("tab");
+        const std::string where = name + ":" + std::to_string(match.line + 1) + ":" +
+                                  std::to_string(match.column + 1);
+        const bool selected = row == tab_search_selected_;
+        ImGui::PushID(row);
+        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##tab-search-row", ImVec2(row_w, 30.0f));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) {
+            tab_search_selected_ = row;
+            if (ImGui::IsMouseDoubleClicked(0)) jump_to_tab_match(row);
+        }
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        if (selected) {
+            draw->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + 30.0f),
+                                with_alpha(theme.color(ThemeField::Accent), 0.14f), 8.0f);
+            draw->AddRectFilled(ImVec2(row_pos.x, row_pos.y + 6.0f), ImVec2(row_pos.x + 3.0f, row_pos.y + 24.0f),
+                                theme.color(ThemeField::Accent), 1.5f);
+        } else if (hovered) {
+            draw->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + 30.0f),
+                                with_alpha(theme.color(ThemeField::SurfaceRaised), 0.7f), 8.0f);
+        }
+        const std::string where_shown = ellipsize_text(where, row_w * 0.42f, true);
+        const float where_width = ImGui::CalcTextSize(where_shown.c_str()).x;
+        const std::string preview = ellipsize_text(
+            match.preview, std::max(40.0f, row_w - where_width - 28.0f), false);
+        const ImVec2 text_pos(row_pos.x + 12.0f, row_pos.y + 6.0f);
+        draw->AddText(text_pos, selected ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::TextFaint),
+                      where_shown.c_str());
+        draw->AddText(ImVec2(text_pos.x + where_width + 16.0f, text_pos.y), theme.color(ThemeField::Text),
+                      preview.c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    modal_footer_hint(theme, "↑↓ move · Enter jump · Esc close");
+    end_modal();
+}
+
+void App::preview_search() {
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    goto_open_ = false;
+    tab_search_open_ = true;
+    tab_search_focus_ = false;
+    tab_search_match_case_ = false;
+    // The earlier previews have already run replace-all on the demo, so the
+    // query is a word the demo still holds after that pass.
+    tab_search_query_ = "warn";
+    tab_search_selected_ = 0;
+    refresh_tab_search();
+}
+
+void App::caseops_current(caseops::Mode mode) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const size_t cursor_offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    // An empty selection converts the whole document, like the line tools.
+    const bool whole_document = start == end;
+    const caseops::Result result = caseops::convert(text, start, end, mode);
+    if (!result.ok) return;
+    if (!result.changed) {
+        toast(caseops::unchanged_text(mode));
+        return;
+    }
+    editor.SetText(result.text);
+    if (whole_document) {
+        editor.SetCursorPosition(coordinates_for_offset(result.text, cursor_offset));
+    } else {
+        const TextEditor::Coordinates start_pos =
+            coordinates_for_offset(result.text, result.sel_start);
+        const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+        editor.SetSelection(start_pos, end_pos);
+        editor.SetCursorPosition(end_pos);
+    }
+    sync_active_tab();
+    touch_state();
+    toast(std::string("converted to ") + caseops::label(mode));
+    record_transform(caseops::op_name(mode), caseops::label(mode), {}, before, now_ms() - t0);
+}
+
+void App::preview_caseops() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText("local PlayerName = getname()\nlocal TargetPart = findpart()\nprint(PlayerName, TargetPart)\n");
+    editor.SetSelection(TextEditor::Coordinates(0, 0), TextEditor::Coordinates(2, 0));
+    caseops_current(caseops::Mode::Upper);
+    toasts_.clear();
+}
+
+void App::open_encoding() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    const std::string text = editor_at(index).GetText();
+    encoding_info_ = encoding::detect(text);
+    encoding_open_ = true;
+    stats_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    palette_is_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    tab_search_open_ = false;
+    goto_open_ = false;
+    const EditorTab* tab = tabs_.active();
+    encoding_status_ = (tab ? tab->name : std::string("untitled")) + " · " +
+                       encoding::label(encoding_info_);
+}
+
+void App::encoding_current(encoding::Action action) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string before_text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = before_text.size();
+    const encoding::Result result = encoding::apply(before_text, action);
+    if (!result.ok) {
+        encoding_status_ = result.message;
+        toast(result.message, fx::ToastKind::Error);
+        return;
+    }
+    if (!result.changed) {
+        encoding_status_ = result.message;
+        toast(result.message);
+        return;
+    }
+    editor.SetText(result.text);
+    editor.SetCursorPosition(TextEditor::Coordinates());
+    sync_active_tab();
+    touch_state();
+    encoding_info_ = encoding::detect(result.text);
+    encoding_status_ = result.message;
+    toast(result.message);
+    record_transform(encoding::op_name(action), encoding::action_label(action), {}, before,
+                     now_ms() - t0);
+}
+
+void App::draw_encoding_modal() {
+    if (!encoding_open_) return;
+    const Theme& theme = active_theme_;
+    const ModalSpec spec{"##encoding", "Encoding and BOM", encoding_status_.c_str(), 500.0f, 440.0f,
+                         &encoding_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 82.0f);
+    const int index = tabs_.active_index();
+    const std::string text = index >= 0 && index < static_cast<int>(editors_.size())
+                                 ? editor_at(index).GetText()
+                                 : std::string();
+    ImGui::BeginChild("##encoding-rows", ImVec2(avail, list_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (const auto& row : encoding::rows(text)) {
+        const ImVec2 rp = ImGui::GetCursorScreenPos();
+        dl->AddText(ImVec2(rp.x + 4.0f, rp.y + 6.0f), theme.color(ThemeField::TextDim), row.first.c_str());
+        const float vw = ImGui::CalcTextSize(row.second.c_str()).x;
+        dl->AddText(ImVec2(rp.x + row_w - vw - 4.0f, rp.y + 6.0f), theme.color(ThemeField::Text),
+                    row.second.c_str());
+        dl->AddRectFilled(ImVec2(rp.x, rp.y + 31.0f), ImVec2(rp.x + row_w, rp.y + 32.0f),
+                          theme.color(ThemeField::Border));
+        ImGui::Dummy(ImVec2(row_w, 32.0f));
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(avail, 2.0f));
+    float row_x = 0.0f;
+    auto place = [&](float w) {
+        if (row_x > 0.0f && row_x + 6.0f + w <= avail) {
+            ImGui::SameLine(0.0f, 6.0f);
+            row_x += 6.0f + w;
+        } else {
+            row_x = w;
+        }
+    };
+    place(98.0f);
+    if (ui_button(theme, "##enc-strip", "strip bom", 98.0f, 32.0f, 0, false, reduce_motion_)) {
+        encoding_current(encoding::Action::StripBom);
+    }
+    place(122.0f);
+    if (ui_button(theme, "##enc-add", "add utf-8 bom", 122.0f, 32.0f, 0, false, reduce_motion_)) {
+        encoding_current(encoding::Action::AddBom);
+    }
+    place(122.0f);
+    if (ui_button(theme, "##enc-decode", "decode utf-16", 122.0f, 32.0f, 0, false, reduce_motion_)) {
+        encoding_current(encoding::Action::DecodeUtf16);
+    }
+    modal_footer_hint(theme, "Esc closes · changes apply to the active tab");
+    end_modal();
+}
+
+void App::open_format_preview() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    format_preview_selection_ = start != end;
+    format_preview_ = luau_format::preview(text, start, end, {format_indent_width_, true}, 8);
+    format_preview_open_ = true;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    encoding_open_ = false;
+    replace_preview_open_ = false;
+    queue_history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    updates_open_ = false;
+    const EditorTab* tab = tabs_.active();
+    const std::string name = tab ? tab->name : std::string("untitled");
+    const std::string scope = format_preview_selection_ ? "selection" : "document";
+    if (!format_preview_.ok) {
+        format_preview_status_ = name + " · could not format";
+    } else if (!format_preview_.changed) {
+        format_preview_status_ =
+            name + " · " + scope + " · already formatted · nothing would change";
+    } else {
+        format_preview_status_ = name + " · " + scope + " · " +
+                                 std::to_string(format_preview_.lines_changed) + " of " +
+                                 std::to_string(format_preview_.formatted_lines) +
+                                 " lines would change · indent " +
+                                 std::to_string(format_indent_width_) + " spaces";
+    }
+}
+
+void App::format_current(bool selection_only) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    size_t start = 0;
+    size_t end = 0;
+    selection_range(editor, text, start, end);
+    if (!selection_only) {
+        start = 0;
+        end = 0;
+    }
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const luau_format::Result result =
+        luau_format::format(text, start, end, {format_indent_width_, true});
+    if (!result.ok) {
+        toast("format failed", fx::ToastKind::Error);
+        return;
+    }
+    if (!result.changed) {
+        format_preview_open_ = false;
+        toast("already formatted");
+        return;
+    }
+    editor.SetText(result.text);
+    if (result.sel_start == 0 && result.sel_end == 0) {
+        editor.SetCursorPosition(
+            coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    } else {
+        const TextEditor::Coordinates start_pos =
+            coordinates_for_offset(result.text, result.sel_start);
+        const TextEditor::Coordinates end_pos = coordinates_for_offset(result.text, result.sel_end);
+        editor.SetSelection(start_pos, end_pos);
+        editor.SetCursorPosition(end_pos);
+    }
+    sync_active_tab();
+    touch_state();
+    format_preview_open_ = false;
+    toast("formatted " + std::to_string(result.changed_lines) + " lines");
+    record_transform("format", "format luau", {}, before, now_ms() - t0);
+}
+
+bool App::apply_format_on_save(EditorTab* tab) {
+    if (!format_on_save_ || !tab) return false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return false;
+    }
+    if (&tabs_.items()[static_cast<size_t>(index)] != tab) return false;
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const luau_format::Result result =
+        luau_format::format(text, 0, 0, {format_indent_width_, true});
+    if (!result.ok || !result.changed) return false;
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    record_transform("format", "format on save", {}, before, now_ms() - t0);
+    return true;
+}
+
+void App::draw_format_modal() {
+    if (!format_preview_open_) return;
+    const Theme& theme = active_theme_;
+    const ModalSpec spec{"##format", "Format preview", format_preview_status_.c_str(), 580.0f, 480.0f,
+                         &format_preview_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    bool apply = false;
+    int new_indent = 0;
+    if (ui_button(theme, "##indent-2", "indent 2", 84.0f, 30.0f, format_indent_width_ == 2 ? 4 : 0, false,
+                  reduce_motion_) && format_indent_width_ != 2) {
+        new_indent = 2;
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##indent-4", "indent 4", 84.0f, 30.0f, format_indent_width_ == 4 ? 4 : 0, false,
+                  reduce_motion_) && format_indent_width_ != 4) {
+        new_indent = 4;
+    }
+    ImGui::Dummy(ImVec2(avail, 2.0f));
+    if (ui_toggle_row(theme, "##format-save", "format on save", "format the tab before save and autosave",
+                      &format_on_save_, reduce_motion_)) {
+        touch_state();
+        const std::string state = std::string("format on save ") + (format_on_save_ ? "on" : "off");
+        push("app", state);
+        toast(state);
+    }
+    ImGui::Dummy(ImVec2(avail, 2.0f));
+    const float body_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 82.0f);
+    ImGui::BeginChild("##format-rows", ImVec2(avail, body_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    if (!format_preview_.ok) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 90.0f), row_w, "could not format this document",
+                 "check the syntax and try again");
+    } else if (!format_preview_.changed) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 90.0f), row_w, "already formatted",
+                 "nothing would change");
+    } else {
+        for (const auto& row : format_preview_.rows) {
+            ImGui::PushID(row.line);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::Text("line %d", row.line);
+            ImGui::PopStyleColor();
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextWrapped("- %s", row.before.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextWrapped("+ %s", row.after.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+        if (format_preview_.lines_changed > format_preview_.rows.size()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::Text("and %zu more changed lines",
+                        format_preview_.lines_changed - format_preview_.rows.size());
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(avail, 2.0f));
+    if (ui_button(theme, "##format-apply", "format", 100.0f, 32.0f, 1, !format_preview_.changed,
+                  reduce_motion_)) {
+        apply = true;
+    }
+    modal_footer_hint(theme, "Esc closes · format changes the active tab");
+    end_modal();
+    if (new_indent != 0) {
+        format_indent_width_ = new_indent;
+        touch_state();
+        open_format_preview();
+        return;
+    }
+    if (apply && format_preview_open_) format_current(format_preview_selection_);
+}
+
+void App::preview_format() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    encoding_open_ = false;
+    replace_preview_open_ = false;
+    queue_history_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    updates_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(
+        "local function greet(name)\n"
+        "if name == \"\" then\n"
+        "return \"hello\"\n"
+        "else\n"
+        "return \"hi \" .. name   \n"
+        "end\n"
+        "end\n"
+        "for i = 1, 3 do\n"
+        "print(greet(\"caesium\"), i)\n"
+        "end\n");
+    sync_active_tab();
+    format_indent_width_ = 4;
+    open_format_preview();
+    toasts_.clear();
+}
+
+void App::preview_line_tools() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(index);
+    editor.SetText(R"lua(local longerName = 1
+local x = 2
+local longerName = 1
+local mid = 3
+local x = 2
+local a = 4
+)lua");
+    editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
+    editor.SetSelection(TextEditor::Coordinates(0, 0), TextEditor::Coordinates(0, 0));
+    dedupe_lines_current();
+    sort_lines_by_length_current();
+    toast("removed 2 duplicate lines · sorted by length");
+}
+
+void App::preview_bookmarks() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int active = tabs_.active_index();
+    if (active < 0 || active >= static_cast<int>(editors_.size())) return;
+    EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
+    cae::bookmarks::clear(tab.bookmarks);
+    cae::bookmarks::add(tab.bookmarks, 1);
+    cae::bookmarks::add(tab.bookmarks, 3);
+    cae::bookmarks::add(tab.bookmarks, 5);
+    apply_bookmark_markers(active);
+    toasts_.clear();
+    editor_at(active).SetCursorPosition(TextEditor::Coordinates(1, 0));
+}
+
+void App::preview_outline() {
+    presets_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    const int index = tabs_.add("outline-demo.lua", {},
+                                "local Players = game:GetService(\"Players\")\n\n"
+                                "local function clampHealth(value, limit)\n"
+                                "    return math.min(value, limit)\n"
+                                "end\n\n"
+                                "function aimbot:enable(range)\n"
+                                "    self.range = range\n"
+                                "end\n\n"
+                                "function M.helpers.spawn(x)\n"
+                                "    print(x)\n"
+                                "end\n\n"
+                                "local run = function()\n"
+                                "    print(\"tick\")\n"
+                                "end\n");
+    if (index >= 0) {
+        auto editor = std::make_unique<TextEditor>();
+        apply_editor_palette(*editor, active_theme_);
+        editor->SetText(tabs_.items()[static_cast<size_t>(index)].text);
+        if (index >= static_cast<int>(editors_.size())) {
+            editors_.push_back(std::move(editor));
+        } else {
+            editors_.insert(editors_.begin() + index, std::move(editor));
+        }
+    }
+    palette_open();
+    palette_query_ = "fn ";
+    palette_focus_ = false;
+}
+
+// ---------------------------------------------------------------------------
+// Completion popup
+
+void App::complete_open_at_cursor(bool auto_open) {
+    if (tabs_.items().empty()) return;
+    if (tabs_.active_index() < 0 ||
+        tabs_.active_index() >= static_cast<int>(tabs_.items().size())) return;
+    TextEditor& editor = editor_at(tabs_.active_index());
+    const std::string text = editor.GetText();
+    const size_t offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    const std::string before = text.substr(0, offset);
+    const size_t newline = before.rfind('\n');
+    const std::string line = newline == std::string::npos ? before : before.substr(newline + 1);
+    const complete::Query query = complete::parse_line(line);
+    complete_trigger_ = query.trigger;
+    complete_receiver_ = query.receiver;
+    complete_context_ = query.context;
+    complete_prefix_len_ = query.prefix.size();
+    complete_query_ = query.prefix;
+    complete_document_ = text;
+    // Auto-open only for a member trigger or a call context, never for a
+    // plain quote or a number dot.
+    if (auto_open && query.context.empty() && query.trigger == 0) return;
+    complete_items_ = complete::filter_query(query, query.prefix, 20, text);
+    if (auto_open && complete_items_.empty()) return;
+    complete_selected_ = 0;
+    complete_open_ = true;
+    complete_focus_ = true;
+}
+
+void App::complete_insert() {
+    complete_open_ = false;
+    if (complete_items_.empty()) return;
+    if (complete_selected_ < 0 || complete_selected_ >= static_cast<int>(complete_items_.size())) return;
+    if (tabs_.active_index() < 0 ||
+        tabs_.active_index() >= static_cast<int>(tabs_.items().size())) return;
+    TextEditor& editor = editor_at(tabs_.active_index());
+    const std::string text = editor.GetText();
+    const size_t offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    const complete::Item& item = *complete_items_[static_cast<size_t>(complete_selected_)];
+    complete::Replacement result = complete::apply(text, offset, complete_prefix_len_, item);
+    if (!result.ok) return;
+    if (!complete_context_.empty() && offset > complete_prefix_len_) {
+        const char quote = text[offset - complete_prefix_len_ - 1];
+        if (quote == '"' || quote == '\'') {
+            const complete::Replacement closed =
+                complete::close_call_string(result.text, result.cursor, quote);
+            if (closed.ok) result = closed;
+        }
+    }
+    editor.SetText(result.text);
+    editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
+    sync_active_tab();
+    touch_state();
+    ImGui::SetWindowFocus("##text");
+    toast("inserted " + item.label);
+}
+
+void App::draw_complete() {
+    if (!complete_open_) return;
+    const Theme& theme = active_theme_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float width = std::min(500.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(340.0f, viewport->WorkSize.y - 120.0f);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + (viewport->WorkSize.x - width) * 0.5f,
+                                   viewport->WorkPos.y + 96.0f),
+                            ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, color_of(theme, ThemeField::Background));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
+    if (ImGui::Begin("##complete", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
+        const ImVec2 org = ImGui::GetWindowPos();
+        const float ww = ImGui::GetWindowWidth();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddCircle(ImVec2(org.x + 23.0f, org.y + 26.0f), 5.0f, theme.color(ThemeField::TextFaint), 16, 1.6f);
+        draw->AddLine(ImVec2(org.x + 26.8f, org.y + 29.8f), ImVec2(org.x + 31.0f, org.y + 34.0f),
+                      theme.color(ThemeField::TextFaint), 1.8f);
+        ImGui::SetCursorPos(ImVec2(40.0f, 12.0f));
+        ImGui::SetNextItemWidth(ww - 56.0f);
+        if (complete_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            complete_focus_ = false;
+        }
+        if (ImGui::InputTextWithHint("##complete-query", "filter · enter inserts · esc closes",
+                                     &complete_query_)) {
+            complete::Query query;
+            query.trigger = complete_trigger_;
+            query.receiver = complete_receiver_;
+            query.context = complete_context_;
+            query.prefix = complete_query_;
+            complete_items_ = complete::filter_query(query, complete_query_, 20, complete_document_);
+            complete_selected_ = 0;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) && !complete_items_.empty()) {
+            complete_selected_ =
+                (complete_selected_ + 1) % static_cast<int>(complete_items_.size());
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true) && !complete_items_.empty()) {
+            complete_selected_ = (complete_selected_ +
+                                  static_cast<int>(complete_items_.size()) - 1) %
+                                 static_cast<int>(complete_items_.size());
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+            complete_insert();
+        }
+        draw->AddRectFilled(ImVec2(org.x + 1.0f, org.y + 55.0f), ImVec2(org.x + ww - 1.0f, org.y + 56.0f),
+                            theme.color(ThemeField::Border));
+        if (complete_open_) {
+            const float list_h = height - 62.0f - 34.0f;
+            ImGui::SetCursorPos(ImVec2(8.0f, 62.0f));
+            ImGui::BeginChild("##complete-list", ImVec2(ww - 16.0f, list_h), false);
+            ImDrawList* list_draw = ImGui::GetWindowDrawList();
+            const float row_w = ImGui::GetContentRegionAvail().x;
+            if (complete_items_.empty()) {
+                const ImVec2 c = ImGui::GetCursorScreenPos();
+                ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 70.0f), row_w, "no matches",
+                         "keep typing or press Esc to close");
+            }
+            for (int i = 0; i < static_cast<int>(complete_items_.size()); ++i) {
+                const complete::Item& item = *complete_items_[static_cast<size_t>(i)];
+                ImGui::PushID(i);
+                const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+                ImGui::InvisibleButton("##complete-row", ImVec2(row_w, 30.0f));
+                const bool hovered = ImGui::IsItemHovered();
+                if (ImGui::IsItemClicked()) {
+                    complete_selected_ = i;
+                    if (ImGui::IsMouseDoubleClicked(0)) complete_insert();
+                }
+                const bool selected = i == complete_selected_;
+                if (selected) {
+                    list_draw->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + 30.0f),
+                                        with_alpha(theme.color(ThemeField::Accent), 0.14f), 8.0f);
+                    list_draw->AddRectFilled(ImVec2(row_pos.x, row_pos.y + 6.0f), ImVec2(row_pos.x + 3.0f, row_pos.y + 24.0f),
+                                        theme.color(ThemeField::Accent), 1.5f);
+                } else if (hovered) {
+                    list_draw->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + 30.0f),
+                                        with_alpha(theme.color(ThemeField::SurfaceRaised), 0.7f), 8.0f);
+                }
+                const float kind_w = ImGui::CalcTextSize(item.kind.c_str()).x + 14.0f;
+                const float detail_w = item.detail.empty() ? 0.0f : ImGui::CalcTextSize(item.detail.c_str()).x;
+                const float label_max = std::max(40.0f, row_w - kind_w - detail_w - 40.0f);
+                const std::string label_shown = ellipsize_text(item.label, label_max, false);
+                list_draw->AddText(ImVec2(row_pos.x + 12.0f, row_pos.y + 6.0f),
+                              selected ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim),
+                              label_shown.c_str());
+                if (!item.detail.empty()) {
+                    list_draw->AddText(ImVec2(row_pos.x + row_w - kind_w - detail_w - 12.0f, row_pos.y + 6.0f),
+                                  theme.color(ThemeField::TextFaint), item.detail.c_str());
+                }
+                const ImVec2 kp(row_pos.x + row_w - kind_w - 4.0f, row_pos.y + 5.0f);
+                list_draw->AddRectFilled(kp, ImVec2(kp.x + kind_w, kp.y + 20.0f),
+                                    with_alpha(theme.color(ThemeField::SurfaceRaised), 0.9f), 10.0f);
+                list_draw->AddText(ImVec2(kp.x + 7.0f, kp.y + 2.0f), theme.color(ThemeField::TextFaint), item.kind.c_str());
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+        }
+        const float fy = height - 34.0f;
+        draw->AddRectFilled(ImVec2(org.x + 1.0f, org.y + fy), ImVec2(org.x + ww - 1.0f, org.y + fy + 1.0f),
+                            theme.color(ThemeField::Border));
+        draw->AddText(ImVec2(org.x + 20.0f, org.y + fy + 9.0f), theme.color(ThemeField::TextFaint),
+                      "↑↓ move · Enter insert · Esc close");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(3);
+}
+
+} // namespace cae::ui

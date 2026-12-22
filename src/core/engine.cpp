@@ -87,30 +87,42 @@ bool Engine::initialize(std::string& error) {
 
 void Engine::run() {
     const std::wstring name = pipe::name_for(L"workspace", GetCurrentProcessId());
+    const std::string token = pipe::read_token_file(GetCurrentProcessId()).value_or("");
+    if (token.empty()) {
+        file_log_.error("session token missing; pipe not opened");
+        cae_boot_trace("engine: session token missing");
+        return;
+    }
+
+    DWORD error = 0;
+    cae_boot_trace("engine: creating pipe server");
+    {
+        std::lock_guard lock(pipe_mutex_);
+        pipe_ = pipe::create_server(name, &error);
+    }
+    if (!pipe::valid(pipe_)) {
+        file_log_.error("pipe server failed: " + std::to_string(error));
+        char line[64] = "engine: pipe server failed err=";
+        size_t at = 30;
+        char digits[16] = {};
+        int n = 0;
+        DWORD code = error;
+        do { digits[n++] = static_cast<char>('0' + (code % 10)); code /= 10; } while (code && n < 15);
+        while (n > 0 && at < sizeof(line) - 2) line[at++] = digits[--n];
+        line[at] = 0;
+        cae_boot_trace(line);
+        sandbox_.close();
+        return;
+    }
+    cae_boot_trace("engine: pipe server ready");
 
     while (!stopping_) {
-        DWORD error = 0;
-        cae_boot_trace("engine: creating pipe server");
-        HANDLE connected = pipe::create_server(name, &error);
-        if (!pipe::valid(connected)) {
-            file_log_.error("pipe server failed: " + std::to_string(error));
-            char line[64] = "engine: pipe server failed err=";
-            size_t at = 30;
-            char digits[16] = {};
-            int n = 0;
-            DWORD code = error;
-            do { digits[n++] = static_cast<char>('0' + (code % 10)); code /= 10; } while (code && n < 15);
-            while (n > 0 && at < sizeof(line) - 2) line[at++] = digits[--n];
-            line[at] = 0;
-            cae_boot_trace(line);
-            break;
-        }
-        cae_boot_trace("engine: pipe server ready");
-        {
-            std::lock_guard lock(pipe_mutex_);
-            pipe_ = connected;
-        }
         file_log_.info("workspace connected");
+        if (!authenticate(token)) {
+            file_log_.error("pipe auth failed");
+            if (stopping_ || !wait_for_client()) break;
+            continue;
+        }
         send(proto::MessageType::Hello, hello_json());
 
         while (!stopping_) {
@@ -158,13 +170,60 @@ void Engine::run() {
         }
 
         file_log_.info("workspace disconnected");
-        {
-            std::lock_guard lock(pipe_mutex_);
-            pipe::close(pipe_);
-        }
+        if (stopping_ || !wait_for_client()) break;
     }
 
+    {
+        std::lock_guard lock(pipe_mutex_);
+        pipe::close(pipe_);
+    }
+    pipe::remove_token_file(GetCurrentProcessId());
     sandbox_.close();
+}
+
+bool Engine::wait_for_client() {
+    while (!stopping_) {
+        DWORD error = 0;
+        if (pipe::reconnect_server(pipe_, &error, 200)) return true;
+        if (error != WAIT_TIMEOUT) {
+            file_log_.error("pipe reconnect failed: " + std::to_string(error));
+            return false;
+        }
+    }
+    return false;
+}
+
+bool Engine::authenticate(std::string_view token) {
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    const auto wait_bytes = [this, deadline](DWORD need) {
+        while (!stopping_) {
+            DWORD waiting = 0;
+            if (!pipe::available(pipe_, waiting)) return false;
+            if (waiting >= need) return true;
+            if (GetTickCount64() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    if (!wait_bytes(4)) return false;
+    unsigned char header[4] = {};
+    if (!pipe::read_exact(pipe_, header, sizeof(header))) return false;
+    const uint32_t payload = load_le32(header);
+    if (payload == 0 || payload > 1024) return false;
+    if (!wait_bytes(payload)) return false;
+    std::string body(payload, '\0');
+    if (!pipe::read_exact(pipe_, body.data(), body.size())) return false;
+    const auto type = static_cast<proto::MessageType>(static_cast<unsigned char>(body[0]));
+    const std::string_view got(body.data() + 1, body.size() - 1);
+    if (type != proto::MessageType::Auth) {
+        send(proto::MessageType::Error, "auth required");
+        return false;
+    }
+    if (!pipe::token_matches(token, got)) {
+        send(proto::MessageType::Error, "auth failed");
+        return false;
+    }
+    return true;
 }
 
 void Engine::request_stop() {

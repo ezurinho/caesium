@@ -76,6 +76,15 @@ TEST(injector_reaches_a_real_process_and_starts_the_core) {
     CHECK(target.pid != 0);
     if (target.pid == 0) return;
 
+    const std::string token = pipe::make_token();
+    CHECK(!token.empty());
+    std::string token_error;
+    CHECK(pipe::write_token_file(target.pid, token, token_error));
+    struct TokenCleanup {
+        uint32_t pid = 0;
+        ~TokenCleanup() { pipe::remove_token_file(pid); }
+    } token_cleanup{target.pid};
+
     std::string error;
     const bool injected = inject::inject(target.pid, core_path(), error);
     CHECK(injected);
@@ -100,6 +109,7 @@ TEST(injector_reaches_a_real_process_and_starts_the_core) {
     }
     CHECK(pipe::valid(pipe));
     if (!pipe::valid(pipe)) return;
+    CHECK(send(pipe, proto::MessageType::Auth, token));
 
     proto::Reader reader;
     std::vector<char> buffer(8192);

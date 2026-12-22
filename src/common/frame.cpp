@@ -43,6 +43,7 @@ const char* name(MessageType type) {
     case MessageType::Diagnostics: return "diagnostics";
     case MessageType::Shutdown: return "shutdown";
     case MessageType::Drain: return "drain";
+    case MessageType::Auth: return "auth";
     }
     return "unknown";
 }
@@ -84,6 +85,7 @@ std::optional<Frame> Reader::next() {
     case MessageType::Diagnostics:
     case MessageType::Shutdown:
     case MessageType::Drain:
+    case MessageType::Auth:
         frame.type = raw_type;
         break;
     default:
