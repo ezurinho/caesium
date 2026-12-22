@@ -30,8 +30,10 @@
 #include "common/scripthub.hpp"
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
+#include "ui/auto_save.hpp"
 #include "ui/backup_now.hpp"
 #include "ui/backup_remind.hpp"
+#include "ui/session_words.hpp"
 #include "ui/close_guard.hpp"
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
@@ -53,6 +55,7 @@
 #include "ui/update_gate.hpp"
 #include "ui/title_uptime.hpp"
 #include "ui/word_count.hpp"
+#include "ui/session_words.hpp"
 
 #include <TextEditor.h>
 #include <imgui.h>
@@ -342,6 +345,9 @@ void App::load_state() {
             if (const auto* autosave = settings->find("autosave"); autosave && autosave->is_bool()) {
                 autosave_enabled_ = autosave->as_bool();
             }
+            if (const auto* auto_save = settings->find("auto_save"); auto_save && auto_save->is_bool()) {
+                auto_save_enabled_ = auto_save->as_bool();
+            }
             if (const auto* format_save = settings->find("format_on_save");
                 format_save && format_save->is_bool()) {
                 format_on_save_ = format_save->as_bool();
@@ -439,6 +445,7 @@ void App::save_state() {
     settings.set("autoexec", json::Value(autoexec_enabled_));
     settings.set("auto_attach", json::Value(auto_attach_enabled_));
     settings.set("autosave", json::Value(autosave_enabled_));
+    settings.set("auto_save", json::Value(auto_save_enabled_));
     settings.set("format_on_save", json::Value(format_on_save_));
     settings.set("format_indent", json::Value(static_cast<double>(format_indent_width_)));
     settings.set("window_opacity", json::Value(static_cast<double>(window_opacity_)));
@@ -2238,6 +2245,12 @@ void App::draw_settings_modal() {
             if (ImGui::Checkbox("autosave", &autosave_enabled_)) saved();
             wrap(180.0f);
         }
+        if (shown({"auto save", "autosave", "save"})) {
+            if (ImGui::Checkbox("auto save", &auto_save_enabled_)) saved();
+            wrap(180.0f);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("save the active tab on its own once the edit is old enough");
+        }
         if (shown({"auto-attach", "attach"})) {
             if (ImGui::Checkbox("auto-attach", &auto_attach_enabled_)) saved();
             if (ImGui::IsItemHovered())
@@ -2915,6 +2928,7 @@ void App::draw_editor() {
     const Theme& theme = active_theme_;
     sync_active_tab();
     maybe_autosave();
+    maybe_auto_save();
     draw_backup_remind();
     draw_close_confirm();
 
@@ -3128,6 +3142,12 @@ void App::draw_status_bar() {
         copy = session_;
         result = last_result_;
     }
+    // Session totals (0.90.0): words and chars summed across every open tab
+    // (the same counters as the word-count segment), computed each frame.
+    std::vector<std::pair<size_t, size_t>> session_per_tab;
+    for (const EditorTab& tab : tabs_.items())
+        session_per_tab.emplace_back(fx::count_words(tab.text), fx::count_chars(tab.text));
+    const std::string session_line = fx::session_word_line(session_per_tab);
     const float bar_width = ImGui::GetWindowWidth();
     const bool compact_status = bar_width < 760.0f;
     if (compact_status) {
@@ -3146,6 +3166,10 @@ void App::draw_status_bar() {
             ImGui::SameLine();
             ImGui::Text(" · ln %d, col %d · %s", cursor.mLine + 1, cursor.mColumn + 1,
                         uses_crlf ? "crlf" : "lf");
+        }
+        if (!session_line.empty()) {
+            ImGui::SameLine();
+            ImGui::Text(" · %s", session_line.c_str());
         }
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::SurfaceRaised));
@@ -3183,6 +3207,13 @@ void App::draw_status_bar() {
         ImGui::SameLine();
         ImGui::Text(" · ln %d, col %d", cursor.mLine + 1, cursor.mColumn + 1);
         mark_left_end();
+        // Session totals (0.90.0): muted, only when more than one tab is open
+        // — a lone tab's own tally already sits in the word-count segment.
+        if (!session_line.empty()) {
+            ImGui::SameLine();
+            ImGui::Text(" · %s", session_line.c_str());
+            mark_left_end();
+        }
         if (editor.HasSelection()) {
             ImGui::SameLine();
             ImGui::Text(" · sel %zu", editor.GetSelectedText().size());
@@ -4169,6 +4200,7 @@ void App::export_settings() {
     snapshot.console_height = static_cast<double>(console_height_);
     snapshot.font_size = font_size_;
     snapshot.autoexec = autoexec_enabled_;
+    snapshot.auto_save = auto_save_enabled_;
     const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
     const std::wstring folder = paths::join(root, L"workspace");
     std::error_code code;
@@ -4204,6 +4236,7 @@ void App::import_settings() {
     console_height_ = std::clamp(static_cast<float>(snapshot.console_height), 96.0f, 520.0f);
     font_size_ = snapshot.font_size;
     autoexec_enabled_ = snapshot.autoexec;
+    auto_save_enabled_ = snapshot.auto_save;
     apply_current_theme();
     touch_state();
     save_state();
@@ -4228,6 +4261,7 @@ void App::copy_settings_clipboard() {
     settings.format_on_save = format_on_save_;
     settings.format_indent = format_indent_width_;
     settings.autosave = autosave_enabled_;
+    settings.auto_save = auto_save_enabled_;
     settings.auto_attach = auto_attach_enabled_;
     settings.autoexec = autoexec_enabled_;
     ImGui::SetClipboardText(fx::settings_transfer_to_json(settings).c_str());
@@ -4286,6 +4320,7 @@ void App::paste_settings_clipboard() {
     format_on_save_ = settings.format_on_save;
     format_indent_width_ = settings.format_indent == 2 ? 2 : 4;
     autosave_enabled_ = settings.autosave;
+    auto_save_enabled_ = settings.auto_save;
     auto_attach_enabled_ = settings.auto_attach;
     autoexec_enabled_ = settings.autoexec;
     apply_current_theme();
@@ -6024,6 +6059,34 @@ void App::maybe_autosave() {
     toast("autosaved " + tab->name);
 }
 
+// Idle auto-save (0.90.0): the active tab with a path saves itself once the
+// edit has sat unchanged for the interval and the user has been idle — the
+// same frame path the backup reminder runs on. Only a confirmed write earns
+// the toast: still dirty after save_script reads as a failed write. Scratch
+// tabs never qualify (no path, nothing on disk to keep current).
+void App::maybe_auto_save() {
+    const unsigned long long now = GetTickCount64();
+    EditorTab* tab = active_tab();
+    if (!auto_save_enabled_ || !tab || tab->path.empty() || !tab->dirty) {
+        last_autosave_tick_ = now;
+        return;
+    }
+    if (fx::auto_save_should_fire(tab->dirty, tab->dirty_since_ms, now,
+                                  fx::kAutoSaveIdleMs, fx::kAutoSaveIntervalMs) == 0) {
+        return;
+    }
+    // The fire tick also spaces consecutive runs: one save per interval,
+    // even if an edit lands and goes stale again inside the same window.
+    if (last_autosave_tick_ != 0 && now - last_autosave_tick_ < fx::kAutoSaveIntervalMs) return;
+    last_autosave_tick_ = now;
+    save_script(false);
+    // Only a confirmed write confirms the toast: still dirty (failed write)
+    // or no path (dialog cancelled) reads as no save.
+    if (tab->dirty || tab->path.empty()) return;
+    push("app", "auto save: saved " + tab->path);
+    toast("autosaved " + tab->name, fx::ToastKind::Success);
+}
+
 void App::open_replace_preview() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
@@ -6630,7 +6693,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.89.0";
+        diag_snapshot_.version = "0.90.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

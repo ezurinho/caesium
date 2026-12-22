@@ -22,6 +22,7 @@ std::string to_json(const Snapshot& snapshot) {
     root.set("font_size", json::Value(static_cast<double>(clamp_font_size(snapshot.font_size))));
     root.set("autoexec", json::Value(snapshot.autoexec));
     root.set("reduce_motion", json::Value(snapshot.reduce_motion));
+    root.set("auto_save", json::Value(snapshot.auto_save));
     return json::dump(root);
 }
 
@@ -94,6 +95,15 @@ bool from_json(const std::string& text, Snapshot& out, std::string& error) {
             return false;
         }
         result.reduce_motion = motion->as_bool();
+    }
+
+    // Optional so older exports still import; a wrongly typed value is refused.
+    if (const auto* auto_save = parsed->find("auto_save")) {
+        if (!auto_save->is_bool()) {
+            error = "auto_save must be true or false";
+            return false;
+        }
+        result.auto_save = auto_save->as_bool();
     }
 
     out = result;

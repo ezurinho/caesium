@@ -19,6 +19,7 @@ struct Snapshot {
     int font_size = kDefaultFontSize;
     bool autoexec = false;
     bool reduce_motion = false;
+    bool auto_save = true;
 };
 
 bool valid_theme(const std::string& id);

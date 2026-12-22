@@ -518,6 +518,7 @@ private:
     void record_queue_finish(const std::string& name, const std::string& path, bool ok);
     void retry_queue_entry(const cae::qh::Entry& entry);
     void maybe_autosave();
+    void maybe_auto_save();
 
     // Completion popup (Ctrl+Space).
     void draw_complete();
@@ -1083,6 +1084,13 @@ private:
     bool autosave_enabled_ = false;
     ULONGLONG last_autosave_try_ = 0;
     std::string autosave_snapshot_;
+
+    // Idle auto-save (0.90.0): the persisted "auto_save" switch (default on)
+    // backs a second autosave path on the backup-reminder frame — the active
+    // tab with a path saves itself once the edit is old enough and the user
+    // idle. The tick of the last fire keeps it from re-firing in a burst.
+    bool auto_save_enabled_ = true;
+    unsigned long long last_autosave_tick_ = 0;
 
     // Workspace run queue: pending/running/done scripts with progress.
     cae::runqueue::Queue run_queue_;

@@ -40,6 +40,8 @@
 #include "ui/hub_game.hpp"
 #include "ui/toast_dismiss.hpp"
 #include "ui/wc_popover.hpp"
+#include "ui/auto_save.hpp"
+#include "ui/session_words.hpp"
 #include "ui/zoom_badge.hpp"
 #include "ui/update_gate.hpp"
 #include "ui/tab_dot.hpp"
@@ -745,6 +747,7 @@ TEST(settings_transfer_round_trips_every_field) {
     settings.format_on_save = true;
     settings.format_indent = 2;
     settings.autosave = true;
+    settings.auto_save = false;
     settings.auto_attach = false;
     settings.autoexec = true;
 
@@ -768,6 +771,7 @@ TEST(settings_transfer_round_trips_every_field) {
     CHECK(back.format_on_save == settings.format_on_save);
     CHECK(back.format_indent == settings.format_indent);
     CHECK(back.autosave == settings.autosave);
+    CHECK(back.auto_save == settings.auto_save);
     CHECK(back.auto_attach == settings.auto_attach);
     CHECK(back.autoexec == settings.autoexec);
 }
@@ -2250,4 +2254,73 @@ TEST(updates_modal_fits_narrow_windows) {
     // The 58 px reserved after the notes hold the gap, the 30 px button row
     // and the 16 px bottom padding: 8 + 30 + 16 = 54 <= 58.
     CHECK(480.f - (310.f + notes390) == 58.f);
+}
+
+// --- 0.90.0: idle auto-save (ui/auto_save.hpp) ------------------------------
+
+TEST(auto_save_disabled_interval_never_fires) {
+    // intervalMs 0 disables the whole thing, dirty or not, idle or not.
+    CHECK(auto_save_should_fire(true, 1000, 60000, 1500, 0) == 0);
+    CHECK(auto_save_should_fire(true, 0, 60000, 0, 0) == 0);
+}
+
+TEST(auto_save_fires_when_dirty_and_both_windows_reached) {
+    // Five-plus minutes of a stale edit past both windows: it fires.
+    CHECK(auto_save_should_fire(true, 1000, 60000, 1500, 1500) == 1);
+    // A long idle window with a short interval still fires once both are met.
+    CHECK(auto_save_should_fire(true, 1000, 60000, 10000, 1500) == 1);
+    CHECK(auto_save_should_fire(true, 1000, 60000, 1500, 10000) == 1);
+}
+
+TEST(auto_save_clean_tab_never_fires) {
+    CHECK(auto_save_should_fire(false, 1000, 60000, 1500, 1500) == 0);
+    CHECK(auto_save_should_fire(false, 0, 0, 1500, 1500) == 0);
+}
+
+TEST(auto_save_not_idle_does_not_fire) {
+    // One tick after the edit: neither window has passed.
+    CHECK(auto_save_should_fire(true, 59999, 60000, 1500, 1500) == 0);
+    // One millisecond short of both windows.
+    CHECK(auto_save_should_fire(true, 60000 - 1499, 60000, 1500, 1500) == 0);
+}
+
+TEST(auto_save_exactly_at_the_boundary_fires) {
+    CHECK(auto_save_should_fire(true, 58500, 60000, 1500, 1500) == 1);
+    // Long idle window met exactly, interval passed long ago.
+    CHECK(auto_save_should_fire(true, 50000, 60000, 10000, 1500) == 1);
+}
+
+TEST(auto_save_untimed_or_backwards_clock_never_fires) {
+    // A zero last-edit tick reads as "not timed" (freshly restored dirty tab).
+    CHECK(auto_save_should_fire(true, 0, 60000, 1500, 1500) == 0);
+    // A clock reading behind the edit stamp is the same.
+    CHECK(auto_save_should_fire(true, 61000, 60000, 1500, 1500) == 0);
+}
+
+TEST(auto_save_label_counts_the_seconds) {
+    CHECK(auto_save_label(12000, 24500) == "autosave in 12s");
+    CHECK(auto_save_label(12000, 13000) == "autosave in 1s");
+    CHECK(auto_save_label(12000, 12000) == "autosave now");
+    CHECK(auto_save_label(12000, 11999) == "autosave now");
+    CHECK(auto_save_label(12000, 0) == "autosave now");
+}
+
+// --- 0.90.0: session word totals (ui/session_words.hpp) ---------------------
+
+TEST(session_word_line_single_tab_is_silent) {
+    CHECK(session_word_line({}) == "");
+    CHECK(session_word_line({{5, 10}}) == "");
+    // Even a single big tab stays quiet: its own segment already speaks.
+    CHECK(session_word_line({{300, 4000}}) == "");
+}
+
+TEST(session_word_line_sums_every_open_tab) {
+    // 3+120 words, 100+4467 chars, the shape the status bar shows.
+    CHECK(session_word_line({{3, 100}, {120, 4467}}) == "123w 4567c");
+    CHECK(session_word_line({{1, 1}, {1, 1}, {1, 1}}) == "3w 3c");
+}
+
+TEST(session_word_line_zero_words_still_reports_the_chars) {
+    CHECK(session_word_line({{0, 0}, {0, 0}}) == "0w 0c");
+    CHECK(session_word_line({{0, 40}, {0, 27}}) == "0w 67c");
 }

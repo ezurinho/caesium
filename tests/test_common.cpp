@@ -991,6 +991,24 @@ TEST(settings_io_round_trips_and_validates) {
     CHECK(parsed.theme == "midnight" && parsed.font_size == 20);
 }
 
+TEST(auto_save_setting_defaults_on_and_older_exports_import) {
+    using namespace cae::settings_io;
+    // Default on: an export that never mentions it keeps the feature alive.
+    Snapshot modern;
+    modern.auto_save = false;
+    std::string error;
+    CHECK(from_json(to_json(modern), modern, error));
+    CHECK(!modern.auto_save);
+    Snapshot legacy;
+    CHECK(from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":16,"autoexec":false})",
+                    legacy, error));
+    CHECK(legacy.auto_save);
+    // A wrongly typed value is refused, never half-applied.
+    CHECK(!from_json(R"({"theme":"carbon","follow":true,"console_height":210,"font_size":16,"autoexec":false,"auto_save":"yes"})",
+                     legacy, error));
+    CHECK(error.find("auto_save") != std::string::npos);
+}
+
 TEST(autoexec_scans_sorted_scripts_with_caps) {
     using namespace cae::autoexec;
     const std::filesystem::path root = std::filesystem::path(cae::paths::temp_directory()) / L"autoexec-test";

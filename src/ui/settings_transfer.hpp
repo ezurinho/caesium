@@ -39,6 +39,7 @@ struct EffectiveSettings {
     bool format_on_save = false;
     int format_indent = 4;
     bool autosave = false;
+    bool auto_save = true;
     bool auto_attach = true;
     bool autoexec = false;
 };
@@ -63,6 +64,7 @@ inline std::string settings_transfer_to_json(const EffectiveSettings& settings) 
     root.set("format_on_save", json::Value(settings.format_on_save));
     root.set("format_indent", json::Value(static_cast<double>(settings.format_indent)));
     root.set("autosave", json::Value(settings.autosave));
+    root.set("auto_save", json::Value(settings.auto_save));
     root.set("auto_attach", json::Value(settings.auto_attach));
     root.set("autoexec", json::Value(settings.autoexec));
     return json::dump(root);
@@ -133,7 +135,8 @@ inline bool settings_transfer_from_json(const std::string& text, EffectiveSettin
         !read_bool("filter_error", result.filter_error) ||
         !read_bool("filter_app", result.filter_app) ||
         !read_bool("format_on_save", result.format_on_save) ||
-        !read_bool("autosave", result.autosave) || !read_bool("auto_attach", result.auto_attach) ||
+        !read_bool("autosave", result.autosave) || !read_bool("auto_save", result.auto_save) ||
+        !read_bool("auto_attach", result.auto_attach) ||
         !read_bool("autoexec", result.autoexec)) {
         return false;
     }
