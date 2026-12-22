@@ -44,6 +44,12 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.90.0 - 2026-12-21
+
+- **Idle auto-save.** The active tab saves itself after the edit goes quiet for the autosave interval (default ON, persisted as the `auto_save` setting in the snapshot, profile export/restore and the settings modal checkbox next to autosave). Scratch tabs never save; a tab with no path is skipped; the `autosaved <name>` toast fires only when the write actually cleared the dirty flag (`auto_save_should_fire` / `auto_save_label` in `src/ui/auto_save.hpp`).
+- **Session word count.** With more than one tab open, the status bar's left side shows the running total across tabs — `123w 4567c` — in muted text after the cursor readout, reusing the word/char counters from 0.77.0 (`session_word_line` in `src/ui/session_words.hpp`).
+- Version bumped to 0.90.0 everywhere; 10 new tests (test-ui 152/152, test-common 51/51), ctest 5/5, 366 renders regenerated.
+
 ## 0.89.0 - 2026-12-21
 
 - **Recently closed files.** Closing a tab with a file path now remembers it in a stack of 8 (deduped by path, most recent first) - the command palette's `reopen closed file` (`Ctrl+Alt+O`, `Ctrl+Shift+O` stays outline) pops the most recent one back open through the regular open path, and a file that vanished since the close reports `file is gone` instead of failing silently (`recent_files_push` / `recent_file_label` in `src/ui/recent_files.hpp`).
