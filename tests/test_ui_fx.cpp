@@ -47,6 +47,8 @@
 #include "ui/tab_dot.hpp"
 #include "ui/close_others.hpp"
 #include "ui/recovery.hpp"
+#include "ui/design.hpp"
+#include "ui/theme_data.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -2409,4 +2411,118 @@ TEST(hub_runs_label_silent_singular_plural) {
     CHECK(hub_runs_label(1) == "1 run");
     CHECK(hub_runs_label(2) == "2 runs");
     CHECK(hub_runs_label(17) == "17 runs");
+}
+
+// --- 0.101.0: design tokens, contrast and topbar layout (ui/design.hpp) ------
+
+TEST(design_contrast_ratio_matches_wcag) {
+    // Black on white is the 21:1 ceiling; a colour against itself is 1:1.
+    const float bw = cae::ui::design::contrast_ratio(0x000000, 0xFFFFFF);
+    CHECK(bw > 20.9f && bw < 21.1f);
+    CHECK(cae::ui::design::contrast_ratio(0x123456, 0x123456) > 0.99f);
+    CHECK(cae::ui::design::contrast_ratio(0x123456, 0x123456) < 1.01f);
+    // The ratio is symmetric: order never changes the answer.
+    const float a = cae::ui::design::contrast_ratio(0x3BE8C8, 0x070B10);
+    const float b = cae::ui::design::contrast_ratio(0x070B10, 0x3BE8C8);
+    CHECK(a > 12.0f && a < 13.5f);
+    CHECK(a == b);
+}
+
+TEST(theme_palettes_meet_contrast_targets) {
+    const auto& list = cae::ui::theme_colors();
+    CHECK(list.size() >= 9);
+    for (size_t i = 0; i < list.size(); ++i) {
+        const cae::ui::ThemeColors& t = list[i];
+        // Every id is unique so theme_index_for finds the right skin.
+        for (size_t j = i + 1; j < list.size(); ++j) CHECK(std::string(t.id) != list[j].id);
+        const uint32_t grounds[] = {t.background, t.surface, t.surface_raised};
+        for (const uint32_t ground : grounds) {
+            // Body text is high contrast; dim and faint text still pass AA.
+            CHECK(cae::ui::design::contrast_ratio(t.text, ground) >= 7.0f);
+            CHECK(cae::ui::design::contrast_ratio(t.text_dim, ground) >= 4.5f);
+            CHECK(cae::ui::design::contrast_ratio(t.text_faint, ground) >= 4.5f);
+            // Accent is a UI colour: 3:1 against every surface step.
+            CHECK(cae::ui::design::contrast_ratio(t.accent, ground) >= 3.0f);
+            // Status colours carry small labels, so they pass AA too.
+            CHECK(cae::ui::design::contrast_ratio(t.success, ground) >= 4.5f);
+            CHECK(cae::ui::design::contrast_ratio(t.warning, ground) >= 4.5f);
+            CHECK(cae::ui::design::contrast_ratio(t.danger, ground) >= 4.5f);
+        }
+        // Text on a filled accent button stays readable.
+        CHECK(cae::ui::design::contrast_ratio(t.accent_text, t.accent) >= 4.5f);
+    }
+}
+
+TEST(topbar_slots_never_overlap) {
+    using cae::ui::design::topbar_slots;
+    const float widths[] = {1920.0f, 1440.0f, 1366.0f, 1280.0f, 1024.0f, 860.0f, 760.0f, 390.0f};
+    const float target_w = 208.0f;
+    const float attach_w = 72.0f;
+    const float sandbox_w = 84.0f;
+    const float gap = 8.0f;
+    for (const float width : widths) {
+        // Same numbers draw_chrome feeds the solver: the compact bar drops the
+        // text labels and the rgb chip, and the pill only exists when wide.
+        const bool compact = width < 860.0f;
+        const float brand_right = width < 520.0f ? 52.0f : (compact ? 112.0f : 190.0f);
+        const float right_cluster = compact ? 318.0f : 600.0f;
+        for (const float pill_w : {0.0f, compact ? 0.0f : 120.0f}) {
+            const auto s = topbar_slots(width, brand_right, right_cluster, pill_w, target_w,
+                                        attach_w, sandbox_w, gap);
+            CHECK(s.right_x > 0.0f);
+            if (s.show_pill) {
+                CHECK(s.pill_x >= brand_right);
+                CHECK(s.pill_x + s.pill_w <= s.right_x - gap + 0.01f);
+            }
+            if (s.show_target) {
+                CHECK(s.target_x >= brand_right + gap - 0.01f);
+                CHECK(s.attach_x >= s.target_x + s.target_w + gap - 0.01f);
+            }
+            if (s.show_attach) {
+                CHECK(s.sandbox_x >= s.attach_x + s.attach_w + gap - 0.01f);
+                CHECK(s.sandbox_x + s.sandbox_w <= s.right_x - gap + 0.01f);
+                if (s.show_pill) CHECK(s.sandbox_x + s.sandbox_w <= s.pill_x - gap + 0.01f);
+            }
+        }
+    }
+}
+
+TEST(topbar_slots_hide_target_before_attach) {
+    using cae::ui::design::topbar_slots;
+    // Wide window: target, attach and sandbox all fit.
+    const auto wide = topbar_slots(1920.0f, 190.0f, 600.0f, 120.0f, 208.0f, 72.0f, 84.0f);
+    CHECK(wide.show_pill && wide.show_target && wide.show_attach);
+    // 1280 with the connected pill: the target picker drops, attach stays.
+    const auto mid = topbar_slots(1280.0f, 190.0f, 600.0f, 120.0f, 208.0f, 72.0f, 84.0f);
+    CHECK(mid.show_pill);
+    CHECK(!mid.show_target);
+    CHECK(mid.show_attach);
+    CHECK(mid.attach_x >= 190.0f + 8.0f);
+    // 390: nothing fits between brand and cluster, so the attach group hides.
+    const auto tiny = topbar_slots(390.0f, 190.0f, 600.0f, 0.0f, 208.0f, 72.0f, 84.0f);
+    CHECK(!tiny.show_target);
+    CHECK(!tiny.show_attach);
+}
+
+TEST(toast_slide_offset_eases_in_and_respects_reduce_motion) {
+    using cae::ui::design::toast_slide_offset;
+    using cae::ui::design::kToastSlidePx;
+    // At birth the toast sits one slide away, then settles to zero.
+    CHECK(toast_slide_offset(100, 100, false) == kToastSlidePx);
+    CHECK(toast_slide_offset(100 + 90, 100, false) > 0.0f);
+    CHECK(toast_slide_offset(100 + 90, 100, false) < kToastSlidePx);
+    CHECK(toast_slide_offset(100 + 180, 100, false) == 0.0f);
+    CHECK(toast_slide_offset(100 + 500, 100, false) == 0.0f);
+    // Reduce motion never slides.
+    CHECK(toast_slide_offset(100, 100, true) == 0.0f);
+    CHECK(toast_slide_offset(100 + 40, 100, true) == 0.0f);
+}
+
+TEST(welcome_visible_only_on_a_fresh_scratch_tab) {
+    using cae::ui::design::welcome_visible;
+    CHECK(welcome_visible(true, false, false, false));
+    CHECK(!welcome_visible(false, false, false, false));
+    CHECK(!welcome_visible(true, true, false, false));
+    CHECK(!welcome_visible(true, false, true, false));
+    CHECK(!welcome_visible(true, false, false, true));
 }

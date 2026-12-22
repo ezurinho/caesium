@@ -81,6 +81,36 @@ struct Session {
     bool sandbox_loaded = false;
 };
 
+// ---- shared modal shell and widgets (look.cpp) ----------------------------
+// One rounded panel with a title, a subtitle and a close button for every
+// modal, so the workspace reads as one product instead of a stack of default
+// ImGui windows.
+struct ModalSpec {
+    const char* id = "";
+    const char* title = "";
+    const char* subtitle = nullptr;
+    float width = 560.0f;
+    float height = 420.0f;
+    bool* open = nullptr;
+    bool popup = false;
+    bool auto_height = false;
+    float top = 0.0f;
+};
+bool begin_modal(const Theme& theme, const ModalSpec& spec);
+void end_modal(bool popup = false);
+void modal_footer_hint(const Theme& theme, const char* text);
+
+// Button styles: 0 neutral, 1 primary, 2 ghost, 3 danger, 4 soft accent.
+bool ui_button(const Theme& theme, const char* id, const char* label, float width,
+               float height = 32.0f, int style = 0, bool disabled = false, bool reduced = false);
+bool ui_toggle_row(const Theme& theme, const char* id, const char* label, const char* hint,
+                   bool* value, bool reduced = false);
+void ui_section(const Theme& theme, const char* title);
+void ui_kbd(const Theme& theme, const char* keys);
+void ui_badge(const Theme& theme, const char* text, ImU32 bg, ImU32 ink);
+void ui_empty(const Theme& theme, ImVec2 center, float width, const char* title, const char* hint);
+float ui_hover(bool hovered, bool reduced);
+
 class App {
 public:
     ~App();
@@ -129,6 +159,18 @@ public:
         tips_open_ = true;
         tips_dismissed_ = false;
         clear_session_banner();
+    }
+    // --render: a fresh scratch tab shows the welcome panel in the editor.
+    void preview_welcome() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        hub_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        new_tab();
     }
     // --render: the tab strip with the first two tabs pinned to the front
     // (accent bar, context menu path) while focus mode is off again.

@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.100.0](https://img.shields.io/badge/Download-Caesium%200.96.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.100.0-setup.exe)
+[![Download Caesium 0.101.0](https://img.shields.io/badge/Download-Caesium%200.101.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.101.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -13,23 +13,28 @@ core reads player data and reports diagnostics. See
 
 ![Caesium workspace](docs/renders/caesium-1920x1080.png)
 
+![Script hub](docs/renders/caesium-1280x720-hub.png)
+
 ## Install
 
-Download `caesium-0.100.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.101.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes
 (downloads, verifies SHA-256, installs and restarts).
 
-Prefer the zip? Grab `caesium-0.100.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.101.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
 
 - Tabbed Luau editor with syntax highlighting, completion, find and replace, go
   to line, bookmarks, outline, edit history, presets and crash recovery.
-- Simple and advanced layouts, dark and light themes, an RGB accent option,
-  120-220 ms motion with `prefers-reduced-motion` support, and layouts checked
-  from 390 px to 1920 px.
+- One shared look across the workspace: rounded cards, a top bar that fits
+  every width, dialogs with a title, subtitle and footer hint, a dim layer
+  behind open dialogs, and a welcome panel on a fresh scratch tab.
+- Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
+  contrast, an RGB accent option, 120-220 ms motion with reduced-motion
+  support, and layouts checked from 390 px to 1920 px (372 renders).
 - Live console, run queue, a headless `caesium-sandbox.exe` runner, and a
   Luau sandbox with file, console and clipboard APIs.
 - Attach flow with preflight (loader, in-game signal, pid, next step), manual

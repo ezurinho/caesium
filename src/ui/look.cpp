@@ -1,18 +1,20 @@
-// Caesium 0.36.0 — the workspace look.
+// Caesium workspace look.
 //
-// One place for how the window is composed: a thin topbar, a script rail with
-// search and sessions, editor tabs, an output console and a status strip.
-// Every hover step is eased over 160 ms (skipped when reduce motion is on) and
-// every colour comes from the active theme, so the RGB skin recolours the
-// whole frame. No bitmap icons: everything is drawn from primitives.
+// One place for how the window is composed: a topbar with the brand mark and
+// the session controls, a script rail with search and sessions, editor tabs,
+// an output console and a status strip. Every hover step is eased over 160 ms
+// (skipped when reduce motion is on) and every colour comes from the active
+// theme, so the RGB skin recolours the whole frame. No bitmap icons: everything
+// is drawn from primitives.
 #include "ui/app.hpp"
 #include "ui/backup_now.hpp"
+#include "ui/design.hpp"
+#include "ui/fonts.hpp"
 #include "ui/line_ruler.hpp"
-#include "ui/tab_rename.hpp"
+#include "ui/modal_layout.hpp"
 #include "ui/script_menu.hpp"
 #include "ui/focus_mode.hpp"
-#include "ui/fonts.hpp"
-#include "ui/toast_fx.hpp"
+#include "ui/tab_rename.hpp"
 #include "ui/toast_copy.hpp"
 #include "ui/toast_dismiss.hpp"
 #include "ui/tab_dot.hpp"
@@ -96,8 +98,6 @@ float hover_weight(bool hovered, bool reduced) {
     return value;
 }
 
-ImU32 lerp_color(ImU32 a, ImU32 b, float t) { return mix(a, b, t); }
-
 // Crisp colour for an icon at rest; accents brighten when hovered.
 void draw_gear(ImDrawList* dl, ImVec2 c, ImU32 ink) {
     for (int tooth = 0; tooth < 8; ++tooth) {
@@ -110,28 +110,21 @@ void draw_gear(ImDrawList* dl, ImVec2 c, ImU32 ink) {
 }
 
 void draw_play(ImDrawList* dl, ImVec2 c, ImU32 ink) {
-    dl->AddTriangleFilled(ImVec2(c.x - 4.0f, c.y - 5.0f), ImVec2(c.x - 4.0f, c.y + 5.0f),
-                          ImVec2(c.x + 5.5f, c.y), ink);
-}
-
-void draw_search(ImDrawList* dl, ImVec2 c, ImU32 ink) {
-    dl->AddCircle(ImVec2(c.x - 1.0f, c.y - 1.0f), 4.6f, ink, 18, 1.8f);
-    dl->AddLine(ImVec2(c.x + 2.4f, c.y + 2.4f), ImVec2(c.x + 5.4f, c.y + 5.4f), ink, 1.9f);
+    dl->AddTriangleFilled(ImVec2(c.x - 3.4f, c.y - 4.6f), ImVec2(c.x - 3.4f, c.y + 4.6f),
+                          ImVec2(c.x + 4.8f, c.y), ink);
 }
 
 void draw_terminal(ImDrawList* dl, ImVec2 c, ImU32 ink) {
-    const float w = 6.0f;
-    dl->AddRect(ImVec2(c.x - w, c.y - 4.6f), ImVec2(c.x + w, c.y + 4.6f), ink, 2.0f, 0, 1.7f);
-    dl->AddLine(ImVec2(c.x - 3.2f, c.y - 1.0f), ImVec2(c.x - 1.0f, c.y + 0.8f), ink, 1.6f);
-    dl->AddLine(ImVec2(c.x - 1.0f, c.y + 0.8f), ImVec2(c.x - 3.2f, c.y + 2.6f), ink, 1.6f);
-    dl->AddLine(ImVec2(c.x + 0.8f, c.y + 2.8f), ImVec2(c.x + 3.4f, c.y + 2.8f), ink, 1.6f);
+    dl->AddRect(ImVec2(c.x - 6.0f, c.y - 5.0f), ImVec2(c.x + 6.0f, c.y + 5.0f), ink, 2.0f, 0, 1.6f);
+    dl->AddLine(ImVec2(c.x - 3.0f, c.y - 1.6f), ImVec2(c.x - 0.6f, c.y + 0.6f), ink, 1.5f);
+    dl->AddLine(ImVec2(c.x - 0.6f, c.y + 0.6f), ImVec2(c.x - 3.0f, c.y + 2.8f), ink, 1.5f);
+    dl->AddLine(ImVec2(c.x + 1.0f, c.y + 2.8f), ImVec2(c.x + 3.6f, c.y + 2.8f), ink, 1.5f);
 }
 
-// Rotating arc for "working on it" states. Reduce motion holds it still.
 void draw_spinner(ImDrawList* dl, ImVec2 c, float radius, ImU32 ink, float thickness, bool reduced) {
-    const float start = reduced ? 0.0f : static_cast<float>(std::fmod(ImGui::GetTime() * 4.2, 6.2831853));
+    const float t = reduced ? 0.0f : static_cast<float>(ImGui::GetTime());
     for (int part = 0; part < 3; ++part) {
-        const float a0 = start + static_cast<float>(part) * 0.52f;
+        const float a0 = t * 3.6f + static_cast<float>(part) * 2.0943951f;
         dl->PathArcTo(c, radius, a0, a0 + 0.98f, 10);
         dl->PathStroke(fade(ink, part == 0 ? 1.0f : part == 1 ? 0.55f : 0.25f), 0, thickness);
     }
@@ -159,13 +152,23 @@ void draw_folder(ImDrawList* dl, ImVec2 c, ImU32 ink) {
     dl->AddLine(ImVec2(c.x - 5.0f, c.y - 2.2f), ImVec2(c.x + 5.0f, c.y - 2.2f), ink, 1.5f);
 }
 
-void draw_caps_label(ImDrawList* dl, ImVec2 pos, ImU32 ink, const char* text, float tracking = 1.3f) {
-    float x = pos.x;
-    for (const char* p = text; *p; ++p) {
-        const char ch[2] = {*p, '\0'};
-        dl->AddText(ImVec2(x, pos.y), ink, ch);
-        x += ImGui::CalcTextSize(ch).x + tracking;
-    }
+void draw_search(ImDrawList* dl, ImVec2 c, ImU32 ink) {
+    dl->AddCircle(ImVec2(c.x - 1.2f, c.y - 1.2f), 4.2f, ink, 16, 1.6f);
+    dl->AddLine(ImVec2(c.x + 2.0f, c.y + 2.0f), ImVec2(c.x + 5.4f, c.y + 5.4f), ink, 1.7f);
+}
+
+// The Caesium mark: a dark rounded tile, an open ring in the house accent and
+// an amber core. Matches assets/caesium.ico drawn by scripts/make-icon.py.
+void draw_brand_mark(ImDrawList* dl, ImVec2 c, float size, const Theme& theme) {
+    const float half = size * 0.5f;
+    const ImVec2 lo(c.x - half, c.y - half);
+    const ImVec2 hi(c.x + half, c.y + half);
+    dl->AddRectFilled(lo, hi, theme.color(ThemeField::SurfaceRaised), size * 0.28f);
+    dl->AddRect(lo, hi, fade(theme.color(ThemeField::Accent), 0.55f), size * 0.28f, 0, 1.4f);
+    const float r = size * 0.24f;
+    dl->PathArcTo(c, r, 0.62f, 5.66f, 20);
+    dl->PathStroke(theme.color(ThemeField::Accent), 0, std::max(1.8f, size * 0.085f));
+    dl->AddCircleFilled(c, size * 0.075f, theme.color(ThemeField::Warning), 12);
 }
 
 // Small rounded label chip with a fixed palette.
@@ -219,16 +222,18 @@ ImU32 phase_color(const Theme& theme, UpdateSnapshot::Phase phase) {
     }
 }
 
-// Caps section label with a short accent tick on the left.
+// Sentence-case section label with a short accent tick on the left.
 void rail_label(const Theme& theme, float x, float y, float width, const char* text, const char* meta) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 org = ImGui::GetWindowPos();
-    dl->AddRectFilled(ImVec2(org.x + x, org.y + y + 3.0f), ImVec2(org.x + x + 2.0f, org.y + y + 12.0f),
-                      theme.color(ThemeField::Accent), 1.0f);
-    draw_caps_label(dl, ImVec2(org.x + x + 9.0f, org.y + y), theme.color(ThemeField::TextFaint), text, 1.4f);
+    dl->AddRectFilled(ImVec2(org.x + x, org.y + y + 3.0f), ImVec2(org.x + x + 2.5f, org.y + y + 14.0f),
+                      theme.color(ThemeField::Accent), 1.25f);
+    if (bold) ImGui::PushFont(bold, 0.0f);
+    dl->AddText(ImVec2(org.x + x + 10.0f, org.y + y), theme.color(ThemeField::TextDim), text);
+    if (bold) ImGui::PopFont();
     if (meta && *meta) {
         const float mw = ImGui::CalcTextSize(meta).x;
-        dl->AddText(ImVec2(org.x + x + width - mw, org.y + y - 1.0f), theme.color(ThemeField::TextFaint),
+        dl->AddText(ImVec2(org.x + x + width - mw, org.y + y + 1.0f), theme.color(ThemeField::TextFaint),
                     meta);
     }
 }
@@ -300,15 +305,289 @@ void draw_tool_icon(ImDrawList* dl, ImVec2 c, ImU32 ink, int kind) {
         dl->AddLine(ImVec2(c.x + 1.6f, c.y - 5.4f), ImVec2(c.x - 2.6f, c.y + 0.4f), ink, 1.6f);
         dl->AddLine(ImVec2(c.x - 2.6f, c.y + 0.4f), ImVec2(c.x + 1.0f, c.y + 0.4f), ink, 1.6f);
         dl->AddLine(ImVec2(c.x + 1.0f, c.y + 0.4f), ImVec2(c.x - 1.4f, c.y + 5.4f), ink, 1.6f);
-        dl->AddLine(ImVec2(c.x + 3.2f, c.y - 2.0f), ImVec2(c.x + 5.2f, c.y - 2.0f), ink, 1.4f);
         break;
     }
+}
+
+std::string fit_text(const std::string& text, float max_width) {
+    if (max_width <= 0.0f) return std::string();
+    if (ImGui::CalcTextSize(text.c_str()).x <= max_width) return text;
+    std::string out = text;
+    while (out.size() > 1 && ImGui::CalcTextSize((out + "…").c_str()).x > max_width) out.pop_back();
+    return out + "…";
 }
 
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Topbar
+// Shared widgets and modal shell
+
+bool ui_button(const Theme& theme, const char* id, const char* label, float width, float height,
+               int style, bool disabled, bool reduced) {
+    ImGui::PushID(id);
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##btn", ImVec2(width, height));
+    const bool hovered = !disabled && ImGui::IsItemHovered();
+    const bool held = !disabled && ImGui::IsItemActive();
+    const bool focused = !disabled && ImGui::IsItemFocused();
+    const bool clicked = !disabled && ImGui::IsItemClicked();
+    const float e = hover_weight(hovered || held, reduced);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImU32 bg = 0;
+    ImU32 ink = theme.color(ThemeField::Text);
+    switch (style) {
+    case 1: // primary
+        bg = mix(theme.color(ThemeField::Accent), theme.color(ThemeField::AccentHover), e);
+        ink = theme.color(ThemeField::AccentText);
+        break;
+    case 2: // ghost
+        bg = mix(0, theme.color(ThemeField::SurfaceRaised), e);
+        ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        break;
+    case 3: // danger
+        bg = mix(fade(theme.color(ThemeField::Danger), 0.10f),
+                 fade(theme.color(ThemeField::Danger), 0.24f), e);
+        ink = theme.color(ThemeField::Danger);
+        break;
+    case 4: // soft accent
+        bg = mix(fade(theme.color(ThemeField::Accent), 0.12f),
+                 fade(theme.color(ThemeField::Accent), 0.24f), e);
+        ink = theme.color(ThemeField::Accent);
+        break;
+    default: // neutral
+        bg = mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e);
+        ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        break;
+    }
+    if (held) bg = mix(bg, theme.color(ThemeField::Text), 0.08f);
+    if (disabled) {
+        bg = fade(bg, 0.45f);
+        ink = fade(ink, 0.45f);
+    }
+    dl->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), bg, 8.0f);
+    if (style == 0 || style == 2) {
+        dl->AddRect(pos, ImVec2(pos.x + width, pos.y + height),
+                    fade(theme.color(ThemeField::Border), disabled ? 0.4f : 0.9f), 8.0f, 0, 1.0f);
+    }
+    if (focused) {
+        dl->AddRect(ImVec2(pos.x - 1.5f, pos.y - 1.5f),
+                    ImVec2(pos.x + width + 1.5f, pos.y + height + 1.5f),
+                    theme.color(ThemeField::Accent), 9.5f, 0, 2.0f);
+    }
+    const float tw = ImGui::CalcTextSize(label).x;
+    dl->AddText(ImVec2(pos.x + (width - tw) * 0.5f,
+                       pos.y + (height - ImGui::GetFontSize()) * 0.5f - 1.0f),
+                ink, label);
+    if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImGui::PopID();
+    return clicked;
+}
+
+bool ui_toggle_row(const Theme& theme, const char* id, const char* label, const char* hint,
+                   bool* value, bool reduced) {
+    ImGui::PushID(id);
+    const float width = ImGui::GetContentRegionAvail().x;
+    const bool has_hint = hint && *hint;
+    const float height = has_hint ? 50.0f : 38.0f;
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##toggle-row", ImVec2(width, height));
+    const bool hovered = ImGui::IsItemHovered();
+    const bool focused = ImGui::IsItemFocused();
+    const bool clicked = ImGui::IsItemClicked();
+    const float e = hover_weight(hovered, reduced);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (e > 0.01f) {
+        dl->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height),
+                          fade(theme.color(ThemeField::SurfaceRaised), e), 8.0f);
+    }
+    if (focused) {
+        dl->AddRect(pos, ImVec2(pos.x + width, pos.y + height),
+                    fade(theme.color(ThemeField::Accent), 0.85f), 8.0f, 0, 1.5f);
+    }
+    if (bold) ImGui::PushFont(bold, 0.0f);
+    dl->AddText(ImVec2(pos.x + 10.0f, pos.y + (has_hint ? 6.0f : (height - ImGui::GetFontSize()) * 0.5f)),
+                theme.color(ThemeField::Text), label);
+    if (bold) ImGui::PopFont();
+    if (has_hint) {
+        dl->AddText(ImVec2(pos.x + 10.0f, pos.y + 27.0f), theme.color(ThemeField::TextFaint), hint);
+    }
+    const float sw = 38.0f;
+    const float sh = 22.0f;
+    const ImVec2 sp(pos.x + width - sw - 10.0f, pos.y + (height - sh) * 0.5f);
+    const bool on = value && *value;
+    dl->AddRectFilled(sp, ImVec2(sp.x + sw, sp.y + sh),
+                      on ? theme.color(ThemeField::Accent) : theme.color(ThemeField::BorderStrong),
+                      sh * 0.5f);
+    const float thumb_x = on ? sp.x + sw - sh * 0.5f : sp.x + sh * 0.5f;
+    dl->AddCircleFilled(ImVec2(thumb_x, sp.y + sh * 0.5f), sh * 0.5f - 3.0f,
+                        on ? theme.color(ThemeField::AccentText) : theme.color(ThemeField::TextDim), 16);
+    if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImGui::PopID();
+    if (clicked && value) {
+        *value = !*value;
+        return true;
+    }
+    return false;
+}
+
+void ui_section(const Theme& theme, const char* title) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    dl->AddRectFilled(ImVec2(pos.x, pos.y + 4.0f), ImVec2(pos.x + 2.5f, pos.y + 16.0f),
+                      theme.color(ThemeField::Accent), 1.25f);
+    if (bold) ImGui::PushFont(bold, 0.0f);
+    const float tw = ImGui::CalcTextSize(title).x;
+    dl->AddText(ImVec2(pos.x + 10.0f, pos.y), theme.color(ThemeField::Text), title);
+    if (bold) ImGui::PopFont();
+    dl->AddRectFilled(ImVec2(pos.x + 18.0f + tw, pos.y + 10.0f),
+                      ImVec2(pos.x + width, pos.y + 11.0f), theme.color(ThemeField::Border));
+    ImGui::Dummy(ImVec2(width, 24.0f));
+}
+
+void ui_kbd(const Theme& theme, const char* keys) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float w = ImGui::CalcTextSize(keys).x + 16.0f;
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 22.0f), theme.color(ThemeField::SurfaceRaised), 6.0f);
+    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + 22.0f), fade(theme.color(ThemeField::BorderStrong), 0.9f),
+                6.0f, 0, 1.0f);
+    dl->AddLine(ImVec2(pos.x + 5.0f, pos.y + 21.0f), ImVec2(pos.x + w - 5.0f, pos.y + 21.0f),
+                fade(theme.color(ThemeField::Text), 0.16f), 1.0f);
+    dl->AddText(ImVec2(pos.x + 8.0f, pos.y + 2.5f), theme.color(ThemeField::Text), keys);
+    ImGui::Dummy(ImVec2(w, 22.0f));
+}
+
+void ui_badge(const Theme& theme, const char* text, ImU32 bg, ImU32 ink) {
+    (void)theme;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float w = ImGui::CalcTextSize(text).x + 14.0f;
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 20.0f), bg, 10.0f);
+    dl->AddText(ImVec2(pos.x + 7.0f, pos.y + 2.0f), ink, text);
+    ImGui::Dummy(ImVec2(w, 20.0f));
+}
+
+void ui_empty(const Theme& theme, ImVec2 center, float width, const char* title, const char* hint) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float tw = ImGui::CalcTextSize(title).x;
+    dl->AddText(ImVec2(center.x - tw * 0.5f, center.y - 18.0f), theme.color(ThemeField::TextDim), title);
+    if (hint && *hint) {
+        const float hw = ImGui::CalcTextSize(hint).x;
+        dl->AddText(ImVec2(center.x - hw * 0.5f, center.y + 8.0f), theme.color(ThemeField::TextFaint), hint);
+    }
+    (void)width;
+}
+
+float ui_hover(bool hovered, bool reduced) { return hover_weight(hovered, reduced); }
+
+bool begin_modal(const Theme& theme, const ModalSpec& spec) {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const fx::ModalBox box = fx::fit_modal(spec.width, spec.height, viewport->WorkSize.x,
+                                           viewport->WorkSize.y, 24.0f, 48.0f);
+    const float width = box.width;
+    const float height = box.height;
+    const bool has_subtitle = spec.subtitle && *spec.subtitle;
+    const float header_h = has_subtitle ? 72.0f : 56.0f;
+    if (spec.top > 0.0f) {
+        ImGui::SetNextWindowPos(
+            ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                   viewport->WorkPos.y + spec.top),
+            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    } else {
+        ImGui::SetNextWindowPos(
+            ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    }
+    if (spec.auto_height) {
+        ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f),
+                                            ImVec2(width, viewport->WorkSize.y - 48.0f));
+        ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
+    } else {
+        ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, design::kRadiusLg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, color_of(theme, ThemeField::Surface, 0.985f));
+    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse;
+    const bool open = spec.popup ? ImGui::BeginPopupModal(spec.id, nullptr, flags)
+                                 : ImGui::Begin(spec.id, nullptr, flags);
+    if (!open) {
+        if (!spec.popup) ImGui::End();
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar(3);
+        return false;
+    }
+    const ImVec2 org = ImGui::GetWindowPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float ww = ImGui::GetWindowWidth();
+    dl->AddRectFilledMultiColor(ImVec2(org.x + 1.0f, org.y + 1.0f),
+                                ImVec2(org.x + ww - 1.0f, org.y + header_h),
+                                fade(theme.color(ThemeField::Accent), 0.10f),
+                                fade(theme.color(ThemeField::Surface), 0.0f),
+                                fade(theme.color(ThemeField::Surface), 0.0f),
+                                fade(theme.color(ThemeField::Accent), 0.02f));
+    dl->AddRectFilled(ImVec2(org.x + 1.0f, org.y + header_h),
+                      ImVec2(org.x + ww - 1.0f, org.y + header_h + 1.0f),
+                      theme.color(ThemeField::Border));
+    if (display) ImGui::PushFont(display, 22.0f * scale);
+    dl->AddText(ImVec2(org.x + 20.0f, org.y + 12.0f), theme.color(ThemeField::Text), spec.title);
+    if (display) ImGui::PopFont();
+    if (has_subtitle) {
+        dl->AddText(ImVec2(org.x + 20.0f, org.y + 43.0f), theme.color(ThemeField::TextDim),
+                    spec.subtitle);
+    }
+    ImGui::SetCursorPos(ImVec2(ww - 44.0f, 14.0f));
+    ImGui::PushID("##modal-close");
+    const ImVec2 cp = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##x", ImVec2(28.0f, 28.0f));
+    const bool close_hover = ImGui::IsItemHovered();
+    const bool close_click = ImGui::IsItemClicked();
+    if (close_hover) {
+        dl->AddRectFilled(cp, ImVec2(cp.x + 28.0f, cp.y + 28.0f),
+                          theme.color(ThemeField::SurfaceHover), 8.0f);
+    }
+    draw_close(dl, ImVec2(cp.x + 14.0f, cp.y + 14.0f),
+               close_hover ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim), 4.0f);
+    if (close_hover) ImGui::SetTooltip("close · Esc");
+    ImGui::PopID();
+    if (close_click || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (spec.popup) ImGui::CloseCurrentPopup();
+        if (spec.open) *spec.open = false;
+    }
+    ImGui::SetCursorPos(ImVec2(20.0f, header_h + 14.0f));
+    return true;
+}
+
+void end_modal(bool popup) {
+    if (popup) {
+        ImGui::EndPopup();
+    } else {
+        ImGui::End();
+    }
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(3);
+}
+
+void modal_footer_hint(const Theme& theme, const char* text) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 org = ImGui::GetWindowPos();
+    const float ww = ImGui::GetWindowWidth();
+    const float hh = ImGui::GetWindowHeight();
+    dl->AddRectFilled(ImVec2(org.x + 1.0f, org.y + hh - 34.0f),
+                      ImVec2(org.x + ww - 1.0f, org.y + hh - 33.0f), theme.color(ThemeField::Border));
+    dl->AddText(ImVec2(org.x + 20.0f, org.y + hh - 24.0f), theme.color(ThemeField::TextFaint), text);
+}
+
+// ---------------------------------------------------------------------------
+// Top bar
 
 void App::draw_chrome() {
     const Theme& theme = active_theme_;
@@ -320,201 +599,169 @@ void App::draw_chrome() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float width = ImGui::GetWindowWidth();
     const bool compact = width < 860.0f;
-    const float mid = (kTopbarHeight - 30.0f) * 0.5f;
+    const bool tiny = width < 520.0f;
+    const bool roomy = width >= 1180.0f;
+    const float mid = (kTopbarHeight - 32.0f) * 0.5f;
+    const float gap = 6.0f;
 
-    // Glass skin: a faint accent wash bleeding in from the left and a 1 px
-    // top highlight, so the bar reads as layered glass instead of a strip.
-    draw->AddRectFilledMultiColor(origin, ImVec2(origin.x + width, origin.y + kTopbarHeight),
-                                  fade(theme.color(ThemeField::Accent), 0.065f),
-                                  fade(theme.color(ThemeField::Surface), 0.0f),
-                                  fade(theme.color(ThemeField::Surface), 0.0f),
-                                  fade(theme.color(ThemeField::Accent), 0.02f));
-    draw->AddRectFilledMultiColor(origin, ImVec2(origin.x + 420.0f, origin.y + kTopbarHeight),
-                                  fade(theme.color(ThemeField::Accent), 0.09f),
+    // Surface, a soft accent wash from the left and a hairline at the foot.
+    draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + kTopbarHeight),
+                        theme.color(ThemeField::Surface));
+    draw->AddRectFilledMultiColor(origin,
+                                  ImVec2(origin.x + std::min(width, 560.0f), origin.y + kTopbarHeight),
+                                  fade(theme.color(ThemeField::Accent), 0.075f),
                                   fade(theme.color(ThemeField::Accent), 0.0f),
                                   fade(theme.color(ThemeField::Accent), 0.0f),
                                   fade(theme.color(ThemeField::Accent), 0.02f));
-    draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + 1.0f),
-                        fade(theme.color(ThemeField::Text), 0.08f));
-
-    // Bottom hairline and a short accent segment under the mark.
     draw->AddRectFilled(ImVec2(origin.x, origin.y + kTopbarHeight - 1.0f),
-                        ImVec2(origin.x + width, origin.y + kTopbarHeight), theme.color(ThemeField::Border));
-    draw->AddRectFilled(ImVec2(origin.x, origin.y + kTopbarHeight - 2.0f),
-                        ImVec2(origin.x + kRailWidth, origin.y + kTopbarHeight),
-                        fade(theme.color(ThemeField::Accent), 0.55f), 0.0f);
+                        ImVec2(origin.x + width, origin.y + kTopbarHeight),
+                        theme.color(ThemeField::Border));
 
-    // No inner logo or wordmark: the Windows title bar already shows the
-    // icon and "Caesium". Just a small version pill at the left edge, with
-    // a soft glass sheen so the bar still reads as part of the skin.
-    {
-        const std::string tag = std::string("v") + version();
-        const float tw = ImGui::CalcTextSize(tag.c_str()).x + 18.0f;
-        const ImVec2 tp(origin.x + 16.0f, origin.y + (kTopbarHeight - 22.0f) * 0.5f);
-        const ImVec2 tq(tp.x + tw, tp.y + 22.0f);
-        draw->AddRectFilled(tp, tq, fade(theme.color(ThemeField::Accent), 0.10f), 11.0f);
-        draw->AddRectFilledMultiColor(tp, tq, fade(theme.color(ThemeField::Text), 0.05f),
-                                      fade(theme.color(ThemeField::Text), 0.0f),
-                                      fade(theme.color(ThemeField::Text), 0.0f),
-                                      fade(theme.color(ThemeField::Text), 0.05f));
-        draw->AddRect(tp, tq, fade(theme.color(ThemeField::Accent), 0.38f), 11.0f, 0, 1.0f);
-        draw->AddText(ImVec2(tp.x + 9.0f, tp.y + 3.5f), theme.color(ThemeField::Accent), tag.c_str());
-    }
-
-    // Right cluster, laid out from the right edge inward.
-    float right = width - 14.0f;
-
-    // Minimise.
-    {
-        ImGui::SetCursorPos(ImVec2(right - 30.0f, mid));
-        float e = 0.0f;
-        float bg = 0.0f;
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        if (icon_button("##min", ImVec2(30, 30), e, reduce_motion_, bg)) ShowWindow(window_, SW_MINIMIZE);
-        draw->AddRectFilled(pos, ImVec2(pos.x + 30, pos.y + 30),
-                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
-        draw->AddLine(ImVec2(pos.x + 10, pos.y + 15.5f), ImVec2(pos.x + 20, pos.y + 15.5f),
-                      mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e), 1.8f);
-        right -= 30.0f + 6.0f;
-    }
-
-    // Keyboard shortcuts sheet (F1): a small "?" chip next to the gear.
-    {
-        const float w = 30.0f;
-        ImGui::SetCursorPos(ImVec2(right - w, mid));
-        float e = 0.0f;
-        float bg = 0.0f;
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        if (icon_button("##shortcuts-open", ImVec2(w, 30), e, reduce_motion_, bg, shortcuts_open_))
-            shortcuts_open_ = true;
-        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
-                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
-        draw_help(draw, ImVec2(pos.x + 15.0f, pos.y + 15.0f),
-                  mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("keyboard shortcuts · F1");
-        right -= w + 6.0f;
-    }
-
-    // Themes panel: skin list, accent presets, RGB cycling and reduce motion
-    // in one sheet anchored under this button.
-    {
-        const float w = compact ? 34.0f : 100.0f;
-        ImGui::SetCursorPos(ImVec2(right - w, mid));
-        float e = 0.0f;
-        float bg = 0.0f;
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        if (icon_button("##themes-open", ImVec2(w, 30), e, reduce_motion_, bg, theme_panel_open_))
-            theme_panel_open_ = !theme_panel_open_;
-        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
-        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
-                            mix(mix(0, theme.color(ThemeField::SurfaceRaised), e),
-                                fade(theme.color(ThemeField::Accent), 0.16f), theme_panel_open_ ? 1.0f : 0.0f),
-                            8.0f);
-        // Two overlapping swatches: the panel's core idea in one glyph.
-        ImDrawList* dl = draw;
-        dl->AddRect(ImVec2(pos.x + 10.0f, pos.y + 9.0f), ImVec2(pos.x + 20.0f, pos.y + 19.0f), ink, 2.0f, 0, 1.6f);
-        dl->AddRectFilled(ImVec2(pos.x + 14.0f, pos.y + 13.0f), ImVec2(pos.x + 23.0f, pos.y + 22.0f),
-                          theme.color(ThemeField::Accent), 2.0f);
-        if (!compact) dl->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f), ink, "themes");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("themes: skins, accent presets, rgb cycle, reduce motion");
-        right -= w + 6.0f;
-    }
-
-    // Settings gear: one entry point to every setting, in Simple and Advanced.
-    {
-        const float w = compact ? 34.0f : 100.0f;
-        ImGui::SetCursorPos(ImVec2(right - w, mid));
-        float e = 0.0f;
-        float bg = 0.0f;
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        if (icon_button("##settings-open", ImVec2(w, 30), e, reduce_motion_, bg, settings_open_))
-            settings_open_ = true;
-        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
-        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
-                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
-        draw_gear(draw, ImVec2(pos.x + 16.0f, pos.y + 15.0f), ink);
-        if (!compact) draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 6.0f), ink, "settings");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("settings: theme, RGB, opacity, editor, output, session, tools, shortcuts, updates");
-        right -= w + 6.0f;
-    }
-
-    // RGB cycle chip: recolours the accent over time on top of any skin.
-    if (!compact) {
-        const bool rgb_on = rgb_cycle_;
-        const float w = 62.0f;
-        ImGui::SetCursorPos(ImVec2(right - w, mid));
-        ImGui::PushID("##rgb-chip");
-        float e = 0.0f;
-        float bg = 0.0f;
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        if (icon_button("##rgb", ImVec2(w, 30), e, reduce_motion_, bg, rgb_on)) {
-            rgb_cycle_ = !rgb_cycle_;
-            apply_current_theme();
-            touch_state();
-            push("app", rgb_on ? "rgb accent cycling on" : "rgb accent cycling off");
+    // Brand: mark, wordmark and version pill.
+    float brand_right = 16.0f + 28.0f;
+    draw_brand_mark(draw, ImVec2(origin.x + 16.0f + 14.0f, origin.y + kTopbarHeight * 0.5f), 28.0f,
+                    theme);
+    if (!tiny) {
+        float bx = 16.0f + 28.0f + 9.0f;
+        if (!compact) {
+            if (display) ImGui::PushFont(display, 20.0f * scale);
+            const float ww = ImGui::CalcTextSize("caesium").x;
+            draw->AddText(ImVec2(origin.x + bx, origin.y + (kTopbarHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
+                          theme.color(ThemeField::Text), "caesium");
+            if (display) ImGui::PopFont();
+            bx += ww + 10.0f;
         }
-        ImGui::PopID();
-        const ImU32 fill = mix(theme.color(ThemeField::SurfaceRaised), fade(theme.color(ThemeField::Accent), 0.16f),
-                               rgb_on ? 1.0f : e);
-        draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30), fill, 8.0f);
-        draw->AddRect(pos, ImVec2(pos.x + w, pos.y + 30),
-                      rgb_on ? fade(theme.color(ThemeField::Accent), 0.55f)
-                             : fade(theme.color(ThemeField::Border), 0.9f),
-                      8.0f, 0, 1.0f);
-        // Hue wheel dot: a small ring painted from the current accent.
-        const ImVec2 c(pos.x + 17.0f, pos.y + 15.0f);
-        draw->AddCircleFilled(c, 5.6f, theme.color(ThemeField::Accent), 18);
-        draw->AddCircleFilled(ImVec2(c.x + 2.0f, c.y - 2.0f), 2.4f, theme.color(ThemeField::Warning), 12);
-        draw->AddText(ImVec2(pos.x + 28.0f, pos.y + 6.0f),
-                      rgb_on ? theme.color(ThemeField::Accent) : theme.color(ThemeField::TextDim), "rgb");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("cycle the accent colour through the whole window");
-        right -= w + 8.0f;
+        const std::string tag = std::string("v") + version();
+        const float tw = ImGui::CalcTextSize(tag.c_str()).x + 16.0f;
+        const ImVec2 tp(origin.x + bx, origin.y + (kTopbarHeight - 22.0f) * 0.5f);
+        draw->AddRectFilled(tp, ImVec2(tp.x + tw, tp.y + 22.0f),
+                            fade(theme.color(ThemeField::Accent), 0.10f), 11.0f);
+        draw->AddRect(tp, ImVec2(tp.x + tw, tp.y + 22.0f),
+                      fade(theme.color(ThemeField::Accent), 0.35f), 11.0f, 0, 1.0f);
+        draw->AddText(ImVec2(tp.x + 8.0f, tp.y + 2.5f), theme.color(ThemeField::Accent), tag.c_str());
+        brand_right = bx + tw;
+    }
+    brand_right += 12.0f;
+
+    // Right cluster widths, laid out from the right edge inward.
+    const float min_w = 32.0f;
+    const float help_w = 32.0f;
+    const float themes_w = compact ? 34.0f : (roomy ? 104.0f : 36.0f);
+    const float settings_w = compact ? 34.0f : (roomy ? 104.0f : 36.0f);
+    const float rgb_w = roomy ? 64.0f : 0.0f;
+    const float mode_w = compact ? 58.0f : 172.0f;
+    std::string update_label = phase_label(update.phase);
+    if (!compact && update.phase == UpdateSnapshot::Phase::Available && !update.latest.empty()) {
+        update_label += " " + update.latest;
+    }
+    const float update_w = compact ? 92.0f : ImGui::CalcTextSize(update_label.c_str()).x + 44.0f;
+    float right_cluster = mode_w + gap + update_w + gap;
+    if (rgb_w > 0.0f) right_cluster += rgb_w + gap;
+    right_cluster += settings_w + gap + themes_w + gap + help_w + gap + min_w;
+    const float right_x = width - 14.0f - right_cluster;
+
+    float cx = right_x;
+
+    // Simple / Advanced segmented switch; the choice is saved in settings.json.
+    {
+        ImGui::SetCursorPos(ImVec2(cx, mid));
+        if (compact) {
+            float e = 0.0f;
+            float bg = 0.0f;
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            if (icon_button("##mode", ImVec2(mode_w, 32), e, reduce_motion_, bg)) {
+                simple_mode_ = !simple_mode_;
+                touch_state();
+            }
+            draw->AddRectFilled(pos, ImVec2(pos.x + mode_w, pos.y + 32),
+                                mix(theme.color(ThemeField::SurfaceRaised),
+                                    theme.color(ThemeField::SurfaceHover), e), 8.0f);
+            const char* label = simple_mode_ ? "simple" : "adv";
+            const float lw = ImGui::CalcTextSize(label).x;
+            draw->AddText(ImVec2(pos.x + (mode_w - lw) * 0.5f, pos.y + 7.0f),
+                          simple_mode_ ? theme.color(ThemeField::Text) : theme.color(ThemeField::Accent),
+                          label);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(simple_mode_ ? "simple mode: click for the full workspace"
+                                               : "advanced mode: click for the clean view");
+        } else {
+            const float half = (mode_w - 4.0f) * 0.5f;
+            const ImVec2 seg = ImGui::GetCursorScreenPos();
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            draw->AddRectFilled(seg, ImVec2(seg.x + mode_w, seg.y + 32),
+                                theme.color(ThemeField::SurfaceRaised), 16.0f);
+            draw->AddRect(seg, ImVec2(seg.x + mode_w, seg.y + 32),
+                          fade(theme.color(ThemeField::Border), 0.9f), 16.0f, 0, 1.0f);
+            static float thumb = -1.0f;
+            const float target = simple_mode_ ? 0.0f : 1.0f;
+            const bool over = mouse.x >= seg.x && mouse.x <= seg.x + mode_w && mouse.y >= seg.y &&
+                              mouse.y <= seg.y + 32.0f;
+            if (reduce_motion_ || thumb < 0.0f || !over) {
+                thumb = target;
+            } else {
+                const float dt = ImGui::GetIO().DeltaTime;
+                thumb += (target - thumb) * std::clamp(dt * 1000.0f / 180.0f, 0.0f, 1.0f);
+            }
+            const float tx = seg.x + 2.0f + thumb * half;
+            draw->AddRectFilled(ImVec2(tx, seg.y + 2.0f), ImVec2(tx + half, seg.y + 30.0f),
+                                theme.color(ThemeField::Accent), 14.0f);
+            const ImU32 simple_ink =
+                simple_mode_ ? theme.color(ThemeField::AccentText) : theme.color(ThemeField::TextDim);
+            const ImU32 adv_ink =
+                simple_mode_ ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::AccentText);
+            const float sw = ImGui::CalcTextSize("simple").x;
+            const float aw = ImGui::CalcTextSize("advanced").x;
+            draw->AddText(ImVec2(seg.x + (half - sw) * 0.5f + 2.0f, seg.y + 8.0f), simple_ink, "simple");
+            draw->AddText(ImVec2(seg.x + mode_w - half + (half - aw) * 0.5f - 2.0f, seg.y + 8.0f),
+                          adv_ink, "advanced");
+            ImGui::InvisibleButton("##mode", ImVec2(mode_w, 32));
+            if (ImGui::IsItemClicked()) {
+                const bool want_simple = ImGui::GetIO().MousePos.x < seg.x + mode_w * 0.5f;
+                if (want_simple != simple_mode_) {
+                    simple_mode_ = want_simple;
+                    touch_state();
+                }
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("simple: editor, run, console. advanced: every panel and statistic.");
+        }
+        cx += mode_w + gap;
     }
 
-    // Update pill, always visible: the phase label carries the state (updates /
-    // checking / up to date / update 0.54.0 / downloading / install / error).
-    // A short changelog rides on the tooltip; the click opens the updates panel.
+    // Update chip: the phase label carries the state; the click opens the panel.
     {
         const bool attention = update.phase == UpdateSnapshot::Phase::Available ||
                                update.phase == UpdateSnapshot::Phase::Downloading ||
                                update.phase == UpdateSnapshot::Phase::Ready ||
                                update.phase == UpdateSnapshot::Phase::Error;
-        std::string label = phase_label(update.phase);
-        if (!compact && update.phase == UpdateSnapshot::Phase::Available && !update.latest.empty()) {
-            label += " " + update.latest;
-        }
-        const float w = compact ? 92.0f : ImGui::CalcTextSize(label.c_str()).x + 46.0f;
-        ImGui::SetCursorPos(ImVec2(right - w, mid));
+        ImGui::SetCursorPos(ImVec2(cx, mid));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##update-chip", ImVec2(w, 30));
+        ImGui::InvisibleButton("##update-chip", ImVec2(update_w, 32));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) updates_open_ = true;
         if (attention) {
-            draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
-                                hovered ? theme.color(ThemeField::AccentHover) : theme.color(ThemeField::Accent),
+            draw->AddRectFilled(pos, ImVec2(pos.x + update_w, pos.y + 32),
+                                hovered ? theme.color(ThemeField::AccentHover)
+                                        : theme.color(ThemeField::Accent),
                                 8.0f);
-            draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 6.0f), theme.color(ThemeField::AccentText),
-                          label.c_str());
-            // The dot breathes while something is waiting on the user; reduce
-            // motion holds it at full strength instead of pulsing.
+            draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 7.0f), theme.color(ThemeField::AccentText),
+                          update_label.c_str());
             const float pulse = reduce_motion_ ? 1.0f : 0.6f + 0.4f * static_cast<float>(
                     0.5 + 0.5 * std::sin(ImGui::GetTime() * 3.1));
-            draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 15.0f), 3.2f,
+            draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 16.0f), 3.2f,
                                   fade(phase_color(theme, update.phase), pulse));
         } else {
-            draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 30),
+            draw->AddRectFilled(pos, ImVec2(pos.x + update_w, pos.y + 32),
                                 mix(theme.color(ThemeField::SurfaceRaised),
                                     theme.color(ThemeField::SurfaceHover), hovered ? 1.0f : 0.0f),
                                 8.0f);
-            draw->AddRect(pos, ImVec2(pos.x + w, pos.y + 30), fade(theme.color(ThemeField::Border), 0.9f),
-                          8.0f, 0, 1.0f);
-            draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 15.0f), 3.2f,
+            draw->AddRect(pos, ImVec2(pos.x + update_w, pos.y + 32),
+                          fade(theme.color(ThemeField::Border), 0.9f), 8.0f, 0, 1.0f);
+            draw->AddCircleFilled(ImVec2(pos.x + 14.0f, pos.y + 16.0f), 3.2f,
                                   phase_color(theme, update.phase));
-            draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 6.0f),
+            draw->AddText(ImVec2(pos.x + 24.0f, pos.y + 7.0f),
                           hovered ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim),
-                          label.c_str());
+                          update_label.c_str());
         }
         if (hovered) {
             if (update.phase == UpdateSnapshot::Phase::Available && !update.notes.empty()) {
@@ -528,116 +775,162 @@ void App::draw_chrome() {
                 ImGui::SetTooltip("updates: check the release feed and read the changelog");
             }
         }
-        right -= w + 8.0f;
+        cx += update_w + gap;
     }
 
-    // Simple / Advanced segmented switch; the choice is saved in settings.json.
-    {
-        const float mode_width = compact ? 58.0f : 170.0f;
-        ImGui::SetCursorPos(ImVec2(right - mode_width, mid));
-        if (compact) {
-            float e = 0.0f;
-            float bg = 0.0f;
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
-            if (icon_button("##mode", ImVec2(mode_width, 30), e, reduce_motion_, bg)) {
-                simple_mode_ = !simple_mode_;
-                touch_state();
-            }
-            draw->AddRectFilled(pos, ImVec2(pos.x + mode_width, pos.y + 30),
-                                mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e),
-                                8.0f);
-            const char* label = simple_mode_ ? "simple" : "adv";
-            const float lw = ImGui::CalcTextSize(label).x;
-            draw->AddText(ImVec2(pos.x + (mode_width - lw) * 0.5f, pos.y + 6.0f),
-                          simple_mode_ ? theme.color(ThemeField::Text) : theme.color(ThemeField::Accent), label);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(simple_mode_ ? "simple mode: click for the full workspace"
-                                               : "advanced mode: click for the clean view");
-        } else {
-            const float half = (mode_width - 4.0f) * 0.5f;
-            const ImVec2 seg = ImGui::GetCursorScreenPos();
-            const ImVec2 mouse = ImGui::GetIO().MousePos;
-            draw->AddRectFilled(seg, ImVec2(seg.x + mode_width, seg.y + 30),
-                                theme.color(ThemeField::SurfaceRaised), 15.0f);
-            // Sliding thumb: snapping when the mouse is outside, eased on hover.
-            static float thumb = -1.0f;
-            const float target = simple_mode_ ? 0.0f : 1.0f;
-            const bool over = mouse.x >= seg.x && mouse.x <= seg.x + mode_width && mouse.y >= seg.y &&
-                              mouse.y <= seg.y + 30.0f;
-            if (reduce_motion_ || thumb < 0.0f || !over) {
-                thumb = target;
-            } else {
-                const float dt = ImGui::GetIO().DeltaTime;
-                thumb += (target - thumb) * std::clamp(dt * 1000.0f / 180.0f, 0.0f, 1.0f);
-            }
-            const float tx = seg.x + 2.0f + thumb * half;
-            draw->AddRectFilled(ImVec2(tx, seg.y + 2.0f), ImVec2(tx + half, seg.y + 28.0f),
-                                theme.color(ThemeField::Accent), 13.0f);
-            const ImU32 simple_ink =
-                simple_mode_ ? theme.color(ThemeField::AccentText) : theme.color(ThemeField::TextDim);
-            const ImU32 adv_ink =
-                simple_mode_ ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::AccentText);
-            const float sw = ImGui::CalcTextSize("simple").x;
-            const float aw = ImGui::CalcTextSize("advanced").x;
-            draw->AddText(ImVec2(seg.x + (half - sw) * 0.5f + 2, seg.y + 7), simple_ink, "simple");
-            draw->AddText(ImVec2(seg.x + mode_width - half + (half - aw) * 0.5f - 2, seg.y + 7), adv_ink,
-                          "advanced");
-            ImGui::InvisibleButton("##mode", ImVec2(mode_width, 30));
-            if (ImGui::IsItemClicked()) {
-                const bool want_simple = ImGui::GetIO().MousePos.x < seg.x + mode_width * 0.5f;
-                if (want_simple != simple_mode_) {
-                    simple_mode_ = want_simple;
-                    touch_state();
-                }
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("simple: editor, run, console. advanced: every panel and statistic.");
+    // RGB cycle chip: recolours the accent over time on top of any skin.
+    if (rgb_w > 0.0f) {
+        const bool rgb_on = rgb_cycle_;
+        ImGui::SetCursorPos(ImVec2(cx, mid));
+        ImGui::PushID("##rgb-chip");
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##rgb", ImVec2(rgb_w, 32), e, reduce_motion_, bg, rgb_on)) {
+            rgb_cycle_ = !rgb_cycle_;
+            apply_current_theme();
+            touch_state();
+            push("app", rgb_on ? "rgb accent cycling on" : "rgb accent cycling off");
         }
-        right -= mode_width + 8.0f;
+        ImGui::PopID();
+        const ImU32 fill = mix(theme.color(ThemeField::SurfaceRaised),
+                               fade(theme.color(ThemeField::Accent), 0.16f), rgb_on ? 1.0f : e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + rgb_w, pos.y + 32), fill, 8.0f);
+        draw->AddRect(pos, ImVec2(pos.x + rgb_w, pos.y + 32),
+                      rgb_on ? fade(theme.color(ThemeField::Accent), 0.55f)
+                             : fade(theme.color(ThemeField::Border), 0.9f),
+                      8.0f, 0, 1.0f);
+        const ImVec2 c(pos.x + 17.0f, pos.y + 16.0f);
+        draw->AddCircleFilled(c, 5.6f, theme.color(ThemeField::Accent), 18);
+        draw->AddCircleFilled(ImVec2(c.x + 2.0f, c.y - 2.0f), 2.4f, theme.color(ThemeField::Warning), 12);
+        draw->AddText(ImVec2(pos.x + 28.0f, pos.y + 7.0f),
+                      rgb_on ? theme.color(ThemeField::Accent) : theme.color(ThemeField::TextDim), "rgb");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("cycle the accent colour through the whole window");
+        cx += rgb_w + gap;
     }
 
+    // Settings gear: one entry point to every setting, in Simple and Advanced.
+    {
+        ImGui::SetCursorPos(ImVec2(cx, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##settings-open", ImVec2(settings_w, 32), e, reduce_motion_, bg, settings_open_))
+            settings_open_ = true;
+        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + settings_w, pos.y + 32),
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
+        draw_gear(draw, ImVec2(pos.x + 16.0f, pos.y + 16.0f), ink);
+        if (roomy) draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 7.0f), ink, "settings");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("settings: theme, RGB, opacity, editor, output, session, tools, shortcuts, updates");
+        cx += settings_w + gap;
+    }
+
+    // Themes panel: skin list, accent presets, RGB cycling and reduce motion.
+    {
+        ImGui::SetCursorPos(ImVec2(cx, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##themes-open", ImVec2(themes_w, 32), e, reduce_motion_, bg, theme_panel_open_))
+            theme_panel_open_ = !theme_panel_open_;
+        const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
+        draw->AddRectFilled(pos, ImVec2(pos.x + themes_w, pos.y + 32),
+                            mix(mix(0, theme.color(ThemeField::SurfaceRaised), e),
+                                fade(theme.color(ThemeField::Accent), 0.16f), theme_panel_open_ ? 1.0f : 0.0f),
+                            8.0f);
+        draw->AddRect(ImVec2(pos.x + 10.0f, pos.y + 10.0f), ImVec2(pos.x + 20.0f, pos.y + 20.0f), ink,
+                      2.0f, 0, 1.6f);
+        draw->AddRectFilled(ImVec2(pos.x + 14.0f, pos.y + 14.0f), ImVec2(pos.x + 23.0f, pos.y + 23.0f),
+                            theme.color(ThemeField::Accent), 2.0f);
+        if (roomy) draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 7.0f), ink, "themes");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("themes: skins, accent presets, rgb cycle, reduce motion");
+        cx += themes_w + gap;
+    }
+
+    // Keyboard shortcuts sheet (F1).
+    {
+        ImGui::SetCursorPos(ImVec2(cx, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##shortcuts-open", ImVec2(help_w, 32), e, reduce_motion_, bg, shortcuts_open_))
+            shortcuts_open_ = true;
+        draw->AddRectFilled(pos, ImVec2(pos.x + help_w, pos.y + 32),
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
+        draw_help(draw, ImVec2(pos.x + 16.0f, pos.y + 16.0f),
+                  mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("keyboard shortcuts · F1");
+        cx += help_w + gap;
+    }
+
+    // Minimise.
+    {
+        ImGui::SetCursorPos(ImVec2(cx, mid));
+        float e = 0.0f;
+        float bg = 0.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        if (icon_button("##min", ImVec2(min_w, 32), e, reduce_motion_, bg)) ShowWindow(window_, SW_MINIMIZE);
+        draw->AddRectFilled(pos, ImVec2(pos.x + min_w, pos.y + 32),
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
+        draw->AddLine(ImVec2(pos.x + 11.0f, pos.y + 16.5f), ImVec2(pos.x + 21.0f, pos.y + 16.5f),
+                      mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e), 1.8f);
+    }
+
+    // Session pill and attach group: solved so they never overlap the brand
+    // or the right cluster (ui/design.hpp).
     Session copy;
     {
         std::lock_guard lock(session_mutex_);
         copy = session_;
     }
+    const bool connected = connected_.load();
+    char pill_text[96] = {};
+    float pill_w = 0.0f;
+    if (connected && !compact) {
+        std::snprintf(pill_text, sizeof(pill_text), "pid %u · %s", copy.pid,
+                      copy.mode.empty() ? "core" : copy.mode.c_str());
+        pill_w = ImGui::CalcTextSize(pill_text).x + 42.0f;
+    }
+    const float target_w = 208.0f;
+    const float attach_w = 76.0f;
+    const float sandbox_w = 88.0f;
+    // Connected: the pill replaces the target picker and the two attach
+    // buttons, so the bar reads as one live session instead of a row of dead
+    // controls.
+    const design::TopbarSlots slots =
+        connected && !compact
+            ? design::topbar_slots(width, brand_right, right_cluster, pill_w, 0.0f, 0.0f, 0.0f, 8.0f, 14.0f)
+            : design::topbar_slots(width, brand_right, right_cluster, pill_w, target_w, attach_w,
+                                   sandbox_w, 8.0f, 14.0f);
 
-    if (!compact) {
-        // Hairline divider between the view controls and the session controls.
-        draw->AddRectFilled(ImVec2(origin.x + right - 4.0f, origin.y + 16.0f),
-                            ImVec2(origin.x + right - 3.0f, origin.y + kTopbarHeight - 16.0f),
-                            theme.color(ThemeField::Border), 0.0f);
-        right -= 12.0f;
+    if (slots.show_pill) {
+        ImGui::SetCursorPos(ImVec2(slots.pill_x, mid));
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        ImGui::PushID("##conn-pill");
+        float e = 0.0f;
+        float bg = 0.0f;
+        if (icon_button("##pill", ImVec2(slots.pill_w, 32), e, reduce_motion_, bg)) disconnect();
+        ImGui::PopID();
+        draw->AddRectFilled(pos, ImVec2(pos.x + slots.pill_w, pos.y + 32),
+                            mix(fade(theme.color(ThemeField::Success), 0.14f),
+                                fade(theme.color(ThemeField::Success), 0.26f), e),
+                            16.0f);
+        draw->AddRect(pos, ImVec2(pos.x + slots.pill_w, pos.y + 32),
+                      fade(theme.color(ThemeField::Success), 0.45f), 16.0f, 0, 1.0f);
+        const float pulse = reduce_motion_ ? 0.85f
+                                           : 0.65f + 0.25f * static_cast<float>(std::sin(ImGui::GetTime() * 3.2));
+        draw->AddCircleFilled(ImVec2(pos.x + 15.0f, pos.y + 16.0f), 4.2f,
+                              fade(theme.color(ThemeField::Success), pulse), 16);
+        draw->AddText(ImVec2(pos.x + 26.0f, pos.y + 7.0f), theme.color(ThemeField::Text), pill_text);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("detach from pid %u", copy.pid);
+    }
 
-        if (connected_.load()) {
-            char pill[96];
-            std::snprintf(pill, sizeof(pill), "pid %u · %s", copy.pid,
-                          copy.mode.empty() ? "core" : copy.mode.c_str());
-            const float pill_width = ImGui::CalcTextSize(pill).x + 40.0f;
-            ImGui::SetCursorPos(ImVec2(right - pill_width, mid));
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
-            ImGui::PushID("##conn-pill");
-            float e = 0.0f;
-            float bg = 0.0f;
-            if (icon_button("##pill", ImVec2(pill_width, 30), e, reduce_motion_, bg)) disconnect();
-            ImGui::PopID();
-            draw->AddRectFilled(pos, ImVec2(pos.x + pill_width, pos.y + 30),
-                                mix(fade(theme.color(ThemeField::Success), 0.14f), fade(theme.color(ThemeField::Success), 0.26f), e),
-                                15.0f);
-            draw->AddRect(pos, ImVec2(pos.x + pill_width, pos.y + 30),
-                          fade(theme.color(ThemeField::Success), 0.45f), 15.0f, 0, 1.0f);
-            const float pulse = reduce_motion_ ? 0.85f : 0.65f + 0.25f * static_cast<float>(std::sin(ImGui::GetTime() * 3.2));
-            draw->AddCircleFilled(ImVec2(pos.x + 15.0f, pos.y + 15.0f), 4.2f,
-                                  fade(theme.color(ThemeField::Success), pulse), 16);
-            draw->AddText(ImVec2(pos.x + 26.0f, pos.y + 6.0f), theme.color(ThemeField::Text), pill);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("detach from pid %u", copy.pid);
-            right -= pill_width + 8.0f;
-        }
-
-        const float attach_width = 208.0f + 8.0f + 72.0f + 8.0f + 84.0f;
-        float left = std::max(right - attach_width, 250.0f);
-        ImGui::SetCursorPos(ImVec2(left, mid));
-        ImGui::SetNextItemWidth(208);
+    if (slots.show_target) {
+        ImGui::SetCursorPos(ImVec2(slots.target_x, mid));
+        ImGui::SetNextItemWidth(slots.target_w);
         if (targets_.empty() || home_only_targets()) {
             ImGui::BeginDisabled();
             int none = 0;
@@ -677,14 +970,18 @@ void App::draw_chrome() {
             ImGui::Combo("##target", &selected_target_, pointers.data(),
                          static_cast<int>(pointers.size()));
         }
-        ImGui::SameLine(0, 8);
-        ImGui::BeginDisabled(connected_.load());
-        if (ImGui::Button("attach", ImVec2(72, 30))) attach_roblox();
-        ImGui::EndDisabled();
-        ImGui::SameLine(0, 8);
-        ImGui::BeginDisabled(connected_.load());
-        if (ImGui::Button("sandbox", ImVec2(84, 30))) attach_sandbox();
-        ImGui::EndDisabled();
+    }
+    if (slots.show_attach) {
+        ImGui::SetCursorPos(ImVec2(slots.attach_x, mid));
+        if (ui_button(theme, "##attach", "attach", slots.attach_w, 32.0f, 1, connected, reduce_motion_))
+            attach_roblox();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("attach to the selected Roblox process · Ctrl+Alt+R");
+        ImGui::SetCursorPos(ImVec2(slots.sandbox_x, mid));
+        if (ui_button(theme, "##sandbox", "sandbox", slots.sandbox_w, 32.0f, 0, connected, reduce_motion_))
+            attach_sandbox();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("run scripts in the local sandbox, no game needed · Ctrl+Shift+S");
     }
 
     ImGui::EndChild();
@@ -711,8 +1008,8 @@ void App::draw_sidebar() {
     const float x = 16.0f;
 
     // ---- session card -----------------------------------------------------
-    rail_label(theme, x, y, inner, "SESSION", nullptr);
-    y += 24.0f;
+    rail_label(theme, x, y, inner, "Session", nullptr);
+    y += 26.0f;
 
     Session copy;
     {
@@ -732,43 +1029,43 @@ void App::draw_sidebar() {
                            "s"
                      : std::string();
 
-    const float card_h = 112.0f;
+    const float card_h = 116.0f;
     const ImVec2 card(org.x + x, org.y + y);
     const ImVec2 card_end(card.x + inner, card.y + card_h);
-    draw->AddRectFilled(card, card_end, theme.color(ThemeField::SurfaceRaised), 10.0f);
-    // Glass card: accent wash at the foot and a thin highlight along the top edge.
-    draw->AddRectFilledMultiColor(ImVec2(card.x + 1.0f, card.y + card_h * 0.42f),
+    draw->AddRectFilled(card, card_end, theme.color(ThemeField::SurfaceRaised), 12.0f);
+    draw->AddRectFilledMultiColor(ImVec2(card.x + 1.0f, card.y + card_h * 0.45f),
                                   ImVec2(card_end.x - 1.0f, card_end.y - 1.0f),
                                   fade(theme.color(ThemeField::Accent), 0.0f),
                                   fade(theme.color(ThemeField::Accent), 0.0f),
-                                  fade(theme.color(ThemeField::Accent), 0.075f),
-                                  fade(theme.color(ThemeField::Accent), 0.075f));
+                                  fade(theme.color(ThemeField::Accent), 0.07f),
+                                  fade(theme.color(ThemeField::Accent), 0.07f));
     draw->AddLine(ImVec2(card.x + 12.0f, card.y + 1.0f), ImVec2(card_end.x - 12.0f, card.y + 1.0f),
                   fade(theme.color(ThemeField::Text), 0.09f), 1.0f);
-    draw->AddRect(card, card_end, fade(theme.color(ThemeField::Border), 0.85f), 10.0f, 0, 1.0f);
-    // State colour: green live, amber while waiting, grey at rest.
+    draw->AddRect(card, card_end, fade(theme.color(ThemeField::Border), 0.9f), 12.0f, 0, 1.0f);
     const ImU32 state = is_connected ? theme.color(ThemeField::Success)
                                      : (waiting || pending_core) ? theme.color(ThemeField::Warning)
                                                                  : theme.color(ThemeField::TextFaint);
     {
         const float pulse = reduce_motion_ ? 0.9f : 0.62f + 0.3f * static_cast<float>(std::sin(ImGui::GetTime() * 3.4));
         if (!is_connected && (waiting || pending_core)) {
-            draw_spinner(draw, ImVec2(card.x + 19.0f, card.y + 21.0f), 6.2f, state, 2.0f, reduce_motion_);
+            draw_spinner(draw, ImVec2(card.x + 20.0f, card.y + 22.0f), 6.2f, state, 2.0f, reduce_motion_);
         } else if (is_connected) {
-            draw->AddCircleFilled(ImVec2(card.x + 19.0f, card.y + 21.0f), 7.5f, fade(state, 0.16f * pulse), 18);
-            draw->AddCircleFilled(ImVec2(card.x + 19.0f, card.y + 21.0f), 4.0f, fade(state, pulse), 16);
+            draw->AddCircleFilled(ImVec2(card.x + 20.0f, card.y + 22.0f), 7.5f, fade(state, 0.16f * pulse), 18);
+            draw->AddCircleFilled(ImVec2(card.x + 20.0f, card.y + 22.0f), 4.0f, fade(state, pulse), 16);
         } else {
-            draw->AddCircleFilled(ImVec2(card.x + 19.0f, card.y + 21.0f), 4.0f, state, 16);
+            draw->AddCircleFilled(ImVec2(card.x + 20.0f, card.y + 22.0f), 4.0f, state, 16);
         }
         const char* title = is_connected ? "attached" : waiting ? "waiting for game"
                             : pending_core ? "attaching"
                                            : "no target";
-        draw->AddText(ImVec2(card.x + 32.0f, card.y + 12.0f), theme.color(ThemeField::Text), title);
+        if (bold) ImGui::PushFont(bold, 0.0f);
+        draw->AddText(ImVec2(card.x + 34.0f, card.y + 12.0f), theme.color(ThemeField::Text), title);
+        if (bold) ImGui::PopFont();
         if (is_connected) {
             const std::string pid_text = "pid " + std::to_string(copy.pid) + " · " +
                                          (copy.mode.empty() ? "core" : copy.mode) + " · core " +
                                          (copy.core_version.empty() ? "?" : copy.core_version);
-            draw->AddText(ImVec2(card.x + 14.0f, card.y + 35.0f), theme.color(ThemeField::TextDim),
+            draw->AddText(ImVec2(card.x + 14.0f, card.y + 38.0f), theme.color(ThemeField::TextDim),
                           pid_text.c_str());
         } else {
             const std::string detail = waiting && !wait_text.empty() ? wait_text
@@ -777,8 +1074,9 @@ void App::draw_sidebar() {
                                        : home_only_targets() ? "join a game to attach"
                                        : !attach_status_.empty() ? attach_status_
                                                                   : "pick a process above, then attach";
-            draw->PushClipRect(ImVec2(card.x + 12.0f, card.y + 32.0f), ImVec2(card_end.x - 10.0f, card.y + 54.0f), true);
-            draw->AddText(ImVec2(card.x + 14.0f, card.y + 35.0f), theme.color(ThemeField::TextFaint),
+            draw->PushClipRect(ImVec2(card.x + 12.0f, card.y + 34.0f),
+                               ImVec2(card_end.x - 10.0f, card.y + 58.0f), true);
+            draw->AddText(ImVec2(card.x + 14.0f, card.y + 38.0f), theme.color(ThemeField::TextFaint),
                           detail.c_str());
             draw->PopClipRect();
         }
@@ -786,48 +1084,46 @@ void App::draw_sidebar() {
     // 0.84.0: copy diag — version, preflight, elevation and target counts for
     // a bug report, top right of the card.
     {
-        ImGui::SetCursorScreenPos(ImVec2(card_end.x - 78.0f, card.y + 8.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
-        if (ImGui::Button("copy diag", ImVec2(68, 22))) copy_diagnostics_clipboard();
-        ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy version, preflight and target counts for a bug report");
+        ImGui::SetCursorScreenPos(ImVec2(card_end.x - 80.0f, card.y + 9.0f));
+        if (ui_button(theme, "##copy-diag", "copy diag", 70.0f, 24.0f, 2, false, reduce_motion_))
+            copy_diagnostics_clipboard();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Copy version, preflight and target counts for a bug report");
     }
     // Card buttons: two halves.
     {
-        const float half = (inner - 20.0f) * 0.5f;
-        ImGui::SetCursorScreenPos(ImVec2(card.x + 10.0f, card.y + card_h - 38.0f));
+        const float half = (inner - 26.0f) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(card.x + 10.0f, card.y + card_h - 40.0f));
         if (is_connected) {
-            ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color_of(theme, ThemeField::Danger, 0.28f));
-            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
-            if (ImGui::Button("disconnect", ImVec2(inner - 20.0f, 28))) disconnect();
-            ImGui::PopStyleColor(3);
+            if (ui_button(theme, "##disconnect", "disconnect", inner - 20.0f, 30.0f, 3, false, reduce_motion_))
+                disconnect();
         } else {
-            if (ImGui::Button("sandbox", ImVec2(half, 28))) attach_sandbox();
+            if (ui_button(theme, "##sandbox", "sandbox", half, 30.0f, 4, false, reduce_motion_))
+                attach_sandbox();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run scripts in the local sandbox, no game needed");
             ImGui::SameLine(0, 6);
             if (waiting) {
-                if (ImGui::Button("stop wait", ImVec2(half, 28))) {
+                if (ui_button(theme, "##stop-wait", "stop wait", half, 30.0f, 0, false, reduce_motion_)) {
                     wait_started_ = 0;
                     push("app", "stopped waiting for the game");
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cancel the wait for a loaded game");
             } else {
-                if (ImGui::Button("wait game", ImVec2(half, 28))) {
+                if (ui_button(theme, "##wait-game", "wait game", half, 30.0f, 0, false, reduce_motion_)) {
                     wait_started_ = GetTickCount64();
                     attach_status_.clear();
                     push("app", "waiting for the game to load (60 s)");
                 }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Attach on its own when a place finishes loading (60 s)");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Attach on its own when a place finishes loading (60 s)");
             }
         }
     }
-    y += card_h + 16.0f;
+    y += card_h + 18.0f;
 
     // ---- scripts ----------------------------------------------------------
-    rail_label(theme, x, y, inner, "SCRIPTS", nullptr);
-    y += 22.0f;
+    rail_label(theme, x, y, inner, "Scripts", nullptr);
+    y += 26.0f;
 
     // New tab + search share one row: a ghost square and a rounded field.
     // 0.87.0: Enter opens the first match, Esc clears the field, and while a
@@ -838,10 +1134,10 @@ void App::draw_sidebar() {
     bool filter_clear = false;
     {
         ImGui::SetCursorScreenPos(ImVec2(org.x + x, org.y + y));
-        if (ImGui::Button("+", ImVec2(30, 30))) new_tab();
+        if (ui_button(theme, "##new-tab", "+", 32.0f, 32.0f, 0, false, reduce_motion_)) new_tab();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+N");
         ImGui::SameLine(0, 6);
-        ImGui::SetNextItemWidth(inner - 36.0f);
+        ImGui::SetNextItemWidth(inner - 38.0f);
         filter_enter = ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_,
                                                 sizeof(script_filter_), ImGuiInputTextFlags_EnterReturnsTrue);
         filter_active = ImGui::IsItemActive();
@@ -869,7 +1165,7 @@ void App::draw_sidebar() {
         const int first = fx::script_first_match(workspace_scripts_, filter);
         if (first >= 0) open_path(workspace_scripts_[static_cast<size_t>(first)].path);
     }
-    y += 38.0f;
+    y += 40.0f;
 
     const float rows_bottom = std::max(org.y + y + 120.0f, org.y + height - 296.0f);
     const float row_h = 32.0f;
@@ -924,26 +1220,26 @@ void App::draw_sidebar() {
             }
             const ImU32 bg = active ? theme.color(ThemeField::SurfaceRaised)
                                     : mix(0, theme.color(ThemeField::SurfaceHover), e);
-            draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + row_h - 2.0f), bg, 7.0f);
+            draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + row_h - 2.0f), bg, 8.0f);
             if (active) {
-                draw->AddRectFilled(ImVec2(pos.x + 1.0f, pos.y + 7.0f), ImVec2(pos.x + 4.0f, pos.y + row_h - 9.0f),
-                                    theme.color(ThemeField::Accent), 2.0f);
-                // Glass sheen across the selected row.
-                draw->AddRectFilledMultiColor(ImVec2(pos.x + 6.0f, pos.y), ImVec2(pos.x + inner, pos.y + row_h - 2.0f),
+                draw->AddRectFilled(ImVec2(pos.x + 1.0f, pos.y + 7.0f),
+                                    ImVec2(pos.x + 4.0f, pos.y + row_h - 9.0f),
+                                    theme.color(ThemeField::Accent), 1.5f);
+                draw->AddRectFilledMultiColor(ImVec2(pos.x + 6.0f, pos.y),
+                                              ImVec2(pos.x + inner, pos.y + row_h - 2.0f),
                                               fade(theme.color(ThemeField::Accent), 0.10f),
                                               fade(theme.color(ThemeField::Accent), 0.0f),
                                               fade(theme.color(ThemeField::Accent), 0.0f),
                                               fade(theme.color(ThemeField::Accent), 0.04f));
             }
-            // File glyph: a small page with a folded corner.
-            const ImVec2 gp(pos.x + 16.0f, pos.y + 15.0f);
+            const ImVec2 gp(pos.x + 17.0f, pos.y + 15.0f);
             const ImU32 gink = active ? theme.color(ThemeField::Accent)
                                       : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), e);
             draw->AddRect(ImVec2(gp.x - 5.0f, gp.y - 6.0f), ImVec2(gp.x + 5.0f, gp.y + 6.0f), gink, 2.0f, 0, 1.6f);
             draw->AddLine(ImVec2(gp.x - 2.4f, gp.y - 1.0f), ImVec2(gp.x + 2.4f, gp.y - 1.0f), gink, 1.3f);
             draw->AddLine(ImVec2(gp.x - 2.4f, gp.y + 2.0f), ImVec2(gp.x + 1.0f, gp.y + 2.0f), gink, 1.3f);
-            draw->PushClipRect(ImVec2(pos.x + 28.0f, pos.y), ImVec2(pos.x + inner - 22.0f, pos.y + row_h), true);
-            draw->AddText(ImVec2(pos.x + 30.0f, pos.y + 7.0f),
+            draw->PushClipRect(ImVec2(pos.x + 30.0f, pos.y), ImVec2(pos.x + inner - 22.0f, pos.y + row_h), true);
+            draw->AddText(ImVec2(pos.x + 32.0f, pos.y + 7.0f),
                           active ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextDim), tab.name.c_str());
             draw->PopClipRect();
             if (tab.dirty) {
@@ -958,12 +1254,12 @@ void App::draw_sidebar() {
     }
 
     if (GetTickCount64() - last_scripts_scan_ > 2500) refresh_workspace_scripts();
-    y += 6.0f;
+    y += 8.0f;
     const int shown_scripts = fx::script_filter_count(workspace_scripts_, filter);
-    rail_label(theme, x, y, inner, "WORKSPACE",
+    rail_label(theme, x, y, inner, "Workspace",
                fx::script_filter_label(shown_scripts, static_cast<int>(workspace_scripts_.size()), filter)
                    .c_str());
-    y += 22.0f;
+    y += 26.0f;
     {
         bool any = false;
         for (size_t i = 0; i < workspace_scripts_.size(); ++i) {
@@ -1044,10 +1340,10 @@ void App::draw_sidebar() {
             }
             draw->AddRectFilled(pos, ImVec2(pos.x + inner, pos.y + 26.0f),
                                 mix(0, theme.color(ThemeField::SurfaceHover), e), 7.0f);
-            draw->AddRect(ImVec2(pos.x + 14.0f, pos.y + 5.0f), ImVec2(pos.x + 24.0f, pos.y + 17.0f),
+            draw->AddRect(ImVec2(pos.x + 15.0f, pos.y + 5.0f), ImVec2(pos.x + 25.0f, pos.y + 17.0f),
                           mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Accent), e), 2.0f, 0, 1.5f);
-            draw->PushClipRect(ImVec2(pos.x + 30.0f, pos.y), ImVec2(pos.x + inner - 4.0f, pos.y + 26.0f), true);
-            draw->AddText(ImVec2(pos.x + 32.0f, pos.y + 5.0f),
+            draw->PushClipRect(ImVec2(pos.x + 31.0f, pos.y), ImVec2(pos.x + inner - 4.0f, pos.y + 26.0f), true);
+            draw->AddText(ImVec2(pos.x + 33.0f, pos.y + 5.0f),
                           mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e),
                           script.relative.c_str());
             draw->PopClipRect();
@@ -1070,34 +1366,45 @@ void App::draw_sidebar() {
 
     // ---- tools + toggles, pinned to the bottom ---------------------------
     float bottom = org.y + height - 14.0f;
-    // Filter chips row for the console.
+    // Filter chips row for the console, with live counts per level.
+    size_t count_print = 0, count_warn = 0, count_error = 0, count_app = 0;
+    {
+        std::lock_guard lock(console_mutex_);
+        for (const auto& line : console_) {
+            if (line.level == "print") ++count_print;
+            else if (line.level == "warn") ++count_warn;
+            else if (line.level == "error") ++count_error;
+            else ++count_app;
+        }
+    }
     const float chip_h = 24.0f;
     const float row_y = bottom - 62.0f;
-    draw_caps_label(draw, ImVec2(org.x + x + 2.0f, row_y - 18.0f), theme.color(ThemeField::TextFaint), "OUTPUT", 1.4f);
-    auto filter_chip = [&](const char* label, bool& value, ImU32 dot, float at_x) {
+    rail_label(theme, x, row_y - 24.0f, inner, "Output", nullptr);
+    auto filter_chip = [&](const char* label, size_t count, bool& value, ImU32 dot, float at_x) {
         ImGui::PushID(label);
         ImGui::SetCursorScreenPos(ImVec2(org.x + at_x, row_y));
-        ImGui::InvisibleButton("##chip", ImVec2(58.0f, chip_h));
+        ImGui::InvisibleButton("##chip", ImVec2(60.0f, chip_h));
         const bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) value = !value;
         const float e = hover_weight(hovered, reduce_motion_);
         const ImU32 bg = value ? mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e)
                                : mix(0, theme.color(ThemeField::SurfaceRaised), 0.5f + 0.5f * e);
         const ImVec2 p(org.x + at_x, row_y);
-        draw->AddRectFilled(p, ImVec2(p.x + 58.0f, p.y + chip_h), bg, 12.0f);
-        if (value) draw->AddRect(p, ImVec2(p.x + 58.0f, p.y + chip_h), fade(dot, 0.45f), 12.0f, 0, 1.0f);
-        draw->AddCircleFilled(ImVec2(p.x + 12.0f, p.y + 12.0f), 3.2f, value ? dot : fade(dot, 0.35f), 14);
-        draw->AddText(ImVec2(p.x + 19.0f, p.y + 3.0f),
-                      value ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextFaint), label);
+        draw->AddRectFilled(p, ImVec2(p.x + 60.0f, p.y + chip_h), bg, 12.0f);
+        if (value) draw->AddRect(p, ImVec2(p.x + 60.0f, p.y + chip_h), fade(dot, 0.45f), 12.0f, 0, 1.0f);
+        draw->AddCircleFilled(ImVec2(p.x + 11.0f, p.y + 12.0f), 3.2f, value ? dot : fade(dot, 0.35f), 14);
+        const std::string text = std::string(label) + " " + std::to_string(count);
+        draw->AddText(ImVec2(p.x + 18.0f, p.y + 3.0f),
+                      value ? theme.color(ThemeField::Text) : theme.color(ThemeField::TextFaint), text.c_str());
         ImGui::PopID();
     };
     {
         const float gap = 2.0f;
-        const float cw = 58.0f + gap;
-        filter_chip("print", filter_print_, theme.color(ThemeField::TextDim), x);
-        filter_chip("warn", filter_warn_, theme.color(ThemeField::Warning), x + cw);
-        filter_chip("error", filter_error_, theme.color(ThemeField::Danger), x + cw * 2.0f);
-        filter_chip("app", filter_app_, theme.color(ThemeField::Accent), x + cw * 3.0f);
+        const float cw = 60.0f + gap;
+        filter_chip("print", count_print, filter_print_, theme.color(ThemeField::TextDim), x);
+        filter_chip("warn", count_warn, filter_warn_, theme.color(ThemeField::Warning), x + cw);
+        filter_chip("error", count_error, filter_error_, theme.color(ThemeField::Danger), x + cw * 2.0f);
+        filter_chip("app", count_app, filter_app_, theme.color(ThemeField::Accent), x + cw * 3.0f);
     }
 
     // Tools: three per row, an icon over a short label, ghost tiles.
@@ -1115,12 +1422,12 @@ void App::draw_sidebar() {
                                 "problems: warnings and errors in the output"};
         const bool lit_state[11] = {false, false, false, false, false, false,
                                     autoexec_enabled_, autosave_enabled_, format_on_save_, false, false};
-        const float bh = 46.0f;
+        const float bh = 48.0f;
         const float gap = 6.0f;
         const float bw = (inner - gap * 2.0f) / 3.0f;
         const float bw2 = (inner - gap) * 0.5f;
         const float grid_h = bh * 4.0f + gap * 3.0f;
-        float ty = row_y - 18.0f - 8.0f - grid_h;
+        float ty = row_y - 24.0f - 8.0f - grid_h;
         for (int i = 0; i < 11; ++i) {
             const bool wide = i >= 9;
             const int col = wide ? (i - 9) : (i % 3);
@@ -1175,22 +1482,24 @@ void App::draw_sidebar() {
             const ImVec2 t1(bx + tile_w, ty + bh);
             const ImU32 bg = lit ? fade(theme.color(ThemeField::Accent), 0.10f + 0.08f * e)
                                  : mix(theme.color(ThemeField::Surface), theme.color(ThemeField::SurfaceRaised), e);
-            draw->AddRectFilled(t0, t1, bg, 8.0f);
+            draw->AddRectFilled(t0, t1, bg, 9.0f);
             if (lit) {
-                draw->AddRectFilledMultiColor(ImVec2(t0.x + 1.0f, t0.y + 1.0f), ImVec2(t1.x - 1.0f, t0.y + bh * 0.55f),
+                draw->AddRectFilledMultiColor(ImVec2(t0.x + 1.0f, t0.y + 1.0f),
+                                              ImVec2(t1.x - 1.0f, t0.y + bh * 0.55f),
                                               fade(theme.color(ThemeField::Accent), 0.13f),
                                               fade(theme.color(ThemeField::Accent), 0.0f),
                                               fade(theme.color(ThemeField::Accent), 0.0f),
                                               fade(theme.color(ThemeField::Accent), 0.0f));
-                draw->AddRect(t0, t1, fade(theme.color(ThemeField::Accent), 0.38f), 8.0f, 0, 1.0f);
+                draw->AddRect(t0, t1, fade(theme.color(ThemeField::Accent), 0.38f), 9.0f, 0, 1.0f);
+                draw->AddCircleFilled(ImVec2(t1.x - 8.0f, t0.y + 8.0f), 2.4f, theme.color(ThemeField::Accent), 10);
             } else if (e > 0.02f) {
-                draw->AddRect(t0, t1, fade(theme.color(ThemeField::BorderStrong), e), 8.0f, 0, 1.0f);
+                draw->AddRect(t0, t1, fade(theme.color(ThemeField::BorderStrong), e), 9.0f, 0, 1.0f);
             }
             const ImU32 ink = lit ? theme.color(ThemeField::Accent)
                                   : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::Text), 0.35f + 0.65f * e);
-            draw_tool_icon(draw, ImVec2(bx + tile_w * 0.5f, ty + 16.0f), ink, i);
+            draw_tool_icon(draw, ImVec2(bx + tile_w * 0.5f, ty + 17.0f), ink, i);
             const float lw = ImGui::CalcTextSize(labels[i]).x;
-            draw->AddText(ImVec2(bx + (tile_w - lw) * 0.5f, ty + 29.0f),
+            draw->AddText(ImVec2(bx + (tile_w - lw) * 0.5f, ty + 30.0f),
                           lit ? theme.color(ThemeField::Text) : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
                           labels[i]);
             ImGui::PopID();
@@ -1202,8 +1511,7 @@ void App::draw_sidebar() {
     {
         const float bw = (inner - 6.0f) * 0.5f;
         ImGui::SetCursorScreenPos(ImVec2(org.x + x, bottom - 32.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, color_of(theme, ThemeField::Button));
-        if (ImGui::Button("copy output", ImVec2(bw, 30))) {
+        if (ui_button(theme, "##copy-output", "copy output", bw, 30.0f, 0, false, reduce_motion_)) {
             std::string text;
             {
                 std::lock_guard lock(console_mutex_);
@@ -1213,11 +1521,10 @@ void App::draw_sidebar() {
             push("app", "output copied");
         }
         ImGui::SameLine(0, 6);
-        if (ImGui::Button("clear output", ImVec2(bw, 30))) {
+        if (ui_button(theme, "##clear-output", "clear output", bw, 30.0f, 0, false, reduce_motion_)) {
             std::lock_guard lock(console_mutex_);
             console_.clear();
         }
-        ImGui::PopStyleColor();
     }
 
     ImGui::EndChild();
@@ -1247,8 +1554,8 @@ void App::draw_tab_strip() {
         const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
         const bool active = i == tabs_.active_index();
         const float tab_width = compact
-            ? std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 44.0f, 84.0f, 132.0f)
-            : std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 62.0f, 124.0f, 236.0f);
+            ? std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 58.0f, 96.0f, 148.0f)
+            : std::clamp(ImGui::CalcTextSize(tab.name.c_str()).x + 78.0f, 136.0f, 252.0f);
         if (x + tab_width > width - controls_width - 40.0f) break;
         ImGui::PushID(i);
         const ImVec2 pos(org.x + x, org.y + tab_top);
@@ -1294,23 +1601,32 @@ void App::draw_tab_strip() {
         const float e = hover_weight(hovered && !active, reduce_motion_);
         if (active) {
             draw->AddRectFilled(pos, ImVec2(pos.x + tab_width, pos.y + tab_h), theme.color(ThemeField::Background),
-                                8.0f, ImDrawFlags_RoundCornersTop);
+                                10.0f, ImDrawFlags_RoundCornersTop);
             draw->AddRectFilled(ImVec2(pos.x + 10.0f, pos.y), ImVec2(pos.x + tab_width - 10.0f, pos.y + 2.0f),
                                 theme.color(ThemeField::Accent), 1.0f);
         } else {
             draw->AddRectFilled(pos, ImVec2(pos.x + tab_width, pos.y + tab_h - 4.0f),
-                                mix(0, theme.color(ThemeField::SurfaceRaised), e), 7.0f);
+                                mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
         }
-        draw->PushClipRect(pos, ImVec2(pos.x + tab_width - 32.0f, pos.y + tab_h), true);
-        draw->AddText(ImVec2(pos.x + 13.0f, pos.y + (tab_h - ImGui::GetFontSize()) * 0.5f),
+        // Small page glyph before the name.
+        const ImVec2 gp(pos.x + 17.0f, pos.y + tab_h * 0.5f - 1.0f);
+        const ImU32 gink = active ? theme.color(ThemeField::Accent)
+                                  : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), e);
+        draw->AddRect(ImVec2(gp.x - 4.5f, gp.y - 5.5f), ImVec2(gp.x + 4.5f, gp.y + 5.5f), gink, 1.8f, 0, 1.5f);
+        draw->AddLine(ImVec2(gp.x - 2.0f, gp.y - 1.0f), ImVec2(gp.x + 2.0f, gp.y - 1.0f), gink, 1.2f);
+        draw->AddLine(ImVec2(gp.x - 2.0f, gp.y + 1.8f), ImVec2(gp.x + 1.0f, gp.y + 1.8f), gink, 1.2f);
+        draw->PushClipRect(ImVec2(pos.x + 26.0f, pos.y), ImVec2(pos.x + tab_width - 32.0f, pos.y + tab_h), true);
+        if (active && bold) ImGui::PushFont(bold, 0.0f);
+        draw->AddText(ImVec2(pos.x + 28.0f, pos.y + (tab_h - ImGui::GetFontSize()) * 0.5f),
                       active ? theme.color(ThemeField::Text)
                              : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
                       tab.name.c_str());
+        if (active && bold) ImGui::PopFont();
         draw->PopClipRect();
         // Unsaved-changes dot (0.78.0): the visibility decision rides the
         // pure helper — a pinned tab keeps its dot (pin bar left, dot
         // right), an overflowing label hides it, a rename hides it too.
-        const bool dot_overflow = dots::tab_dot_overflows(ImGui::CalcTextSize(tab.name.c_str()).x, tab_width);
+        const bool dot_overflow = dots::tab_dot_overflows(ImGui::CalcTextSize(tab.name.c_str()).x, tab_width - 16.0f);
         const bool dot_renaming = tab_rename_active_ && tab_rename_strip_ && i == tab_rename_index_;
         if (dots::tab_dot_visible(tab.dirty, tab.pinned, dot_renaming, dot_overflow)) {
             draw->AddCircleFilled(ImVec2(pos.x + tab_width - 31.0f, pos.y + tab_h * 0.5f), 3.0f,
@@ -1335,7 +1651,7 @@ void App::draw_tab_strip() {
         if (icon_button("##plus", ImVec2(30, tab_h - 2.0f), e, reduce_motion_, bg)) new_tab();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+N");
         draw->AddRectFilled(pos, ImVec2(pos.x + 30, pos.y + tab_h - 2.0f),
-                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 7.0f);
+                            mix(0, theme.color(ThemeField::SurfaceRaised), e), 8.0f);
         const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Accent), e);
         draw->AddLine(ImVec2(pos.x + 10.0f, pos.y + (tab_h - 2.0f) * 0.5f),
                       ImVec2(pos.x + 20.0f, pos.y + (tab_h - 2.0f) * 0.5f), ink, 1.9f);
@@ -1359,15 +1675,18 @@ void App::draw_tab_strip() {
         ImGui::SetCursorScreenPos(pos);
         const bool disabled = executing_.load();
         ImGui::PushID("##run");
-        ImGui::BeginDisabled(disabled);
         ImGui::InvisibleButton("##run-btn", ImVec2(run_w, 28));
-        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-        const bool held = ImGui::IsItemActive();
+        const bool hovered = !disabled && ImGui::IsItemHovered();
+        const bool held = !disabled && ImGui::IsItemActive();
+        const bool focused = !disabled && ImGui::IsItemFocused();
         if (ImGui::IsItemClicked() && !disabled) execute();
-        ImGui::EndDisabled();
         const ImU32 base = disabled ? fade(theme.color(ThemeField::Accent), 0.35f) : theme.color(ThemeField::Accent);
         const ImU32 fill = held ? fade(base, 0.82f) : hovered ? theme.color(ThemeField::AccentHover) : base;
         draw->AddRectFilled(pos, ImVec2(pos.x + run_w, pos.y + 28), fill, 8.0f);
+        if (focused) {
+            draw->AddRect(ImVec2(pos.x - 1.5f, pos.y - 1.5f), ImVec2(pos.x + run_w + 1.5f, pos.y + 29.5f),
+                          theme.color(ThemeField::Accent), 9.5f, 0, 2.0f);
+        }
         const ImU32 ink = theme.color(ThemeField::AccentText);
         draw_play(draw, ImVec2(pos.x + 15.0f, pos.y + 14.0f), ink);
         const std::string label = executing_.load() ? "run..." : (compact ? "run" : "run  F5");
@@ -1384,6 +1703,7 @@ void App::draw_tab_strip() {
         const bool clicked = icon_button(id, ImVec2(w, 28), e, reduce_motion_, bg);
         draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 28),
                             mix(theme.color(ThemeField::SurfaceRaised), theme.color(ThemeField::SurfaceHover), e), 8.0f);
+        draw->AddRect(pos, ImVec2(pos.x + w, pos.y + 28), fade(theme.color(ThemeField::Border), 0.9f), 8.0f, 0, 1.0f);
         const ImU32 ink = mix(theme.color(ThemeField::TextDim), theme.color(ThemeField::Text), e);
         if (icon == 1) draw_folder(draw, ImVec2(pos.x + 15.0f, pos.y + 14.0f), ink);
         if (icon == 2) draw_save(draw, ImVec2(pos.x + 15.0f, pos.y + 14.0f), ink);
@@ -1416,11 +1736,12 @@ void App::draw_console() {
     const float height = ImGui::GetWindowHeight();
 
     draw->AddRectFilled(ImVec2(org.x, org.y), ImVec2(org.x + width, org.y + 1.0f), theme.color(ThemeField::Border));
-    // Accent tick on the left edge of the console header.
-    draw->AddRectFilled(ImVec2(org.x + 14.0f, org.y + 13.0f), ImVec2(org.x + 17.0f, org.y + 24.0f),
-                        theme.color(ThemeField::Accent), 1.5f);
-    draw_terminal(draw, ImVec2(org.x + 30.0f, org.y + 18.5f), theme.color(ThemeField::Accent));
-    draw_caps_label(draw, ImVec2(org.x + 43.0f, org.y + 11.0f), theme.color(ThemeField::TextDim), "OUTPUT", 1.4f);
+    draw->AddRectFilled(ImVec2(org.x + 14.0f, org.y + 13.0f), ImVec2(org.x + 16.5f, org.y + 25.0f),
+                        theme.color(ThemeField::Accent), 1.25f);
+    draw_terminal(draw, ImVec2(org.x + 30.0f, org.y + 19.0f), theme.color(ThemeField::Accent));
+    if (bold) ImGui::PushFont(bold, 0.0f);
+    draw->AddText(ImVec2(org.x + 43.0f, org.y + 10.0f), theme.color(ThemeField::Text), "Output");
+    if (bold) ImGui::PopFont();
 
     size_t total = 0;
     size_t warn_count = 0;
@@ -1435,8 +1756,8 @@ void App::draw_console() {
     }
     {
         const std::string count_text = std::to_string(total) + (total == 1 ? " line" : " lines");
-        draw->AddText(ImVec2(org.x + 122.0f, org.y + 10.0f), theme.color(ThemeField::TextFaint), count_text.c_str());
-        float cx = org.x + 122.0f + ImGui::CalcTextSize(count_text.c_str()).x + 10.0f;
+        draw->AddText(ImVec2(org.x + 112.0f, org.y + 11.0f), theme.color(ThemeField::TextFaint), count_text.c_str());
+        float cx = org.x + 112.0f + ImGui::CalcTextSize(count_text.c_str()).x + 10.0f;
         const bool roomy = width >= 620.0f;
         if (!roomy && width >= 500.0f) {
             // Compact header: one "N problems" pill instead of two that would overlap the actions.
@@ -1470,7 +1791,7 @@ void App::draw_console() {
         const std::string label = "problems " + std::to_string(problems);
         const float w = ImGui::CalcTextSize(label.c_str()).x + 26.0f;
         const std::string counts = std::to_string(total) + (total == 1 ? " line" : " lines");
-        float lx = org.x + 122.0f + ImGui::CalcTextSize(counts.c_str()).x + 10.0f;
+        float lx = org.x + 112.0f + ImGui::CalcTextSize(counts.c_str()).x + 10.0f;
         if (warn_count) lx += ImGui::CalcTextSize((std::to_string(warn_count) + " warn").c_str()).x + 20.0f;
         if (error_count) lx += ImGui::CalcTextSize((std::to_string(error_count) + " error" + (error_count == 1 ? "" : "s")).c_str()).x + 20.0f;
         lx += 6.0f;
@@ -1536,8 +1857,8 @@ void App::draw_console() {
     const ImVec2 well(org.x + 10.0f, org.y + well_top);
     const ImVec2 well_max(org.x + width - 10.0f, org.y + height - 8.0f);
     if (well_max.y > well.y + 10.0f) {
-        draw->AddRectFilled(well, well_max, theme.color(ThemeField::Background), 8.0f);
-        draw->AddRect(well, well_max, fade(theme.color(ThemeField::Border), 0.7f), 8.0f, 0, 1.0f);
+        draw->AddRectFilled(well, well_max, theme.color(ThemeField::Background), 10.0f);
+        draw->AddRect(well, well_max, fade(theme.color(ThemeField::Border), 0.8f), 10.0f, 0, 1.0f);
     }
     ImGui::SetCursorScreenPos(ImVec2(well.x + 1.0f, well.y + 6.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
@@ -1546,6 +1867,7 @@ void App::draw_console() {
     if (mono) ImGui::PushFont(mono, 0.0f);
     {
         std::lock_guard lock(console_mutex_);
+        bool any_visible = false;
         for (const auto& line : console_) {
             const bool visible = (line.level == "print" && filter_print_) ||
                                  (line.level == "warn" && filter_warn_) ||
@@ -1554,6 +1876,7 @@ void App::draw_console() {
                                   filter_app_);
             if (problems_only && line.level != "warn" && line.level != "error") continue;
             if (!visible) continue;
+            any_visible = true;
             const ImU32 lc = level_color(theme, line.level);
             const ImVec2 lp = ImGui::GetCursorScreenPos();
             ImDrawList* ld = ImGui::GetWindowDrawList();
@@ -1562,6 +1885,20 @@ void App::draw_console() {
             const float tw = ImGui::CalcTextSize(line.time.c_str()).x;
             ld->AddText(ImVec2(lp.x + 14.0f + tw + 12.0f, lp.y), lc, line.text.c_str());
             ImGui::Dummy(ImVec2(4.0f, ImGui::GetTextLineHeight() + 2.0f));
+        }
+        if (!any_visible) {
+            const ImVec2 wp = ImGui::GetWindowPos();
+            const float ww = ImGui::GetWindowWidth();
+            const float wh = ImGui::GetWindowHeight();
+            const char* title = console_.empty() ? "No output yet" : "Nothing matches the filters";
+            const char* hint = console_.empty() ? "Press F5 to run the active script." : "Turn a filter back on to see lines.";
+            const float tw = ImGui::CalcTextSize(title).x;
+            const float hw = ImGui::CalcTextSize(hint).x;
+            ImDrawList* ld = ImGui::GetWindowDrawList();
+            ld->AddText(ImVec2(wp.x + (ww - tw) * 0.5f, wp.y + wh * 0.5f - 16.0f),
+                        theme.color(ThemeField::TextDim), title);
+            ld->AddText(ImVec2(wp.x + (ww - hw) * 0.5f, wp.y + wh * 0.5f + 8.0f),
+                        theme.color(ThemeField::TextFaint), hint);
         }
     }
     if (follow_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f) ImGui::SetScrollHereY(1.0f);
@@ -1614,6 +1951,7 @@ void App::draw_status_bar() {
     const bool live = connected_.load();
     const bool attaching_wait = wait_started_ != 0;
     const bool attaching_core = pending_core_pid_ != 0;
+    const bool running = executing_.load();
     const ImU32 state = live ? theme.color(ThemeField::Success)
                              : (attaching_wait || attaching_core) ? theme.color(ThemeField::Warning)
                                                                   : theme.color(ThemeField::TextFaint);
@@ -1657,7 +1995,7 @@ void App::draw_status_bar() {
                           "s";
             put(line, theme.color(ThemeField::Warning));
         } else {
-            put("disconnected", theme.color(ThemeField::TextFaint));
+            put("disconnected", theme.color(ThemeField::TextDim));
             if (!compact_status) {
                 x += 6.0f;
                 if (inject::game_loaded(targets_)) {
@@ -1670,6 +2008,12 @@ void App::draw_status_bar() {
                 put("no offsets", theme.color(ThemeField::Warning));
             }
         }
+    }
+    if (running) {
+        x += 8.0f;
+        draw_spinner(draw, ImVec2(org.x + x + 4.0f, cy), 5.0f, theme.color(ThemeField::Accent), 1.6f, reduce_motion_);
+        x += 12.0f;
+        put("running", theme.color(ThemeField::Accent));
     }
 
     // Compact bar: the uptime rides right after the state, no separators.
@@ -1695,7 +2039,7 @@ void App::draw_status_bar() {
             const TextEditor::Coordinates cursor = editor.GetCursorPosition();
             sep();
             put("ln " + std::to_string(cursor.mLine + 1) + ", col " + std::to_string(cursor.mColumn + 1),
-                theme.color(ThemeField::TextFaint));
+                theme.color(ThemeField::TextDim));
             // Column-80 ruler chip: warning tint only when the active line
             // crosses the ruler (tabs count as 4, whitespace-only lines never
             // mark). Pure maths lives in ui/line_ruler.hpp.
@@ -1856,7 +2200,7 @@ void App::draw_status_bar() {
             ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::SurfaceRaised));
             ImGui::PushStyleColor(ImGuiCol_Border, theme.color(ThemeField::BorderStrong));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad - 2.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
             ImGui::Begin("##wc-popover", nullptr,
                          ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
@@ -1890,16 +2234,9 @@ void App::draw_shortcuts_modal() {
     if (!shortcuts_open_) return;
     const Theme& theme = active_theme_;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float width = std::min(840.0f, viewport->WorkSize.x - 24.0f);
-    const float height = std::min(618.0f, viewport->WorkSize.y - 30.0f);
+    const float width = std::min(860.0f, viewport->WorkSize.x - 24.0f);
+    const float height = std::min(640.0f, viewport->WorkSize.y - 30.0f);
     const bool narrow = width < 640.0f;
-    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
-    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
 
     struct KeyRow { const char* keys; const char* what; };
     struct KeyGroup { const char* title; const KeyRow* rows; int count; };
@@ -1946,165 +2283,107 @@ void App::draw_shortcuts_modal() {
         {"right-click", "script menu: open, run now, queue, save, rename, duplicate, delete"},
     };
     static const KeyGroup kLeft[] = {
-        {"RUN", kRun, static_cast<int>(sizeof(kRun) / sizeof(kRun[0]))},
-        {"FILES & TABS", kFiles, static_cast<int>(sizeof(kFiles) / sizeof(kFiles[0]))},
+        {"Run", kRun, static_cast<int>(sizeof(kRun) / sizeof(kRun[0]))},
+        {"Files & tabs", kFiles, static_cast<int>(sizeof(kFiles) / sizeof(kFiles[0]))},
     };
     static const KeyGroup kRight[] = {
-        {"EDIT", kEdit, static_cast<int>(sizeof(kEdit) / sizeof(kEdit[0]))},
-        {"VIEW & WINDOW", kView, static_cast<int>(sizeof(kView) / sizeof(kView[0]))},
+        {"Edit", kEdit, static_cast<int>(sizeof(kEdit) / sizeof(kEdit[0]))},
+        {"View & window", kView, static_cast<int>(sizeof(kView) / sizeof(kView[0]))},
     };
 
-    bool open = true;
-    if (ImGui::Begin("##shortcuts-sheet", &open,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        const ImVec2 org = ImGui::GetWindowPos();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float ww = ImGui::GetWindowWidth();
-        const float header_h = 54.0f;
-        // Glass header: accent wash bleeding from the left, top highlight and hairline.
-        dl->AddRectFilledMultiColor(ImVec2(org.x + 1.0f, org.y + 1.0f), ImVec2(org.x + ww - 1.0f, org.y + header_h),
-                                    fade(theme.color(ThemeField::Accent), 0.13f),
-                                    fade(theme.color(ThemeField::Surface), 0.0f),
-                                    fade(theme.color(ThemeField::Surface), 0.0f),
-                                    fade(theme.color(ThemeField::Accent), 0.03f));
-        dl->AddLine(ImVec2(org.x + 1.0f, org.y + 1.0f), ImVec2(org.x + ww - 1.0f, org.y + 1.0f),
-                    fade(theme.color(ThemeField::Text), 0.09f), 1.0f);
-        dl->AddRectFilled(ImVec2(org.x + 1.0f, org.y + header_h), ImVec2(org.x + ww - 1.0f, org.y + header_h + 1.0f),
-                          theme.color(ThemeField::Border));
-        draw_caps_label(dl, ImVec2(org.x + 18.0f, org.y + 11.0f), theme.color(ThemeField::Accent), "REFERENCE", 1.6f);
-        dl->AddText(ImVec2(org.x + 18.0f, org.y + 25.0f), theme.color(ThemeField::Text), "Keyboard shortcuts");
-        {
-            const char* meta = narrow ? "F1" : "Esc closes  ·  F1 toggles";
-            const float mw = ImGui::CalcTextSize(meta).x;
-            dl->AddText(ImVec2(org.x + ww - mw - 96.0f, org.y + 27.0f), theme.color(ThemeField::TextFaint), meta);
-            ImGui::SetCursorPos(ImVec2(ww - 82.0f, 15.0f));
-            if (ImGui::Button("close", ImVec2(64, 26))) shortcuts_open_ = false;
+    const ModalSpec spec{"##shortcuts-sheet", "Keyboard shortcuts", "F1 toggles · Esc closes",
+                         width, height, &shortcuts_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float content_w = ImGui::GetContentRegionAvail().x;
+    const float content_h = ImGui::GetContentRegionAvail().y - 38.0f;
+    ImGui::BeginChild("##shortcuts-scroll", ImVec2(content_w, content_h), false);
+    ImDrawList* cdl = ImGui::GetWindowDrawList();
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float col_w = narrow ? avail : (avail - 24.0f) * 0.5f;
+    const float key_w = narrow ? 112.0f : 132.0f;
+    auto draw_group = [&](const KeyGroup& g) {
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        cdl->AddRectFilled(ImVec2(start.x, start.y + 4.0f), ImVec2(start.x + 2.5f, start.y + 16.0f),
+                           theme.color(ThemeField::Accent), 1.25f);
+        if (bold) ImGui::PushFont(bold, 0.0f);
+        cdl->AddText(ImVec2(start.x + 10.0f, start.y), theme.color(ThemeField::Text), g.title);
+        if (bold) ImGui::PopFont();
+        ImGui::Dummy(ImVec2(col_w, 28.0f));
+        for (int i = 0; i < g.count; ++i) {
+            const ImVec2 row = ImGui::GetCursorScreenPos();
+            const ImVec2 kp(row.x, row.y + 3.0f);
+            cdl->AddRectFilled(kp, ImVec2(kp.x + key_w, kp.y + 22.0f), theme.color(ThemeField::SurfaceRaised), 6.0f);
+            cdl->AddRect(kp, ImVec2(kp.x + key_w, kp.y + 22.0f),
+                         fade(theme.color(ThemeField::BorderStrong), 0.9f), 6.0f, 0, 1.0f);
+            cdl->AddLine(ImVec2(kp.x + 6.0f, kp.y + 21.0f), ImVec2(kp.x + key_w - 6.0f, kp.y + 21.0f),
+                         fade(theme.color(ThemeField::Text), 0.16f), 1.0f);
+            cdl->PushClipRect(ImVec2(kp.x + 2.0f, kp.y), ImVec2(kp.x + key_w - 2.0f, kp.y + 22.0f), true);
+            cdl->AddText(ImVec2(kp.x + 8.0f, kp.y + 3.0f), theme.color(ThemeField::Text), g.rows[i].keys);
+            cdl->PopClipRect();
+            const std::string what = fit_text(g.rows[i].what, start.x + col_w - (row.x + key_w + 10.0f));
+            cdl->AddText(ImVec2(row.x + key_w + 10.0f, row.y + 5.0f), theme.color(ThemeField::TextDim),
+                         what.c_str());
+            ImGui::Dummy(ImVec2(col_w, 29.0f));
         }
-        ImGui::SetCursorPos(ImVec2(18.0f, header_h + 12.0f));
-        ImGui::BeginChild("##shortcuts-scroll", ImVec2(ww - 36.0f, height - header_h - 26.0f), false);
-        ImDrawList* cdl = ImGui::GetWindowDrawList();
-        const float avail = ImGui::GetContentRegionAvail().x;
-        const float col_w = narrow ? avail : (avail - 20.0f) * 0.5f;
-        const float key_w = narrow ? 104.0f : 122.0f;
-        auto draw_group = [&](const KeyGroup& g) {
-            const ImVec2 start = ImGui::GetCursorScreenPos();
-            cdl->AddRectFilled(ImVec2(start.x, start.y + 3.0f), ImVec2(start.x + 2.0f, start.y + 12.0f),
-                               theme.color(ThemeField::Accent), 1.0f);
-            draw_caps_label(cdl, ImVec2(start.x + 9.0f, start.y), theme.color(ThemeField::TextFaint), g.title, 1.4f);
-            ImGui::Dummy(ImVec2(col_w, 25.0f));
-            for (int i = 0; i < g.count; ++i) {
-                const ImVec2 row = ImGui::GetCursorScreenPos();
-                const ImVec2 kp(row.x, row.y + 3.0f);
-                const ImU32 pill_bg = theme.color(ThemeField::SurfaceRaised);
-                cdl->AddRectFilled(kp, ImVec2(kp.x + key_w, kp.y + 20.0f), pill_bg, 5.0f);
-                cdl->AddRectFilledMultiColor(kp, ImVec2(kp.x + key_w, kp.y + 9.0f),
-                                             fade(theme.color(ThemeField::Text), 0.07f),
-                                             fade(theme.color(ThemeField::Text), 0.07f),
-                                             fade(theme.color(ThemeField::Text), 0.0f),
-                                             fade(theme.color(ThemeField::Text), 0.0f));
-                cdl->AddRect(kp, ImVec2(kp.x + key_w, kp.y + 20.0f),
-                             fade(theme.color(ThemeField::BorderStrong), 0.9f), 5.0f, 0, 1.0f);
-                cdl->AddLine(ImVec2(kp.x + 7.0f, kp.y + 19.4f), ImVec2(kp.x + key_w - 7.0f, kp.y + 19.4f),
-                             fade(theme.color(ThemeField::Text), 0.16f), 1.0f);
-                cdl->PushClipRect(ImVec2(kp.x + 2.0f, kp.y), ImVec2(kp.x + key_w - 2.0f, kp.y + 20.0f), true);
-                cdl->AddText(ImVec2(kp.x + 8.0f, kp.y + 3.0f), theme.color(ThemeField::Text), g.rows[i].keys);
-                cdl->PopClipRect();
-                cdl->PushClipRect(ImVec2(row.x + key_w + 8.0f, row.y), ImVec2(start.x + col_w, row.y + 26.0f), true);
-                cdl->AddText(ImVec2(row.x + key_w + 8.0f, row.y + 5.0f), theme.color(ThemeField::TextDim),
-                             g.rows[i].what);
-                cdl->PopClipRect();
-                ImGui::Dummy(ImVec2(col_w, 27.0f));
-            }
-            ImGui::Dummy(ImVec2(col_w, 10.0f));
-        };
+        ImGui::Dummy(ImVec2(col_w, 12.0f));
+    };
+    ImGui::BeginGroup();
+    for (const KeyGroup& g : kLeft) draw_group(g);
+    ImGui::EndGroup();
+    if (!narrow) {
+        ImGui::SameLine(0.0f, 24.0f);
         ImGui::BeginGroup();
-        for (const KeyGroup& g : kLeft) draw_group(g);
+        for (const KeyGroup& g : kRight) draw_group(g);
         ImGui::EndGroup();
-        if (!narrow) {
-            ImGui::SameLine(0.0f, 20.0f);
-            ImGui::BeginGroup();
-            for (const KeyGroup& g : kRight) draw_group(g);
-            ImGui::EndGroup();
-        } else {
-            for (const KeyGroup& g : kRight) draw_group(g);
-        }
-        ImGui::EndChild();
+    } else {
+        for (const KeyGroup& g : kRight) draw_group(g);
     }
-    ImGui::End();
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar();
-    if (!open) shortcuts_open_ = false;
+    ImGui::EndChild();
+    modal_footer_hint(theme, "F1 or the ? chip opens this sheet · Esc closes");
+    end_modal();
 }
 
 void App::draw_tips_modal() {
     if (!tips_open_) return;
     const Theme& theme = active_theme_;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float width = std::min(470.0f, viewport->WorkSize.x - 24.0f);
-    ImGui::SetNextWindowSize(ImVec2(width, 58.0f + 34.0f * 3.0f + 62.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.35f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
-    ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    const float width = std::min(480.0f, viewport->WorkSize.x - 24.0f);
     bool open = true;
-    if (ImGui::Begin("##first-run-tips", &open,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        const ImVec2 org = ImGui::GetWindowPos();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float ww = ImGui::GetWindowWidth();
-        const float header_h = 54.0f;
-        dl->AddRectFilledMultiColor(ImVec2(org.x + 1.0f, org.y + 1.0f),
-                                    ImVec2(org.x + ww - 1.0f, org.y + header_h),
-                                    fade(theme.color(ThemeField::Accent), 0.13f),
-                                    fade(theme.color(ThemeField::Surface), 0.0f),
-                                    fade(theme.color(ThemeField::Surface), 0.0f),
-                                    fade(theme.color(ThemeField::Accent), 0.03f));
-        dl->AddRectFilled(ImVec2(org.x + 1.0f, org.y + header_h),
-                          ImVec2(org.x + ww - 1.0f, org.y + header_h + 1.0f),
-                          theme.color(ThemeField::Border));
-        draw_caps_label(dl, ImVec2(org.x + 18.0f, org.y + 11.0f), theme.color(ThemeField::Accent),
-                        "FIRST RUN", 1.6f);
-        dl->AddText(ImVec2(org.x + 18.0f, org.y + 25.0f), theme.color(ThemeField::Text),
-                    "Three tips to start fast");
-        ImGui::SetCursorPos(ImVec2(18.0f, header_h + 12.0f));
-        const float key_w = 108.0f;
-        for (const fx::FirstRunTip& tip : fx::first_run_tips()) {
-            const ImVec2 row = ImGui::GetCursorScreenPos();
-            const ImVec2 kp(row.x, row.y + 3.0f);
-            dl->AddRectFilled(kp, ImVec2(kp.x + key_w, kp.y + 20.0f),
-                              theme.color(ThemeField::SurfaceRaised), 5.0f);
-            dl->AddRect(kp, ImVec2(kp.x + key_w, kp.y + 20.0f),
-                        fade(theme.color(ThemeField::BorderStrong), 0.9f), 5.0f, 0, 1.0f);
-            dl->PushClipRect(ImVec2(kp.x + 2.0f, kp.y), ImVec2(kp.x + key_w - 2.0f, kp.y + 20.0f),
-                             true);
-            dl->AddText(ImVec2(kp.x + 8.0f, kp.y + 3.0f), theme.color(ThemeField::Text), tip.chord);
-            dl->PopClipRect();
-            dl->AddText(ImVec2(row.x + key_w + 8.0f, row.y + 5.0f), theme.color(ThemeField::TextDim),
-                        tip.text);
-            ImGui::Dummy(ImVec2(ww - 36.0f, 34.0f));
-        }
-        ImGui::SetCursorPosY(header_h + 12.0f + 34.0f * 3.0f + 8.0f);
-        const char* hint = "the full list lives in F1";
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-        ImGui::TextUnformatted(hint);
-        ImGui::PopStyleColor();
-        ImGui::SameLine(ww - 90.0f);
-        if (ImGui::Button("got it", ImVec2(72, 26))) {
-            dismiss_first_run_tips();
-            push("app", "tips dismissed; F1 shows every shortcut");
-        }
+    const ModalSpec spec{"##first-run-tips", "Three tips to start fast", "First run", width, 0.0f,
+                         &open, false, true};
+    if (!begin_modal(theme, spec)) {
+        if (!open) dismiss_first_run_tips();
+        return;
     }
-    ImGui::End();
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar();
-    // Clicking the X in the corner counts as a dismissal too: the strip must
-    // never come back from a stray close.
+    const float key_w = 112.0f;
+    for (const fx::FirstRunTip& tip : fx::first_run_tips()) {
+        const ImVec2 row = ImGui::GetCursorScreenPos();
+        const ImVec2 kp(row.x, row.y + 3.0f);
+        ImGui::GetWindowDrawList()->AddRectFilled(kp, ImVec2(kp.x + key_w, kp.y + 22.0f),
+                                                  theme.color(ThemeField::SurfaceRaised), 6.0f);
+        ImGui::GetWindowDrawList()->AddRect(kp, ImVec2(kp.x + key_w, kp.y + 22.0f),
+                                            fade(theme.color(ThemeField::BorderStrong), 0.9f), 6.0f, 0, 1.0f);
+        ImGui::GetWindowDrawList()->PushClipRect(ImVec2(kp.x + 2.0f, kp.y),
+                                                 ImVec2(kp.x + key_w - 2.0f, kp.y + 22.0f), true);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(kp.x + 8.0f, kp.y + 3.0f), theme.color(ThemeField::Text),
+                                            tip.chord);
+        ImGui::GetWindowDrawList()->PopClipRect();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(row.x + key_w + 10.0f, row.y + 5.0f),
+                                            theme.color(ThemeField::TextDim), tip.text);
+        ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, 34.0f));
+    }
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ui_button(theme, "##tips-got-it", "got it", 96.0f, 32.0f, 1, false, reduce_motion_)) {
+        dismiss_first_run_tips();
+        push("app", "tips dismissed; F1 shows every shortcut");
+    }
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("the full list lives in F1");
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0.0f, 14.0f));
+    end_modal();
     if (!open) dismiss_first_run_tips();
 }
 
@@ -2131,12 +2410,13 @@ void App::draw_toasts() {
             now, toast.born, toast.until > toast.born ? toast.until - toast.born : 0,
             reduce_motion_);
         if (opacity <= 0.0f) continue;
+        const float slide = design::toast_slide_offset(now, toast.born, reduce_motion_);
         const ImU32 tick = toast.kind == fx::ToastKind::Error ? theme.color(ThemeField::Danger)
                            : toast.kind == fx::ToastKind::Success
                                ? theme.color(ThemeField::Success)
                                : theme.color(ThemeField::Accent);
-        ImGui::SetNextWindowPos(ImVec2(base.x, base.y - static_cast<float>(i) * 46.0f), ImGuiCond_Always,
-                                ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowPos(ImVec2(base.x + slide, base.y - static_cast<float>(i) * 48.0f),
+                                ImGuiCond_Always, ImVec2(1.0f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_WindowBg,
                               color_of(theme, ThemeField::SurfaceRaised, 0.98f * opacity));
         ImGui::PushStyleColor(ImGuiCol_Border,
@@ -2144,7 +2424,7 @@ void App::draw_toasts() {
                                   ? fade(theme.color(ThemeField::Danger), 0.7f * opacity)
                                   : fade(tick, 0.45f * opacity));
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text, opacity));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28, 11));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(38, 11));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
         // Click-to-copy (0.75.0): the toast takes the mouse now, so a click
         // copies the text instead of falling through to the editor behind it.
@@ -2154,11 +2434,24 @@ void App::draw_toasts() {
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
         const ImVec2 tp = ImGui::GetWindowPos();
         const float th = ImGui::GetWindowHeight();
-        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(tp.x + 5.0f, tp.y + 10.0f),
-                                                  ImVec2(tp.x + 7.5f, tp.y + th - 10.0f),
-                                                  fade(tick, opacity), 1.25f);
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(tp.x + 15.0f, tp.y + th * 0.5f), 2.8f,
-                                                    fade(tick, opacity), 12);
+        ImDrawList* tdl = ImGui::GetWindowDrawList();
+        tdl->AddRectFilled(ImVec2(tp.x + 5.0f, tp.y + 10.0f), ImVec2(tp.x + 7.5f, tp.y + th - 10.0f),
+                           fade(tick, opacity), 1.25f);
+        // Kind icon: check for success, ! for error, i for info.
+        const ImVec2 ic(tp.x + 21.0f, tp.y + th * 0.5f);
+        tdl->AddCircleFilled(ic, 8.5f, fade(tick, 0.18f * opacity), 18);
+        if (toast.kind == fx::ToastKind::Success) {
+            tdl->AddLine(ImVec2(ic.x - 3.4f, ic.y + 0.2f), ImVec2(ic.x - 0.8f, ic.y + 2.8f),
+                         fade(tick, opacity), 1.7f);
+            tdl->AddLine(ImVec2(ic.x - 0.8f, ic.y + 2.8f), ImVec2(ic.x + 3.6f, ic.y - 2.6f),
+                         fade(tick, opacity), 1.7f);
+        } else if (toast.kind == fx::ToastKind::Error) {
+            tdl->AddLine(ImVec2(ic.x, ic.y - 3.6f), ImVec2(ic.x, ic.y + 0.8f), fade(tick, opacity), 1.8f);
+            tdl->AddCircleFilled(ImVec2(ic.x, ic.y + 3.4f), 1.1f, fade(tick, opacity), 8);
+        } else {
+            tdl->AddLine(ImVec2(ic.x, ic.y - 0.6f), ImVec2(ic.x, ic.y + 3.8f), fade(tick, opacity), 1.8f);
+            tdl->AddCircleFilled(ImVec2(ic.x, ic.y - 3.2f), 1.1f, fade(tick, opacity), 8);
+        }
         ImGui::TextUnformatted(toast.text.c_str());
         // The "copied" tick (0.75.0): a small check plus the word, success
         // tinted, for the hold window after the click. A plain show/hide —
@@ -2168,10 +2461,8 @@ void App::draw_toasts() {
             const ImVec2 cp = ImGui::GetCursorScreenPos();
             ImDrawList* list = ImGui::GetWindowDrawList();
             const ImU32 ink = fade(theme.color(ThemeField::Success), opacity);
-            list->AddLine(ImVec2(cp.x + 1.0f, cp.y + 9.0f), ImVec2(cp.x + 4.0f, cp.y + 12.0f), ink,
-                          1.6f);
-            list->AddLine(ImVec2(cp.x + 4.0f, cp.y + 12.0f), ImVec2(cp.x + 10.0f, cp.y + 3.0f), ink,
-                          1.6f);
+            list->AddLine(ImVec2(cp.x + 1.0f, cp.y + 9.0f), ImVec2(cp.x + 4.0f, cp.y + 12.0f), ink, 1.6f);
+            list->AddLine(ImVec2(cp.x + 4.0f, cp.y + 12.0f), ImVec2(cp.x + 10.0f, cp.y + 3.0f), ink, 1.6f);
             ImGui::Dummy(ImVec2(12.0f, 0.0f));
             ImGui::SameLine(0.0f, 4.0f);
             ImGui::TextUnformatted("copied");
@@ -2200,10 +2491,8 @@ void App::draw_toasts() {
                                     ? fade(theme.color(ThemeField::Text), opacity)
                                     : fade(theme.color(ThemeField::TextFaint), opacity);
         const ImVec2 cc(tp.x + rect.w - 15.0f, tp.y + th * 0.5f);
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(cc.x - 3.5f, cc.y - 3.5f),
-                                            ImVec2(cc.x + 3.5f, cc.y + 3.5f), close_ink, 1.4f);
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(cc.x - 3.5f, cc.y + 3.5f),
-                                            ImVec2(cc.x + 3.5f, cc.y - 3.5f), close_ink, 1.4f);
+        tdl->AddLine(ImVec2(cc.x - 3.5f, cc.y - 3.5f), ImVec2(cc.x + 3.5f, cc.y + 3.5f), close_ink, 1.4f);
+        tdl->AddLine(ImVec2(cc.x - 3.5f, cc.y + 3.5f), ImVec2(cc.x + 3.5f, cc.y - 3.5f), close_ink, 1.4f);
         ImGui::End();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);
