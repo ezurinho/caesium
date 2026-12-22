@@ -1,5 +1,6 @@
 #include "inject/manual_map.hpp"
 
+#include "inject/hyperion_guard.hpp"
 #include "inject/inject.hpp"
 #include "inject/pe_map.hpp"
 
@@ -339,12 +340,22 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         error = "hijack: cannot read the target's module list";
         return false;
     }
+    // 0.96.0: the watcher re-protects non-whitelisted executable pages
+    // asynchronously; a stub page flipped to NO_ACCESS between the
+    // VirtualProtectEx re-arm and the hijacked RIP is exactly the
+    // "the call never finished" failure. Pause the watchers for the whole
+    // hijack window and resume them on every way out. Nested with the
+    // strategy-level pause is fine: Suspend/Resume are counted pairs.
+    const DWORD pid = GetProcessId(process);
+    SuspendedThreads watchers;
+    if (pid != GetCurrentProcessId()) watchers = suspend_watcher_threads(pid);
     const HijackStub stub = hijack_stub(fn, a, b, c);
     const std::vector<uint8_t>& code = stub.code;
     SIZE_T written = 0;
     if (!WriteProcessMemory(process, stub_memory, code.data(), code.size(), &written) ||
         written != code.size()) {
         error = step_error("hijack: WriteProcessMemory(stub)");
+        resume_watcher_threads(watchers);
         return false;
     }
     FlushInstructionCache(process, stub_memory, code.size());
@@ -361,7 +372,6 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     const uintptr_t data_done = stub_addr + stub.data_done;
     const uintptr_t data_result = stub_addr + stub.data_result;
 
-    const DWORD pid = GetProcessId(process);
     Handle chosen;
     CONTEXT chosen_ctx{};
     const uint64_t started_ms = GetTickCount64();
@@ -380,6 +390,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0));
         if (!snapshot.valid()) {
             error = step_error("hijack: CreateToolhelp32Snapshot");
+            resume_watcher_threads(watchers);
             return false;
         }
         THREADENTRY32 te{};
@@ -429,6 +440,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         if (elapsed >= kHijackWaitMs) {
             error = hijack_no_thread_error(passes, threads_seen, system_seen, other_seen,
                                            not_image_seen, elapsed);
+            resume_watcher_threads(watchers);
             return false;
         }
         Sleep(kHijackPollMs);
@@ -441,6 +453,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         got != sizeof(orig)) {
         error = step_error("hijack: WriteProcessMemory(orig)");
         ResumeThread(chosen.get());
+        resume_watcher_threads(watchers);
         return false;
     }
     chosen_ctx.ContextFlags = CONTEXT_CONTROL;
@@ -448,6 +461,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     if (!SetThreadContext(chosen.get(), &chosen_ctx)) {
         error = step_error("hijack: SetThreadContext");
         ResumeThread(chosen.get());
+        resume_watcher_threads(watchers);
         return false;
     }
     ResumeThread(chosen.get());
@@ -465,7 +479,14 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         Sleep(10);
     }
     if (done != 1) {
-        error = "hijack: the call never finished (6 s)";
+        MEMORY_BASIC_INFORMATION mbi{};
+        const SIZE_T probe = VirtualQueryEx(process, stub_memory, &mbi, sizeof(mbi));
+        std::string why = "hijack: the call never finished (6 s)";
+        if (probe == sizeof(mbi) && (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            why += "; the guard re-protected the stub page mid-call";
+        }
+        error = why;
+        resume_watcher_threads(watchers);
         return false;
     }
     uint64_t value = 0;
@@ -473,9 +494,11 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
                            sizeof(value), &got) ||
         got != sizeof(value)) {
         error = step_error("hijack: ReadProcessMemory(result)");
+        resume_watcher_threads(watchers);
         return false;
     }
     if (result) *result = value;
+    resume_watcher_threads(watchers);
     return true;
 }
 
