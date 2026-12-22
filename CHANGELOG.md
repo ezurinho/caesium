@@ -44,6 +44,12 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.89.0 - 2026-12-21
+
+- **Recently closed files.** Closing a tab with a file path now remembers it in a stack of 8 (deduped by path, most recent first) - the command palette's `reopen closed file` (`Ctrl+Alt+O`, `Ctrl+Shift+O` stays outline) pops the most recent one back open through the regular open path, and a file that vanished since the close reports `file is gone` instead of failing silently (`recent_files_push` / `recent_file_label` in `src/ui/recent_files.hpp`).
+- **Line-length ruler chip.** A small `col 80` chip rides the status bar next to the `ln N, col M` readout in a warning tint whenever the active line crosses column 80 (tabs count as 4; exactly 80 does not cross) (`ruler_mark` / `ruler_overhang` in `src/ui/line_ruler.hpp`).
+- Version bumped to 0.89.0 everywhere; 5 new tests (test-ui 142/142), ctest 5/5, 366 renders regenerated.
+
 ## 0.88.0 - 2026-12-21
 
 - **Blank-window fix: the blocking inject left the UI thread.** With the 0.79.0 hijack fallback a guarded inject could hold the UI thread for many seconds (thread enumeration, suspend, poll), and Windows white-washes a window that stops pumping - exactly the blank caesium seen while the game was being suspended repeatedly. inject::inject now runs on a worker thread; the frame pumps the result (success hands the pipe wait to the existing 45 s pending-core machinery, retryable failures re-arm attach after the usual backoff), connect_pipe waits dropped from 15 s / 3 s to 500 ms quick tries, and a close mid-inject detaches instead of terminating.
