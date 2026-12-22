@@ -1,0 +1,73 @@
+#pragma once
+
+// The colour table for every skin. Header-only and free of ImGui / windows.h
+// so the unit tests can check the contrast of each pair without a window.
+// theme.cpp turns each row into a Theme and adds the editor syntax palette.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace cae::ui {
+
+struct ThemeColors {
+    const char* id;
+    const char* name;
+    bool dark;
+    uint32_t background;
+    uint32_t surface;
+    uint32_t surface_raised;
+    uint32_t surface_hover;
+    uint32_t border;
+    uint32_t border_strong;
+    uint32_t text;
+    uint32_t text_dim;
+    uint32_t text_faint;
+    uint32_t accent;
+    uint32_t accent_hover;
+    uint32_t accent_text;
+    uint32_t button;
+    uint32_t button_hover;
+    uint32_t button_active;
+    uint32_t selection;
+    uint32_t success;
+    uint32_t warning;
+    uint32_t danger;
+};
+
+inline const std::vector<ThemeColors>& theme_colors() {
+    static const std::vector<ThemeColors> list = {
+        // caesium: violet ink, the original skin. Faint text lifted for 4.5:1.
+        {"caesium", "caesium", true, 0x0B0B12, 0x10101A, 0x161624, 0x1C1C2C, 0x232338,
+         0x2F2F47, 0xE6E6F0, 0x9A9AB0, 0x8A8AA6, 0x8B7BFF, 0xA393FF, 0x0B0B12, 0x1E1B33,
+         0x2A2646, 0x35305A, 0x3B3670, 0x5DD39E, 0xF0C060, 0xFF6B7D},
+        // carbon: ink black-blue with an electric mint accent. The house default.
+        {"carbon", "carbon", true, 0x070B10, 0x0B1118, 0x111A23, 0x17232E, 0x1E2C3A,
+         0x2E4256, 0xF0F6F8, 0x9DB0BC, 0x7A93A6, 0x3BE8C8, 0x6FF5DD, 0x03130F, 0x132029,
+         0x1B2E39, 0x223A48, 0x1D4E55, 0x56DDA4, 0xF5C25A, 0xFF6F84},
+        {"midnight", "midnight", true, 0x080C14, 0x0C1220, 0x111A2C, 0x162238, 0x1E2E48,
+         0x2C4162, 0xDBE7FF, 0x8AA0C4, 0x7C97BD, 0x4DA3FF, 0x72B7FF, 0x06101C, 0x173A5E,
+         0x1E4A76, 0x10293F, 0x1D3A5C, 0x5DD39E, 0xFFD479, 0xFF6B7D},
+        {"rgb", "rgb", true, 0x0A0C12, 0x0E121B, 0x141926, 0x1A2131, 0x1F2940, 0x2A3752,
+         0xE4ECFF, 0x8FA0C0, 0x7E93B8, 0x4DB8FF, 0x72C8FF, 0x06101C, 0x16324E, 0x1B3E60,
+         0x10263C, 0x1D3A5C, 0x5DD39E, 0xFFD479, 0xFF6B7D},
+        {"light", "daylight", false, 0xF4F4F7, 0xFFFFFF, 0xECECF2, 0xE2E2EA, 0xD8D8E2,
+         0xC2C2D0, 0x1C1C26, 0x5C5C70, 0x626276, 0x6B57E0, 0x7D6BF0, 0xFFFFFF, 0xE4E0FF,
+         0xD8D2FF, 0xCDC5FF, 0xCFC8FF, 0x157A4A, 0x8A5E00, 0xC02E3A},
+        {"catppuccin", "catppuccin mocha", true, 0x1E1E2E, 0x282A3A, 0x313244, 0x45475A,
+         0x45475A, 0x585B70, 0xCDD6F4, 0xA6ADC8, 0x979DB6, 0xCBA6F7, 0xDAB9FF, 0x1E1E2E,
+         0x89B4FA, 0xB4BEFE, 0x6C8EE0, 0x45475A, 0xA6E3A1, 0xF9E2AF, 0xF38BA8},
+        {"tokyo", "tokyo night", true, 0x1A1B26, 0x1F2335, 0x24283B, 0x292E42, 0x292E42,
+         0x3B4261, 0xC0CAF5, 0x9AA5CE, 0x8690B8, 0x7AA2F7, 0x89B4FF, 0x1A1B26, 0x2AC3DE,
+         0x4AD8F0, 0x1A9FB8, 0x283457, 0x9ECE6A, 0xE0AF68, 0xF7768E},
+        {"gruvbox", "gruvbox", true, 0x282828, 0x32302F, 0x3C3836, 0x504945, 0x504945,
+         0x665C54, 0xEBDBB2, 0xC9BCA4, 0xB0A18C, 0xFABD2F, 0xFFD866, 0x282828, 0xFE8019,
+         0xFF9B3D, 0xD86A10, 0x504945, 0xB8BB26, 0xFABD2F, 0xFF7A68},
+        {"sakura", "sakura drift", true, 0x1A1419, 0x241C23, 0x2E242D, 0x3A2E39, 0x3A2E39,
+         0x4E3F4C, 0xF2E6EE, 0xB9A3B2, 0xA08C9A, 0xF472B6, 0xFF8FC8, 0x1A1419, 0xF9A8D4,
+         0xFBCFE8, 0xDB5F9B, 0x4A2F43, 0x86EFAC, 0xFCD34D, 0xFB7185},
+    };
+    return list;
+}
+
+} // namespace cae::ui

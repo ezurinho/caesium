@@ -26,6 +26,8 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND window, UINT m
 namespace {
 
 ImFont* g_mono = nullptr;
+ImFont* g_bold = nullptr;
+ImFont* g_display = nullptr;
 
 std::string utf8_path(const std::wstring& text) {
     if (text.empty()) return {};
@@ -155,6 +157,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 
 namespace cae::ui {
 ImFont* mono = nullptr;
+ImFont* bold = nullptr;
+ImFont* display = nullptr;
 float scale = 1.0f;
 }
 
@@ -181,14 +185,30 @@ bool setup_imgui(HWND window) {
     const std::wstring fonts = std::wstring(windows_dir) + L"\\Fonts\\";
     if (GetFileAttributesW((fonts + L"segoeui.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
         const std::string path = utf8_path(fonts + L"segoeui.ttf");
-        io.Fonts->AddFontFromFileTTF(path.c_str(), 18.0f * scale);
+        io.Fonts->AddFontFromFileTTF(path.c_str(), 17.0f * scale);
+    }
+    if (GetFileAttributesW((fonts + L"segoeuib.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::string path = utf8_path(fonts + L"segoeuib.ttf");
+        g_bold = io.Fonts->AddFontFromFileTTF(path.c_str(), 17.0f * scale);
+    }
+    // Bahnschrift gives headings a technical, DIN-like voice; fall back to
+    // Segoe UI Bold when the variable font is missing.
+    if (GetFileAttributesW((fonts + L"bahnschrift.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::string path = utf8_path(fonts + L"bahnschrift.ttf");
+        g_display = io.Fonts->AddFontFromFileTTF(path.c_str(), 22.0f * scale);
+    }
+    if (!g_display && GetFileAttributesW((fonts + L"segoeuib.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::string path = utf8_path(fonts + L"segoeuib.ttf");
+        g_display = io.Fonts->AddFontFromFileTTF(path.c_str(), 22.0f * scale);
     }
     if (GetFileAttributesW((fonts + L"CascadiaMono.ttf").c_str()) != INVALID_FILE_ATTRIBUTES) {
         const std::string path = utf8_path(fonts + L"CascadiaMono.ttf");
-        g_mono = io.Fonts->AddFontFromFileTTF(path.c_str(), 17.0f * scale);
+        g_mono = io.Fonts->AddFontFromFileTTF(path.c_str(), 16.0f * scale);
     }
     if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
     cae::ui::mono = g_mono;
+    cae::ui::bold = g_bold;
+    cae::ui::display = g_display;
     cae::ui::scale = scale;
 
     const BOOL dark = TRUE;
@@ -623,6 +643,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hub_clear_recent();
             draw(3);
             if (!capture(L"-clearrecent")) ++failures;
+            // Welcome panel: a fresh scratch tab shows the brand, a short line
+            // and four quick actions instead of an empty grid.
+            app.preview_welcome();
+            draw(3);
+            if (!capture(L"-welcome")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }
