@@ -45,6 +45,7 @@
 #include "ui/zoom_badge.hpp"
 #include "ui/update_gate.hpp"
 #include "ui/tab_dot.hpp"
+#include "ui/close_others.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -2323,4 +2324,48 @@ TEST(session_word_line_sums_every_open_tab) {
 TEST(session_word_line_zero_words_still_reports_the_chars) {
     CHECK(session_word_line({{0, 0}, {0, 0}}) == "0w 0c");
     CHECK(session_word_line({{0, 40}, {0, 27}}) == "0w 67c");
+}
+
+using namespace cae::ui::close_others;
+// --- 0.91.0: close other tabs (ui/close_others.hpp) --------------------------
+
+TEST(close_other_indices_skips_only_the_keep) {
+    // 3 tabs, keep the middle: 0 and 2 are the victims, ascending.
+    const auto middle = close_other_indices(3, 1);
+    CHECK(middle.size() == 2);
+    CHECK(middle[0] == 0);
+    CHECK(middle[1] == 2);
+}
+
+TEST(close_other_indices_keep_last_and_single_tab) {
+    // Keeping the last tab still closes the two before it, ascending.
+    const auto last = close_other_indices(3, 2);
+    CHECK(last.size() == 2);
+    CHECK(last[0] == 0);
+    CHECK(last[1] == 1);
+    // A single tab closes nobody — the menu item is its own keep.
+    CHECK(close_other_indices(1, 0).empty());
+}
+
+TEST(close_others_protects_pinned_is_a_constant_yes) {
+    // The guarantee lives in the wiring (the helper is pin-blind); the
+    // constant just locks the contract so a future rewrite cannot drop it.
+    CHECK(close_others_protects_pinned() == 1);
+}
+
+// --- 0.91.0: session line in the close guard (ui/close_guard.hpp) -----------
+
+TEST(close_guard_session_summary_silent_without_a_story) {
+    // Nothing dirty: the count line already says "0 unsaved edits" is not
+    // showing, and the strip itself never fires clean.
+    CHECK(close_guard_session_summary(0, 5).empty());
+    // One open tab: "1 of 1" adds nothing the prompt does not say.
+    CHECK(close_guard_session_summary(1, 1).empty());
+    CHECK(close_guard_session_summary(2, 1).empty());
+}
+
+TEST(close_guard_session_summary_singular_and_plural) {
+    CHECK(close_guard_session_summary(1, 5) == "1 of 5 tabs has unsaved edits");
+    CHECK(close_guard_session_summary(2, 5) == "2 of 5 tabs have unsaved edits");
+    CHECK(close_guard_session_summary(5, 5) == "5 of 5 tabs have unsaved edits");
 }

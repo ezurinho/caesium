@@ -35,6 +35,7 @@
 #include "ui/backup_remind.hpp"
 #include "ui/session_words.hpp"
 #include "ui/close_guard.hpp"
+#include "ui/close_others.hpp"
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/tab_duplicate.hpp"
@@ -1305,7 +1306,37 @@ void App::close_tab(int index) {
     touch_state();
 }
 
-// Ctrl+Shift+T: the most recently closed tab comes back at its old strip
+// The tab context menu's "close other tabs": every non-pinned tab except the
+// clicked one, through the same close_tab(index) the "close" item uses so
+// the closed_tabs_ snapshot and the recent-file stack stay consistent. The
+// pinned protection lives in the wiring — the pure helper is pin-blind.
+void App::close_other_tabs(int keep_index) {
+    if (keep_index < 0 || keep_index >= static_cast<int>(tabs_.count())) return;
+    const size_t keep = static_cast<size_t>(keep_index);
+    std::vector<size_t> victims =
+        close_others::close_other_indices(tabs_.count(), keep);
+    std::erase_if(victims, [this](size_t i) { return tabs_.items()[i].pinned; });
+    if (victims.empty()) return;
+    const bool active_closed =
+        std::find(victims.begin(), victims.end(),
+                  static_cast<size_t>(tabs_.active_index())) != victims.end();
+    // Highest index first: each erasure then cannot shift a victim still to
+    // close, and the kept tab only ever slides down, never out.
+    for (size_t n = victims.size(); n-- > 0;) {
+        close_tab(static_cast<int>(victims[n]));
+    }
+    if (active_closed) {
+        const int kept = keep_index - static_cast<int>(
+            std::count_if(victims.begin(), victims.end(),
+                          [keep](size_t i) { return i < keep; }));
+        select_tab(kept);
+    }
+    // One tab closed is just a close; the toast earns its spot from two up.
+    if (victims.size() > 1) {
+        toast("closed " + std::to_string(victims.size()) + " tabs",
+              fx::ToastKind::Success);
+    }
+}
 // position (clamped over the live count) with its content, path, pin and
 // bookmarks. An empty stack is a warning, not a crash.
 void App::reopen_closed_tab() {
@@ -2551,6 +2582,7 @@ void App::draw_sidebar() {
             if (ImGui::MenuItem(tab.pinned ? "unpin" : "pin")) pin_tab(i, !tab.pinned);
             if (ImGui::MenuItem("duplicate tab", "Ctrl+Shift+D")) duplicate_tab();
             if (ImGui::MenuItem("reopen closed tab")) reopen_closed_tab();
+            if (ImGui::MenuItem("close other tabs")) close_other_tabs(i);
             if (ImGui::MenuItem("close")) close_tab(i);
             ImGui::EndPopup();
         }
@@ -2901,9 +2933,13 @@ void App::draw_close_confirm() {
         return;
     }
     const Theme& theme = active_theme_;
+    // The session line (0.91.0): "2 of 5 tabs have unsaved edits" under the
+    // prompt, muted, only when it adds something the count line cannot say.
+    const std::string summary =
+        fx::close_guard_session_summary(static_cast<size_t>(dirty), tabs_.count());
     ImGui::PushStyleColor(ImGuiCol_ChildBg, color_of(theme, ThemeField::Surface));
-    if (ImGui::BeginChild("##close-confirm", ImVec2(0, 26), false,
-                          ImGuiWindowFlags_NoScrollbar)) {
+    if (ImGui::BeginChild("##close-confirm", ImVec2(0, summary.empty() ? 26.0f : 44.0f),
+                          false, ImGuiWindowFlags_NoScrollbar)) {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
         ImGui::SetCursorPosY(6);
         ImGui::TextUnformatted(fx::close_confirm_text(dirty).c_str());
@@ -2917,6 +2953,12 @@ void App::draw_close_confirm() {
             close_confirm_active_ = false;
             push("app", "closing with unsaved edits");
             quit_ = true;
+        }
+        if (!summary.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::SetCursorPosY(26);
+            ImGui::TextUnformatted(summary.c_str());
+            ImGui::PopStyleColor();
         }
     }
     ImGui::EndChild();
@@ -6693,7 +6735,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.90.0";
+        diag_snapshot_.version = "0.91.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

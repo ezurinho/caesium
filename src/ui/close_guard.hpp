@@ -8,6 +8,7 @@
 // the strip entirely. Header-only and free of windows.h / ImGui so the unit
 // tests can drive the decision without a window or a GPU.
 
+#include <cstddef>
 #include <string>
 
 namespace cae::ui::fx {
@@ -35,6 +36,16 @@ inline std::string close_confirm_text(int dirty_count) {
     return std::to_string(dirty_count) +
            (dirty_count == 1 ? " unsaved edit \xe2\x80\x94 leave anyway?"
                              : " unsaved edits \xe2\x80\x94 leave anyway?");
+}
+
+// The one-line session summary under the confirm prompt: how many of the
+// open tabs hold unsaved edits. Empty when there is nothing to add — the
+// strip is never shown with zero dirty buffers and a single open tab is its
+// own whole story. Singular verb below two dirty tabs, plural from there up.
+inline std::string close_guard_session_summary(size_t dirty_count, size_t open_count) {
+    if (open_count <= 1 || dirty_count == 0) return {};
+    return std::to_string(dirty_count) + " of " + std::to_string(open_count) +
+           (dirty_count == 1 ? " tabs has unsaved edits" : " tabs have unsaved edits");
 }
 
 } // namespace cae::ui::fx

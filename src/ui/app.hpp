@@ -539,6 +539,7 @@ private:
     void new_tab();
     void select_tab(int index);
     void close_tab(int index);
+    void close_other_tabs(int keep_index);
     void reopen_closed_tab();
     void reopen_closed_file();
     void duplicate_tab();
