@@ -6,6 +6,14 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.105.0 - Editor helpers: quick fix, breadcrumbs, color swatches
+
+- Quick fix: `fix deprecated calls` in the palette (Ctrl+P and Ctrl+K) and the editor context menu rewrites bare `wait(`, `spawn(` and `delay(` calls to `task.wait(`, `task.spawn(` and `task.delay(`. The linter and the fix share one finder, so the count matches the findings; `return wait(1)` and `print(wait(1))` are now flagged too, and backtick interpolated strings are skipped. The fix lands in the edit history and can be repeated.
+- Breadcrumbs: a slim clickable bar above the editor shows the block headers that hold the cursor (`local function farm(place) > for ... do > if ... then`); clicking a crumb jumps to its opener line. The scanner skips strings, comments, long brackets and one-line `if ... then ... else ...` expressions. The sticky header shifts down by the bar height and now also recognizes `repeat` and standalone `do`.
+- Color swatches: `colors in file...` lists every `Color3.fromRGB`, `Color3.new`, `Color3.fromHSV` and `Color3.fromHex` literal with a swatch, `#RRGGBB` hex, line and column, and the literal text; a row click jumps to the line and `copy` puts the hex on the clipboard. The status bar shows a swatch chip with the hex while the cursor line holds a color; clicking it copies the hex.
+- Replace preview is linear: the line counter walks forward with the matches instead of rescanning from byte 0 for every hit.
+- Tests: test-common 55/55, test-portable 50/50, test-ui 167/167, test-core-e2e 1/1, test-inject 34/34, test-update 3/3, ctest 6/6; 384 hidden renders at six sizes including `-colors` and `-crumbs`.
+
 ## 0.104.0 - Pipe security and UI modules
 
 - Pipe token: the host writes a random 32-byte token to `%APPDATA%\Caesium\session-<pid>.token` before it loads or injects the core. The core requires that token in the first frame (`Auth`, 12). A wrong token or a skipped Auth gets an error and a disconnect; the core keeps the pipe and accepts the next client. The file stays while the core runs so the workspace can reconnect; stale files for dead processes are removed on start.
@@ -104,7 +112,8 @@ number is unknown it says unknown. The honest limits of the attach path live in
   find in all tabs, go to line, function outline, command palette (Ctrl+P:
   files, recent, symbols, commands), run queue with history, document stats,
   edit history, save output snapshot, workspace presets, settings export /
-  import.
+  import, quick fix for deprecated calls, clickable breadcrumbs above the
+  editor, Color3 swatches with hex and copy, status-bar color chip.
 - Console: timestamped lines, levels, filter chips, error line highlighted in
   the editor, errors painted red, follow toggle, save and clear.
 - Keyboard shortcuts sheet (0.41.0): F1 or the `?` chip opens a two-column

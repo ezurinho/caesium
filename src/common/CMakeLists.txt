@@ -35,6 +35,7 @@ add_library(caesium-common STATIC
     sunc.cpp
     offsets_feed.cpp
     luau_format.cpp
+    colors.cpp
     brackets.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)

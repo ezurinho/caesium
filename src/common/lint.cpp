@@ -1,6 +1,8 @@
 #include "common/lint.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cstring>
 
 namespace cae {
 
@@ -73,10 +75,11 @@ std::string strip_comments_and_strings(std::string_view source) {
                 continue;
             }
         }
-        if (c == '"' || c == '\'') {
+        if (c == '"' || c == '\'' || c == '`') {
             const size_t start = i;
             ++i;
-            while (i < n && out[i] != '\n') {
+            // Backtick strings (Luau interpolated strings) may span lines.
+            while (i < n && (c == '`' || out[i] != '\n')) {
                 if (out[i] == '\\' && i + 1 < n) { i += 2; continue; }
                 if (out[i] == c) { ++i; break; }
                 ++i;
@@ -100,6 +103,36 @@ constexpr Deprecated kDeprecated[] = {
     {"delay", "task.delay"},
 };
 
+struct DeprecatedCall {
+    size_t offset = 0;  // offset of the name in the source
+    const Deprecated* item = nullptr;
+};
+
+// Bare global calls in the stripped code, in source order. A name is skipped
+// when it is part of a longer identifier (`my_wait(`), a member (`task.wait(`,
+// `obj:wait(`) or a definition (`function wait(`).
+std::vector<DeprecatedCall> find_deprecated(const std::string& code) {
+    std::vector<DeprecatedCall> calls;
+    for (const Deprecated& item : kDeprecated) {
+        const std::string needle = std::string(item.name) + "(";
+        size_t at = 0;
+        while ((at = code.find(needle, at)) != std::string::npos) {
+            const size_t begin = at;
+            at += needle.size();
+            if (begin > 0) {
+                const char before = code[begin - 1];
+                if (is_ident_char(before) || before == '.' || before == ':') continue;
+            }
+            if (begin >= 9 && code.compare(begin - 9, 9, "function ") == 0) continue;
+            calls.push_back({begin, &item});
+        }
+    }
+    std::sort(calls.begin(), calls.end(), [](const DeprecatedCall& a, const DeprecatedCall& b) {
+        return a.offset < b.offset;
+    });
+    return calls;
+}
+
 int line_of(std::string_view code, size_t offset) {
     int line = 1;
     for (size_t i = 0; i < offset && i < code.size(); ++i) {
@@ -118,34 +151,12 @@ LintResult lint_luau(std::string_view source) {
     LintResult result;
     const std::string code = strip_comments_and_strings(source);
 
-    // Deprecated globals called as a bare statement: `wait(0.1)`. A method
-    // call (`task.wait(`, `x:wait(`), an identifier ending in the name
-    // (`my_wait(`) and a definition (`function wait(`) are not findings.
-    for (const Deprecated& item : kDeprecated) {
-        const std::string needle = std::string(item.name) + "(";
-        size_t at = 0;
-        while ((at = code.find(needle, at)) != std::string::npos) {
-            const size_t begin = at;
-            at += needle.size();
-            if (begin > 0) {
-                const char before = code[begin - 1];
-                if (is_ident_char(before) || before == '.' || before == ':') continue;
-            }
-            size_t back = begin;
-            while (back > 0 && (code[back - 1] == ' ' || code[back - 1] == '\t')) --back;
-            if (back > 0) {
-                const char prev = code[back - 1];
-                const bool statement_start = prev == '\n' || prev == ';' || prev == ')'
-                    || prev == '}' || prev == ']' || prev == '=';
-                if (!statement_start) continue;
-            }
-            if (begin >= 9 && code.compare(begin - 9, 9, "function ") == 0) continue;
-            ++result.deprecated;
-            if (result.findings.size() < kLintMaxFindings) {
-                result.findings.push_back({line_of(code, begin),
-                    std::string(item.name) + "() is deprecated; use " + item.replacement + "()"});
-            }
-        }
+    const std::vector<DeprecatedCall> calls = find_deprecated(code);
+    result.deprecated = static_cast<int>(calls.size());
+    for (const DeprecatedCall& call : calls) {
+        if (result.findings.size() >= kLintMaxFindings) break;
+        result.findings.push_back({line_of(code, call.offset),
+            std::string(call.item->name) + "() is deprecated; use " + call.item->replacement + "()"});
     }
 
     // Long lines, on the stripped code: a long comment is not a finding.
@@ -170,6 +181,28 @@ LintResult lint_luau(std::string_view source) {
         ++line_number;
     }
 
+    return result;
+}
+
+FixResult fix_deprecated(std::string_view source) {
+    FixResult result;
+    result.text = std::string(source);
+    const std::string code = strip_comments_and_strings(source);
+    const std::vector<DeprecatedCall> calls = find_deprecated(code);
+    if (calls.empty()) return result;
+
+    std::string out;
+    out.reserve(source.size() + calls.size() * 5);
+    size_t copied = 0;
+    for (const DeprecatedCall& call : calls) {
+        out.append(source, copied, call.offset - copied);
+        out.append(call.item->replacement);
+        copied = call.offset + std::strlen(call.item->name);
+        ++result.count;
+    }
+    out.append(source, copied, source.size() - copied);
+    result.text = std::move(out);
+    result.changed = result.count > 0;
     return result;
 }
 

@@ -22,6 +22,8 @@ The chrome lays its right cluster out from the right edge inward, so the session
 
 The command palette (`palette_*`) is rebuilt when it opens and refreshed every four seconds while visible, so files written by a running script show up. It lists commands, tabs and files under the sandbox workspace. The find bar (`find_next`, `draw_find_bar`) scans the active editor's text case-insensitively unless Aa is on, converts between byte offsets and `TextEditor::Coordinates`, and selects the match. Dropped files arrive through `WM_DROPFILES` in `main.cpp` and are queued with `App::queue_drop`, then opened at the start of the next frame.
 
+Editor helpers: `common/breadcrumb.hpp` scans the script for block openers and closers and returns the chain of headers that hold the cursor; `draw_editor` draws it as a clickable bar above the editor and jumps to the opener line on click. `common/colors.cpp` scans for `Color3` literals outside comments and strings; `open_colors`/`draw_colors_modal` list them with swatches, hex, line and copy, and the status bar shows a swatch chip for the cursor line. `lint::fix_deprecated` shares the linter's finder and rewrites bare `wait`/`spawn`/`delay` calls to `task.*`; the palette and the editor context menu call it and record the result in the edit history.
+
 All pipe I/O on the client side is serialized by `io_mutex_`: the reader thread polls `pipe::available` (a `PeekNamedPipe`) and only issues a `ReadFile` when bytes are waiting, so the UI thread's `write_frame` never stalls behind a blocking read on the same synchronous handle.
 
 

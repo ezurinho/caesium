@@ -131,6 +131,10 @@ void App::palette_refresh() {
                                 format_on_save_ ? "formats the active tab before save and autosave"
                                                 : "off; format the tab before save and autosave",
                                 {}, "toggle_format_on_save"});
+    palette_entries_.push_back({"fix deprecated calls",
+                                "wait/spawn/delay -> task.wait/task.spawn/task.delay", {},
+                                "fix_deprecated"});
+    palette_entries_.push_back({"colors in file...", "Color3 swatches with hex and line", {}, "colors"});
     palette_entries_.push_back({"strip utf-8 bom", "whole file", {}, "enc_strip_bom"});
     palette_entries_.push_back({"add utf-8 bom", "whole file", {}, "enc_add_bom"});
     palette_entries_.push_back({"decode utf-16 to utf-8", "utf-16 le/be with bom", {}, "enc_utf16_utf8"});
@@ -489,6 +493,10 @@ void App::palette_activate(int match_index) {
         toast(std::string("format on save ") + (format_on_save_ ? "on" : "off"));
     } else if (chosen.command == "replace_preview") {
         open_replace_preview();
+    } else if (chosen.command == "fix_deprecated") {
+        fix_deprecated_current();
+    } else if (chosen.command == "colors") {
+        open_colors();
     } else if (chosen.command == "history") {
         open_history();
     } else if (chosen.command == "history_clear") {
@@ -551,6 +559,9 @@ void App::command_refresh() {
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
+    command_entries_.push_back(
+        {"fix deprecated calls", "wait/spawn/delay -> task.wait/task.spawn/task.delay", "fix_deprecated"});
+    command_entries_.push_back({"colors in file...", "Color3 swatches with hex and line", "colors"});
     for (size_t i = 0; i < tabs_.count(); ++i) {
         const EditorTab& tab = tabs_.items()[i];
         command_entries_.push_back({"open tab: " + tab.name + (tab.dirty ? " *" : ""),
@@ -611,6 +622,10 @@ void App::command_activate(int match_index) {
         theme_panel_open_ = true;
     } else if (chosen.command == "goto") {
         open_goto();
+    } else if (chosen.command == "fix_deprecated") {
+        fix_deprecated_current();
+    } else if (chosen.command == "colors") {
+        open_colors();
     } else if (chosen.command.rfind("tab:", 0) == 0) {
         select_tab(std::atoi(chosen.command.c_str() + 4));
     } else if (chosen.command == "open_updates") {

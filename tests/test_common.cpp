@@ -439,6 +439,81 @@ TEST(lint_flags_long_lines_and_caps_findings) {
     CHECK(capped.findings.size() == 20);
 }
 
+TEST(lint_flags_deprecated_calls_inside_expressions) {
+    const auto result = lint_luau(
+        "local x = wait(1)\n"
+        "return wait(2)\n"
+        "print(wait(3))\n"
+        "if wait(4) then end\n"
+        "local y = spawn(f)\n"
+        "delay(1, f)\n");
+    CHECK(result.deprecated == 6);
+    CHECK(result.findings.size() == 6);
+    CHECK(result.findings[0].line == 1);
+    CHECK(result.findings[1].line == 2);
+    CHECK(result.findings[2].line == 3);
+    CHECK(result.findings[3].line == 4);
+    CHECK(result.findings[4].line == 5);
+    CHECK(result.findings[5].line == 6);
+    // Definitions and members stay clean.
+    const auto clean = lint_luau(
+        "local function wait(x) return x end\n"
+        "function obj:wait(x) return x end\n"
+        "task.wait(1)\n"
+        "obj.wait(2)\n"
+        "my_wait(3)\n");
+    CHECK(clean.deprecated == 0);
+}
+
+TEST(lint_skips_backtick_strings) {
+    const std::string source =
+        "local name = \"x\"\n"
+        "local text = `wait(1) in a backtick string`\n"
+        "local multi = `line one\nspawn(f)\nline three`\n"
+        "wait(2)\n";
+    const auto result = lint_luau(source);
+    CHECK(result.deprecated == 1);
+    CHECK(result.findings.size() == 1 && result.findings[0].line == 6);
+    const auto fixed = fix_deprecated(source);
+    CHECK(fixed.count == 1);
+    CHECK(fixed.text.find("`wait(1) in a backtick string`") != std::string::npos);
+    CHECK(fixed.text.find("spawn(f)\nline three`") != std::string::npos);
+    CHECK(fixed.text.find("\ntask.wait(2)\n") != std::string::npos);
+}
+
+TEST(fix_deprecated_rewrites_only_real_calls) {
+    const std::string source =
+        "-- wait(1) in a comment\n"
+        "local s = \"spawn(f)\"\n"
+        "local function wait(x) return x end\n"
+        "wait(0.5)\n"
+        "local ok = task.spawn(f)\n"
+        "spawn(f)\n"
+        "obj:delay(1, f)\n"
+        "delay(2, f)\n"
+        "return wait(3)\n";
+    const auto fixed = fix_deprecated(source);
+    CHECK(fixed.changed);
+    CHECK(fixed.count == 4);
+    CHECK(fixed.count == lint_luau(source).deprecated);
+    CHECK(fixed.text.find("-- wait(1) in a comment") != std::string::npos);
+    CHECK(fixed.text.find("local s = \"spawn(f)\"") != std::string::npos);
+    CHECK(fixed.text.find("local function wait(x)") != std::string::npos);
+    CHECK(fixed.text.find("task.wait(0.5)") != std::string::npos);
+    CHECK(fixed.text.find("local ok = task.spawn(f)") != std::string::npos);
+    CHECK(fixed.text.find("\ntask.spawn(f)\n") != std::string::npos);
+    CHECK(fixed.text.find("obj:delay(1, f)") != std::string::npos);
+    CHECK(fixed.text.find("task.delay(2, f)") != std::string::npos);
+    CHECK(fixed.text.find("return task.wait(3)") != std::string::npos);
+    // Running it again changes nothing.
+    const auto again = fix_deprecated(fixed.text);
+    CHECK(!again.changed && again.count == 0 && again.text == fixed.text);
+    // A clean script comes back untouched.
+    const std::string clean = "task.wait(1)\nprint(\"ok\")\n";
+    const auto untouched = fix_deprecated(clean);
+    CHECK(!untouched.changed && untouched.count == 0 && untouched.text == clean);
+}
+
 TEST(profile_slug_normalizes_and_refuses_escape) {
     CHECK(paths::profile_slug(L"Alt-2") == L"alt-2");
     CHECK(paths::profile_slug(L"main_1") == L"main_1");
