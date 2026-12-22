@@ -54,31 +54,35 @@ std::wstring profile_slug(std::wstring_view value) {
 
 std::wstring arg_value(std::wstring_view command_line, std::wstring_view flag) {
     if (flag.empty()) return {};
-    const size_t at = command_line.find(flag);
-    if (at == std::wstring_view::npos) return {};
-    // The flag must stand alone: not the tail of `--profile-x` or `x--profile`.
-    if (at > 0) {
-        const wchar_t before = command_line[at - 1];
-        if (before != L' ' && before != L'\t' && before != L'"') return {};
+    size_t search = 0;
+    while (true) {
+        const size_t at = command_line.find(flag, search);
+        if (at == std::wstring_view::npos) return {};
+        search = at + 1;
+        // The flag must stand alone: not the tail of `--profile-x` or `x--profile`.
+        if (at > 0) {
+            const wchar_t before = command_line[at - 1];
+            if (before != L' ' && before != L'\t' && before != L'"') continue;
+        }
+        size_t i = at + flag.size();
+        if (i < command_line.size() && command_line[i] == L'=') {
+            ++i;
+        } else if (i < command_line.size() && command_line[i] != L' ' && command_line[i] != L'\t') {
+            continue;
+        }
+        while (i < command_line.size() && (command_line[i] == L' ' || command_line[i] == L'\t')) ++i;
+        if (i >= command_line.size()) return {};
+        std::wstring value;
+        const bool quoted = command_line[i] == L'"';
+        if (quoted) ++i;
+        while (i < command_line.size()) {
+            const wchar_t c = command_line[i];
+            if (quoted ? c == L'"' : (c == L' ' || c == L'\t')) break;
+            value.push_back(c);
+            ++i;
+        }
+        return value;
     }
-    size_t i = at + flag.size();
-    if (i < command_line.size() && command_line[i] == L'=') {
-        ++i;
-    } else if (i < command_line.size() && command_line[i] != L' ' && command_line[i] != L'\t') {
-        return {};
-    }
-    while (i < command_line.size() && (command_line[i] == L' ' || command_line[i] == L'\t')) ++i;
-    if (i >= command_line.size()) return {};
-    std::wstring value;
-    const bool quoted = command_line[i] == L'"';
-    if (quoted) ++i;
-    while (i < command_line.size()) {
-        const wchar_t c = command_line[i];
-        if (quoted ? c == L'"' : (c == L' ' || c == L'\t')) break;
-        value.push_back(c);
-        ++i;
-    }
-    return value;
 }
 
 std::wstring temp_directory() {

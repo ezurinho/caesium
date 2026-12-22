@@ -216,6 +216,73 @@ TEST(sticky_header_above) {
     CHECK(from_two.line == 2 && from_two.text == "local function farm()");
     CHECK(header_above("", 0).text.empty());
 }
+TEST(lint_skips_long_comments_with_equals) {
+    // --[=[ ... ]=] is a long comment too. The code after it must still be
+    // linted, and a deprecated call inside it must not be flagged.
+    const std::string source =
+        "--[=[ wait(1) ]=]\n"
+        "wait(2)\n"
+        "--[==[ long comment\n"
+        "spawn(f)\n"
+        "]==]\n"
+        "delay(1, f)\n";
+    const LintResult result = lint_luau(source);
+    CHECK(result.deprecated == 2);
+    CHECK(result.findings.size() == 2);
+    CHECK(result.findings[0].line == 2);
+    CHECK(result.findings[1].line == 6);
+    const std::string long_line(121, 'x');
+    const LintResult after = lint_luau("--[=[ note ]=]\n" + long_line + "\n");
+    CHECK(after.long_line == 1 && after.findings.size() == 1 && after.findings[0].line == 2);
+}
+TEST(json_dump_escapes_object_keys) {
+    json::Value root = json::Value::object();
+    root.set("a\"b\\c\n", json::Value("v\"1"));
+    const std::string dumped = json::dump(root);
+    std::string error;
+    const auto parsed = json::parse(dumped, error);
+    CHECK(parsed.has_value() && error.empty());
+    CHECK(parsed && parsed->find("a\"b\\c\n") != nullptr);
+    CHECK(parsed && parsed->find("a\"b\\c\n")->as_string() == "v\"1");
+    const std::string pretty = json::dump(root, true);
+    const auto reparsed = json::parse(pretty, error);
+    CHECK(reparsed && reparsed->find("a\"b\\c\n") != nullptr);
+}
+TEST(signature_find_handles_leading_wildcards) {
+    std::string error;
+    const auto trailing = signature::compile("? 05", error);
+    CHECK(trailing.has_value() && error.empty());
+    const uint8_t data[] = {0x90, 0x00, 0x05};
+    CHECK(trailing && signature::find(data, sizeof(data), *trailing) == 1);
+    const auto two_wild = signature::compile("? ? 7F", error);
+    CHECK(two_wild.has_value());
+    const uint8_t data2[] = {0x7F, 0x00, 0x00, 0x7F};
+    CHECK(two_wild && signature::find(data2, sizeof(data2), *two_wild) == 1);
+    CHECK(!signature::find(data, sizeof(data), *trailing, 2).has_value());
+}
+TEST(outline_skips_long_comments_with_equals) {
+    const std::string source =
+        "--[=[ local function hidden() ]=]\n"
+        "local function shown()\n"
+        "end\n"
+        "--[==[\n"
+        "function hidden2()\n"
+        "end\n"
+        "]==]\n"
+        "function after()\n"
+        "end\n";
+    const auto symbols = outline::scan(source, 32);
+    CHECK(symbols.size() == 2);
+    CHECK(symbols.size() >= 2 && symbols[0].name == "shown" && symbols[0].line == 1);
+    CHECK(symbols.size() >= 2 && symbols[1].name == "after" && symbols[1].line == 7);
+}
+TEST(presets_sanitize_name_never_ends_with_space) {
+    const std::string long_name = std::string(presets::kMaxNameLength - 1, 'a') + " b";
+    const std::string clean = presets::sanitize_name(long_name);
+    CHECK(clean.size() == presets::kMaxNameLength);
+    CHECK(!clean.empty() && clean.back() != ' ');
+    CHECK(presets::valid_name(clean));
+}
 TEST(linediff_compare_bounded_and_correct) {
     using namespace cae::linediff;
     Summary s;

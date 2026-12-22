@@ -781,16 +781,19 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
             paused = suspend_watcher_threads(pid);
         }
         uint64_t base = 0;
+        uint64_t size = 0;
+        bool in_flight = false;
         std::string manual_error;
-        bool ok = manual_inject(pid, dll_path, manual_error, &base);
+        bool ok = manual_inject(pid, dll_path, manual_error, &base, &size, &in_flight);
         if (ok) {
             // Hyperion hashes executable pages and turns non-whitelisted ones
-            // to PAGE_NOACCESS (thorioum.net/blog/robloxhyp1). Give it a
-            // moment after DllMain and verify the image is still readable; a
-            // wiped page is a failure with a precise reason, not a success.
+            // to PAGE_NOACCESS (thorioum.net/blog/robloxhyp1). Wait a moment
+            // after DllMain and check that every page of the image is still
+            // readable. A wiped page is a failure with a clear reason, not a
+            // success.
             Sleep(strategy == InjectStrategy::ManualMapPaused ? 60 : 180);
             uint32_t protect = 0;
-            if (!image_still_readable(pid, base, &protect)) {
+            if (!image_still_readable(pid, base, size, &protect)) {
                 char code[32] = {};
                 std::snprintf(code, sizeof(code), "0x%03x", protect);
                 manual_error = std::string("the mapped image was marked NO_ACCESS by the game after DllMain (guard ") +
@@ -804,6 +807,12 @@ bool inject(uint32_t pid, const std::wstring& dll_path, std::string& error) {
             return true;
         }
         last_error = std::string("manual map (") + strategy_name(strategy) + ") failed: " + manual_error;
+        if (in_flight) {
+            // A call may still finish inside the target (DllMain is already
+            // running). Mapping the core again would run it twice.
+            error = last_error + " (the call is still running in the target; not retrying another strategy)";
+            return false;
+        }
         // A hard manual-map error (bad file, unsupported PE, refused pid) is
         // not fixed by pausing watcher threads; stop there.
         if (manual_error.find("NO_ACCESS") == std::string::npos &&

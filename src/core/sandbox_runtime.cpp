@@ -1411,7 +1411,7 @@ int SandboxRuntime::l_setclipboard(lua_State* state) {
                 if (void* locked = GlobalLock(memory)) {
                     std::memcpy(locked, wide.c_str(), bytes);
                     GlobalUnlock(memory);
-                    SetClipboardData(CF_UNICODETEXT, memory);
+                    if (SetClipboardData(CF_UNICODETEXT, memory) == nullptr) GlobalFree(memory);
                 } else {
                     GlobalFree(memory);
                 }

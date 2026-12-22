@@ -21,10 +21,15 @@ namespace cae::inject {
 // with (base, DLL_PROCESS_ATTACH, nullptr). Bounded: PE size, section count,
 // import counts and recursion depth are capped. A manually mapped module is
 // not visible to module_loaded().
-// `mapped_base_out` (optional) receives the remote base of the mapped image so
-// the caller can check afterwards that the anti-tamper did not wipe it.
+// `mapped_base_out` and `mapped_size_out` (optional) get the remote base
+// and size of the mapped image. The caller can then check that the
+// anti-tamper did not wipe it. `call_in_flight` (optional) is set when a
+// remote or hijacked call is still running after its wait window. The
+// image is left mapped on purpose and the caller must not map the core
+// again.
 bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error,
-                   uint64_t* mapped_base_out = nullptr);
+                   uint64_t* mapped_base_out = nullptr, uint64_t* mapped_size_out = nullptr,
+                   bool* call_in_flight = nullptr);
 
 // True when manual mapping is allowed for this process. Reads
 // CAESIUM_INJECT_MODE: "loadlibrary" disables it, "manual" forces it,

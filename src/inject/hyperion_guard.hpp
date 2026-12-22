@@ -105,10 +105,12 @@ const char* strategy_name(InjectStrategy strategy);
 // 200000 regions). Returns zeros when the process cannot be queried.
 ScanSummary scan_process_memory(uint32_t pid);
 
-// Win32: reads the current protection of the page at `base` in `pid`. Returns
-// false when the page is gone (freed), PAGE_NOACCESS or PAGE_GUARD: the image
-// was wiped or trapped. `protect` receives the raw protection when readable.
-bool image_still_readable(uint32_t pid, uint64_t base, uint32_t* protect = nullptr);
+// Win32: checks every page of the image [base, base + size) in `pid`.
+// Returns false when any page is freed, PAGE_NOACCESS or PAGE_GUARD.
+// `protect` gets the raw protection of the first bad page, or of the last
+// readable page when all pages are readable.
+bool image_still_readable(uint32_t pid, uint64_t base, uint64_t size,
+                          uint32_t* protect = nullptr);
 
 // Win32: handles of suspended watcher threads. Empty when the target has no
 // anti-tamper module loaded (for example a plain test host).

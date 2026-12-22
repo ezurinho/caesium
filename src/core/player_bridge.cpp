@@ -244,7 +244,7 @@ bool PlayerBridge::initialize(std::string& error) {
         config_error_ = "caesium-signatures.json has no symbols to resolve";
         error = config_error_;
         refresh_player();
-        return true; // module present; resolution simply unavailable
+        return false; // no symbols means no script context to call
     }
     refresh_player();
     error.clear();

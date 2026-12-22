@@ -6,7 +6,10 @@
 
 Caesium is a Roblox script workspace for Windows: a tabbed Luau editor, a live
 console, a real Luau sandbox with an executor-style API, and an injector that
-starts its own core inside the target process.
+starts its own core inside the target process. Player execution inside Roblox
+is not implemented in this build. The sandbox runs Luau offline. The injected
+core reads player data and reports diagnostics. See
+[docs/limitations.md](docs/limitations.md).
 
 ![Caesium workspace](docs/renders/caesium-1920x1080.png)
 

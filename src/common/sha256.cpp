@@ -88,21 +88,15 @@ std::optional<std::string> sha256_file(const std::wstring& path) {
     }
 
     std::vector<unsigned char> buffer(kChunk);
-    DWORD read = 0;
-    while (ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) &&
-           read != 0) {
-        if (!NT_SUCCESS(BCryptHashData(hash, buffer.data(), read, 0))) {
+    while (true) {
+        DWORD read = 0;
+        if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
             BCryptDestroyHash(hash);
             close_file();
             return std::nullopt;
         }
-    }
-
-    if (GetLastError() != ERROR_SUCCESS) {
-        // ReadFile returns false on failure and leaves a stale success code on
-        // some file systems, so re-check with a zero-length read at EOF.
-        DWORD probe = 0;
-        if (!ReadFile(file, buffer.data(), 0, &probe, nullptr)) {
+        if (read == 0) break;
+        if (!NT_SUCCESS(BCryptHashData(hash, buffer.data(), read, 0))) {
             BCryptDestroyHash(hash);
             close_file();
             return std::nullopt;

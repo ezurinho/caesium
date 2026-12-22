@@ -924,6 +924,33 @@ TEST(manual_map_registers_seh_unwind_tables_for_mapped_code) {
     CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
 }
 
+TEST(manual_map_process_prng_fallback_resolves_to_advapi32) {
+    // Force the ProcessPrng -> advapi32!SystemFunction036 fallback (the path
+    // taken when bcryptprimitives cannot be mapped). inject-prng-payload.dll's
+    // DllMain returns FALSE when ProcessPrng is a stub that always fails, so
+    // a successful map proves the fallback works and returns real bytes.
+    ManualProcess target = launch_target_named(L"inject-target-bare.exe");
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring payload(directory);
+    const size_t slash = payload.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) payload.resize(slash + 1);
+    payload += L"inject-prng-payload.dll";
+    SetEnvironmentVariableA("CAESIUM_PRNG_FALLBACK", "1");
+    SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, payload, error);
+    SetEnvironmentVariableA("CAESIUM_PRNG_FALLBACK", nullptr);
+    if (!mapped) std::fprintf(stderr, "prng fallback map error: %s\n", error.c_str());
+    CHECK(mapped);
+    CHECK(error.empty());
+    if (!mapped) return;
+    DWORD exit_code = 0;
+    CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
+}
+
 TEST(manual_map_hijack_waits_past_a_delayed_main_module_window) {
     // The target worker stays in ntdll for 6 s before its first main-module
     // burst: longer than the old 5 s window. With the 0.100.0 15 s budget

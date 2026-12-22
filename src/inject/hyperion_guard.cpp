@@ -150,19 +150,38 @@ ScanSummary scan_process_memory(uint32_t pid) {
     return summary;
 }
 
-bool image_still_readable(uint32_t pid, uint64_t base, uint32_t* protect) {
-    if (base == 0) return false;
+bool image_still_readable(uint32_t pid, uint64_t base, uint64_t size, uint32_t* protect) {
+    if (base == 0 || size == 0 || base > UINT64_MAX - size) return false;
     HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
     if (!process) return false;
-    MEMORY_BASIC_INFORMATION mbi{};
-    const SIZE_T got = VirtualQueryEx(process, reinterpret_cast<LPCVOID>(base), &mbi, sizeof(mbi));
+    const uint64_t end = base + size;
+    uint64_t cursor = base;
+    uint32_t last_protect = 0;
+    bool readable = true;
+    while (cursor < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        const SIZE_T got =
+            VirtualQueryEx(process, reinterpret_cast<LPCVOID>(cursor), &mbi, sizeof(mbi));
+        if (got != sizeof(mbi)) {
+            readable = false;
+            break;
+        }
+        last_protect = mbi.Protect;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & kProtGuard) ||
+            (mbi.Protect & 0xffu) == kProtNoAccess) {
+            readable = false;
+            break;
+        }
+        const uint64_t next = reinterpret_cast<uint64_t>(mbi.BaseAddress) + mbi.RegionSize;
+        if (next <= cursor) {
+            readable = false;
+            break;
+        }
+        cursor = next;
+    }
     CloseHandle(process);
-    if (got != sizeof(mbi)) return false;
-    if (protect) *protect = mbi.Protect;
-    if (mbi.State != MEM_COMMIT) return false;
-    if (mbi.Protect & kProtGuard) return false;
-    if ((mbi.Protect & 0xffu) == kProtNoAccess) return false;
-    return true;
+    if (protect) *protect = last_protect;
+    return readable;
 }
 
 namespace {
@@ -234,6 +253,10 @@ SuspendedThreads suspend_watcher_threads(uint32_t pid) {
                     }
                 }
             }
+            // Each SuspendThread has one ResumeThread in
+            // resume_watcher_threads. Nested pauses (strategy pause plus
+            // hijack pause) undo cleanly. A thread suspended by someone else
+            // stays suspended.
             if (inside && SuspendThread(thread) != static_cast<DWORD>(-1)) {
                 out.handles.push_back(thread);
                 ++out.count;

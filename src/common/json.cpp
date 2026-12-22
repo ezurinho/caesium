@@ -431,6 +431,31 @@ private:
     std::string error_;
 };
 
+void dump_string(std::string_view text, std::string& out) {
+    out.push_back('"');
+    for (const char c : text) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char escaped[8];
+                std::snprintf(escaped, sizeof(escaped), "\\u%04x",
+                              static_cast<unsigned char>(c));
+                out += escaped;
+            } else {
+                out.push_back(c);
+            }
+        }
+    }
+    out.push_back('"');
+}
+
 void dump_value(const Value& value, bool pretty, int depth, std::string& out) {
     const auto indent = [&](int level) {
         out.append(static_cast<size_t>(level) * 2, ' ');
@@ -460,31 +485,9 @@ void dump_value(const Value& value, bool pretty, int depth, std::string& out) {
         else out += "0";
         break;
     }
-    case Value::Type::String: {
-        out.push_back('"');
-        for (const char c : value.as_string()) {
-            switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break;
-            case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char escaped[8];
-                    std::snprintf(escaped, sizeof(escaped), "\\u%04x",
-                                  static_cast<unsigned char>(c));
-                    out += escaped;
-                } else {
-                    out.push_back(c);
-                }
-            }
-        }
-        out.push_back('"');
+    case Value::Type::String:
+        dump_string(value.as_string(), out);
         break;
-    }
     case Value::Type::Array: {
         const auto& items = value.items();
         out.push_back('[');
@@ -510,9 +513,8 @@ void dump_value(const Value& value, bool pretty, int depth, std::string& out) {
         }
         for (size_t i = 0; i < fields.size(); ++i) {
             newline(depth + 1);
-            out.push_back('"');
-            out += fields[i].first;
-            out += "\":";
+            dump_string(fields[i].first, out);
+            out.push_back(':');
             if (pretty) out.push_back(' ');
             dump_value(fields[i].second, pretty, depth + 1, out);
             if (i + 1 < fields.size()) out.push_back(',');
