@@ -1279,6 +1279,12 @@ void App::select_tab(int index) {
 void App::close_tab(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.count())) return;
     if (index == tabs_.active_index()) sync_active_tab();
+    // Closed-file stack: tabs loaded from disk remember their path so the
+    // Ctrl+Alt+O command can load the file again later. Scratch tabs (no
+    // path) never enter the stack.
+    if (!tabs_.items()[static_cast<size_t>(index)].path.empty()) {
+        recentfiles::recent_files_push(recent_files_, tabs_.items()[static_cast<size_t>(index)].path);
+    }
     // Closed-tab stack: snapshot after the sync so the buffer text is the
     // latest, with the strip position to restore it at.
     closed_tabs_.push(tabs_.items()[static_cast<size_t>(index)], index);
@@ -1322,6 +1328,27 @@ void App::reopen_closed_tab() {
     push("app", "reopened " + tabs_.items()[static_cast<size_t>(index)].name);
     toast("reopened " + tabs_.items()[static_cast<size_t>(index)].name,
           fx::ToastKind::Success);
+}
+
+// Ctrl+Alt+O: the most recently closed file comes back through the same
+// open_path route the "open" command uses. The path is re-checked on disk
+// first — a deleted file is a warning toast, not a half-opened tab. An empty
+// stack is a console warning, not a crash.
+void App::reopen_closed_file() {
+    if (recent_files_.empty()) {
+        push("warn", "no closed file to reopen");
+        return;
+    }
+    const recentfiles::RecentClosed entry = recent_files_.front();
+    recent_files_.erase(recent_files_.begin());
+    const std::wstring file = wide(entry.path);
+    std::error_code exists_code;
+    if (!std::filesystem::is_regular_file(std::filesystem::path(file), exists_code)) {
+        push("warn", "file is gone: " + entry.path);
+        toast("file is gone", fx::ToastKind::Error, 3200);
+        return;
+    }
+    open_path(file);
 }
 
 void App::duplicate_tab() {
@@ -2352,7 +2379,7 @@ void App::draw_settings_modal() {
         ImGui::Dummy(ImVec2(0, 2));
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
-            {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+Shift+D", "duplicate tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
+            {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+Alt+O", "reopen closed file"}, {"Ctrl+Shift+D", "duplicate tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
             {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
@@ -4631,6 +4658,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"close other tabs", "", {}, "close_other_tabs"});
     palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
     palette_entries_.push_back({"reopen closed tab", "Ctrl+Shift+T · most recently closed", {}, "reopen_tab"});
+    palette_entries_.push_back({"reopen closed file", "Ctrl+Alt+O · most recently closed path", {}, "reopen_file"});
     palette_entries_.push_back({"duplicate tab", "Ctrl+Shift+D · copy of the active tab", {}, "duplicate_tab"});
     palette_entries_.push_back({"toggle word wrap " + std::string(word_wrap_ ? "on" : "off"),
                                 "Ctrl+Alt+W · editor wrap preference", {}, "toggle_word_wrap"});
@@ -4895,6 +4923,8 @@ void App::palette_activate(int match_index) {
         close_tab(0);
     } else if (chosen.command == "reopen_tab") {
         reopen_closed_tab();
+    } else if (chosen.command == "reopen_file") {
+        reopen_closed_file();
     } else if (chosen.command == "duplicate_tab") {
         duplicate_tab();
     } else if (chosen.command == "toggle_word_wrap") {
@@ -6600,7 +6630,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.88.0";
+        diag_snapshot_.version = "0.89.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -7460,6 +7490,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Tab)) cycle_tab(1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) close_tab(tabs_.active_index());
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_T)) reopen_closed_tab();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_O)) reopen_closed_file();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D)) duplicate_tab();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_W)) toggle_word_wrap();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_S)) save_script(true);

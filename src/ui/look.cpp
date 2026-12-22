@@ -7,6 +7,7 @@
 // whole frame. No bitmap icons: everything is drawn from primitives.
 #include "ui/app.hpp"
 #include "ui/backup_now.hpp"
+#include "ui/line_ruler.hpp"
 #include "ui/tab_rename.hpp"
 #include "ui/script_menu.hpp"
 #include "ui/focus_mode.hpp"
@@ -1695,6 +1696,13 @@ void App::draw_status_bar() {
             sep();
             put("ln " + std::to_string(cursor.mLine + 1) + ", col " + std::to_string(cursor.mColumn + 1),
                 theme.color(ThemeField::TextFaint));
+            // Column-80 ruler chip: warning tint only when the active line
+            // crosses the ruler (tabs count as 4, whitespace-only lines never
+            // mark). Pure maths lives in ui/line_ruler.hpp.
+            if (ruler::ruler_mark(editor.GetCurrentLineText())) {
+                x += 6.0f;
+                put("col 80", theme.color(ThemeField::Warning));
+            }
             if (editor.HasSelection()) {
                 x += 6.0f;
                 put("sel " + std::to_string(editor.GetSelectedText().size()), theme.color(ThemeField::TextFaint));

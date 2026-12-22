@@ -9,6 +9,8 @@
 #include "ui/first_run.hpp"
 #include "ui/focus_mode.hpp"
 #include "ui/font_zoom.hpp"
+#include "ui/line_ruler.hpp"
+#include "ui/recent_files.hpp"
 #include "ui/session_stats.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/settings_transfer.hpp"
@@ -1430,6 +1432,92 @@ TEST(reopen_insert_index_clamps_over_the_live_count) {
     // Junk closed positions snap inside the range.
     CHECK(cae::ui::reopen::reopen_insert_index(-1, 3) == 0);
     CHECK(cae::ui::reopen::reopen_insert_index(-7, 0) == 0);
+}
+
+TEST(recent_files_push_dedupes_and_caps) {
+    std::vector<cae::ui::recentfiles::RecentClosed> stack;
+    cae::ui::recentfiles::recent_files_push(stack, "C:/scripts/farm.lua", 3);
+    cae::ui::recentfiles::recent_files_push(stack, "C:/scripts/hud.lua", 3);
+    cae::ui::recentfiles::recent_files_push(stack, "C:/scripts/aim.lua", 3);
+    CHECK(stack.size() == 3);
+    CHECK(stack.front().path == "C:/scripts/aim.lua");
+    // Re-closing a known path moves the entry to the front, no duplicate.
+    cae::ui::recentfiles::recent_files_push(stack, "C:/scripts/farm.lua", 3);
+    CHECK(stack.size() == 3);
+    CHECK(stack.front().path == "C:/scripts/farm.lua");
+    CHECK(stack[1].path == "C:/scripts/aim.lua");
+    CHECK(stack[2].path == "C:/scripts/hud.lua");
+    // The cap drops the oldest, never the newest.
+    cae::ui::recentfiles::recent_files_push(stack, "C:/scripts/esp.lua", 3);
+    CHECK(stack.size() == 3);
+    CHECK(stack.front().path == "C:/scripts/esp.lua");
+    CHECK(stack.back().path == "C:/scripts/aim.lua");
+    // Scratch tabs (empty path) never enter the stack.
+    cae::ui::recentfiles::recent_files_push(stack, "", 3);
+    CHECK(stack.size() == 3);
+    // Names come off the path's tail.
+    CHECK(stack.front().name == "esp.lua");
+    CHECK(stack[1].name == "farm.lua");
+}
+
+TEST(recent_files_default_cap_is_eight) {
+    std::vector<cae::ui::recentfiles::RecentClosed> stack;
+    for (int i = 0; i < 10; ++i) {
+        cae::ui::recentfiles::recent_files_push(stack, "C:/scripts/file-" + std::to_string(i) + ".lua");
+    }
+    CHECK(stack.size() == cae::ui::recentfiles::kMaxRecentFiles);
+    CHECK(stack.front().path == "C:/scripts/file-9.lua");
+    // The oldest two dropped under the cap.
+    CHECK(stack.back().path == "C:/scripts/file-2.lua");
+}
+
+TEST(recent_file_label_counts_from_both_ends) {
+    std::vector<cae::ui::recentfiles::RecentClosed> stack;
+    CHECK(cae::ui::recentfiles::recent_file_label(stack, 1).empty());
+    cae::ui::recentfiles::recent_files_push(stack, "C:/a.lua");
+    cae::ui::recentfiles::recent_files_push(stack, "C:/b.lua");
+    CHECK(cae::ui::recentfiles::recent_file_label(stack, 1) == "reopen file (1/2)");
+    CHECK(cae::ui::recentfiles::recent_file_label(stack, 2) == "reopen file (2/2)");
+    // Stale indexes read empty, never out of bounds.
+    CHECK(cae::ui::recentfiles::recent_file_label(stack, 0).empty());
+    CHECK(cae::ui::recentfiles::recent_file_label(stack, 3).empty());
+}
+
+TEST(ruler_mark_crosses_column_80_only_with_content) {
+    CHECK(cae::ui::ruler::ruler_mark("") == 0);
+    const std::string short_line = "print('hi')";
+    CHECK(cae::ui::ruler::ruler_mark(short_line) == 0);
+    // 80 columns exactly: touching the ruler is not crossing it.
+    const std::string exact(80, 'x');
+    CHECK(cae::ui::ruler::ruler_mark(exact) == 0);
+    // Tabs count as 4: 20 tabs reach column 80, one more column crosses.
+    const std::string deep_tabs(20, '\t');
+    CHECK(cae::ui::ruler::ruler_mark(deep_tabs) == 0);
+    CHECK(cae::ui::ruler::ruler_mark(deep_tabs + "x") == 1);
+    // Whitespace-only lines never mark, however far they reach.
+    const std::string blank(100, ' ');
+    CHECK(cae::ui::ruler::ruler_mark(blank) == 0);
+    // A short indented line with content stays inside.
+    CHECK(cae::ui::ruler::ruler_mark("\t\tx") == 0);
+    const std::string long_line(100, 'x');
+    CHECK(cae::ui::ruler::ruler_mark(long_line) == 1);
+}
+
+TEST(ruler_overhang_counts_columns_past_80) {
+    CHECK(cae::ui::ruler::ruler_overhang("") == 0);
+    CHECK(cae::ui::ruler::ruler_overhang(std::string(80, 'x')) == 0);
+    CHECK(cae::ui::ruler::ruler_overhang(std::string(81, 'x')) == 1);
+    CHECK(cae::ui::ruler::ruler_overhang(std::string(100, 'x')) == 20);
+    // Tabs: 20 tabs are exactly 80 columns, one more column is overhang 1.
+    const std::string deep_tabs(20, '\t');
+    CHECK(cae::ui::ruler::ruler_overhang(deep_tabs) == 0);
+    CHECK(cae::ui::ruler::ruler_overhang(deep_tabs + "x") == 1);
+    // 19 tabs are 76 columns: +4 content chars lands on 80 exactly, one
+    // more content char is one over.
+    CHECK(cae::ui::ruler::ruler_overhang(std::string(19, '\t') + "abcd") == 0);
+    CHECK(cae::ui::ruler::ruler_overhang(std::string(19, '\t') + "abcde") == 1);
+    // Whitespace-only never counts.
+    CHECK(cae::ui::ruler::ruler_overhang(std::string(100, ' ')) == 0);
 }
 
 TEST(title_uptime_zero_reads_bare_minutes) {

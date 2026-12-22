@@ -36,6 +36,8 @@
 #include "ui/session_streak.hpp"
 #include "ui/settings_search.hpp"
 #include "ui/status_banner.hpp"
+#include "ui/line_ruler.hpp"
+#include "ui/recent_files.hpp"
 #include "ui/tab_duplicate.hpp"
 #include "ui/tab_reopen.hpp"
 #include "ui/tabs.hpp"
@@ -537,6 +539,7 @@ private:
     void select_tab(int index);
     void close_tab(int index);
     void reopen_closed_tab();
+    void reopen_closed_file();
     void duplicate_tab();
     void rename_tab(int index, bool from_strip);
     void commit_tab_rename(int index);
@@ -649,6 +652,10 @@ private:
     // Closed-tab stack for Ctrl+Shift+T: snapshots in close order, newest on
     // the back, capped in ui/tab_reopen.hpp. Session-only, never persisted.
     reopen::ClosedTabStack closed_tabs_;
+    // Recently closed files for Ctrl+Alt+O: paths of closed tabs that had
+    // one, newest at the front, capped in ui/recent_files.hpp. Session-only,
+    // never persisted — the files themselves are re-read on reopen.
+    std::vector<recentfiles::RecentClosed> recent_files_;
     int theme_index_ = theme_index_for("carbon", 0);
     // Accent preset from the themes panel (-1 = theme default) and the RGB
     // accent cycling toggle; both are saved in settings.json. Cycling recolours
