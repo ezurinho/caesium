@@ -44,6 +44,12 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.92.0 - 2026-12-21
+
+- **Crash recovery snapshots.** Every dirty tab with content writes itself to a `recovery-<name>.lua` file in the Caesium temp directory at most every 10 s (`recovery_file_name` / `recovery_should_snapshot` in `src/ui/recovery.hpp`; a tab already ending in `.lua` never gets a double extension). Saving a tab deletes its recovery file; starting the app after a crash toasts `N unsaved tabs recovered` once; the palette gains `open last recovery file` and `clear recovery files` (`recovery files cleared`) — nothing opens explorer.
+- **Runs next to the streak.** The title-bar streak badge and the diagnostics streak line gain the session total — `1 run` singular, `N runs` (`hub_runs_label` in `src/ui/session_streak.hpp`).
+- Version bumped to 0.92.0 everywhere; 4 new tests (test-ui 161/161), ctest 5/5, 366 renders regenerated.
+
 ## 0.91.0 - 2026-12-21
 
 - **Close other tabs.** The tab context menu gains `close other tabs`: every non-pinned tab except the clicked one closes through the regular close path (reopen snapshots and the recently closed stack stay consistent), the kept tab becomes active, and a `closed 3 tabs` toast names the count — the toast skips a single closure (`close_other_indices` in `src/ui/close_others.hpp`; pinned tabs are never victims).
