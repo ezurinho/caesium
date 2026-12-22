@@ -20,6 +20,7 @@
 #include "common/transform_history.hpp"
 #include "inject/inject.hpp"
 #include "ui/action_log.hpp"
+#include "common/linediff.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/palette_recents.hpp"
 #include "ui/toast_copy.hpp"
@@ -159,7 +160,21 @@ public:
     }
     // --render: duplicate the active tab — the clone lands right after the
     // original, named " (copy)", with the success toast.
-    void preview_duplicate_tab() {
+    void compare_tabs();
+    void draw_tab_diff_modal();
+    // --render: the tab-diff panel over a two-tab session.
+    void preview_tab_diff() {
+        tips_open_ = false;
+        focus_mode_ = false;
+        editor_focused_ = false;
+        settings_open_ = false;
+        shortcuts_open_ = false;
+        clear_session_banner();
+        toasts_.clear();
+        compare_tabs();
+        tab_diff_open_ = true;
+    }
+        void preview_duplicate_tab() {
         tips_open_ = false;
         focus_mode_ = false;
         editor_focused_ = false;
@@ -748,6 +763,12 @@ private:
     // (pid, uptime, mode, version, init state, init_error, pipe), refreshed
     // every 2 s while the panel is open plus a manual refresh button.
     bool diag_open_ = false;
+    // Tab diff (0.98.0): the active tab vs the next one, computed once when
+    // the panel opens. Rows are capped by linediff::kMaxLinesPerSide.
+    bool tab_diff_open_ = false;
+    std::vector<linediff::Row> tab_diff_rows_;
+    linediff::Summary tab_diff_summary_;
+    std::string tab_diff_a_name_, tab_diff_b_name_;
     fx::DiagSnapshot diag_snapshot_;
     ULONGLONG diag_refreshed_at_ = 0;
     // Status-bar uptime clock: session uptime since the workspace process

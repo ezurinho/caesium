@@ -8,6 +8,7 @@
 #include "common/encoding.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
+#include "common/linediff.hpp"
 #include "ui/updates.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
@@ -196,6 +197,19 @@ TEST(staged_digest_apply_time_check) {
     CHECK(!staged_digest_ok(std::string(64, 'a'), "abc"));                // short
 }
 
+TEST(linediff_compare_bounded_and_correct) {
+    using namespace cae::linediff;
+    Summary s;
+    CHECK(compare("", "", &s).empty() && s.same == 0 && s.added == 0 && s.removed == 0);
+    const std::vector<Row> one = compare("print(1)\nprint(2)", "print(1)\nprint(3)", &s);
+    CHECK(s.same == 1 && s.added == 1 && s.removed == 1);
+    CHECK(one.size() == 3 && one[1].kind == Row::Kind::Removed && one[2].kind == Row::Kind::Added);
+    CHECK(one[1].a == 2 && one[2].b == 2);
+    // over the cap: a single "too big" refusal, no rows
+    std::string big;
+    for (int i = 0; i <= kMaxLinesPerSide; ++i) big += "x\n";
+    CHECK(compare(big, big, &s).empty() && s.too_big);
+}
 TEST(update_schedule_periodic_and_focus_checks) {
     using namespace cae::update_schedule;
     // First frame runs a check; a repeated frame inside the window does not.
