@@ -1,6 +1,7 @@
 #include "harness.hpp"
 
 #include "inject/hyperion_guard.hpp"
+#include "inject/manual_map.hpp"
 
 #include <windows.h>
 
@@ -85,6 +86,38 @@ TEST(hyperion_strategy_chain) {
     CHECK(std::string(strategy_name(S::LoadLibraryThread)) == "loadlibrary");
     CHECK(std::string(strategy_name(S::ManualMapImage)) == "manual");
     CHECK(std::string(strategy_name(S::ManualMapPaused)) == "manual-suspend");
+}
+
+TEST(hijack_thread_policy_accepts_only_game_modules) {
+    using namespace cae::inject;
+    const std::vector<TargetModuleInfo> modules = {
+        {"robloxplayerbeta.exe", 0x140000000ull, 0x200000},
+        {"ntdll.dll", 0x7ffd00000000ull, 0x200000},
+        {"robloxplayerbeta.dll", 0x7ff600000000ull, 0x4000000},
+        {"hyperion.dll", 0x7ff500000000ull, 0x100000},
+        {"kernelbase.dll", 0x7ffc00000000ull, 0x300000},
+        {"gameoverlay.dll", 0x7ff300000000ull, 0x100000},
+    };
+    CHECK(classify_thread_rip(modules, 0x140000100) == ThreadPickKind::MainExe);
+    CHECK(classify_thread_rip(modules, 0x1401fffff) == ThreadPickKind::MainExe);
+    CHECK(classify_thread_rip(modules, 0x140200000) == ThreadPickKind::NotImage);
+    CHECK(classify_thread_rip(modules, 0x7ffd00001000) == ThreadPickKind::System);
+    CHECK(classify_thread_rip(modules, 0x7ff600001000) == ThreadPickKind::Engine);
+    CHECK(classify_thread_rip(modules, 0x7ff500000100) == ThreadPickKind::Engine);
+    CHECK(classify_thread_rip(modules, 0x7ffc00000100) == ThreadPickKind::System);
+    CHECK(classify_thread_rip(modules, 0x7ff300000100) == ThreadPickKind::Other);
+    CHECK(classify_thread_rip(modules, 0x1234) == ThreadPickKind::NotImage);
+    CHECK(thread_pick_acceptable(ThreadPickKind::MainExe));
+    CHECK(thread_pick_acceptable(ThreadPickKind::Engine));
+    CHECK(!thread_pick_acceptable(ThreadPickKind::System));
+    CHECK(!thread_pick_acceptable(ThreadPickKind::Other));
+    CHECK(!thread_pick_acceptable(ThreadPickKind::NotImage));
+    const std::string line = hijack_no_thread_error(4, 300, 250, 40, 10, 5010);
+    CHECK(line.find("after 5010 ms") != std::string::npos);
+    CHECK(line.find("300 thread samples") != std::string::npos);
+    CHECK(line.find("250 in system/wait modules") != std::string::npos);
+    CHECK(line.find("40 in other modules") != std::string::npos);
+    CHECK(line.find("10 not in an image") != std::string::npos);
 }
 
 TEST(hyperion_memory_scan_and_guard_check) {

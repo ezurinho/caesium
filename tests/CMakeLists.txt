@@ -23,6 +23,16 @@ if(TARGET caesium-inject)
     # must map MSVCP140, VCRUNTIME140, ucrtbase, winhttp and bcrypt itself.
     add_executable(inject-target-bare inject_target_bare.cpp)
     set_property(TARGET inject-target-bare PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # Hijack-path stand-in: its threads wait in ntdll and burst in the main
+    # module; the test sets CAESIUM_HIJACK_ONLY=1 so the injector takes the
+    # Hyperion path (no CreateRemoteThread, polling hijack only).
+    add_executable(inject-target-game inject_target_game.cpp)
+    # Payload whose DllMain throws and catches a C++ exception: proves the
+    # mapper registers the mapped image's .pdata with RtlAddFunctionTable.
+    add_library(inject-seh-payload SHARED inject_seh_payload.cpp)
+    set_property(TARGET inject-seh-payload PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    set_target_properties(inject-seh-payload PROPERTIES PREFIX "" OUTPUT_NAME "inject-seh-payload")
+    add_dependencies(test-inject caesium-core inject-target-game inject-seh-payload)
     add_custom_command(TARGET test-inject POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:caesium-core>
@@ -32,6 +42,12 @@ if(TARGET caesium-inject)
             $<TARGET_FILE_DIR:test-inject>
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:inject-target-bare>
+            $<TARGET_FILE_DIR:test-inject>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:inject-target-game>
+            $<TARGET_FILE_DIR:test-inject>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:inject-seh-payload>
             $<TARGET_FILE_DIR:test-inject>)
     add_test(NAME inject COMMAND test-inject)
 endif()

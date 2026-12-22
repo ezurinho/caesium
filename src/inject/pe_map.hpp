@@ -97,6 +97,15 @@ bool resolve_imports(std::vector<uint8_t>& image, const std::vector<ImportRef>& 
 bool tls_callbacks(const std::vector<uint8_t>& image, const Image& info, uint64_t mapped_base,
                    std::vector<uint32_t>& callbacks, std::string& error);
 
+// Size in bytes of the static TLS template (StartAddressOfRawData..
+// EndAddressOfRawData plus SizeOfZeroFill) declared by the image's TLS
+// directory; 0 when the image has no TLS template (callback-only directories
+// count as 0). A manual mapper runs the TLS callbacks but does not register
+// the template with the loader's per-thread TLS slots, so this reports
+// whether an image carries TLS data at all.
+bool tls_template_bytes(const std::vector<uint8_t>& image, const Image& info, uint64_t& bytes,
+                        std::string& error);
+
 // Export table of a laid-out image: every named export, in table order
 // (duplicates preserved, including C++ mangled names such as
 // "?AU_Crt_new_delete@std@@"). Fails only on a malformed table.

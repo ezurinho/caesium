@@ -134,6 +134,7 @@ struct HijackStub {
     size_t data_orig = 0;
     size_t data_result = 0;
     size_t data_done = 0;
+    size_t data_rsp = 0;
 };
 
 HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
@@ -156,6 +157,14 @@ HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
     emit({0xF3, 0x0F, 0x11, 0x5C, 0x24, 0x30});       // xmm3
     emit({0xF3, 0x0F, 0x11, 0x64, 0x24, 0x40});       // xmm4
     emit({0xF3, 0x0F, 0x11, 0x6C, 0x24, 0x50});       // xmm5
+    // A thread suspended mid-function can have any RSP alignment; the Win64
+    // ABI needs RSP 16-byte aligned before `call` or DllMain/CRT code faults
+    // on movaps. Remember the save area, align down, and restore before the
+    // epilogue.
+    const size_t off_rsp_save_rel = code.size() + 3;
+    emit({0x48, 0x89, 0x25}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0); // mov [rip+rel], rsp
+    emit({0x48, 0x83, 0xE4, 0xF0});                   // and rsp, -16
+    emit({0x48, 0x83, 0xEC, 0x20});                   // sub rsp, 0x20 (Win64 shadow space)
     emit({0x48, 0xB8}); push8(fn);                    // mov rax, fn
     emit({0x48, 0xB9}); push8(a);                     // mov rcx, a
     emit({0x48, 0xBA}); push8(b);                     // mov rdx, b
@@ -166,6 +175,8 @@ HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
     const size_t off_done_rel = code.size() + 2;
     emit({0xC7, 0x05}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0);       // mov dword [rip+rel], 1
     emit({0x01, 0x00, 0x00, 0x00});
+    const size_t off_rsp_load_rel = code.size() + 3;
+    emit({0x48, 0x8B, 0x25}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0); // mov rsp, [rip+rel]
     emit({0xF3, 0x0F, 0x10, 0x04, 0x24});             // movdqu xmm0, [rsp]
     emit({0xF3, 0x0F, 0x10, 0x4C, 0x24, 0x10});       // xmm1
     emit({0xF3, 0x0F, 0x10, 0x54, 0x24, 0x20});       // xmm2
@@ -185,8 +196,11 @@ HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
     for (int i = 0; i < 8; ++i) code.push_back(0);    // result
     s.data_done = code.size();
     for (int i = 0; i < 4; ++i) code.push_back(0);    // done
+    while ((code.size() & 7u) != 0) code.push_back(0);
+    s.data_rsp = code.size();
+    for (int i = 0; i < 8; ++i) code.push_back(0);    // saved rsp
 
-    // Patch the three RIP-relative displacements.
+    // Patch the RIP-relative displacements.
     auto rel32 = [&](size_t at, size_t data_off) {
         const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(data_off) - static_cast<int64_t>(at + 4));
         for (int i = 0; i < 4; ++i)
@@ -195,33 +209,132 @@ HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
     rel32(off_result_rel, s.data_result);
     rel32(off_done_rel, s.data_done);
     rel32(off_orig_rel, s.data_orig);
+    rel32(off_rsp_save_rel, s.data_rsp);
+    rel32(off_rsp_load_rel, s.data_rsp);
     return s;
 }
 
-// Code range of the target's main module (mods[0]).
-bool main_module_range(HANDLE process, uint64_t* base, uint64_t* size) {
-    HMODULE modules[64] = {};
+// ---------------------------------------------------------------------------
+// 0.88.0: Hyperion-aware thread hijack.
+//
+// Sources for this policy (docs/research/round-0.88.0.md):
+//  - blog.nestra.tech "Reverse Engineering Hyperion: Selective Thread Spawning"
+//    (Atrexus, 2025-04-08): Hyperion hooks NtCreateThread/NtCreateThreadEx and
+//    runs an instrumentation callback in LdrInitializeThunk that looks every
+//    new thread up in its own thread map and validates the start address;
+//    unknown threads are terminated with 0xC000071C STATUS_INVALID_THREAD.
+//  - unknowncheats.me thread 753379 (May 2026): CreateRemoteThread on manually
+//    mapped code returns 0xC000071C every time; the working path is manual map
+//    + thread hijack, and only threads whose suspended RIP is inside the
+//    game's own executable are safe. Most of the ~150 threads sit in ntdll and
+//    are skipped, and a single sample can miss while the game is in a menu,
+//    so the injector polls for a few seconds instead.
+//  - thorioum.net/blog/robloxmmap (Charon): hijack a game thread, never an
+//    ntdll wait stub.
+
+bool lower_has(const std::string& text, const char* needle) {
+    return text.find(needle) != std::string::npos;
+}
+
+// Modules whose RIP means "waiting in a system, syscall or CRT stub": hijacking
+// one of those throws away the thread's wait state and strands the caller.
+bool system_thread_module(const std::string& name) {
+    static const char* const kSystemModules[] = {
+        "ntdll.dll", "win32u.dll", "kernel32.dll", "kernelbase.dll", "wow64.dll",
+        "wow64win.dll", "wow64cpu.dll", "combase.dll", "rpcrt4.dll", "sechost.dll",
+        "ucrtbase.dll", "msvcrt.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+        "user32.dll", "gdi32.dll", "advapi32.dll", "ole32.dll", "oleaut32.dll",
+        "imm32.dll", "msctf.dll", "d3d11.dll", "dxgi.dll", "d3d9.dll", "opengl32.dll",
+        "vulkan-1.dll", "winhttp.dll", "ws2_32.dll",
+    };
+    for (const char* entry : kSystemModules) {
+        if (name == entry) return true;
+    }
+    return false;
+}
+
+bool engine_module_name(const std::string& name) {
+    return name == "robloxplayerbeta.dll" || name == "robloxplayerbeta.exe" ||
+           name == "robloxplayer.exe" || lower_has(name, "roblox") ||
+           lower_has(name, "hyperion") || lower_has(name, "byfron");
+}
+
+// Loaded modules of the target in EnumProcessModulesEx order (index 0 = main
+// executable, lowercased base names). Returns false when the list is unreadable.
+bool list_target_modules(HANDLE process, std::vector<TargetModuleInfo>& out) {
+    out.clear();
+    HMODULE modules[1024] = {};
     DWORD needed = 0;
     if (!EnumProcessModulesEx(process, modules, sizeof(modules), &needed, LIST_MODULES_ALL))
         return false;
-    MODULEINFO info{};
-    if (!GetModuleInformation(process, modules[0], &info, sizeof(info)))
-        return false;
-    *base = reinterpret_cast<uintptr_t>(info.lpBaseOfDll);
-    *size = info.SizeOfImage;
-    return *size > 0;
+    const size_t count = std::min<size_t>(needed / sizeof(HMODULE), 1024);
+    if (count == 0) return false;
+    for (size_t i = 0; i < count; ++i) {
+        MODULEINFO info{};
+        if (!GetModuleInformation(process, modules[i], &info, sizeof(info))) {
+            if (i == 0) return false;
+            continue;
+        }
+        wchar_t base_name[MAX_PATH] = {};
+        const DWORD length = GetModuleBaseNameW(process, modules[i], base_name, MAX_PATH);
+        TargetModuleInfo item;
+        for (DWORD k = 0; k < length && k < 260; ++k) {
+            const wchar_t ch = base_name[k];
+            item.name.push_back(ch < 0x80
+                                    ? static_cast<char>(std::tolower(static_cast<unsigned char>(ch)))
+                                    : '?');
+        }
+        item.base = reinterpret_cast<uint64_t>(info.lpBaseOfDll);
+        item.size = static_cast<uint64_t>(info.SizeOfImage);
+        if (item.base == 0 || item.size == 0) {
+            if (i == 0) return false;
+            continue;
+        }
+        out.push_back(item);
+    }
+    return !out.empty();
 }
 
-// Runs fn(a, b, c) on a hijacked main-module thread of the target.
+// True for RobloxPlayerBeta.exe / RobloxPlayer.exe: Hyperion is loaded and a
+// remote thread that starts in private memory is always killed with 0xC000071C.
+// CAESIUM_HIJACK_ONLY=1 forces the same hijack-only path for any target (used by
+// the protected-target test and available as a manual override).
+bool is_protected_target(HANDLE process) {
+    {
+        char value[8] = {};
+        const DWORD n = GetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", value, sizeof(value));
+        if (n > 0 && value[0] == '1') return true;
+    }
+    HMODULE first = nullptr;
+    DWORD needed = 0;
+    if (!EnumProcessModulesEx(process, &first, sizeof(first), &needed, LIST_MODULES_ALL) || !first)
+        return false;
+    wchar_t base_name[MAX_PATH] = {};
+    const DWORD length = GetModuleBaseNameW(process, first, base_name, MAX_PATH);
+    std::string name;
+    for (DWORD k = 0; k < length && k < 260; ++k) {
+        const wchar_t ch = base_name[k];
+        name.push_back(ch < 0x80 ? static_cast<char>(std::tolower(static_cast<unsigned char>(ch)))
+                                 : '?');
+    }
+    return name == "robloxplayerbeta.exe" || name == "robloxplayer.exe";
+}
+
+// Runs fn(a, b, c) on a hijacked game thread of the target. Polls for up to
+// kHijackWaitMs because at any instant most game threads sit in ntdll waits;
+// a single sample fails whenever the game is in a menu or loading screen.
+constexpr uint64_t kHijackWaitMs = 5000;
+constexpr DWORD kHijackPollMs = 40;
+
 bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
                    uint64_t b, uint64_t c, uint64_t* result, std::string& error) {
     if (g_hijack_budget.fetch_sub(1) <= 0) {
         error = "hijack: budget spent (too many guarded calls for one inject)";
         return false;
     }
-    uint64_t main_base = 0, main_size = 0;
-    if (!main_module_range(process, &main_base, &main_size)) {
-        error = "hijack: cannot read the target's main module range";
+    std::vector<TargetModuleInfo> modules;
+    if (!list_target_modules(process, modules)) {
+        error = "hijack: cannot read the target's module list";
         return false;
     }
     const HijackStub stub = hijack_stub(fn, a, b, c);
@@ -246,46 +359,77 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     const uintptr_t data_done = stub_addr + stub.data_done;
     const uintptr_t data_result = stub_addr + stub.data_result;
 
-    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0));
-    if (!snapshot.valid()) {
-        error = step_error("hijack: CreateToolhelp32Snapshot");
-        return false;
-    }
-    THREADENTRY32 te{};
-    te.dwSize = sizeof(te);
     const DWORD pid = GetProcessId(process);
-    if (!Thread32First(snapshot.get(), &te)) {
-        error = step_error("hijack: Thread32First");
-        return false;
-    }
     Handle chosen;
     CONTEXT chosen_ctx{};
-    do {
-        if (te.th32OwnerProcessID != pid) continue;
-        Handle thread(OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
-                                     THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION,
-                                 FALSE, te.th32ThreadID));
-        if (!thread.valid()) continue;
-        if (SuspendThread(thread.get()) == static_cast<DWORD>(-1)) continue;
-        CONTEXT ctx{};
-        ctx.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
-        if (!GetThreadContext(thread.get(), &ctx)) {
-            ResumeThread(thread.get());
-            continue;
+    const uint64_t started_ms = GetTickCount64();
+    int passes = 0;
+    int threads_seen = 0;
+    int system_seen = 0;
+    int other_seen = 0;
+    int not_image_seen = 0;
+    while (!chosen.valid()) {
+        ++passes;
+        if (passes > 1) {
+            // Refresh the module ranges: modules can load while we poll.
+            std::vector<TargetModuleInfo> refreshed;
+            if (list_target_modules(process, refreshed)) modules = std::move(refreshed);
         }
-        const uint64_t rip = ctx.Rip;
-        if (rip < main_base || rip >= main_base + main_size) {
-            // Parked in ntdll or system code: hijacking those strands the game.
-            ResumeThread(thread.get());
-            continue;
+        Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0));
+        if (!snapshot.valid()) {
+            error = step_error("hijack: CreateToolhelp32Snapshot");
+            return false;
         }
-        chosen.reset(thread.release());
-        chosen_ctx = ctx;
-        break;
-    } while (Thread32Next(snapshot.get(), &te));
-    if (!chosen.valid()) {
-        error = "hijack: no game thread was parked inside the main module";
-        return false;
+        THREADENTRY32 te{};
+        te.dwSize = sizeof(te);
+        if (Thread32First(snapshot.get(), &te)) {
+            do {
+                if (te.th32OwnerProcessID != pid) continue;
+                ++threads_seen;
+                Handle thread(OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                             THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                         FALSE, te.th32ThreadID));
+                if (!thread.valid()) continue;
+                if (SuspendThread(thread.get()) == static_cast<DWORD>(-1)) continue;
+                CONTEXT ctx{};
+                ctx.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
+                if (!GetThreadContext(thread.get(), &ctx)) {
+                    ResumeThread(thread.get());
+                    continue;
+                }
+                const ThreadPickKind kind = classify_thread_rip(modules, ctx.Rip);
+                if (!thread_pick_acceptable(kind)) {
+                    // ntdll/wow64/CRT waits, non-game modules and private
+                    // memory (including our own stub) are never hijacked.
+                    if (kind == ThreadPickKind::System) ++system_seen;
+                    else if (kind == ThreadPickKind::Other) ++other_seen;
+                    else ++not_image_seen;
+                    ResumeThread(thread.get());
+                    continue;
+                }
+                chosen.reset(thread.release());
+                chosen_ctx = ctx;
+                {
+                    char trace[8] = {};
+                    const DWORD n = GetEnvironmentVariableA("CAESIUM_MAP_TRACE", trace, sizeof(trace));
+                    if (n > 0 && trace[0] == '1') {
+                        std::fprintf(stderr, "[hijack] pass=%d tid=%lu rip=0x%llx kind=%d fn=0x%llx\n",
+                                     passes, static_cast<unsigned long>(te.th32ThreadID),
+                                     static_cast<unsigned long long>(ctx.Rip),
+                                     static_cast<int>(kind), static_cast<unsigned long long>(fn));
+                    }
+                }
+                break;
+            } while (Thread32Next(snapshot.get(), &te));
+        }
+        if (chosen.valid()) break;
+        const uint64_t elapsed = GetTickCount64() - started_ms;
+        if (elapsed >= kHijackWaitMs) {
+            error = hijack_no_thread_error(passes, threads_seen, system_seen, other_seen,
+                                           not_image_seen, elapsed);
+            return false;
+        }
+        Sleep(kHijackPollMs);
     }
 
     SIZE_T got = 0;
@@ -307,12 +451,11 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     ResumeThread(chosen.get());
 
     // Poll for the stub's done flag; the hijacked thread jumps straight back
-    // to its parked RIP once the call lands. 3 s, not 20: a hijack that has
-    // not landed in 3 s means the parked thread is wedged somewhere the stub
-    // cannot reach, and every extra suspended second is exposure the game's
-    // guard can punish.
+    // to its parked RIP once the call lands. 6 s: the thread is already
+    // running again, but a DllMain or LoadLibrary on a busy game thread can
+    // take longer than a bare arithmetic stub.
     DWORD done = 0;
-    for (int spins = 0; spins < 300; ++spins) {
+    for (int spins = 0; spins < 600; ++spins) {
         if (ReadProcessMemory(process, reinterpret_cast<void*>(data_done), &done,
                               sizeof(done), &got) &&
             got == sizeof(done) && done == 1)
@@ -320,7 +463,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         Sleep(10);
     }
     if (done != 1) {
-        error = "hijack: the call never finished (3 s)";
+        error = "hijack: the call never finished (6 s)";
         return false;
     }
     uint64_t value = 0;
@@ -330,15 +473,32 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         error = step_error("hijack: ReadProcessMemory(result)");
         return false;
     }
+    {
+        char trace[8] = {};
+        const DWORD n = GetEnvironmentVariableA("CAESIUM_MAP_TRACE", trace, sizeof(trace));
+        if (n > 0 && trace[0] == '1') {
+            DWORD alive = 0;
+            GetExitCodeProcess(process, &alive);
+            std::fprintf(stderr, "[hijack] done fn=0x%llx ret=0x%llx target=0x%lx
+",
+                         static_cast<unsigned long long>(fn),
+                         static_cast<unsigned long long>(value),
+                         static_cast<unsigned long>(alive));
+        }
+    }
     if (result) *result = value;
     return true;
 }
 
 bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uint64_t b,
                  uint64_t c, uint64_t* result, DWORD* exit_code, std::string& error) {
-    // 1.53: fast path first; Hyperion's thread-start guard kills the remote
-    // thread (exit 0xC000071C) or refuses creation outright. Either way,
-    // retry the same call on a hijacked main-module thread.
+    // 0.88.0: on a protected client (RobloxPlayerBeta.exe) Hyperion terminates
+    // every remote thread that starts in private memory with 0xC000071C
+    // (STATUS_INVALID_THREAD), so trying CreateRemoteThread first only adds
+    // noise and time. Public teardowns agree: "remove CreateRemoteThread,
+    // Hyperion kills it instantly" (unknowncheats 753379). Go straight to the
+    // hijacked game thread there; keep the remote-thread fast path for plain
+    // host processes (tests, other apps).
     const std::vector<uint8_t> code = result_stub(fn, a, b, c);
     SIZE_T written = 0;
     if (!WriteProcessMemory(process, stub_memory, code.data(), code.size(), &written) ||
@@ -347,56 +507,64 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
         return false;
     }
     FlushInstructionCache(process, stub_memory, code.size());
-    Handle thread(CreateRemoteThread(process, nullptr, 0,
-                                     reinterpret_cast<LPTHREAD_START_ROUTINE>(stub_memory),
-                                     nullptr, 0, nullptr));
-    if (!thread.valid()) {
-        // Creation refused outright (Hyperion can do both): try the hijack
-        // road before giving up.
-        std::string hijack_error;
-        if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error)) {
-            if (exit_code) *exit_code = 1;
-            error.clear();
-            return true;
+    const bool protected_target = is_protected_target(process);
+    bool killed_by_guard = false;
+    std::string create_error;
+    if (!protected_target) {
+        Handle thread(CreateRemoteThread(process, nullptr, 0,
+                                         reinterpret_cast<LPTHREAD_START_ROUTINE>(stub_memory),
+                                         nullptr, 0, nullptr));
+        if (!thread.valid()) {
+            create_error = step_error("CreateRemoteThread");
+        } else {
+            const DWORD wait = WaitForSingleObject(thread.get(), 20000);
+            if (wait != WAIT_OBJECT_0) {
+                error = wait == WAIT_TIMEOUT ? "remote call timed out after 20 s"
+                                             : step_error("WaitForSingleObject");
+                return false;
+            }
+            DWORD code_out = 0;
+            if (!GetExitCodeThread(thread.get(), &code_out)) {
+                error = step_error("GetExitCodeThread");
+                return false;
+            }
+            if (exit_code) *exit_code = code_out;
+            if (code_out != kHyperionThreadKill) {
+                if (result) {
+                    uint64_t value = 0;
+                    const size_t slot = code.size() - 8;
+                    SIZE_T got = 0;
+                    if (!ReadProcessMemory(process, static_cast<uint8_t*>(stub_memory) + slot, &value,
+                                           sizeof(value), &got) || got != sizeof(value)) {
+                        error = step_error("ReadProcessMemory(result)");
+                        return false;
+                    }
+                    *result = value;
+                }
+                return true;
+            }
+            killed_by_guard = true;
         }
-        error = step_error("CreateRemoteThread") + "; " + hijack_error;
-        return false;
     }
-    const DWORD wait = WaitForSingleObject(thread.get(), 20000);
-    if (wait != WAIT_OBJECT_0) {
-        error = wait == WAIT_TIMEOUT ? "remote call timed out after 20 s" : step_error("WaitForSingleObject");
-        return false;
+    // A hijacked game thread (0.88.0: polls up to 5 s for a RIP parked in a
+    // Roblox/Hyperion module instead of sampling once).
+    std::string hijack_error;
+    if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error)) {
+        if (exit_code) *exit_code = 1;
+        error.clear();
+        return true;
     }
-    DWORD code_out = 0;
-    if (!GetExitCodeThread(thread.get(), &code_out)) {
-        error = step_error("GetExitCodeThread");
-        return false;
+    if (protected_target) {
+        error = hijack_error +
+                " [Hyperion rejects threads started in private memory with 0xc000071c "
+                "STATUS_INVALID_THREAD, so mapped code can only start on a hijacked game thread]";
+    } else if (killed_by_guard) {
+        error = "remote thread was killed by the game (exit 0xc000071c, STATUS_INVALID_THREAD); " +
+                hijack_error;
+    } else {
+        error = create_error + "; " + hijack_error;
     }
-    if (exit_code) *exit_code = code_out;
-    if (code_out == kHyperionThreadKill) {
-        // The guard killed the remote thread before it ran anything: retry
-        // the exact same call on a hijacked main-module thread.
-        std::string hijack_error;
-        if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error)) {
-            if (exit_code) *exit_code = 1;
-            error.clear();
-            return true;
-        }
-        error = "remote thread was killed by the game (exit 0xc000071c); " + hijack_error;
-        return false;
-    }
-    if (result) {
-        uint64_t value = 0;
-        const size_t slot = code.size() - 8;
-        SIZE_T got = 0;
-        if (!ReadProcessMemory(process, static_cast<uint8_t*>(stub_memory) + slot, &value,
-                               sizeof(value), &got) || got != sizeof(value)) {
-            error = step_error("ReadProcessMemory(result)");
-            return false;
-        }
-        *result = value;
-    }
-    return true;
+    return false;
 }
 
 // 1.93: modules whose DllMain touches the network stack or COM. Mapping
@@ -1352,7 +1520,98 @@ DWORD section_protection(uint32_t characteristics) {
     return PAGE_NOACCESS;
 }
 
+// ---------------------------------------------------------------------------
+// 0.88.0: SEH / unwind registration for the manually mapped image.
+//
+// A manual-mapped image is not in the loader's module list, so the system
+// unwinder has no RUNTIME_FUNCTION entries for its code unless the injector
+// registers the image's .pdata directory with RtlAddFunctionTable. Without
+// it, any C++ exception or SEH unwind inside mapped code fails fast and takes
+// the game down (unknowncheats 753379 reply: "ur injector should have TLS and
+// SEH support, otherwise u will just crash").
+
+uint64_t remote_export_address(HANDLE process, uint32_t pid, const char* name) {
+    std::string found_in;
+    return scan_loaded_export_target(process, pid, name, false, 0, found_in);
+}
+
+bool register_image_unwind(HANDLE process, void* stub, uint32_t pid, uint64_t mapped_base,
+                           const pe::Image& info, uint64_t* table_out, std::string& error) {
+    *table_out = 0;
+    const pe::DataDir exc = info.dirs[pe::kException];
+    if (exc.rva == 0 || exc.size == 0) return true;
+    if ((exc.size % 12) != 0 || exc.rva > info.size_of_image ||
+        exc.size > info.size_of_image - exc.rva) {
+        error = "manual map: malformed .pdata exception directory";
+        return false;
+    }
+    const uint32_t entries = exc.size / 12;
+    const uint64_t add_fn = remote_export_address(process, pid, "RtlAddFunctionTable");
+    if (add_fn == 0) {
+        error = "manual map: RtlAddFunctionTable is not reachable in the target";
+        return false;
+    }
+    uint64_t ret = 0;
+    DWORD exit_code = 0;
+    std::string call_error;
+    const uint64_t table = mapped_base + exc.rva;
+    if (!remote_call(process, stub, add_fn, table, entries, mapped_base, &ret, &exit_code,
+                     call_error)) {
+        error = "manual map: RtlAddFunctionTable failed: " + call_error;
+        return false;
+    }
+    // BOOLEAN return: only AL is defined, so test the low byte.
+    if ((ret & 0xffu) == 0) {
+        error = "manual map: RtlAddFunctionTable refused the exception directory";
+        return false;
+    }
+    // CAESIUM_MAP_TRACE=1 prints how each module resolved; include the unwind
+    // table here so a failed exception test shows what the target accepted.
+    { char value[8] = {}; const DWORD n = GetEnvironmentVariableA("CAESIUM_MAP_TRACE", value, sizeof(value));
+      if (n > 0 && value[0] == '1')
+          std::fprintf(stderr, "[map] unwind table 0x%llx entries=%u add=0x%llx registered in target\n",
+                       static_cast<unsigned long long>(table), entries,
+                       static_cast<unsigned long long>(add_fn)); }
+    *table_out = table;
+    return true;
+}
+
+void unregister_image_unwind(HANDLE process, void* stub, uint32_t pid, uint64_t table) {
+    if (table == 0) return;
+    const uint64_t del_fn = remote_export_address(process, pid, "RtlDeleteFunctionTable");
+    if (del_fn == 0) return;
+    uint64_t ret = 0;
+    DWORD exit_code = 0;
+    std::string ignored;
+    remote_call(process, stub, del_fn, table, 0, 0, &ret, &exit_code, ignored);
+}
+
 }  // namespace
+
+ThreadPickKind classify_thread_rip(const std::vector<TargetModuleInfo>& modules, uint64_t rip) {
+    for (size_t i = 0; i < modules.size(); ++i) {
+        const TargetModuleInfo& module = modules[i];
+        if (rip < module.base || rip >= module.base + module.size) continue;
+        if (i == 0) return ThreadPickKind::MainExe;
+        if (system_thread_module(module.name)) return ThreadPickKind::System;
+        if (engine_module_name(module.name)) return ThreadPickKind::Engine;
+        return ThreadPickKind::Other;
+    }
+    return ThreadPickKind::NotImage;
+}
+
+bool thread_pick_acceptable(ThreadPickKind kind) {
+    return kind == ThreadPickKind::MainExe || kind == ThreadPickKind::Engine;
+}
+
+std::string hijack_no_thread_error(int passes, int threads_seen, int system_seen, int other_seen,
+                                   int not_image_seen, uint64_t waited_ms) {
+    return "hijack: no game thread was parked in a Roblox module after " +
+           std::to_string(waited_ms) + " ms (" + std::to_string(passes) + " passes, " +
+           std::to_string(threads_seen) + " thread samples: " + std::to_string(system_seen) +
+           " in system/wait modules, " + std::to_string(other_seen) + " in other modules, " +
+           std::to_string(not_image_seen) + " not in an image)";
+}
 
 std::string module_name_lower(const std::string& path) {
     const size_t cut = path.find_last_of("\\/");
@@ -1607,6 +1866,16 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         release();
         return false;
     }
+    {
+        DWORD state = 0;
+        if (!GetExitCodeProcess(process.get(), &state) || state != STILL_ACTIVE) {
+            error = "the target process exited while imports were being resolved (exit 0x" +
+                    hex64(state) + ")";
+            release_stub();
+            release();
+            return false;
+        }
+    }
     std::vector<uint32_t> tls;
     if (!pe::tls_callbacks(image, info, mapped_base, tls, error)) {
         release_stub();
@@ -1617,7 +1886,12 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
     SIZE_T written = 0;
     if (!WriteProcessMemory(process.get(), base, image.data(), image.size(), &written) ||
         written != image.size()) {
-        error = step_error("WriteProcessMemory(image)");
+        DWORD first_error = GetLastError();
+        DWORD target_code = 0;
+        const bool alive = GetExitCodeProcess(process.get(), &target_code) && target_code == STILL_ACTIVE;
+        error = "WriteProcessMemory(image) failed (GetLastError=" + std::to_string(first_error) +
+                ", written=" + std::to_string(written) + "/" + std::to_string(image.size()) +
+                ", target alive=" + (alive ? "1" : "0") + ", exit=0x" + hex64(target_code) + ")";
         release_stub();
         release();
         return false;
@@ -1643,27 +1917,39 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         }
     }
 
+    // 0.88.0: register the image's .pdata with the system unwinder before any
+    // mapped code runs (TLS callbacks and DllMain included). Without it an
+    // exception or SEH unwind inside mapped code fails fast and kills the game.
+    uint64_t unwind_table = 0;
+    if (!register_image_unwind(process.get(), stub, pid, mapped_base, info, &unwind_table, error)) {
+        release_stub();
+        release();
+        return false;
+    }
+    auto cleanup = [&]() {
+        unregister_image_unwind(process.get(), stub, pid, unwind_table);
+        release_stub();
+        release();
+    };
+
     for (const uint32_t cb_rva : tls) {
         DWORD exit_code = 0;
         if (!remote_call(process.get(), stub, mapped_base + cb_rva, mapped_base, 1, 0, nullptr,
                          &exit_code, error)) {
-            release_stub();
-            release();
+            cleanup();
             return false;
         }
     }
 
     if (info.entry_rva == 0) {
         error = "the DLL has no entry point";
-        release_stub();
-        release();
+        cleanup();
         return false;
     }
     DWORD dll_main_result = 0;
     if (!remote_call(process.get(), stub, mapped_base + info.entry_rva, mapped_base, 1, 0,
                      nullptr, &dll_main_result, error)) {
-        release_stub();
-        release();
+        cleanup();
         return false;
     }
     if (dll_main_result != 1) {
@@ -1671,8 +1957,7 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
         std::snprintf(code, sizeof(code), "0x%08lx", static_cast<unsigned long>(dll_main_result));
         error = std::string("manual map: DllMain failed (exit code ") + code +
                 (dll_main_result == 0 ? ", returned FALSE" : ", exception or crash") + ")";
-        release_stub();
-        release();
+        cleanup();
         return false;
     }
     // The stub/thunk page stays allocated in the target on purpose: mapped

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace cae::inject {
 
@@ -32,6 +33,44 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
 bool manual_map_allowed();
 // True when CAESIUM_INJECT_MODE=manual asks for manual mapping first.
 bool manual_map_forced();
+
+// ---------------------------------------------------------------------------
+// Thread hijack policy (0.88.0).
+//
+// Hyperion terminates remote threads that start in private memory with
+// 0xC000071C (STATUS_INVALID_THREAD), so manually mapped code has to run on a
+// suspended thread of the game itself. Teardowns of current Hyperion builds
+// (blog.nestra.tech, reverse-engineering-hyperion-selective-thread-spawning;
+// unknowncheats.me/forum/roblox/753379) only hijack a thread whose suspended
+// RIP is inside the game's own modules: most of a game's threads sit in ntdll
+// wait stubs, and hijacking those strands the process. The policy below is
+// pure so the unit tests cover it without a live client.
+
+// One module loaded in the target, in EnumProcessModulesEx order (index 0 is
+// the main executable). `name` is the lowercased file name.
+struct TargetModuleInfo {
+    std::string name;
+    uint64_t base = 0;
+    uint64_t size = 0;
+};
+
+enum class ThreadPickKind {
+    NotImage,  // RIP not inside any loaded module (private memory, mapped stub)
+    System,    // ntdll/wow64/CRT/system wait module: never hijack
+    Other,     // loaded module that is not part of the game engine
+    Engine,    // RobloxPlayerBeta.dll, a Roblox module, Hyperion or Byfron
+    MainExe,   // inside the target's main executable (modules[0])
+};
+
+// Classifies a suspended thread's RIP against the target's module ranges.
+ThreadPickKind classify_thread_rip(const std::vector<TargetModuleInfo>& modules, uint64_t rip);
+
+// True for MainExe and Engine: the only kinds the injector hijacks.
+bool thread_pick_acceptable(ThreadPickKind kind);
+
+// Diagnostic line for the "no thread parked in a Roblox module" failure.
+std::string hijack_no_thread_error(int passes, int threads_seen, int system_seen, int other_seen,
+                                   int not_image_seen, uint64_t waited_ms);
 
 // Lowercased file name of a module path: "C:\\Windows\\System32\\BCrypt.dll" ->
 // "bcrypt.dll". Accepts both slash kinds. Used to match module names against

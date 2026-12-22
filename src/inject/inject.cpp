@@ -672,6 +672,14 @@ static bool inject_once(uint32_t pid, const std::wstring& dll_path, std::string&
             error = last_error_text("GetExitCodeThread");
             break;
         }
+        if (exit_code == 0xC000071C) {
+            // Hyperion's thread-start guard terminates a remote thread that
+            // starts in private memory (STATUS_INVALID_THREAD). The auto chain
+            // moves on to the manually mapped image, which runs on a hijacked
+            // game thread instead (0.88.0).
+            error = "LoadLibraryW thread was killed by the game (exit 0xc000071c, STATUS_INVALID_THREAD)";
+            break;
+        }
         if (exit_code == 0) {
             error = "LoadLibraryW returned NULL; the DLL failed to load or a dependency is missing";
             break;

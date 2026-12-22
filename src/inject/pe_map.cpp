@@ -561,4 +561,29 @@ bool tls_callbacks(const std::vector<uint8_t>& image, const Image& info, uint64_
     return false;
 }
 
+bool tls_template_bytes(const std::vector<uint8_t>& image, const Image& info, uint64_t& bytes,
+                        std::string& error) {
+    bytes = 0;
+    error.clear();
+    const DataDir dir = info.dirs[kTls];
+    if (dir.size == 0) return true;
+    if (dir.rva > image.size() || image.size() - dir.rva < 40) {
+        error = "TLS directory outside the image";
+        return false;
+    }
+    // IMAGE_TLS_DIRECTORY64: StartAddressOfRawData, EndAddressOfRawData (QWORDs
+    // 0 and 1), SizeOfZeroFill (DWORD at offset 32).
+    const uint64_t start = rd64(image.data() + dir.rva);
+    const uint64_t end = rd64(image.data() + dir.rva + 8);
+    const uint32_t zero_fill = rd32(image.data() + dir.rva + 32);
+    uint64_t raw = 0;
+    if (end > start) raw = end - start;
+    if (raw > kMaxImageBytes || zero_fill > kMaxImageBytes) {
+        error = "TLS template is unreasonably large";
+        return false;
+    }
+    bytes = raw + zero_fill;
+    return true;
+}
+
 }  // namespace cae::inject::pe

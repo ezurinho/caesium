@@ -116,6 +116,34 @@ TEST(pe_parse_layout_and_relocate_dir64) {
     CHECK(error.find("unsupported relocation") != std::string::npos);
 }
 
+TEST(pe_tls_template_bytes_reports_static_tls_data) {
+    std::vector<pe::DataDir> dirs(10);
+    dirs[pe::kTls] = {0x2000, 40};
+    std::vector<uint8_t> pe = make_pe(0x3000, dirs);
+    pe::Image info;
+    std::string error;
+    CHECK(pe::parse(pe.data(), pe.size(), info, error));
+    std::vector<uint8_t> image;
+    CHECK(pe::layout(pe.data(), pe.size(), info, image, error));
+    uint64_t bytes = 99;
+    CHECK(pe::tls_template_bytes(image, info, bytes, error));
+    CHECK(bytes == 0);
+    // Relocated TLS directory: 8 bytes of raw template plus 16 bytes of zero
+    // fill = 24 bytes of static TLS data.
+    pe::wr64(image.data() + 0x2000, 0x180002010ull);
+    pe::wr64(image.data() + 0x2008, 0x180002018ull);
+    image[0x2000 + 32] = 16;
+    CHECK(pe::tls_template_bytes(image, info, bytes, error));
+    CHECK(bytes == 24);
+    // No TLS directory at all: zero bytes.
+    info.dirs[pe::kTls] = {};
+    CHECK(pe::tls_template_bytes(image, info, bytes, error));
+    CHECK(bytes == 0);
+    // A truncated TLS directory fails closed.
+    info.dirs[pe::kTls] = {0x5000, 40};
+    CHECK(!pe::tls_template_bytes(image, info, bytes, error));
+}
+
 TEST(pe_rejects_non_x64_and_out_of_range) {
     std::vector<uint8_t> pe = make_pe(0x3000);
     pe::Image info;
@@ -233,6 +261,12 @@ TEST(real_core_dll_parses_and_lists_its_imports) {
     int fixed = 0;
     CHECK(pe::relocate(image, info, info.image_base + 0x100000ull, fixed, error));
     CHECK(fixed > 0);
+    CHECK(error.empty());
+    // The core declares a small static TLS template (Luau TimeTrace template),
+    // which the manual mapper does not register with the loader (documented in
+    // docs/research/round-0.88.0.md); the helper reports it without failing.
+    uint64_t tls_bytes = 0;
+    CHECK(pe::tls_template_bytes(image, info, tls_bytes, error));
     CHECK(error.empty());
 }
 
@@ -863,5 +897,60 @@ TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
     CHECK(printed);
     pipe::write_all(pipe, proto::encode(proto::MessageType::Shutdown, ""));
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    pipe::close(pipe);
+}
+
+TEST(manual_map_registers_seh_unwind_tables_for_mapped_code) {
+    // inject-seh-payload.dll throws and catches a C++ exception inside its
+    // DllMain. The mapped image is not in the loader list, so the unwind only
+    // succeeds because manual_inject registers its .pdata directory with
+    // RtlAddFunctionTable; without that the target fails fast.
+    ManualProcess target = launch_inject_target();
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+    wchar_t directory[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, directory, MAX_PATH);
+    std::wstring payload(directory);
+    const size_t slash = payload.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) payload.resize(slash + 1);
+    payload += L"inject-seh-payload.dll";
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, payload, error);
+    if (!mapped) std::fprintf(stderr, "seh payload map error: %s\n", error.c_str());
+    CHECK(mapped);
+    CHECK(error.empty());
+    if (!mapped) return;
+    DWORD exit_code = 0;
+    CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
+}
+
+TEST(manual_map_hijack_path_polls_for_a_game_thread_without_remote_thread) {
+    // inject-target-game.exe runs a worker thread that alternates ntdll Sleep
+    // waits with bursts of code in the main module. With CAESIUM_HIJACK_ONLY=1
+    // the injector takes the Hyperion path: it must skip CreateRemoteThread
+    // (Hyperion kills those with 0xC000071C), poll until the worker runs inside
+    // a game module and start the mapped entry there.
+    ManualProcess target = launch_target_named(L"inject-target-game.exe");
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+    SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
+    SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", "1");
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, core_file(), error);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
+    if (!mapped) std::fprintf(stderr, "hijack-only manual map error: %s\n", error.c_str());
+    CHECK(mapped);
+    CHECK(error.empty());
+    if (!mapped) return;
+    DWORD exit_code = 0;
+    CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
+    const std::wstring name = pipe::name_for(L"workspace", target.pid);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 120 && !pipe::valid(pipe); ++attempt) {
+        DWORD connect_error = 0;
+        pipe = pipe::connect(name, 250, &connect_error);
+        if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(pipe::valid(pipe));
     pipe::close(pipe);
 }
