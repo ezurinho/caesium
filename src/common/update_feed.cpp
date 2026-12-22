@@ -90,11 +90,85 @@ Release parse_release(std::string_view body, std::string_view installed_version)
             const std::string url =
                 asset.find("browser_download_url") ? asset.find("browser_download_url")->as_string()
                                                    : "";
-            if (name == "caesium.exe") out.exe_url = url;
-            if (name == "SHA256SUMS.txt") out.sums_url = url;
+            const std::string digest =
+                asset.find("digest") ? asset.find("digest")->as_string() : "";
+            if (name == "caesium.exe") {
+                out.exe_url = url;
+                out.exe_digest = digest;
+            } else if (name == "caesium-core.dll") {
+                out.core_url = url;
+                out.core_digest = digest;
+            } else if (name == "caesium-sandbox.exe") {
+                out.sandbox_url = url;
+                out.sandbox_digest = digest;
+            } else if (name == "caesium-signatures.json") {
+                out.signatures_url = url;
+                out.signatures_digest = digest;
+            } else if (name == "SHA256SUMS.txt") {
+                out.sums_url = url;
+            }
         }
     }
     return out;
+}
+
+UpdatePlan plan_update(const Release& release, std::string_view sums_text) {
+    UpdatePlan plan;
+    if (!release.ok) {
+        plan.error = release.error.empty() ? "release feed is not valid" : release.error;
+        return plan;
+    }
+    struct Slot {
+        const char* name;
+        const std::string* url;
+        const std::string* digest;
+        bool required;
+    };
+    const Slot slots[] = {
+        {"caesium.exe", &release.exe_url, &release.exe_digest, true},
+        {"caesium-core.dll", &release.core_url, &release.core_digest, true},
+        {"caesium-sandbox.exe", &release.sandbox_url, &release.sandbox_digest, false},
+        {"caesium-signatures.json", &release.signatures_url, &release.signatures_digest, false},
+    };
+    for (const Slot& slot : slots) {
+        const std::string expected = checksum_for(sums_text, slot.name);
+        const bool has_url = !slot.url->empty();
+        const bool has_sum = !expected.empty();
+        if (!has_url && !has_sum) {
+            if (slot.required) {
+                plan.error = std::string("the latest release has no ") + slot.name + " asset";
+                plan.files.clear();
+                return plan;
+            }
+            continue;
+        }
+        if (!has_url) {
+            plan.error = std::string("the latest release has no ") + slot.name + " asset";
+            plan.files.clear();
+            return plan;
+        }
+        if (!has_sum) {
+            plan.error = std::string("SHA256SUMS.txt has no line for ") + slot.name;
+            plan.files.clear();
+            return plan;
+        }
+        if (!slot.digest->empty()) {
+            const std::string digest = lower_ascii(*slot.digest);
+            const std::string prefix = "sha256:";
+            if (digest.size() > prefix.size() && digest.compare(0, prefix.size(), prefix) == 0) {
+                const std::string hex = digest.substr(prefix.size());
+                if (is_hex_digest(hex) && hex != expected) {
+                    plan.error = std::string("SHA256SUMS.txt does not match the GitHub digest for ") +
+                                 slot.name;
+                    plan.files.clear();
+                    return plan;
+                }
+            }
+        }
+        plan.files.push_back({slot.name, *slot.url, expected});
+    }
+    plan.ok = true;
+    return plan;
 }
 
 Release parse_latest_page(std::string_view html, std::string_view installed_version) {
@@ -126,6 +200,9 @@ Release parse_latest_page(std::string_view html, std::string_view installed_vers
     out.newer = is_newer(version_text, installed_version);
     out.release_url = "https://github.com/ezurinho/caesium/releases/tag/v" + version_text;
     out.exe_url = base + "caesium.exe";
+    out.core_url = base + "caesium-core.dll";
+    out.sandbox_url = base + "caesium-sandbox.exe";
+    out.signatures_url = base + "caesium-signatures.json";
     out.sums_url = base + "SHA256SUMS.txt";
     // Short note from the page description; the API body is preferred when it works.
     const std::string meta = "<meta name=\"description\" content=\"";

@@ -80,3 +80,17 @@ add_executable(test-ui main.cpp test_ui_fx.cpp)
 target_include_directories(test-ui PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-ui PRIVATE caesium-common)
 add_test(NAME ui-fx COMMAND test-ui)
+
+# Update-apply test: runs the generated installer script against a temp
+# folder. update-helper.exe stands in for caesium.exe and writes the ok
+# marker when the test asks for it.
+add_executable(update-helper WIN32 update_helper.cpp)
+add_executable(test-update main.cpp test_update.cpp)
+target_include_directories(test-update PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-update PRIVATE caesium-common)
+add_dependencies(test-update update-helper)
+add_custom_command(TARGET test-update POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:update-helper>
+        $<TARGET_FILE_DIR:test-update>)
+add_test(NAME update-apply COMMAND test-update)

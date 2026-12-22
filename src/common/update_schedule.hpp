@@ -32,6 +32,14 @@ inline bool check_due(int64_t now, int64_t last, int64_t interval = kAutoCheckSe
     return now - last >= interval;
 }
 
+// A later check must not drop verified files that are already staged. Ready
+// stays Ready only when the newer release is the same version that was staged.
+inline bool keep_staged_ready(bool was_ready, bool had_files, const std::string& previous_latest,
+                              const std::string& latest, bool newer) {
+    return newer && was_ready && had_files && !previous_latest.empty() &&
+           previous_latest == latest;
+}
+
 // True when regaining focus should trigger a check: the previous sample was
 // unfocused, the current one is focused, and the last check is older than the
 // focus gap.

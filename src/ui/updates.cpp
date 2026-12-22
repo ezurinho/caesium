@@ -23,6 +23,9 @@ namespace {
 // Same window as the periodic auto-check: a cache entry older than one check
 // interval is refreshed instead of hiding a release published minutes ago.
 constexpr int64_t kCacheSeconds = update_schedule::kAutoCheckSeconds;
+// Cache layout written by 0.102.0 and later: it stores every asset URL and
+// the GitHub digests. An older cache entry is ignored and fetched again.
+constexpr int kCacheSchema = 2;
 constexpr const wchar_t* kApiLatest =
     L"https://api.github.com/repos/ezurinho/caesium/releases/latest";
 // Non-API fallback: redirects to the latest tag page and is not rate limited.
@@ -66,13 +69,18 @@ std::string time_text(int64_t epoch) {
 
 std::wstring cache_path() { return paths::join(paths::app_data_directory(), L"update-cache.json"); }
 
-std::wstring staging_path(std::string_view version) {
+std::wstring staging_dir(std::string_view version) {
     return paths::join(paths::temp_directory(),
-                       L"caesium-" + utf8_to_wide(version) + L".exe");
+                       L"caesium-update-" + utf8_to_wide(version));
 }
 
 bool is_plain_semver(std::string_view text) {
     return parse_version(text).has_value();
+}
+
+std::string json_string(const json::Value& object, const char* key) {
+    const auto* value = object.find(key);
+    return value ? value->as_string() : "";
 }
 
 } // namespace
@@ -150,35 +158,58 @@ void UpdateService::check_worker(bool force) {
     next.from_cache = false;
     set(next);
 
+    // A staged update stays Ready when a later check still sees the same
+    // release; otherwise a periodic check would drop the verified files and
+    // the automatic install would never run.
+    const auto settle = [](UpdateSnapshot& out, bool newer, bool keep_ready) {
+        if (!newer) {
+            out.staged_files.clear();
+            out.phase = UpdateSnapshot::Phase::Current;
+            return;
+        }
+        if (keep_ready && out.phase == UpdateSnapshot::Phase::Ready && !out.staged_files.empty()) {
+            return;
+        }
+        out.staged_files.clear();
+        out.phase = UpdateSnapshot::Phase::Available;
+    };
+
     const std::wstring cache = cache_path();
     if (!force) {
         if (const auto text = paths::read_text(cache)) {
             std::string parse_error;
             if (const auto parsed = json::parse(*text, parse_error); parsed && parsed->is_object()) {
+                const int64_t schema = parsed->find("schema")
+                                           ? static_cast<int64_t>(parsed->find("schema")->as_number(0.0))
+                                           : 0;
                 const int64_t checked = parsed->find("checked_at")
                                             ? static_cast<int64_t>(parsed->find("checked_at")->as_number(0.0))
                                             : 0;
-                const std::string latest =
-                    parsed->find("latest") ? parsed->find("latest")->as_string() : "";
+                const std::string latest = json_string(*parsed, "latest");
                 const int64_t now = static_cast<int64_t>(std::time(nullptr));
-                if (checked > 0 && now - checked < kCacheSeconds && is_plain_semver(latest)) {
+                if (schema == kCacheSchema && checked > 0 && now - checked < kCacheSeconds &&
+                    is_plain_semver(latest)) {
                     UpdateSnapshot cached = snapshot();
+                    const bool keep_ready = update_schedule::keep_staged_ready(
+                        cached.phase == UpdateSnapshot::Phase::Ready, !cached.staged_files.empty(),
+                        cached.latest, latest, is_newer(latest, version()));
                     cached.installed = version();
                     cached.latest = latest;
-                    cached.release_url =
-                        parsed->find("release_url") ? parsed->find("release_url")->as_string() : "";
-                    cached.notes_url =
-                        parsed->find("notes_url") ? parsed->find("notes_url")->as_string() : "";
-                    cached.notes = parsed->find("notes") ? parsed->find("notes")->as_string() : "";
-                    cached.exe_url =
-                        parsed->find("exe_url") ? parsed->find("exe_url")->as_string() : "";
-                    cached.sums_url =
-                        parsed->find("sums_url") ? parsed->find("sums_url")->as_string() : "";
+                    cached.release_url = json_string(*parsed, "release_url");
+                    cached.notes_url = json_string(*parsed, "notes_url");
+                    cached.notes = json_string(*parsed, "notes");
+                    cached.exe_url = json_string(*parsed, "exe_url");
+                    cached.core_url = json_string(*parsed, "core_url");
+                    cached.sandbox_url = json_string(*parsed, "sandbox_url");
+                    cached.signatures_url = json_string(*parsed, "signatures_url");
+                    cached.sums_url = json_string(*parsed, "sums_url");
+                    cached.exe_digest = json_string(*parsed, "exe_digest");
+                    cached.core_digest = json_string(*parsed, "core_digest");
+                    cached.sandbox_digest = json_string(*parsed, "sandbox_digest");
+                    cached.signatures_digest = json_string(*parsed, "signatures_digest");
                     cached.checked_at = time_text(checked);
                     cached.from_cache = true;
-                    cached.phase = is_newer(latest, version())
-                                       ? UpdateSnapshot::Phase::Available
-                                       : UpdateSnapshot::Phase::Current;
+                    settle(cached, is_newer(latest, version()), keep_ready);
                     set(cached);
                     return;
                 }
@@ -218,22 +249,32 @@ void UpdateService::check_worker(bool force) {
     }
 
     UpdateSnapshot checked = snapshot();
+    const bool keep_ready = update_schedule::keep_staged_ready(
+        checked.phase == UpdateSnapshot::Phase::Ready, !checked.staged_files.empty(),
+        checked.latest, release.version, release.newer);
     checked.installed = version();
     checked.latest = release.version;
     checked.release_url = release.release_url;
     checked.notes_url = checked.release_url;
     checked.notes = release.notes;
     checked.exe_url = release.exe_url;
+    checked.core_url = release.core_url;
+    checked.sandbox_url = release.sandbox_url;
+    checked.signatures_url = release.signatures_url;
     checked.sums_url = release.sums_url;
+    checked.exe_digest = release.exe_digest;
+    checked.core_digest = release.core_digest;
+    checked.sandbox_digest = release.sandbox_digest;
+    checked.signatures_digest = release.signatures_digest;
     const std::string version_text = release.version;
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     checked.checked_at = time_text(now);
     checked.from_cache = false;
-    checked.phase = release.newer ? UpdateSnapshot::Phase::Available
-                                  : UpdateSnapshot::Phase::Current;
+    settle(checked, release.newer, keep_ready);
     set(checked);
 
     json::Value cache_value = json::Value::object();
+    cache_value["schema"] = static_cast<double>(kCacheSchema);
     cache_value["checked_at"] = static_cast<double>(now);
     cache_value["checked_at_ms"] = static_cast<double>(GetTickCount64());
     cache_value["latest"] = version_text;
@@ -241,7 +282,14 @@ void UpdateService::check_worker(bool force) {
     cache_value["notes_url"] = checked.notes_url;
     cache_value["notes"] = checked.notes;
     cache_value["exe_url"] = checked.exe_url;
+    cache_value["core_url"] = checked.core_url;
+    cache_value["sandbox_url"] = checked.sandbox_url;
+    cache_value["signatures_url"] = checked.signatures_url;
     cache_value["sums_url"] = checked.sums_url;
+    cache_value["exe_digest"] = checked.exe_digest;
+    cache_value["core_digest"] = checked.core_digest;
+    cache_value["sandbox_digest"] = checked.sandbox_digest;
+    cache_value["signatures_digest"] = checked.signatures_digest;
     std::string write_error;
     const std::wstring temporary = cache + L".tmp";
     if (paths::write_text(temporary, json::dump(cache_value), write_error)) {
@@ -253,68 +301,77 @@ void UpdateService::download_worker() {
     UpdateSnapshot next = snapshot();
     next.phase = UpdateSnapshot::Phase::Downloading;
     next.error.clear();
+    next.staged_files.clear();
     set(next);
 
-    if (next.exe_url.empty()) {
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "the latest release has no caesium.exe asset";
-        set(next);
-        return;
-    }
-
-    const std::wstring target = staging_path(next.latest);
-    std::string error;
-    if (!http::download(utf8_to_wide(next.exe_url), target, headers(), error)) {
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "download failed: " + error;
-        set(next);
-        return;
-    }
-
-    const auto digest = sha256_file(target);
-    if (!digest) {
-        std::filesystem::remove(target);
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "could not hash the downloaded file";
-        set(next);
-        return;
-    }
+    const auto fail = [this](UpdateSnapshot& state, const std::string& message) {
+        state.phase = UpdateSnapshot::Phase::Error;
+        state.error = message;
+        state.staged_files.clear();
+        set(state);
+    };
 
     if (next.sums_url.empty()) {
-        std::filesystem::remove(target);
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "the latest release has no SHA256SUMS.txt asset";
-        set(next);
+        fail(next, "the latest release has no SHA256SUMS.txt asset");
         return;
     }
     const auto sums = http::get(utf8_to_wide(next.sums_url), headers(), 256u * 1024u);
     if (!sums.ok) {
-        std::filesystem::remove(target);
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "checksum list unavailable: " + sums.error;
-        set(next);
+        fail(next, "checksum list unavailable: " + sums.error);
         return;
     }
 
-    const std::string expected = update_feed::checksum_for(sums.body, "caesium.exe");
-    if (expected.empty()) {
-        std::filesystem::remove(target);
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "SHA256SUMS.txt has no line for the executable";
-        set(next);
-        return;
-    }
-    if (_stricmp(expected.c_str(), digest->c_str()) != 0) {
-        std::filesystem::remove(target);
-        next.phase = UpdateSnapshot::Phase::Error;
-        next.error = "checksum mismatch: published " + expected + ", downloaded " + *digest;
-        set(next);
+    update_feed::Release release;
+    release.ok = true;
+    release.version = next.latest;
+    release.exe_url = next.exe_url;
+    release.core_url = next.core_url;
+    release.sandbox_url = next.sandbox_url;
+    release.signatures_url = next.signatures_url;
+    release.sums_url = next.sums_url;
+    release.exe_digest = next.exe_digest;
+    release.core_digest = next.core_digest;
+    release.sandbox_digest = next.sandbox_digest;
+    release.signatures_digest = next.signatures_digest;
+    const update_feed::UpdatePlan plan = update_feed::plan_update(release, sums.body);
+    if (!plan.ok) {
+        fail(next, plan.error.empty() ? "the release files are not valid" : plan.error);
         return;
     }
 
+    const std::wstring stage = staging_dir(next.latest);
+    std::error_code code;
+    std::filesystem::create_directories(stage, code);
+    if (code) {
+        fail(next, "could not create the staging folder");
+        return;
+    }
+
+    std::vector<StagedFile> staged;
+    for (const auto& file : plan.files) {
+        const std::wstring target = paths::join(stage, utf8_to_wide(file.name));
+        std::string error;
+        if (!http::download(utf8_to_wide(file.url), target, headers(), error)) {
+            fail(next, "download failed (" + file.name + "): " + error);
+            return;
+        }
+        const auto digest = sha256_file(target);
+        if (!digest) {
+            std::filesystem::remove(target);
+            fail(next, "could not hash the downloaded " + file.name);
+            return;
+        }
+        if (_stricmp(file.sha256.c_str(), digest->c_str()) != 0) {
+            std::filesystem::remove(target);
+            fail(next, "checksum mismatch for " + file.name + ": published " + file.sha256 +
+                           ", downloaded " + *digest);
+            return;
+        }
+        staged.push_back({file.name, wide_to_utf8(target), *digest});
+    }
+
+    next.staged_files = std::move(staged);
     next.phase = UpdateSnapshot::Phase::Ready;
-    next.staged_path = wide_to_utf8(target);
-    next.staged_sha = *digest;
     set(next);
 }
 

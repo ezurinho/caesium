@@ -107,7 +107,12 @@ number is unknown it says unknown. The honest limits of the attach path live in
 - Updates: automatic check at open, every 10 minutes and on focus; chip with
   one-line changelog only when the tag is newer; API first then redirect
   fallback; download with retries, `.part` + `Range` resume and SHA-256
-  against `SHA256SUMS.txt`.
+  against `SHA256SUMS.txt` plus the GitHub asset digest. The plan covers
+  `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe` and
+  `caesium-signatures.json` and fails closed on any missing or mismatched
+  file. Install re-hashes the staged files, backs up the old ones, checks
+  every installed file with `certutil`, and rolls back when a copy fails or
+  the new build does not start.
 - Offsets: installed build hash read from `Versions\version-<hash>`, live
   table from rbxoffsets.com with exopanda fallback, per-version cache with
   SHA-256, status-bar line, fail-closed `not attaching` when the build has no

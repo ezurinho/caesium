@@ -26,6 +26,7 @@
 #include "common/http.hpp"
 #include "common/update_schedule.hpp"
 #include "common/update_feed.hpp"
+#include "common/update_apply.hpp"
 
 #include <ctime>
 #include "common/scripthub.hpp"
@@ -279,6 +280,7 @@ bool App::initialize(HWND window, std::string& error) {
     refresh_workspace_scripts();
 
     push("app", "workspace ready; F5 runs, Ctrl+N opens a tab");
+    finish_update_marker();
     poll_targets();
     if (std::wstring_view(GetCommandLineW()).find(L"--sandbox") != std::wstring_view::npos) {
         attach_sandbox();
@@ -3670,57 +3672,66 @@ void App::open_release_page() {
 
 void App::apply_update() {
     const auto snapshot = updates_.snapshot();
-    if (snapshot.phase != UpdateSnapshot::Phase::Ready || snapshot.staged_path.empty()) {
+    if (snapshot.phase != UpdateSnapshot::Phase::Ready || snapshot.staged_files.empty()) {
         push("warn", "no verified update is staged");
         return;
     }
-    // 1.97: the staged file was verified at download, but the cache can sit
-    // for hours. Re-hash it here and refuse to install on drift; the update
-    // service re-stages on the next check.
-    if (snapshot.staged_sha.size() != 64) {
-        push("warn", "the staged update has no recorded digest; re-checking");
-        updates_.check_now();
-        return;
+    // The files were verified at download, but the staging folder can sit for
+    // hours. Re-hash every file here and refuse to install on drift; the
+    // update service re-stages on the next check.
+    for (const auto& file : snapshot.staged_files) {
+        if (file.sha256.size() != 64 || file.path.empty()) {
+            push("warn", "the staged update has no recorded digest; re-checking");
+            updates_.check_now();
+            return;
+        }
+        const auto digest = sha256_file(wide(file.path));
+        if (!digest || !update_schedule::staged_digest_ok(*digest, file.sha256)) {
+            push("warn", "the staged update no longer matches its digest; re-staging");
+            updates_.check_now();
+            return;
+        }
     }
-    const auto staged_digest = sha256_file(wide(snapshot.staged_path));
-    if (!staged_digest || !update_schedule::staged_digest_ok(*staged_digest, snapshot.staged_sha)) {
-        push("warn", "the staged update no longer matches its digest; re-staging");
-        updates_.check_now();
-        return;
-    }
-    const std::wstring staged = wide(snapshot.staged_path);
+
     const std::wstring current = current_executable();
-    const std::wstring script = paths::join(paths::temp_directory(), L"caesium-install.cmd");
+    const std::wstring install_dir = std::filesystem::path(current).parent_path().wstring();
+    const std::wstring staged_dir =
+        std::filesystem::path(wide(snapshot.staged_files.front().path)).parent_path().wstring();
+    const std::wstring data_dir = paths::app_data_directory();
+    const std::wstring pending_path = paths::join(data_dir, wide(std::string(update_apply::kPendingFile)));
+    const std::wstring ok_path = paths::join(data_dir, wide(std::string(update_apply::kOkFile)));
 
-    // One-click install: waits for this process to exit, copies the verified
-    // staged caesium.exe over the running executable with retries (the file is
-    // released a moment after the process ends), starts the new build and
-    // deletes itself. ping is the delay: timeout.exe fails without a console.
-    const std::wstring pid = std::to_wstring(GetCurrentProcessId());
-    const std::wstring body =
-        L"@echo off\r\n"
-        L"setlocal\r\n"
-        L"ping -n 2 127.0.0.1 >nul\r\n"
-        L":wait\r\n"
-        L"tasklist /FI \"PID eq " + pid + L"\" 2>nul | find \"" + pid + L"\" >nul\r\n"
-        L"if not errorlevel 1 (\r\n"
-        L"  ping -n 2 127.0.0.1 >nul\r\n"
-        L"  goto wait\r\n"
-        L")\r\n"
-        L"set tries=0\r\n"
-        L":copy\r\n"
-        L"copy /Y \"" + staged + L"\" \"" + current + L"\" >nul 2>nul\r\n"
-        L"if not errorlevel 1 goto done\r\n"
-        L"set /a tries+=1\r\n"
-        L"if %tries% GEQ 25 goto done\r\n"
-        L"ping -n 2 127.0.0.1 >nul\r\n"
-        L"goto copy\r\n"
-        L":done\r\n"
-        L"start \"\" \"" + current + L"\"\r\n"
-        L"del \"%~f0\"\r\n";
+    update_apply::InstallSpec spec;
+    spec.pid = std::to_string(GetCurrentProcessId());
+    spec.staged_dir = ansi(staged_dir);
+    spec.install_dir = ansi(install_dir);
+    spec.backup_dir = ansi(paths::join(install_dir, L"update-backup"));
+    spec.ok_path = ansi(ok_path);
+    for (const auto& file : snapshot.staged_files) {
+        spec.files.push_back({file.name, {}, file.sha256});
+    }
+    const std::string body = update_apply::installer_script(spec);
+    if (body.empty()) {
+        push("error", "could not build the installer script");
+        return;
+    }
 
+    // The new build reads this marker on start and writes the ok file; the
+    // installer script rolls back when the ok file never shows up.
+    json::Value marker = json::Value::object();
+    marker["target"] = snapshot.latest;
+    std::string marker_error;
+    if (!paths::write_text(pending_path, json::dump(marker), marker_error)) {
+        push("error", "could not write the update marker: " + marker_error);
+        return;
+    }
+    DeleteFileW(ok_path.c_str());
+
+    const std::wstring script = paths::join(
+        paths::temp_directory(), L"caesium-install-" + std::to_wstring(GetCurrentProcessId()) + L".cmd");
     std::string error;
-    if (!paths::write_text(script, ansi(body), error)) {
+    if (!paths::write_text(script, body, error)) {
+        DeleteFileW(pending_path.c_str());
         push("error", "could not write the installer: " + error);
         return;
     }
@@ -3731,6 +3742,7 @@ void App::apply_update() {
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
                         nullptr, &info, &process)) {
+        DeleteFileW(pending_path.c_str());
         push("error", "could not start the installer");
         return;
     }
@@ -3738,6 +3750,37 @@ void App::apply_update() {
     CloseHandle(process.hProcess);
     push("app", "installer started; Caesium will restart");
     quit_ = true;
+}
+
+void App::finish_update_marker() {
+    if (render_mode_) return;
+    const std::wstring data_dir = paths::app_data_directory();
+    const std::wstring pending_path = paths::join(data_dir, wide(std::string(update_apply::kPendingFile)));
+    const auto text = paths::read_text(pending_path);
+    if (!text) return;
+    std::string target;
+    std::string parse_error;
+    if (const auto parsed = json::parse(*text, parse_error); parsed && parsed->is_object()) {
+        if (const auto* value = parsed->find("target"); value && value->is_string()) {
+            target = value->as_string();
+        }
+    }
+    const std::wstring ok_path = paths::join(data_dir, wide(std::string(update_apply::kOkFile)));
+    if (!target.empty() && target == version()) {
+        std::string write_error;
+        paths::write_text(ok_path, std::string(version()) + "\n", write_error);
+        push("app", "updated to v" + std::string(version()));
+        log_action("update", "updated to v" + std::string(version()));
+    } else {
+        const std::string from = target.empty() ? std::string("the last update") : "v" + target;
+        push("warn", "update to " + from + " did not finish; still on v" + std::string(version()));
+        log_action("update", "update to " + from + " rolled back");
+        DeleteFileW(ok_path.c_str());
+        std::error_code code;
+        std::filesystem::remove_all(
+            paths::join(paths::module_directory(nullptr), L"update-backup"), code);
+    }
+    DeleteFileW(pending_path.c_str());
 }
 
 #if 0 // 0.36.0 look: replaced by src/ui/look.cpp
@@ -6974,7 +7017,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.101.0";
+        diag_snapshot_.version = "0.102.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
