@@ -8,6 +8,8 @@ add_library(caesium-portable STATIC
     ../src/common/lint.cpp
     ../src/common/color.cpp
     ../src/common/complete.cpp
+    ../src/common/roblox_api.cpp
+    ../src/common/roblox_api_data.cpp
     ../src/common/replace.cpp
     ../src/common/search.cpp
     ../src/common/nav.cpp

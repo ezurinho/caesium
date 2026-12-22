@@ -5,7 +5,10 @@
 #include "common/pipe.hpp"
 #include "common/version.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <thread>
 
 void cae_boot_trace(const char* text);
@@ -111,6 +114,15 @@ void Engine::run() {
         send(proto::MessageType::Hello, hello_json());
 
         while (!stopping_) {
+            // Scripts with task.wait / task.delay keep running while the pipe
+            // is quiet, so the engine ticks the sandbox before it waits.
+            if (mode_ == CoreMode::Sandbox) sandbox_.tick();
+            DWORD waiting = 0;
+            if (!pipe::available(pipe_, waiting)) break;
+            if (waiting == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
             proto::Frame frame;
             std::string read_error;
             if (!read_frame(frame, read_error)) {
@@ -124,6 +136,9 @@ void Engine::run() {
                 break;
             case proto::MessageType::Execute:
                 handle_execute(frame.body);
+                break;
+            case proto::MessageType::Drain:
+                handle_drain(frame.body);
                 break;
             case proto::MessageType::Diagnose:
                 send(proto::MessageType::Diagnostics, diagnostics_json());
@@ -233,8 +248,35 @@ void Engine::handle_execute(std::string_view source) {
     body["ok"] = result.ok;
     body["ms"] = result.ms;
     body["mode"] = mode_name(mode_);
+    if (mode_ == CoreMode::Sandbox) {
+        body["pending"] = static_cast<int>(sandbox_.pending_tasks());
+    }
     if (!result.ok) body["error"] = result.error;
     send_json(proto::MessageType::Result, json::dump(body));
+}
+
+void Engine::handle_drain(std::string_view body) {
+    int timeout_ms = 5000;
+    if (!body.empty()) {
+        char* end = nullptr;
+        const long value = std::strtol(std::string(body).c_str(), &end, 10);
+        if (end != nullptr && value >= 0) {
+            timeout_ms = static_cast<int>(std::min<long>(value, 120000));
+        }
+    }
+    const auto started = std::chrono::steady_clock::now();
+    int remaining = 0;
+    if (mode_ == CoreMode::Sandbox) {
+        remaining = static_cast<int>(sandbox_.wait_idle(timeout_ms));
+    }
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started)
+            .count();
+    json::Value reply = json::Value::object();
+    reply["ok"] = true;
+    reply["ms"] = ms;
+    reply["pending"] = remaining;
+    send_json(proto::MessageType::Result, json::dump(reply));
 }
 
 bool Engine::ensure_bridge() {

@@ -10,6 +10,8 @@ add_library(caesium-common STATIC
     lint.cpp
     color.cpp
     complete.cpp
+    roblox_api.cpp
+    roblox_api_data.cpp
     replace.cpp
     search.cpp
     nav.cpp

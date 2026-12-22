@@ -30,6 +30,7 @@ private:
     void send_json(proto::MessageType type, const std::string& text);
     void send_log(std::string_view level, std::string_view text);
     void handle_execute(std::string_view source);
+    void handle_drain(std::string_view body);
     std::string hello_json() const;
     std::string diagnostics_json();
     std::string pipe_name() const;

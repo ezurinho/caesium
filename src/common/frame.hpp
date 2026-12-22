@@ -23,6 +23,8 @@ enum class MessageType : uint8_t {
     Diagnose = 8,
     Diagnostics = 9,
     Shutdown = 10,
+    // Wait for background script threads to finish (body: timeout in ms).
+    Drain = 11,
 };
 
 constexpr uint32_t kMaxFrameBytes = 8u * 1024u * 1024u;

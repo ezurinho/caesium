@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.102.0](https://img.shields.io/badge/Download-Caesium%200.102.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.102.0-setup.exe)
+[![Download Caesium 0.103.0](https://img.shields.io/badge/Download-Caesium%200.102.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.103.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,20 +17,21 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.102.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.103.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.102.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.103.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
 
-- Tabbed Luau editor with syntax highlighting, completion, find and replace, go
-  to line, bookmarks, outline, edit history, presets and crash recovery.
+- Tabbed Luau editor with syntax highlighting, completion from the Roblox API
+  dump with local type hints, find and replace, go to line, bookmarks, outline,
+  edit history, presets and crash recovery.
 - One shared look across the workspace: rounded cards, a top bar that fits
   every width, dialogs with a title, subtitle and footer hint, a dim layer
   behind open dialogs, and a welcome panel on a fresh scratch tab.
@@ -38,7 +39,10 @@ same release.
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
   support, and layouts checked from 390 px to 1920 px (372 renders).
 - Live console, run queue, a headless `caesium-sandbox.exe` runner, and a
-  Luau sandbox with file, console and clipboard APIs.
+  Luau sandbox with a task scheduler (`task.wait`, `spawn`, `defer`, `delay`,
+  `cancel`), Roblox datatypes (`Vector3`, `CFrame`, `Color3`, `UDim2`, `Enum`,
+  `BrickColor` and more), `Instance` defaults, and file, console and clipboard
+  APIs.
 - Attach flow with preflight (loader, in-game signal, pid, next step), manual
   map fallback, SEH unwind tables and a thread-hijack path for protected
   clients (0.100.0: main-executable threads only, 15 s polling window,
@@ -70,6 +74,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   the sandbox.
 - [docs/research/round-0.95.0.md](docs/research/round-0.95.0.md) - sources and
   changes for the thread hijack path.
+- [docs/research/round-0.103.0.md](docs/research/round-0.103.0.md) - sources and
+  changes for the sandbox scheduler, datatypes and API completion.
 
 ## License
 

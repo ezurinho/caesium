@@ -29,6 +29,15 @@ public:
     std::string describe() const;
     void close();
 
+    // Runs due timers and deferred tasks. The engine calls this while idle,
+    // so scripts with task.wait / task.delay keep running in the background.
+    void tick();
+    // Threads that are waiting on task.wait, a timer, or a deferred run.
+    size_t pending_tasks() const;
+    // Ticks until no task is left or the timeout passes. Returns the count
+    // still pending when it stops.
+    size_t wait_idle(int timeout_ms);
+
     // Runs the documented sUNC names against the live global table and returns
     // the honest report: `pass` = callable here, `missing` = not implemented.
     // Writes the report to %APPDATA%\Caesium\sunc_report.txt when `path` is set.
@@ -66,6 +75,10 @@ private:
     static int l_task_spawn(lua_State* state);
     static int l_task_defer(lua_State* state);
     static int l_task_delay(lua_State* state);
+    static int l_task_cancel(lua_State* state);
+    // Calls from the coroutine.resume wrapper: a script coroutine yielded at
+    // task.wait, so the scheduler takes it until the delay ends.
+    static int l_sched_wait(lua_State* state);
 
     // File API. Every path resolves under the sandbox workspace folder; the
     // resolver rejects absolute paths, drive letters and ".." segments.
@@ -100,8 +113,31 @@ private:
     static int l_rconsolename(lua_State* state);
     static int l_rconsoleinput(lua_State* state);
 
+    struct Task {
+        lua_State* thread = nullptr;
+        int ref_id = 0;
+        int first_nargs = 0;
+        double wake_at = 0.0;
+        double wait_start = 0.0;
+        bool started = false;
+        bool waiting = false;
+        bool deferred = false;
+        std::string kind;
+    };
+
+    enum class ResumeResult { Finished, Waiting, Yielded, Error };
+
     bool run_chunk(std::string_view source, std::string& error);
-    void flush_tasks();
+    ResumeResult resume_thread(lua_State* thread, int nargs, double& out_delay,
+                               std::string& error);
+    int task_create(lua_State* state, int fn_index, double duration, bool deferred,
+                    bool immediate);
+    int retain_thread(lua_State* state, int thread_index);
+    void release_thread(int ref_id);
+    void after_resume(const Task& task, ResumeResult result, double delay,
+                      const std::string& error, bool log_error);
+    void drain_deferred_locked();
+    void tick_locked();
     bool resolve_path(std::string_view relative, std::wstring& full, std::string& error) const;
     static int write_file(lua_State* state, const char* api, bool append);
     std::optional<std::string> read_workspace_file(lua_State* state, const char* api,
@@ -110,6 +146,9 @@ private:
     lua_State* state_ = nullptr;
     LogSink sink_;
     mutable std::mutex mutex_;
+    std::vector<Task> tasks_;
+    std::vector<int> free_refs_;
+    int next_ref_ = 1;
     // Scripts run at executor identity 7 like in the common executors, so
     // HttpGet/request work out of the box; setidentity(2) drops to the game
     // level, where the HTTP helpers refuse.

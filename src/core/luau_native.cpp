@@ -172,7 +172,9 @@ std::unordered_map<lua_State*, HookStore>& hookStores() {
 }
 
 HookStore& hookStore(lua_State* L) {
-    return hookStores()[L];
+    // Hooks belong to the VM, not to the script thread that set them: every
+    // chunk runs in its own coroutine, so key the store by the main thread.
+    return hookStores()[lua_mainthread(L)];
 }
 
 // The anchor table lives in the registry under a key the GC marks: the

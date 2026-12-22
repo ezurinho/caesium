@@ -27,7 +27,7 @@ All pipe I/O on the client side is serialized by `io_mutex_`: the reader thread 
 
 ## Protocol
 
-Every frame is `uint32 little-endian payload length | uint8 type | body`. The length includes the type byte. `kMaxFrameBytes` is 8 MiB and scripts are capped at 1 MiB. Types are `Hello`, `Execute`, `Log`, `Result`, `Error`, `Ping`, `Pong`, `Diagnose`, `Diagnostics`, `Shutdown`. `Reader` accepts any chunk boundary and fails closed on a zero or oversized length or an unknown type.
+Every frame is `uint32 little-endian payload length | uint8 type | body`. The length includes the type byte. `kMaxFrameBytes` is 8 MiB and scripts are capped at 1 MiB. Types are `Hello`, `Execute`, `Log`, `Result`, `Error`, `Ping`, `Pong`, `Diagnose`, `Diagnostics`, `Shutdown` and `Drain` (`11`). `Reader` accepts any chunk boundary and fails closed on a zero or oversized length or an unknown type.
 
 The pipe name derives from the target pid on both sides: `\\.\pipe\caesium-workspace-<pid>`. The core creates the server after `DllMain` spawns its boot thread; the workspace connects with a retry window while the loader finishes mapping.
 
@@ -37,7 +37,9 @@ The pipe name derives from the target pid on both sides: `\\.\pipe\caesium-works
 
 The bootstrap installs the executor globals in Luau itself: services, a `Player`, a camera and `Instance.new`. Instances are plain tables registered in a weak table; `GetChildren` filters it by `Parent`, so parenting, orphan checks and `GetFullName` behave like the engine without pretending to simulate it.
 
-`task.spawn` runs inline. `task.defer` and `task.delay` push onto a registry-backed queue capped at 64 entries, drained after the main chunk in insertion order. The sandbox has no scheduler clock, so `task.delay` does not wait.
+`task.spawn` runs a function right away until its first yield. `task.wait` yields the thread with a marker lightuserdata and a delay; the engine resumes it after the delay with the elapsed seconds. `task.defer` runs at the end of the current cycle, `task.delay` waits real time and `task.cancel` removes a waiting thread. The engine ticks the sandbox while the pipe is idle, so background threads keep running after the main chunk returns; `Result` carries a `pending` count and the `Drain` message waits until the queue is empty or a timeout passes. Errors in background threads go to the console.
+
+Completion (`common/complete`) reads the generated API table (`common/roblox_api_data.cpp`, built by `scripts/gen-api-data.py` from the public Roblox API dump): services, creatable classes, enum names and items, and class members with inheritance. `parse_line` handles dotted receivers (`Enum.KeyCode.`) and quoted call contexts (`game:GetService("...")`, `Instance.new("...")`); `type_hints` scans the open document for local variable types; `filter_query` keeps the curated entries first and appends API items; `apply` writes the insert text with a `$0` caret marker and `close_call_string` closes the quote and paren.
 
 `SandboxRuntime::resolve_path` maps a Luau path to `%APPDATA%\Caesium\workspace\<segments>`: it rejects empty paths, paths over 512 characters, leading slashes, drive letters (`X:`), `..` segments, segments ending in a dot or space, and the characters Windows forbids. The file API, `loadfile` and `dofile` all go through it. `rconsoleclear` is emitted as a log line with level `clear`, which the workspace interprets as "wipe the console buffer" inside `App::push`.
 

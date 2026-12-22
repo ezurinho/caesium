@@ -6,6 +6,13 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.103.0 - Sandbox scheduler, Roblox datatypes, API completion
+
+- Sandbox scheduler: `task.wait` yields the script thread and the engine wakes it after the real delay; `task.spawn` runs until the first yield; `task.defer` runs at the end of the cycle; `task.delay` waits real time; `task.cancel` stops a waiting thread. A script that waits at top level returns its `Result` with a `pending` count and keeps running while the pipe is idle; the new `Drain` message waits for the queue and `caesium-sandbox.exe --wait <seconds>` sends it. Errors in spawned threads go to the console.
+- Roblox datatypes: `Vector3`, `Vector2`, `Color3`, `UDim`, `UDim2`, `Enum`, `BrickColor`, `CFrame`, `TweenInfo`, `NumberRange`, `NumberSequence`, `ColorSequence`, `Ray`, `Region3`, `Rect`, `Random`, `PhysicalProperties`, `Font`, `Axes`, `Faces`, `Vector3int16` and `Vector2int16` with real math and `typeof` names. `Enum` items come from the API dump; `Value` is the 1-based position in the dump list.
+- Instance: `Instance.new(className, parent)` takes a parent, `Clone` copies data and children, `IsA` knows the common superclasses, and common classes get default properties.
+- Completion: services, creatable classes, enum names and items, and class members come from the Roblox API dump (978 classes, 7,335 members, 682 enums); local type hints come from the open document; typing `.`, `:`, `"` or `'` opens the list when there is something to suggest; inserting inside `GetService("...")` or `Instance.new("...")` closes the call.
+
 ## Workspace (UI, editor, tools)
 
 - One dark carbon + teal skin, RGB accent that really cycles, ten colour themes (caesium, carbon,
@@ -83,7 +90,8 @@ number is unknown it says unknown. The honest limits of the attach path live in
   and copy/clear.
 - Editor: tabs, line numbers, Luau syntax highlight, current-line highlight,
   Ln/Col, bookmarks (Ctrl+F2, F2 / Shift+F2), bracket matching, autocomplete
-  popup (Ctrl+Space), Lua lint, Luau formatter preview, case tools, line
+  popup (Ctrl+Space) with Roblox API members, services, classes and enums plus
+  local type hints, Lua lint, Luau formatter preview, case tools, line
   tools, sort/dedupe/trim, duplicate line, move lines, indent/outdent, CRLF/LF,
   final newline, encoding/BOM badge, zoom, find / replace / replace preview,
   find in all tabs, go to line, function outline, command palette (Ctrl+P:
