@@ -11,6 +11,7 @@
 #include "common/json.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -74,6 +75,15 @@ inline long long session_streak(const std::vector<long long>& days_sorted, long 
 inline std::string session_streak_label(long long streak) {
     if (streak <= 0) return {};
     return "day " + std::to_string(streak);
+}
+
+// The hub header's run counter (0.92.0), riding next to the day badge: "1
+// run" singular, "N runs" from two up. A zero total shows nothing — the
+// callers hide the label instead of shipping an empty string.
+inline std::string hub_runs_label(size_t runs) {
+    if (runs == 0) return {};
+    if (runs == 1) return "1 run";
+    return std::to_string(runs) + " runs";
 }
 
 // settings.json "session_days": a plain array of epoch day numbers, kept

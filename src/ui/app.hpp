@@ -519,6 +519,10 @@ private:
     void retry_queue_entry(const cae::qh::Entry& entry);
     void maybe_autosave();
     void maybe_auto_save();
+    void maybe_recovery_snapshots();
+    void open_last_recovery_file();
+    void clear_recovery_files();
+    size_t hub_runs_total() const;
 
     // Completion popup (Ctrl+Space).
     void draw_complete();
@@ -1092,6 +1096,12 @@ private:
     // idle. The tick of the last fire keeps it from re-firing in a burst.
     bool auto_save_enabled_ = true;
     unsigned long long last_autosave_tick_ = 0;
+
+    // Crash recovery snapshots (0.92.0): one shared tick gates the per-frame
+    // snapshot pass — when it opens, every dirty tab with content gets its
+    // recovery-*.lua file written in the same frame, so the burst costs one
+    // pass per interval instead of one per tab.
+    unsigned long long recovery_snap_tick_ = 0;
 
     // Workspace run queue: pending/running/done scripts with progress.
     cae::runqueue::Queue run_queue_;

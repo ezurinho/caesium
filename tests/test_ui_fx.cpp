@@ -46,6 +46,7 @@
 #include "ui/update_gate.hpp"
 #include "ui/tab_dot.hpp"
 #include "ui/close_others.hpp"
+#include "ui/recovery.hpp"
 
 using namespace cae::ui::fx;
 using namespace cae::ui::pins;
@@ -2368,4 +2369,44 @@ TEST(close_guard_session_summary_singular_and_plural) {
     CHECK(close_guard_session_summary(1, 5) == "1 of 5 tabs has unsaved edits");
     CHECK(close_guard_session_summary(2, 5) == "2 of 5 tabs have unsaved edits");
     CHECK(close_guard_session_summary(5, 5) == "5 of 5 tabs have unsaved edits");
+}
+
+// --- 0.92.0: crash recovery snapshots (ui/recovery.hpp) ----------------------
+
+TEST(recovery_file_name_prefixes_and_keeps_spaces) {
+    CHECK(recovery_file_name("demo.lua") == "recovery-demo.lua");
+    // Spaces are filename-safe and ride along unchanged.
+    CHECK(recovery_file_name("my script.lua") == "recovery-my script.lua");
+    // An empty tab name has nothing to anchor a file on.
+    CHECK(recovery_file_name("").empty());
+}
+
+TEST(recovery_file_name_replaces_unsafe_characters) {
+    // Every character Windows refuses in a file name becomes exactly one dash.
+    CHECK(recovery_file_name("a/b\\c:d*e?f\"g<h>i|j.lua") ==
+          "recovery-a-b-c-d-e-f-g-h-i-j.lua");
+    // No collapsing: two bad neighbours make two dashes.
+    CHECK(recovery_file_name("x?.lua") == "recovery-x-.lua");
+}
+
+TEST(recovery_should_snapshot_gate_edges) {
+    // Interval 0 disables the whole thing, even a dirty tab at a huge tick.
+    CHECK(recovery_should_snapshot(true, 999999ull, 0ull, 0ull) == 0);
+    // A clean tab never fires.
+    CHECK(recovery_should_snapshot(false, 20000ull, 0ull, 10000ull) == 0);
+    // One tick short of the interval stays quiet.
+    CHECK(recovery_should_snapshot(true, 19999ull, 10000ull, 10000ull) == 0);
+    // Exactly at the boundary fires, and any tick past it too.
+    CHECK(recovery_should_snapshot(true, 20000ull, 10000ull, 10000ull) == 1);
+    CHECK(recovery_should_snapshot(true, 123456ull, 10000ull, 10000ull) == 1);
+}
+
+// --- 0.92.0: hub run counter in the header (ui/session_streak.hpp) -----------
+
+TEST(hub_runs_label_silent_singular_plural) {
+    // A fresh profile has run nothing: the label hides.
+    CHECK(hub_runs_label(0).empty());
+    CHECK(hub_runs_label(1) == "1 run");
+    CHECK(hub_runs_label(2) == "2 runs");
+    CHECK(hub_runs_label(17) == "17 runs");
 }

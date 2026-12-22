@@ -31,6 +31,7 @@
 #include "common/sunc.hpp"
 #include "common/transform_history.hpp"
 #include "ui/auto_save.hpp"
+#include "ui/recovery.hpp"
 #include "ui/backup_now.hpp"
 #include "ui/backup_remind.hpp"
 #include "ui/session_words.hpp"
@@ -135,6 +136,23 @@ std::string ansi(const std::wstring& text) {
     std::string out(static_cast<size_t>(size), '\0');
     WideCharToMultiByte(CP_ACP, 0, text.data(), static_cast<int>(text.size()), out.data(), size,
                         nullptr, nullptr);
+    return out;
+}
+
+// Crash recovery (0.92.0): the recovery-*.lua snapshots the previous session
+// left behind, full paths, any order. A directory that will not read comes
+// back empty — recovery is best-effort, never a startup failure.
+std::vector<std::wstring> recovery_files_in_temp() {
+    std::vector<std::wstring> out;
+    std::error_code ec;
+    const std::filesystem::directory_iterator end;
+    for (std::filesystem::directory_iterator it(paths::temp_directory(), ec); !ec && it != end;
+         it.increment(ec)) {
+        const std::wstring name = it->path().filename().wstring();
+        if (name.rfind(L"recovery-", 0) != 0) continue;
+        if (name.size() < 4 || name.compare(name.size() - 4, 4, L".lua") != 0) continue;
+        out.push_back(it->path().wstring());
+    }
     return out;
 }
 
@@ -406,6 +424,20 @@ void App::load_state() {
         std::string queue_error;
         std::vector<cae::qh::Entry> loaded;
         if (cae::qh::from_json(*text, loaded, queue_error)) queue_history_ = std::move(loaded);
+    }
+    // Crash recovery (0.92.0): recovery-*.lua snapshots left by the previous
+    // session mean dirty tabs that never made it to disk. One toast, once,
+    // naming the count — the palette entries do the opening and the clearing.
+    // Never in --render: the captures must not read the developer's temp dir.
+    if (!render_mode_) {
+        const std::vector<std::wstring> recovery_files = recovery_files_in_temp();
+        if (!recovery_files.empty()) {
+            push("app", "recovery: " + std::to_string(recovery_files.size()) +
+                            " recovery file(s) in the temp directory");
+            toast(std::to_string(recovery_files.size()) +
+                      " unsaved tabs recovered - see recovery files",
+                  fx::ToastKind::Info, 8000);
+        }
     }
     // Opening Caesium is the recorded session: today joins the day set, so
     // the streak badge counts it from the first frame on.
@@ -1583,6 +1615,11 @@ void App::save_script(bool save_as) {
 
     sync_active_tab();
     apply_format_on_save(tab);
+    // Crash recovery (0.92.0): the snapshot lives under the name the tab had
+    // while dirty, so the stale file is computed before update_tab_name
+    // renames the tab, and removed once the save has actually won.
+    const std::wstring recovery_path =
+        paths::join(paths::temp_directory(), wide(fx::recovery_file_name(tab->name)));
     std::string error;
     if (!paths::write_text(target, tab->text, error)) {
         push("error", "save failed: " + error);
@@ -1590,6 +1627,8 @@ void App::save_script(bool save_as) {
     }
     update_tab_name(*tab, target);
     tab->dirty = false;
+    std::error_code recovery_ec;
+    std::filesystem::remove(recovery_path, recovery_ec);
     touch_state();
     push("app", "saved " + tab->path);
 }
@@ -2971,6 +3010,7 @@ void App::draw_editor() {
     sync_active_tab();
     maybe_autosave();
     maybe_auto_save();
+    maybe_recovery_snapshots();
     draw_backup_remind();
     draw_close_confirm();
 
@@ -4736,6 +4776,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"close all tabs", "", {}, "close_all_tabs"});
     palette_entries_.push_back({"reopen closed tab", "Ctrl+Shift+T · most recently closed", {}, "reopen_tab"});
     palette_entries_.push_back({"reopen closed file", "Ctrl+Alt+O · most recently closed path", {}, "reopen_file"});
+    palette_entries_.push_back({"open last recovery file", "newest recovery-*.lua in the temp directory", {}, "open_recovery_last"});
+    palette_entries_.push_back({"clear recovery files", "deletes every recovery-*.lua snapshot", {}, "clear_recovery_files"});
     palette_entries_.push_back({"duplicate tab", "Ctrl+Shift+D · copy of the active tab", {}, "duplicate_tab"});
     palette_entries_.push_back({"toggle word wrap " + std::string(word_wrap_ ? "on" : "off"),
                                 "Ctrl+Alt+W · editor wrap preference", {}, "toggle_word_wrap"});
@@ -5002,6 +5044,10 @@ void App::palette_activate(int match_index) {
         reopen_closed_tab();
     } else if (chosen.command == "reopen_file") {
         reopen_closed_file();
+    } else if (chosen.command == "open_recovery_last") {
+        open_last_recovery_file();
+    } else if (chosen.command == "clear_recovery_files") {
+        clear_recovery_files();
     } else if (chosen.command == "duplicate_tab") {
         duplicate_tab();
     } else if (chosen.command == "toggle_word_wrap") {
@@ -6129,6 +6175,96 @@ void App::maybe_auto_save() {
     toast("autosaved " + tab->name, fx::ToastKind::Success);
 }
 
+// Crash recovery snapshots (0.92.0): the same frame path the idle auto-save
+// runs on, but for every dirty tab with content, not just the active one.
+// One shared tick gates the pass: when the interval opens, every qualifying
+// tab gets its recovery-*.lua in the temp directory in the same frame, so a
+// crash between frames still leaves at most interval-old data behind. Two
+// tabs sharing a name share one file — the last write wins.
+void App::maybe_recovery_snapshots() {
+    if (render_mode_) return;
+    bool any_dirty = false;
+    for (const EditorTab& tab : tabs_.items()) {
+        if (tab.dirty && !tab.text.empty()) {
+            any_dirty = true;
+            break;
+        }
+    }
+    const unsigned long long now = GetTickCount64();
+    if (fx::recovery_should_snapshot(any_dirty, now, recovery_snap_tick_,
+                                     fx::kRecoveryIntervalMs) == 0) {
+        return;
+    }
+    int written = 0;
+    for (const EditorTab& tab : tabs_.items()) {
+        if (!tab.dirty || tab.text.empty()) continue;
+        const std::string file_name = fx::recovery_file_name(tab.name);
+        if (file_name.empty()) continue;
+        std::string error;
+        if (paths::write_text(paths::join(paths::temp_directory(), wide(file_name)), tab.text,
+                              error)) {
+            ++written;
+        } else {
+            push("error", "recovery snapshot failed: " + error);
+        }
+    }
+    // Only a confirmed write stamps the tick, so a failed pass retries on the
+    // next frame instead of waiting a whole interval for nothing.
+    if (written > 0) recovery_snap_tick_ = now;
+}
+
+// Crash recovery (0.92.0): the newest recovery-*.lua opens as a regular tab
+// through the same open_path any file takes — no explorer window, no shell.
+void App::open_last_recovery_file() {
+    const std::vector<std::wstring> files = recovery_files_in_temp();
+    const std::wstring* newest = nullptr;
+    std::filesystem::file_time_type newest_time{};
+    for (const std::wstring& file : files) {
+        std::error_code ec;
+        const std::filesystem::file_time_type stamped = std::filesystem::last_write_time(file, ec);
+        if (ec) continue;
+        if (!newest || stamped > newest_time) {
+            newest = &file;
+            newest_time = stamped;
+        }
+    }
+    if (!newest) {
+        // Every stamp unreadable (or no files at all): the first name still
+        // opens when one exists, and nothing is said when none do.
+        if (files.empty()) {
+            toast("no recovery files", fx::ToastKind::Info);
+            return;
+        }
+        newest = &files.front();
+    }
+    open_path(*newest);
+}
+
+// Crash recovery (0.92.0): wipes every recovery-*.lua snapshot. The toast is
+// the palette action's receipt; the console line names the count when there
+// was one.
+void App::clear_recovery_files() {
+    const std::vector<std::wstring> files = recovery_files_in_temp();
+    int removed = 0;
+    for (const std::wstring& file : files) {
+        std::error_code ec;
+        if (std::filesystem::remove(file, ec) && !ec) ++removed;
+    }
+    if (removed > 0) {
+        push("app", "cleared " + std::to_string(removed) + " recovery file(s)");
+    }
+    toast("recovery files cleared", fx::ToastKind::Success);
+}
+
+// Crash recovery (0.92.0): nothing to sum when no script has ever run.
+size_t App::hub_runs_total() const {
+    size_t total = 0;
+    for (const auto& entry : hub_runs_) {
+        if (entry.second > 0) total += static_cast<size_t>(entry.second);
+    }
+    return total;
+}
+
 void App::open_replace_preview() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
@@ -6735,7 +6871,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.91.0";
+        diag_snapshot_.version = "0.92.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -7350,6 +7486,10 @@ void App::refresh_title_uptime() {
     std::string title = "Caesium" + fx::title_uptime_suffix(now - process_start_tick_);
     const std::string badge = fx::session_streak_label(streak);
     if (!badge.empty()) title += " \xc2\xb7 " + badge;
+    // Hub run counter (0.92.0): the "N runs" total rides after the day badge,
+    // hidden on a fresh profile where nothing has run yet.
+    const std::string runs = fx::hub_runs_label(hub_runs_total());
+    if (!runs.empty()) title += " \xc2\xb7 " + runs;
     SetWindowTextW(window_, wide(title).c_str());
 }
 
@@ -7906,8 +8046,12 @@ void App::draw_diag_modal() {
                     session_days_,
                     fx::epoch_day_from_systemtime(utc.wYear, utc.wMonth, utc.wDay));
                 const std::string badge = fx::session_streak_label(streak);
-                if (!badge.empty()) {
-                    ImGui::TextDisabled("session streak \xc2\xb7 %s", badge.c_str());
+                const std::string runs = fx::hub_runs_label(hub_runs_total());
+                if (!badge.empty() || !runs.empty()) {
+                    std::string line = "session streak";
+                    if (!badge.empty()) line += " \xc2\xb7 " + badge;
+                    if (!runs.empty()) line += " \xc2\xb7 " + runs;
+                    ImGui::TextDisabled("%s", line.c_str());
                 }
                 ImGui::EndChild();
             }
