@@ -8,6 +8,7 @@
 #include "common/encoding.hpp"
 #include "common/editops.hpp"
 #include "common/frame.hpp"
+#include "ui/updates.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/luau_format.hpp"
@@ -185,6 +186,14 @@ TEST(update_feed_checksum_lookup) {
     CHECK(update_feed::checksum_for(starred, "caesium.exe") == std::string(64, 'c'));
     CHECK(update_feed::checksum_for(sums, "missing.exe").empty());
     CHECK(update_feed::checksum_for("not a checksum list", "caesium.exe").empty());
+}
+
+TEST(staged_digest_apply_time_check) {
+    using namespace cae::update_schedule;
+    CHECK(staged_digest_ok(std::string(64, 'a'), std::string(64, 'A')));  // case-insensitive
+    CHECK(!staged_digest_ok(std::string(64, 'a'), std::string(64, 'b'))); // drift
+    CHECK(!staged_digest_ok("abc", std::string(64, 'a')));                // short
+    CHECK(!staged_digest_ok(std::string(64, 'a'), "abc"));                // short
 }
 
 TEST(update_schedule_periodic_and_focus_checks) {

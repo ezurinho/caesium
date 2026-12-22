@@ -14,6 +14,19 @@ inline constexpr int64_t kAutoCheckSeconds = 10 * 60;
 inline constexpr int64_t kFocusGapSeconds = 60;
 
 // True when a periodic check is due. A zero `last` means "never checked yet".
+// 1.97: apply-time digest check. The staged file was verified at download,
+// but the cache can sit for hours; an apply that finds drift re-stages
+// instead of installing. Case-insensitive against SHA256SUMS.txt.
+inline bool staged_digest_ok(const std::string& recomputed, const std::string& expected) {
+    if (recomputed.size() != 64 || expected.size() != 64) return false;
+    for (size_t i = 0; i < 64; ++i) {
+        const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(recomputed[i])));
+        const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(expected[i])));
+        if (a != b) return false;
+    }
+    return true;
+}
+
 inline bool check_due(int64_t now, int64_t last, int64_t interval = kAutoCheckSeconds) {
     if (last <= 0) return true;
     return now - last >= interval;

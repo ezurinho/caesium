@@ -21,6 +21,7 @@ struct UpdateSnapshot {
     std::string sums_url;
     std::string error;
     std::string staged_path;
+    std::string staged_sha;  // 1.97: expected digest of the staged exe
     std::string checked_at;
     bool from_cache = false;
     bool auto_check = true;

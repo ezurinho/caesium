@@ -11,6 +11,7 @@
 #include "common/lint.hpp"
 #include "common/luau_format.hpp"
 #include "common/paths.hpp"
+#include "common/sha256.hpp"
 #include "common/nav.hpp"
 #include "common/outline.hpp"
 #include "common/outfmt.hpp"
@@ -3493,6 +3494,20 @@ void App::apply_update() {
         push("warn", "no verified update is staged");
         return;
     }
+    // 1.97: the staged file was verified at download, but the cache can sit
+    // for hours. Re-hash it here and refuse to install on drift; the update
+    // service re-stages on the next check.
+    if (snapshot.staged_sha.size() != 64) {
+        push("warn", "the staged update has no recorded digest; re-checking");
+        updates_.check_now();
+        return;
+    }
+    const auto staged_digest = sha256_file(wide(snapshot.staged_path));
+    if (!staged_digest || !update_schedule::staged_digest_ok(*staged_digest, snapshot.staged_sha)) {
+        push("warn", "the staged update no longer matches its digest; re-staging");
+        updates_.check_now();
+        return;
+    }
     const std::wstring staged = wide(snapshot.staged_path);
     const std::wstring current = current_executable();
     const std::wstring script = paths::join(paths::temp_directory(), L"caesium-install.cmd");
@@ -6871,7 +6886,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.96.0";
+        diag_snapshot_.version = "0.97.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();

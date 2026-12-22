@@ -314,6 +314,7 @@ void UpdateService::download_worker() {
 
     next.phase = UpdateSnapshot::Phase::Ready;
     next.staged_path = wide_to_utf8(target);
+    next.staged_sha = *digest;
     set(next);
 }
 

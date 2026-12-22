@@ -1,3 +1,8 @@
+## 0.97.0 - 2026-12-21
+
+- **The staged update is re-verified at apply time.** The staged exe was verified at download, but the cache can sit for hours before the install button is pressed. `apply_update` now re-hashes the staged file and compares it against the digest recorded at staging (`staged_sha` on the snapshot, pure `staged_digest_ok` in `common/update_schedule.hpp`); drift re-stages with a warning instead of installing a corrupt exe.
+- Version bumped to 0.97.0 everywhere; test-portable 31/31 (new staged-digest rows), test-ui 161/161, test-common 51/51, test-inject 31/31, test-core-e2e 1/1.
+
 ## 0.96.0 - 2026-12-21
 
 - **The watcher threads stay paused for the whole hijack window.** 0.95.0 goes straight to the hijack on a guarded target, but its watcher threads run during the call and can flip the stub page back to NO_ACCESS between the VirtualProtectEx re-arm and the hijacked RIP — exactly the `the call never finished` failure from the field report. `hijacked_call` now suspends the watcher threads on entry and resumes them on every exit path (nested with the strategy-level pause is safe: Suspend/Resume are counted pairs).
