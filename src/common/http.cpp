@@ -11,6 +11,78 @@
 #include <iterator>
 #include <memory>
 
+// 1.94: the WinHTTP functions resolve at first use instead of static import.
+// A mapped core in a guarded target then needs no winhttp resolution at all:
+// either the game already loaded it (Roblox has) and GetProcAddress hands out
+// the real thing, or HTTP reports a runtime error instead of the inject
+// dealing with a missing import.
+namespace cae::http {
+namespace {
+struct WinHttp {
+    using OpenFn = void*(__stdcall*)(const wchar_t*, unsigned, const wchar_t*, const wchar_t*, unsigned);
+    using SetTimeoutsFn = int(__stdcall*)(void*, int, int, int, int);
+    using SetOptionFn = int(__stdcall*)(void*, unsigned, void*, unsigned);
+    using CloseHandleFn = void(__stdcall*)(void*);
+    using CrackUrlFn = int(__stdcall*)(const wchar_t*, unsigned, unsigned, void*);
+    using ConnectFn = void*(__stdcall*)(void*, const wchar_t*, unsigned short, unsigned);
+    using OpenRequestFn = void*(__stdcall*)(void*, const wchar_t*, const wchar_t*, const wchar_t*,
+                                            const wchar_t*, const wchar_t**, unsigned);
+    using AddRequestHeadersFn = int(__stdcall*)(void*, const wchar_t*, unsigned, unsigned);
+    using SendRequestFn = int(__stdcall*)(void*, const wchar_t*, unsigned, void*, unsigned, unsigned, void*);
+    using ReceiveResponseFn = int(__stdcall*)(void*, void*);
+    using QueryHeadersFn = int(__stdcall*)(void*, unsigned, void*, void*, DWORD*, unsigned long*);
+    using QueryDataAvailableFn = int(__stdcall*)(void*, DWORD*);
+    using ReadDataFn = int(__stdcall*)(void*, void*, DWORD, DWORD*);
+
+    HMODULE module = nullptr;
+    OpenFn open = nullptr;
+    SetTimeoutsFn setTimeouts = nullptr;
+    SetOptionFn setOption = nullptr;
+    CloseHandleFn closeHandle = nullptr;
+    CrackUrlFn crackUrl = nullptr;
+    ConnectFn connect = nullptr;
+    OpenRequestFn openRequest = nullptr;
+    AddRequestHeadersFn addRequestHeaders = nullptr;
+    SendRequestFn sendRequest = nullptr;
+    ReceiveResponseFn receiveResponse = nullptr;
+    QueryHeadersFn queryHeaders = nullptr;
+    QueryDataAvailableFn queryDataAvailable = nullptr;
+    ReadDataFn readData = nullptr;
+    bool tried = false;
+    bool ok = false;
+
+    template <typename Fn>
+    static Fn proc(HMODULE m, const char* name) {
+        return reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, name)));
+    }
+
+    void load() {
+        if (tried) return;
+        tried = true;
+        module = LoadLibraryW(L"winhttp.dll");
+        if (!module) return;
+        open = proc<OpenFn>(module, "WinHttpOpen");
+        setTimeouts = proc<SetTimeoutsFn>(module, "WinHttpSetTimeouts");
+        setOption = proc<SetOptionFn>(module, "WinHttpSetOption");
+        closeHandle = proc<CloseHandleFn>(module, "WinHttpCloseHandle");
+        crackUrl = proc<CrackUrlFn>(module, "WinHttpCrackUrl");
+        connect = proc<ConnectFn>(module, "WinHttpConnect");
+        openRequest = proc<OpenRequestFn>(module, "WinHttpOpenRequest");
+        addRequestHeaders = proc<AddRequestHeadersFn>(module, "WinHttpAddRequestHeaders");
+        sendRequest = proc<SendRequestFn>(module, "WinHttpSendRequest");
+        receiveResponse = proc<ReceiveResponseFn>(module, "WinHttpReceiveResponse");
+        queryHeaders = proc<QueryHeadersFn>(module, "WinHttpQueryHeaders");
+        queryDataAvailable = proc<QueryDataAvailableFn>(module, "WinHttpQueryDataAvailable");
+        readData = proc<ReadDataFn>(module, "WinHttpReadData");
+        ok = open && setTimeouts && setOption && closeHandle && crackUrl && connect &&
+             openRequest && addRequestHeaders && sendRequest && receiveResponse &&
+             queryHeaders && queryDataAvailable && readData;
+    }
+};
+WinHttp g_winhttp;
+}  // namespace
+}  // namespace cae::http
+
 namespace cae::http {
 
 namespace {
@@ -43,7 +115,7 @@ std::string win32_error_text(DWORD code) {
 
 struct HandleCloser {
     void operator()(HINTERNET handle) const {
-        if (handle) WinHttpCloseHandle(handle);
+        if (handle && g_winhttp.closeHandle) g_winhttp.closeHandle(handle);
     }
 };
 
@@ -57,6 +129,12 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
         response.error = "empty URL";
         return response;
     }
+    g_winhttp.load();
+    if (!g_winhttp.ok) {
+        response.error = "winhttp.dll is not available in this process";
+        return response;
+    }
+    const WinHttp& w = g_winhttp;
 
     URL_COMPONENTS components{};
     components.dwStructSize = sizeof(components);
@@ -64,7 +142,7 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
     components.dwHostNameLength = static_cast<DWORD>(-1);
     components.dwUrlPathLength = static_cast<DWORD>(-1);
     components.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &components)) {
+    if (!w.crackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &components)) {
         response.error = "invalid URL (" + win32_error_text(GetLastError()) + ")";
         return response;
     }
@@ -83,13 +161,13 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
         return response;
     }
 
-    Internet session(WinHttpOpen(user_agent().c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    Internet session(w.open(user_agent().c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
-    WinHttpSetTimeouts(session.get(), 10000, 10000, 15000, 20000);
+    w.setTimeouts(session.get(), 10000, 10000, 15000, 20000);
 
     // GitHub refuses anything below TLS 1.2. WinHTTP keeps its own default
     // list, so pin the floor explicitly instead of trusting the OS build.
@@ -97,25 +175,25 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
 #ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
     protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
 #endif
-    WinHttpSetOption(session.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+    w.setOption(session.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
 
-    Internet connection(WinHttpConnect(session.get(), host.c_str(), components.nPort, 0));
+    Internet connection(w.connect(session.get(), host.c_str(), components.nPort, 0));
     if (!connection) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
 
-    Internet handle(WinHttpOpenRequest(connection.get(), method, path.c_str(), nullptr,
-                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                       secure ? WINHTTP_FLAG_SECURE : 0));
+    Internet handle(w.openRequest(connection.get(), method, path.c_str(), nullptr,
+                                  WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                  secure ? WINHTTP_FLAG_SECURE : 0));
     if (!handle) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
 
     for (const auto& header : headers) {
-        WinHttpAddRequestHeaders(handle.get(), header.c_str(), static_cast<DWORD>(header.size()),
-                                 WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+        w.addRequestHeaders(handle.get(), header.c_str(), static_cast<DWORD>(header.size()),
+                            WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
     }
 
     LPVOID body_data = WINHTTP_NO_REQUEST_DATA;
@@ -124,22 +202,22 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
         body_data = const_cast<char*>(payload->data());
         body_size = static_cast<DWORD>(payload->size());
     }
-    if (!WinHttpSendRequest(handle.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                            body_data, body_size, body_size, 0)) {
+    if (!w.sendRequest(handle.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                       body_data, body_size, body_size, nullptr)) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
-    if (!WinHttpReceiveResponse(handle.get(), nullptr)) {
+    if (!w.receiveResponse(handle.get(), nullptr)) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
 
     DWORD status = 0;
     DWORD status_size = sizeof(status);
-    if (!WinHttpQueryHeaders(handle.get(),
-                             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
-                             WINHTTP_NO_HEADER_INDEX)) {
+    if (!w.queryHeaders(handle.get(),
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                        WINHTTP_NO_HEADER_INDEX)) {
         response.error = win32_error_text(GetLastError());
         return response;
     }
@@ -148,7 +226,7 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
     std::string body;
     for (;;) {
         DWORD available = 0;
-        if (!WinHttpQueryDataAvailable(handle.get(), &available)) {
+        if (!w.queryDataAvailable(handle.get(), &available)) {
             response.error = win32_error_text(GetLastError());
             return response;
         }
@@ -162,7 +240,7 @@ Response request(const std::wstring& url, const std::vector<std::wstring>& heade
         const size_t offset = body.size();
         body.resize(offset + chunk);
         DWORD read = 0;
-        if (!WinHttpReadData(handle.get(), body.data() + offset, chunk, &read)) {
+        if (!w.readData(handle.get(), body.data() + offset, chunk, &read)) {
             response.error = win32_error_text(GetLastError());
             return response;
         }

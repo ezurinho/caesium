@@ -44,6 +44,11 @@
 - Renders: 348 captures at six sizes, new `-updategate` capture showing the chip and the panel reason; `test-ui` 136/136, `test-common` 50/50, ctest 5/5.
 - Version bumped to 0.80.0 everywhere.
 
+## 0.94.0 - 2026-12-21
+
+- **WinHTTP loads at runtime.** `core.dll` no longer statically imports `winhttp.dll` — all 13 functions resolve at first use (`src/common/http.cpp`); either the game already loaded it (Roblox has) and GetProcAddress hands out the real copy, or HTTP reports `winhttp.dll is not available in this process` and every script HttpGet fails cleanly while the game lives. The injector no longer has to resolve or stub a network import at all; `winhttp` also left the common link line.
+- Version bumped to 0.94.0 everywhere; test-ui 161/161, test-common 51/51, test-inject 27/27, test-core-e2e 1/1, build clean at /W4 /permissive-.
+
 ## 0.93.0 - 2026-12-21
 
 - **Inject fix: never manual-map the network stack into a game.** The crash in the field report was the resolver failing to see `winhttp.dll` in the target (the PSAPI module-list merge only ran when the Toolhelp + PEB snapshot returned fewer than 8 entries — under Hyperion both come back partial), falling through to mapping `firewallapi.dll` from System32 into the game, whose DllMain took Roblox down with exit 0xc0000005. The PSAPI list now merges unconditionally, so a module the game itself loaded (winhttp is) resolves against the real copy and nothing is mapped. A network-stack module that is genuinely absent (`winhttp`, `wininet`, `firewallapi`, `webio`, `urlmon`, `fwpuclnt`, ...) is never mapped — its import gets the fail-closed stub, the feature that needed it fails at runtime (an HttpGet returns empty with an error) and the game lives.

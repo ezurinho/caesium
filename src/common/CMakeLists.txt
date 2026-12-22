@@ -37,4 +37,4 @@ add_library(caesium-common STATIC
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")
-target_link_libraries(caesium-common PUBLIC bcrypt winhttp advapi32)
+target_link_libraries(caesium-common PUBLIC bcrypt advapi32)  # 1.94: winhttp loads dynamically (src/common/http.cpp)
