@@ -1,3 +1,10 @@
+0.95.0 - Hyperion thread hijack fixed end to end on top of 0.93.0/0.94.0: the hijack stub wrote its done flag with a RIP-relative displacement that ignored the trailing imm32, so every hijacked call timed out (the 0xC000071C / 'no game thread was parked' path); done now lands in its slot; hijack polls 5 s every 40 ms, accepts main-image and engine/Hyperion threads, protected targets go straight to hijack, mapped images register .pdata with RtlAddFunctionTable (SEH), stub keeps 16-byte stack alignment plus 0x20 shadow space, hijack budget 64 per inject; new hijack-only and SEH tests, test-inject 31/31, ctest 5/5; research sources in docs/research/round-0.95.0.md; no live Roblox client was driven by this build.
+
+0.94.0 - WinHTTP loads at runtime: core.dll no longer statically imports winhttp.dll; all 13 functions resolve at first use in whichever process runs the core, so the injector never resolves or stubs a network import; test-ui 161/161, test-common 51/51, test-inject 27/27.
+
+0.93.0 - Inject fix: the PSAPI module-list merge runs unconditionally and a network-stack module not loaded in the target (winhttp/wininet/firewallapi/webio/urlmon/fwpuclnt/rasapi32/...) is never manual-mapped; its import gets the fail-closed stub so HttpGet fails at runtime while the game lives.
+
+
 0.87.0 - Rail search feedback: clear button inside the field, Esc clears, Enter opens the first visible script, and no-match names the query (script_first_match / script_filter_empty in ui/script_menu.hpp); test-portable 30/30, test-ui 137/137; 366 renders at 0.87.0.
 0.86.0 - Script rail filter ranks like the hub and shows shown/total in the WORKSPACE header (script_filter_match/count/label/empty in ui/script_menu.hpp).
 0.85.0 - Script rail copy path: right-click a script and copy its full path to the clipboard (script_copy_path/script_copy_toast in src/ui/script_menu.hpp, test-portable 28/28); version 0.85.0 everywhere.

@@ -125,7 +125,7 @@ constexpr DWORD kHyperionThreadKill = 0xC000071C; // STATUS_INVALID_THREAD
 // callbacks, DllMain, the odd missing-module thunk); the budget below keeps
 // a pathological fan-out from hammering the target. When it runs out the
 // inject fails with the reason instead of crashing the game.
-std::atomic<int> g_hijack_budget{8};
+std::atomic<int> g_hijack_budget{64};
 
 // The emitter records the RIP-relative displacement fields and the trailing
 // data slots as it goes: hand-computed offsets are how injectors brick games.
@@ -201,13 +201,15 @@ HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
     for (int i = 0; i < 8; ++i) code.push_back(0);    // saved rsp
 
     // Patch the RIP-relative displacements.
-    auto rel32 = [&](size_t at, size_t data_off) {
-        const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(data_off) - static_cast<int64_t>(at + 4));
+    // `extra` counts bytes after the rel32 field before the next instruction
+    // (4 for `mov dword [rip+rel], imm32`; 0 for instructions without an immediate).
+    auto rel32 = [&](size_t at, size_t data_off, size_t extra = 0) {
+        const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(data_off) - static_cast<int64_t>(at + 4 + extra));
         for (int i = 0; i < 4; ++i)
             code[at + i] = static_cast<uint8_t>((rel >> (8 * i)) & 0xff);
     };
     rel32(off_result_rel, s.data_result);
-    rel32(off_done_rel, s.data_done);
+    rel32(off_done_rel, s.data_done, 4);  // C7 05 rel32 imm32: RIP is past the immediate
     rel32(off_orig_rel, s.data_orig);
     rel32(off_rsp_save_rel, s.data_rsp);
     rel32(off_rsp_load_rel, s.data_rsp);
@@ -472,19 +474,6 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
         got != sizeof(value)) {
         error = step_error("hijack: ReadProcessMemory(result)");
         return false;
-    }
-    {
-        char trace[8] = {};
-        const DWORD n = GetEnvironmentVariableA("CAESIUM_MAP_TRACE", trace, sizeof(trace));
-        if (n > 0 && trace[0] == '1') {
-            DWORD alive = 0;
-            GetExitCodeProcess(process, &alive);
-            std::fprintf(stderr, "[hijack] done fn=0x%llx ret=0x%llx target=0x%lx
-",
-                         static_cast<unsigned long long>(fn),
-                         static_cast<unsigned long long>(value),
-                         static_cast<unsigned long>(alive));
-        }
     }
     if (result) *result = value;
     return true;
@@ -1788,6 +1777,7 @@ bool manual_map_forced() {
 bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& error,
                    uint64_t* mapped_base_out) {
     error.clear();
+    g_hijack_budget.store(64);  // one budget per inject, not per process
     if (mapped_base_out) *mapped_base_out = 0;
     if (pid == 0 || pid == GetCurrentProcessId()) {
         error = "refusing to inject into pid 0 or the workspace itself";
