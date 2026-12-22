@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.101.0](https://img.shields.io/badge/Download-Caesium%200.101.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.101.0-setup.exe)
+[![Download Caesium 0.102.0](https://img.shields.io/badge/Download-Caesium%200.102.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.102.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,12 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.101.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.102.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
-`%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes
-(downloads, verifies SHA-256, installs and restarts).
+`%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
+It downloads the new files, checks every SHA-256, backs up the old files,
+installs, restarts, and puts the old files back if the copy or the new start
+fails.
 
-Prefer the zip? Grab `caesium-0.101.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.102.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -44,8 +46,10 @@ same release.
   targets. A network-stack module that is not already in the target is never
   manual-mapped; WinHTTP resolves at first use. See
   [docs/limitations.md](docs/limitations.md) for what is and is not proven.
-- Updates only appear when a newer release exists, with a short changelog and
-  SHA-256 verification before install.
+- Updates only appear when a newer release exists, with a short changelog.
+  The updater checks `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`
+  and `caesium-signatures.json` against `SHA256SUMS.txt` before install and
+  rolls back when the new build does not start.
 
 ## Build
 

@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.101.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.102.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Player execution is not implemented
 
@@ -45,7 +45,7 @@ Caesium tries `LoadLibraryW` on normal targets and skips that remote thread on `
 
 ## Updates
 
-The updater trusts GitHub over TLS and the published `SHA256SUMS.txt`. The exe is unsigned, so SmartScreen may warn on first run. The installer waits two seconds and then polls the current PID; if the app is killed by something else in that window, the copy still runs and the relaunch still happens.
+The updater trusts GitHub over TLS and the published `SHA256SUMS.txt`. It downloads `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe` and `caesium-signatures.json` when the release lists them, checks every SHA-256 (and the GitHub asset digest when the API sends one) before staging, and re-hashes every staged file before install. The installer waits for the app to exit, backs up the old files, copies the new ones, checks every installed file with `certutil`, and starts the new build. If a copy or check fails, or the new build does not write its start marker within 20 seconds, the old files come back and the old build starts. The exe and DLL are unsigned, so SmartScreen may warn on first run. The installer script is written to the temp folder with the app pid in its name; a local user with write access to that folder could still race it.
 
 ## Platforms
 

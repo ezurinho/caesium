@@ -18,11 +18,11 @@ git push origin vx.y.z
 gh release create vx.y.z --title "CAESIUM x.y.z" --notes-file docs/RELEASE_NOTES.md
 ```
 
-4. Let `.github/workflows/release.yml` build and upload `caesium.exe`, `caesium-core.dll`, `caesium-<version>-setup.exe` (built by `scripts/make-installer.ps1`), `SHA256SUMS.txt` and the license to the existing release. The workflow fails when the release is missing rather than creating one.
+4. Let `.github/workflows/release.yml` build and upload `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`, `caesium-signatures.json`, `caesium-<version>-setup.exe` (built by `scripts/make-installer.ps1`), `caesium-<version>.zip` and `SHA256SUMS.txt` to the existing release. The workflow fails when the release is missing rather than creating one.
 5. Verify:
 
 ```bat
 gh release view vx.y.z --json assets --jq '.assets[].name'
 ```
 
-The app checks `https://api.github.com/repos/ezurinho/caesium/releases/latest`; a release without `caesium.exe` and `SHA256SUMS.txt` shows a clear error in the Updates window instead of a download button.
+The app checks `https://api.github.com/repos/ezurinho/caesium/releases/latest`; a release without `caesium.exe`, `caesium-core.dll` and `SHA256SUMS.txt` shows a clear error in the Updates window instead of a download button. Run `python3 scripts/verify-update.py --self-test` for the offline check of the update contract.

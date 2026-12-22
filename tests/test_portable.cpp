@@ -26,6 +26,7 @@
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
 #include "common/update_feed.hpp"
+#include "common/update_apply.hpp"
 #include "ui/script_menu.hpp"
 #include "common/update_schedule.hpp"
 
@@ -312,6 +313,14 @@ TEST(update_schedule_periodic_and_focus_checks) {
     CHECK(focus_due(false, true, 5000, 0));
     CHECK(kAutoCheckSeconds == 10 * 60);
     CHECK(kFocusGapSeconds == 60);
+    // A staged update survives a later check for the same release, but not a
+    // check that sees a different release or a build that is already current.
+    CHECK(keep_staged_ready(true, true, "0.102.0", "0.102.0", true));
+    CHECK(!keep_staged_ready(true, true, "0.102.0", "0.103.0", true));
+    CHECK(!keep_staged_ready(true, true, "0.102.0", "0.102.0", false));
+    CHECK(!keep_staged_ready(true, false, "0.102.0", "0.102.0", true));
+    CHECK(!keep_staged_ready(false, true, "0.102.0", "0.102.0", true));
+    CHECK(!keep_staged_ready(true, true, "", "0.102.0", true));
 }
 
 TEST(search_finds_every_match_across_tabs) {
@@ -951,12 +960,168 @@ TEST(update_feed_falls_back_to_the_releases_page) {
     CHECK(release.version == "0.33.0");
     CHECK(release.release_url == "https://github.com/ezurinho/caesium/releases/tag/v0.33.0");
     CHECK(release.exe_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/caesium.exe");
+    CHECK(release.core_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/caesium-core.dll");
+    CHECK(release.sandbox_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/caesium-sandbox.exe");
+    CHECK(release.signatures_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/caesium-signatures.json");
     CHECK(release.sums_url == "https://github.com/ezurinho/caesium/releases/download/v0.33.0/SHA256SUMS.txt");
     CHECK(release.notes.find("0.33.0 & notes") != std::string::npos);
     const auto current = update_feed::parse_latest_page(page, "0.33.0");
     CHECK(current.ok && !current.newer);
     const auto none = update_feed::parse_latest_page("<html>not a release page</html>", "0.32.0");
     CHECK(!none.ok && !none.error.empty());
+}
+
+TEST(update_feed_parses_every_update_asset) {
+    const std::string fixture = R"({
+        "tag_name": "v0.102.0",
+        "html_url": "https://github.com/ezurinho/caesium/releases/tag/v0.102.0",
+        "body": "notes",
+        "assets": [
+            {"name": "caesium.exe", "browser_download_url": "https://example.test/caesium.exe", "digest": "sha256:aaaa"},
+            {"name": "caesium-core.dll", "browser_download_url": "https://example.test/caesium-core.dll", "digest": "sha256:bbbb"},
+            {"name": "caesium-sandbox.exe", "browser_download_url": "https://example.test/caesium-sandbox.exe"},
+            {"name": "caesium-signatures.json", "browser_download_url": "https://example.test/caesium-signatures.json"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.test/SHA256SUMS.txt"}
+        ]
+    })";
+    const auto release = update_feed::parse_release(fixture, "0.101.0");
+    CHECK(release.ok && release.newer);
+    CHECK(release.exe_url == "https://example.test/caesium.exe");
+    CHECK(release.core_url == "https://example.test/caesium-core.dll");
+    CHECK(release.sandbox_url == "https://example.test/caesium-sandbox.exe");
+    CHECK(release.signatures_url == "https://example.test/caesium-signatures.json");
+    CHECK(release.sums_url == "https://example.test/SHA256SUMS.txt");
+    CHECK(release.exe_digest == "sha256:aaaa");
+    CHECK(release.core_digest == "sha256:bbbb");
+    CHECK(release.sandbox_digest.empty());
+    CHECK(release.signatures_digest.empty());
+}
+
+TEST(update_feed_plan_update_fails_closed) {
+    const std::string exe_sha(64, 'a');
+    const std::string core_sha(64, 'b');
+    const std::string sandbox_sha(64, 'c');
+    const std::string signatures_sha(64, 'd');
+    const std::string sums = exe_sha + "  caesium.exe\n" + core_sha + "  caesium-core.dll\n" +
+                             sandbox_sha + "  caesium-sandbox.exe\n" +
+                             signatures_sha + "  caesium-signatures.json\n" +
+                             std::string(64, 'e') + "  caesium-0.102.0-setup.exe\n";
+    update_feed::Release release;
+    release.ok = true;
+    release.version = "0.102.0";
+    release.exe_url = "https://example.test/caesium.exe";
+    release.core_url = "https://example.test/caesium-core.dll";
+    release.sandbox_url = "https://example.test/caesium-sandbox.exe";
+    release.signatures_url = "https://example.test/caesium-signatures.json";
+    release.exe_digest = "sha256:" + exe_sha;
+    release.core_digest = "SHA256:" + core_sha;
+
+    const auto full = update_feed::plan_update(release, sums);
+    CHECK(full.ok);
+    CHECK(full.files.size() == 4);
+    CHECK(full.files[0].name == "caesium.exe" && full.files[0].sha256 == exe_sha);
+    CHECK(full.files[0].url == "https://example.test/caesium.exe");
+    CHECK(full.files[1].name == "caesium-core.dll" && full.files[1].sha256 == core_sha);
+    CHECK(full.files[2].name == "caesium-sandbox.exe" && full.files[2].sha256 == sandbox_sha);
+    CHECK(full.files[3].name == "caesium-signatures.json" && full.files[3].sha256 == signatures_sha);
+
+    // Older releases ship only the exe and the core DLL: the optional files
+    // are skipped when neither the assets nor the checksum lines exist.
+    update_feed::Release minimal = release;
+    minimal.sandbox_url.clear();
+    minimal.signatures_url.clear();
+    const std::string minimal_sums = exe_sha + "  caesium.exe\n" + core_sha + "  caesium-core.dll\n";
+    const auto two = update_feed::plan_update(minimal, minimal_sums);
+    CHECK(two.ok && two.files.size() == 2);
+
+    // Fail closed: missing required asset, missing checksum line, an optional
+    // asset without a checksum, a checksum line without an asset, and a
+    // GitHub digest that disagrees with SHA256SUMS.txt.
+    update_feed::Release no_core = release;
+    no_core.core_url.clear();
+    CHECK(!update_feed::plan_update(no_core, sums).ok);
+    const auto no_core_line = update_feed::plan_update(release, exe_sha + "  caesium.exe\n");
+    CHECK(!no_core_line.ok && no_core_line.error.find("caesium-core.dll") != std::string::npos);
+    CHECK(!update_feed::plan_update(release, minimal_sums).ok);
+    update_feed::Release no_sandbox = release;
+    no_sandbox.sandbox_url.clear();
+    CHECK(!update_feed::plan_update(no_sandbox, sums).ok);
+    update_feed::Release bad_digest = release;
+    bad_digest.exe_digest = "sha256:" + std::string(64, 'f');
+    const auto mismatch = update_feed::plan_update(bad_digest, sums);
+    CHECK(!mismatch.ok && mismatch.error.find("digest") != std::string::npos);
+    update_feed::Release not_ok;
+    CHECK(!update_feed::plan_update(not_ok, sums).ok);
+}
+
+TEST(update_apply_installer_script_checks_and_rolls_back) {
+    using namespace cae::update_apply;
+    InstallSpec spec;
+    spec.pid = "4321";
+    spec.staged_dir = "C:\\Temp\\caesium-update-0.102.0";
+    spec.install_dir = "C:\\Users\\Test User\\AppData\\Local\\Caesium";
+    spec.backup_dir = "C:\\Users\\Test User\\AppData\\Local\\Caesium\\update-backup";
+    spec.ok_path = "C:\\Users\\Test User\\AppData\\Roaming\\Caesium\\update-ok.txt";
+    spec.files = {
+        {"caesium.exe", "", std::string(64, 'a')},
+        {"caesium-core.dll", "", std::string(64, 'b')},
+        {"caesium-sandbox.exe", "", std::string(64, 'c')},
+        {"caesium-signatures.json", "", std::string(64, 'd')},
+    };
+    const std::string script = installer_script(spec);
+    CHECK(!script.empty());
+    CHECK(script.find("set \"PID=4321\"") != std::string::npos);
+    CHECK(script.find("tasklist.exe\" /FI \"PID eq %PID%\" /NH 2>nul | \"%SYS%\\find.exe\" /I \" %PID% \" >nul") !=
+          std::string::npos);
+    CHECK(script.find("call :backup caesium.exe") != std::string::npos);
+    CHECK(script.find("copy /Y \"%DEST%\\%~1\" \"%BAK%\\%~1\"") != std::string::npos);
+    CHECK(script.find("copy /Y \"%STAGE%\\caesium-core.dll\" \"%DEST%\\caesium-core.dll\"") !=
+          std::string::npos);
+    CHECK(script.find("call :check caesium.exe " + std::string(64, 'a')) != std::string::npos);
+    CHECK(script.find("call :check caesium-signatures.json " + std::string(64, 'd')) !=
+          std::string::npos);
+    CHECK(script.find("certutil.exe\" -hashfile \"%DEST%\\%~1\" SHA256 2>nul | \"%SYS%\\find.exe\" /I \"%~2\" >nul") !=
+          std::string::npos);
+    CHECK(script.find(":rollback") != std::string::npos);
+    CHECK(script.find("call :restore caesium-core.dll") != std::string::npos);
+    CHECK(script.find("if exist \"%OKFILE%\" goto success") != std::string::npos);
+    CHECK(script.find("if %WAIT% GEQ 20 goto rollback") != std::string::npos);
+    CHECK(script.find("start \"\" \"%DEST%\\caesium.exe\"") != std::string::npos);
+    CHECK(script.find("del \"%~f0\"") != std::string::npos);
+    CHECK(script.find("set \"DEST=C:\\Users\\Test User\\AppData\\Local\\Caesium\"") !=
+          std::string::npos);
+
+    // Invalid specs fail closed: no script at all.
+    InstallSpec bad = spec;
+    bad.files[0].sha256 = "abc";
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.files.clear();
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.files[0].name = "..\\caesium.exe";
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.files = {{"caesium-core.dll", "", std::string(64, 'b')}};
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.pid = "12a";
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.install_dir = "C:\\bad\"path";
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.files.push_back({"caesium.exe", "", std::string(64, 'e')});
+    CHECK(installer_script(bad).empty());
+    bad = spec;
+    bad.start_wait_seconds = 0;
+    CHECK(installer_script(bad).empty());
+
+    // A percent sign in a path is doubled so cmd does not expand it.
+    InstallSpec percent = spec;
+    percent.install_dir = "C:\\100%\\Caesium";
+    const std::string escaped = installer_script(percent);
+    CHECK(escaped.find("set \"DEST=C:\\100%%\\Caesium\"") != std::string::npos);
 }
 
 TEST(script_hub_filter_and_saved_list_exchange) {

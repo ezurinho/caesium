@@ -644,6 +644,7 @@ private:
     void execute();
     void open_release_page();
     void apply_update();
+    void finish_update_marker();
     void push(std::string level, std::string text);
     void set_result(std::string text, double ms);
     void queue_error_marker(std::string message);

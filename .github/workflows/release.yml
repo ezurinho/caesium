@@ -65,6 +65,8 @@ jobs:
           $files = @(
             "package/caesium-$version/caesium.exe",
             "package/caesium-$version/caesium-core.dll",
+            "package/caesium-$version/caesium-sandbox.exe",
+            "package/caesium-$version/caesium-signatures.json",
             "dist/caesium-$version-setup.exe",
             "package/caesium-$version.zip"
           )
@@ -91,6 +93,8 @@ jobs:
           gh release upload $tag `
             "package/caesium-$env:CAESIUM_VERSION/caesium.exe" `
             "package/caesium-$env:CAESIUM_VERSION/caesium-core.dll" `
+            "package/caesium-$env:CAESIUM_VERSION/caesium-sandbox.exe" `
+            "package/caesium-$env:CAESIUM_VERSION/caesium-signatures.json" `
             "dist/caesium-$env:CAESIUM_VERSION-setup.exe" `
             "package/caesium-$env:CAESIUM_VERSION.zip" `
             "package/SHA256SUMS.txt" `
