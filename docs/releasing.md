@@ -1,6 +1,7 @@
 # Releasing
 
-1. Update `project(caesium VERSION x.y.z)` in `CMakeLists.txt` and the README release line.
+1. Update `project(caesium VERSION x.y.z)` in `CMakeLists.txt`, the README download
+   badge and install lines, and the top of `docs/RELEASE_NOTES.md`.
 2. Build and test:
 
 ```bat
