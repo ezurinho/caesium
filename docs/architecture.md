@@ -3,7 +3,7 @@
 ```
 caesium.exe
   ├─ workspace UI (Dear ImGui + D3D11, syntax editor, themes, tabs)
-  ├─ injector (OpenProcess, VirtualAllocEx, CreateRemoteThread LoadLibraryW)
+  ├─ injector (LoadLibraryW, manual map + thread hijack fallback)
   └─ pipe client ───────────────┐
                                 │  \\.\pipe\caesium-workspace-<pid>
 caesium-core.dll                │
@@ -44,6 +44,8 @@ The bootstrap installs the executor globals in Luau itself: services, a `Player`
 ## Injection
 
 The injector validates the DLL path, refuses pid 0 and its own pid, refuses a second load, and opens the target with `CREATE_THREAD | VM_OPERATION | VM_WRITE | VM_READ | QUERY_INFORMATION`. It writes the absolute path, calls `LoadLibraryW`, waits 15 s and checks the thread exit code. Every handle is released by RAII; the remote allocation is freed on every path.
+
+When the target is protected and the loader path is refused (Hyperion ends remote threads with `0xC000071C`), the injector falls back to manual mapping and a hijacked game thread: the image is mapped, its imports and CRT dependencies are resolved through hijacked calls, `.pdata` is registered with `RtlAddFunctionTable`, and the watcher threads stay paused for the whole hijack window. `docs/limitations.md` states what that path does not promise and `docs/research/round-0.95.0.md` lists the sources.
 
 ## Updates
 
