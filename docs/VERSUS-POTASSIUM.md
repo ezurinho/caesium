@@ -1,5 +1,8 @@
 # Caesium vs Potassium
 
+Snapshot at Caesium 0.26.0 (checked 2026-12-17). The current feature list
+lives in `docs/FEATURES.md` and `CHANGELOG.md`.
+
 A factual comparison of Caesium 0.26.0 with Potassium, the executor most often
 named as the reference for "complete sUNC". Figures for Potassium come from
 public listings checked on 2026-12-17; they are not measured here. Where a
