@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.105.0](https://img.shields.io/badge/Download-Caesium%200.105.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.105.0-setup.exe)
+[![Download Caesium 0.106.0](https://img.shields.io/badge/Download-Caesium%200.106.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.106.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.105.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.106.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.105.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.106.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -36,12 +36,14 @@ same release.
   calls to `task.*`, a clickable breadcrumb bar with the block headers above
   the cursor, and Color3 swatches: a `colors in file...` list with hex, line
   and copy, plus a status-bar swatch chip for the cursor line.
-- One shared look across the workspace: rounded cards, a top bar that fits
-  every width, dialogs with a title, subtitle and footer hint, a dim layer
-  behind open dialogs, and a welcome panel on a fresh scratch tab.
+- One shared look across the workspace: rounded cards with top highlights,
+  a top bar that fits every width with a status dot on the target picker,
+  dialogs with a title, subtitle, accent top line and footer hint, a dim
+  layer behind open dialogs, tinted warning and error rows in the console,
+  accent focus rings on inputs, and a welcome card on a fresh scratch tab.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
-  support, and layouts checked from 390 px to 1920 px (384 renders).
+  support, and layouts checked from 390 px to 1920 px (390 renders).
 - Live console, run queue, a headless `caesium-sandbox.exe` runner, and a
   Luau sandbox with a task scheduler (`task.wait`, `spawn`, `defer`, `delay`,
   `cancel`), Roblox datatypes (`Vector3`, `CFrame`, `Color3`, `UDim2`, `Enum`,
@@ -88,6 +90,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the pipe token, pipe rights and the UI module split.
 - [docs/research/round-0.105.0.md](docs/research/round-0.105.0.md) - sources and
   changes for the quick fix, breadcrumbs and color swatches.
+- [docs/research/round-0.106.0.md](docs/research/round-0.106.0.md) - sources and
+  changes for the UI polish round.
 
 ## License
 

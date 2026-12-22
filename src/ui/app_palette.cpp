@@ -676,6 +676,12 @@ void App::draw_command_palette() {
         const ImVec2 org = ImGui::GetWindowPos();
         const float ww = ImGui::GetWindowWidth();
         ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilledMultiColor(ImVec2(org.x + 14.0f, org.y + 1.0f),
+                                      ImVec2(org.x + ww - 14.0f, org.y + 3.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.55f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.55f));
         // Search row: a small magnifier and a borderless field on the surface.
         draw->AddCircle(ImVec2(org.x + 23.0f, org.y + 26.0f), 5.0f, theme.color(ThemeField::TextFaint), 16, 1.6f);
         draw->AddLine(ImVec2(org.x + 26.8f, org.y + 29.8f), ImVec2(org.x + 31.0f, org.y + 34.0f),
@@ -725,6 +731,11 @@ void App::draw_command_palette() {
             if (selected) {
                 draw->AddRectFilled(pos, ImVec2(pos.x + ww - 16.0f, pos.y + row_h),
                                     with_alpha(theme.color(ThemeField::Accent), 0.14f), 8.0f);
+                draw->AddRect(pos, ImVec2(pos.x + ww - 16.0f, pos.y + row_h),
+                              with_alpha(theme.color(ThemeField::Accent), 0.35f), 8.0f, 0, 1.0f);
+                draw->AddRectFilled(ImVec2(pos.x - 1.0f, pos.y + 4.0f),
+                                    ImVec2(pos.x + 6.0f, pos.y + row_h - 4.0f),
+                                    with_alpha(theme.color(ThemeField::Accent), 0.18f), 3.5f);
                 draw->AddRectFilled(ImVec2(pos.x, pos.y + 7.0f), ImVec2(pos.x + 3.0f, pos.y + row_h - 7.0f),
                                     theme.color(ThemeField::Accent), 1.5f);
             } else if (hovered) {
@@ -803,6 +814,12 @@ void App::draw_palette() {
         const ImVec2 org = ImGui::GetWindowPos();
         const float ww = ImGui::GetWindowWidth();
         ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilledMultiColor(ImVec2(org.x + 14.0f, org.y + 1.0f),
+                                      ImVec2(org.x + ww - 14.0f, org.y + 3.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.55f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.55f));
         draw->AddCircle(ImVec2(org.x + 23.0f, org.y + 26.0f), 5.0f, theme.color(ThemeField::TextFaint), 16, 1.6f);
         draw->AddLine(ImVec2(org.x + 26.8f, org.y + 29.8f), ImVec2(org.x + 31.0f, org.y + 34.0f),
                       theme.color(ThemeField::TextFaint), 1.8f);
@@ -844,6 +861,11 @@ void App::draw_palette() {
             if (selected) {
                 draw->AddRectFilled(pos, ImVec2(pos.x + ww - 16.0f, pos.y + row_h),
                                     with_alpha(theme.color(ThemeField::Accent), 0.14f), 8.0f);
+                draw->AddRect(pos, ImVec2(pos.x + ww - 16.0f, pos.y + row_h),
+                              with_alpha(theme.color(ThemeField::Accent), 0.35f), 8.0f, 0, 1.0f);
+                draw->AddRectFilled(ImVec2(pos.x - 1.0f, pos.y + 4.0f),
+                                    ImVec2(pos.x + 6.0f, pos.y + row_h - 4.0f),
+                                    with_alpha(theme.color(ThemeField::Accent), 0.18f), 3.5f);
                 draw->AddRectFilled(ImVec2(pos.x, pos.y + 7.0f), ImVec2(pos.x + 3.0f, pos.y + row_h - 7.0f),
                                     theme.color(ThemeField::Accent), 1.5f);
             } else if (hovered) {

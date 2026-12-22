@@ -1753,8 +1753,9 @@ void App::draw_theme_panel() {
         }
         ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(avail, 2.0f));
-        if (ui_toggle_row(theme, "##panel-rgb", "rgb cycle", "move the accent through the whole window",
-                          &rgb_cycle_, reduce_motion_)) {
+        if (!simple_mode_ && ui_toggle_row(theme, "##panel-rgb", "rgb cycle",
+                                           "move the accent through the whole window", &rgb_cycle_,
+                                           reduce_motion_)) {
             apply_current_theme();
             touch_state();
             toast(rgb_cycle_ ? "rgb cycling on" : "rgb cycling off");
@@ -1832,8 +1833,12 @@ void App::draw_settings_modal() {
     }
     const float avail = ImGui::GetContentRegionAvail().x;
     const float content_h = ImGui::GetContentRegionAvail().y;
+    // Simple mode shows the basic options only; advanced mode shows every
+    // panel, fine setting and debug tool.
+    const bool advanced = !simple_mode_;
     ImGui::SetNextItemWidth(avail);
     ImGui::InputTextWithHint("##settings-search", "search settings", settings_search_, sizeof(settings_search_));
+    draw_focus_ring(theme, ImGui::IsItemActive());
     const std::string settings_query = fx::palette_lower(settings_search_);
     const auto shown = [settings_query](std::initializer_list<const char*> keys) {
         return fx::settings_row_visible(settings_query, keys);
@@ -1850,7 +1855,8 @@ void App::draw_settings_modal() {
     const float label_x = std::min(220.0f, row_w * 0.45f);
 
     // ---- appearance -------------------------------------------------------
-    if (shown({"appearance", "theme", "motion", "simple", "opacity", "accent"})) {
+    if (shown({"appearance", "theme", "motion", "simple", "accent"}) ||
+        (advanced && shown({"opacity"}))) {
         ui_section(theme, "Appearance");
     }
     const auto& list = themes();
@@ -1944,11 +1950,12 @@ void App::draw_settings_modal() {
     }
     if (shown({"simple mode", "sidebar", "advanced", "layout"})) {
         if (ui_toggle_row(theme, "##set-simple", "simple mode",
-                          "hide the sidebar; advanced shows every panel", &simple_mode_, reduce_motion_)) {
+                          "clean layout; advanced shows every panel and option", &simple_mode_,
+                          reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"focus mode", "focus", "distraction", "chrome"})) {
+    if (advanced && shown({"focus mode", "focus", "distraction", "chrome"})) {
         if (ui_toggle_row(theme, "##set-focus", "focus mode",
                           "Ctrl+Alt+F: hide the tools while you type", &focus_mode_, reduce_motion_)) {
             saved();
@@ -1962,7 +1969,7 @@ void App::draw_settings_modal() {
             log_action("app", word_wrap_ ? "word wrap on" : "word wrap off");
         }
     }
-    if (shown({"window opacity", "opacity", "transparent", "fade", "window"})) {
+    if (advanced && shown({"window opacity", "opacity", "transparent", "fade", "window"})) {
         int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
         ImGui::TextUnformatted("window opacity");
@@ -1975,7 +1982,7 @@ void App::draw_settings_modal() {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fade the whole window; 100%% is the normal opaque window");
     }
-    if (shown({"overlay opacity", "opacity", "alpha", "menu", "overlay"})) {
+    if (advanced && shown({"overlay opacity", "opacity", "alpha", "menu", "overlay"})) {
         int overlay_pct = fx::overlay_opacity_percent(overlay_opacity_);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
         ImGui::TextUnformatted("overlay opacity");
@@ -2138,8 +2145,8 @@ void App::draw_settings_modal() {
     ImGui::Dummy(ImVec2(row_w, 6.0f));
 
     // ---- tools ------------------------------------------------------------
-    if (shown({"tools", "hub", "environment", "presets", "history", "stats", "updates", "shortcuts",
-               "export", "import"})) {
+    if (shown({"tools", "hub", "updates", "shortcuts"}) ||
+        (advanced && shown({"environment", "presets", "history", "stats", "export", "import"}))) {
         ui_section(theme, "Tools");
         float row_x = 0.0f;
         auto place = [&](float w) {
@@ -2155,12 +2162,12 @@ void App::draw_settings_modal() {
             return ui_button(theme, id, label, w, 30.0f, style, false, reduce_motion_);
         };
         if (shown({"script hub", "hub", "scripts"}) && tool("##tool-hub", "Script Hub", 96.0f)) open_hub();
-        if (shown({"environment", "globals", "tools"}) && tool("##tool-env", "Environment", 104.0f)) env_open_ = true;
-        if (shown({"diagnostics", "core", "engine", "uptime", "pipe"}) && tool("##tool-diag", "Diagnostics", 100.0f)) diag_open_ = true;
-        if (shown({"activity", "log", "events"}) && tool("##tool-log", "Activity", 84.0f)) log_open_ = true;
-        if (shown({"presets", "snapshot"}) && tool("##tool-presets", "Presets", 80.0f)) open_presets();
-        if (shown({"history", "edits"}) && tool("##tool-history", "History", 80.0f)) open_history();
-        if (shown({"stats", "statistics"}) && tool("##tool-stats", "Stats", 70.0f)) open_stats();
+        if (advanced && shown({"environment", "globals", "tools"}) && tool("##tool-env", "Environment", 104.0f)) env_open_ = true;
+        if (advanced && shown({"diagnostics", "core", "engine", "uptime", "pipe"}) && tool("##tool-diag", "Diagnostics", 100.0f)) diag_open_ = true;
+        if (advanced && shown({"activity", "log", "events"}) && tool("##tool-log", "Activity", 84.0f)) log_open_ = true;
+        if (advanced && shown({"presets", "snapshot"}) && tool("##tool-presets", "Presets", 80.0f)) open_presets();
+        if (advanced && shown({"history", "edits"}) && tool("##tool-history", "History", 80.0f)) open_history();
+        if (advanced && shown({"stats", "statistics"}) && tool("##tool-stats", "Stats", 70.0f)) open_stats();
         if (shown({"updates", "version"}) && tool("##tool-updates", "Updates", 84.0f)) {
             updates_open_ = true;
             ImGui::CloseCurrentPopup();
@@ -2169,16 +2176,16 @@ void App::draw_settings_modal() {
             shortcuts_open_ = true;
             ImGui::CloseCurrentPopup();
         }
-        if (shown({"export settings", "export"}) && tool("##tool-export", "export settings", 124.0f)) export_settings();
-        if (shown({"import settings", "import"}) && tool("##tool-import", "import settings", 124.0f)) import_settings();
-        if (shown({"copy settings", "clipboard", "export"}) && tool("##tool-copy", "copy settings", 116.0f)) copy_settings_clipboard();
-        if (shown({"paste settings", "clipboard", "import"}) && tool("##tool-paste", "paste settings", 116.0f)) paste_settings_clipboard();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Validate and apply the JSON a copy put on the clipboard");
+        if (advanced && shown({"export settings", "export"}) && tool("##tool-export", "export settings", 124.0f)) export_settings();
+        if (advanced && shown({"import settings", "import"}) && tool("##tool-import", "import settings", 124.0f)) import_settings();
+        if (advanced && shown({"copy settings", "clipboard", "export"}) && tool("##tool-copy", "copy settings", 116.0f)) copy_settings_clipboard();
+        if (advanced && shown({"paste settings", "clipboard", "import"}) && tool("##tool-paste", "paste settings", 116.0f)) paste_settings_clipboard();
+        if (advanced && ImGui::IsItemHovered()) ImGui::SetTooltip("Validate and apply the JSON a copy put on the clipboard");
     }
     ImGui::Dummy(ImVec2(row_w, 6.0f));
 
     // ---- info -------------------------------------------------------------
-    if (shown({"info", "version", "shortcut", "keys"})) {
+    if (shown({"info", "version"}) || (advanced && shown({"shortcut", "keys"}))) {
         ui_section(theme, "Info");
         if (shown({"version", "info"})) {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
@@ -2197,7 +2204,7 @@ void App::draw_settings_modal() {
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
         };
         for (const auto& row : kShortcuts) {
-            if (!shown({"shortcut", "keys", "info"})) continue;
+            if (!advanced || !shown({"shortcut", "keys", "info"})) continue;
             const ImVec2 rp = ImGui::GetCursorScreenPos();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->AddText(rp, theme.color(ThemeField::TextDim), row[0]);
@@ -2447,15 +2454,47 @@ void App::draw_editor() {
                     const float wh = ImGui::GetWindowHeight();
                     const float cx = org.x + ww * 0.5f;
                     const float top = org.y + std::max(24.0f, wh * 0.5f - 150.0f);
-                    // Brand mark: dark tile, open accent ring, amber core.
+                    // Quick actions: measured first so the card wraps them.
+                    struct WelcomeAction { const char* id; const char* label; float w; int style; };
+                    const WelcomeAction actions[] = {
+                        {"##welcome-new", "new script", 104.0f, 1},
+                        {"##welcome-open", "open file", 100.0f, 0},
+                        {"##welcome-hub", "script hub", 100.0f, 0},
+                        {"##welcome-sandbox", "start sandbox", 124.0f, 0},
+                    };
+                    const float gap = 8.0f;
+                    const float total = 104.0f + 100.0f + 100.0f + 124.0f + gap * 3.0f;
+                    const bool narrow = ww < total + 32.0f;
                     const float size = 52.0f;
+                    const float by = top + size + 96.0f + (narrow ? 40.0f : 0.0f);
+                    // Faint dot grid over the empty editor, then a soft card so
+                    // the welcome reads as one composed panel.
+                    const ImU32 dot_ink = with_alpha(theme.color(ThemeField::Text), 0.05f);
+                    for (float gy = org.y + 14.0f; gy < org.y + wh - 10.0f; gy += 26.0f) {
+                        for (float gx = org.x + 14.0f; gx < org.x + ww - 10.0f; gx += 26.0f) {
+                            dl->AddCircleFilled(ImVec2(gx, gy), 1.1f, dot_ink, 6);
+                        }
+                    }
+                    const float card_w = std::min(560.0f, ww - 32.0f);
+                    const ImVec2 card_lo(cx - card_w * 0.5f, top - 26.0f);
+                    const ImVec2 card_hi(cx + card_w * 0.5f, by + 82.0f);
+                    dl->AddRectFilled(card_lo, card_hi, with_alpha(theme.color(ThemeField::Surface), 0.62f), 18.0f);
+                    dl->AddRect(card_lo, card_hi, with_alpha(theme.color(ThemeField::Border), 0.9f), 18.0f, 0, 1.0f);
+                    dl->AddLine(ImVec2(card_lo.x + 28.0f, card_lo.y + 1.5f), ImVec2(card_hi.x - 28.0f, card_lo.y + 1.5f),
+                                with_alpha(theme.color(ThemeField::Text), 0.08f), 1.0f);
+                    // Brand mark: soft accent glow, dark tile, open ring, amber core.
                     const ImVec2 mc(cx, top + size * 0.5f);
+                    dl->AddCircleFilled(mc, 76.0f, with_alpha(theme.color(ThemeField::Accent), 0.045f), 48);
+                    dl->AddCircleFilled(mc, 48.0f, with_alpha(theme.color(ThemeField::Accent), 0.075f), 40);
                     dl->AddRectFilled(ImVec2(mc.x - size * 0.5f, mc.y - size * 0.5f),
                                       ImVec2(mc.x + size * 0.5f, mc.y + size * 0.5f),
                                       theme.color(ThemeField::SurfaceRaised), size * 0.28f);
                     dl->AddRect(ImVec2(mc.x - size * 0.5f, mc.y - size * 0.5f),
                                 ImVec2(mc.x + size * 0.5f, mc.y + size * 0.5f),
                                 with_alpha(theme.color(ThemeField::Accent), 0.55f), size * 0.28f, 0, 1.6f);
+                    dl->AddLine(ImVec2(mc.x - size * 0.5f + 12.0f, mc.y - size * 0.5f + 1.5f),
+                                ImVec2(mc.x + size * 0.5f - 12.0f, mc.y - size * 0.5f + 1.5f),
+                                with_alpha(theme.color(ThemeField::Text), 0.14f), 1.0f);
                     dl->PathArcTo(mc, size * 0.24f, 0.62f, 5.66f, 20);
                     dl->PathStroke(theme.color(ThemeField::Accent), 0, std::max(2.0f, size * 0.085f));
                     dl->AddCircleFilled(mc, size * 0.075f, theme.color(ThemeField::Warning), 12);
@@ -2472,25 +2511,17 @@ void App::draw_editor() {
                     const char* tagline = "a fast Luau workspace for Roblox scripts";
                     const float gw = ImGui::CalcTextSize(tagline).x;
                     dl->AddText(ImVec2(cx - gw * 0.5f, top + size + 58.0f), theme.color(ThemeField::TextDim), tagline);
+                    dl->AddRectFilled(ImVec2(cx - 14.0f, top + size + 82.0f), ImVec2(cx + 14.0f, top + size + 84.0f),
+                                      with_alpha(theme.color(ThemeField::Accent), 0.65f), 1.0f);
                     // Quick actions.
-                    struct WelcomeAction { const char* id; const char* label; float w; int style; };
-                    const WelcomeAction actions[] = {
-                        {"##welcome-new", "new script", 104.0f, 1},
-                        {"##welcome-open", "open file", 100.0f, 0},
-                        {"##welcome-hub", "script hub", 100.0f, 0},
-                        {"##welcome-sandbox", "start sandbox", 124.0f, 0},
-                    };
-                    const float gap = 8.0f;
-                    const float total = 104.0f + 100.0f + 100.0f + 124.0f + gap * 3.0f;
-                    const bool narrow = ww < total + 32.0f;
                     float bx = narrow ? cx - (104.0f + 100.0f + gap) * 0.5f : cx - total * 0.5f;
-                    float by = top + size + 96.0f;
+                    float row_y = top + size + 96.0f;
                     for (int a = 0; a < 4; ++a) {
                         if (narrow && a == 2) {
                             bx = cx - (100.0f + 124.0f + gap) * 0.5f;
-                            by += 40.0f;
+                            row_y += 40.0f;
                         }
-                        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+                        ImGui::SetCursorScreenPos(ImVec2(bx, row_y));
                         if (ui_button(theme, actions[a].id, actions[a].label, actions[a].w, 34.0f, actions[a].style,
                                       false, reduce_motion_)) {
                             if (a == 0) new_tab();
@@ -4707,6 +4738,7 @@ void App::draw_log_modal() {
     ImGui::Dummy(ImVec2(avail, 2.0f));
     ImGui::SetNextItemWidth(avail);
     ImGui::InputTextWithHint("##logfilter", "filter events...", log_filter_, sizeof(log_filter_));
+    draw_focus_ring(theme, ImGui::IsItemActive());
     ImGui::Dummy(ImVec2(avail, 2.0f));
 
     // Newest first, then filtered with the palette scoring over kind and text
@@ -4889,6 +4921,7 @@ void App::draw_explorer_modal() {
         ImGui::SetNextItemWidth(avail - 170.0f);
         ImGui::InputTextWithHint("##ex-filter", "filter by class, name or path", explorer_filter_,
                                  sizeof(explorer_filter_));
+        draw_focus_ring(theme, ImGui::IsItemActive());
         ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##ex-refresh", "refresh", 78.0f, 30.0f, 0, false, reduce_motion_)) {
             explorer_status_ = connected_.load()
@@ -4901,6 +4934,7 @@ void App::draw_explorer_modal() {
         ImGui::SetNextItemWidth(avail);
         ImGui::InputTextWithHint("##ex-filter", "filter by class, name or path", explorer_filter_,
                                  sizeof(explorer_filter_));
+        draw_focus_ring(theme, ImGui::IsItemActive());
         ImGui::Dummy(ImVec2(avail, 2.0f));
         if (ui_button(theme, "##ex-refresh", "refresh", 84.0f, 30.0f, 0, false, reduce_motion_)) {
             explorer_status_ = connected_.load()
@@ -5073,6 +5107,7 @@ void App::draw_rename_modal() {
     }
     const bool submitted = ImGui::InputTextWithHint("##rename-input", "new name", &rename_buffer_,
                                                     ImGuiInputTextFlags_EnterReturnsTrue);
+    draw_focus_ring(theme, ImGui::IsItemActive());
     bool apply = submitted;
     if (!rename_status_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));

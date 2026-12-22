@@ -585,11 +585,17 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_degraded_banner();
             draw(3);
             if (!capture(L"-banner")) ++failures;
-            // Settings modal filtered by the search field: only the opacity rows.
+            // Settings modal filtered by the search field: only the opacity rows
+            // (advanced mode, where the fine options live).
             app.preview_settings_search();
             draw(4);
             if (!capture(L"-settings-search")) ++failures;
-            // Settings modal: every setting behind the gear, reachable in Simple.
+            // Settings modal in advanced mode: every panel, fine setting and tool.
+            app.preview_settings();
+            draw(4);
+            if (!capture(L"-settings-advanced")) ++failures;
+            // Settings modal in simple mode: only the basic options.
+            app.preview_mode(true);
             app.preview_settings();
             draw(4);
             if (!capture(L"-settings")) ++failures;
