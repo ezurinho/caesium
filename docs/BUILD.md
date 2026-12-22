@@ -24,7 +24,8 @@ Outputs land in `build\bin\Release`:
 - `caesium-core.dll` — the core that hosts the Luau sandbox and the pipe server.
 - `caesium-sandbox.exe` — runs one script or a diagnostics pass without the window.
 - `caesium-inject.exe` — injects the core into a running process by name or pid.
-- `test-common.exe`, `test-core-e2e.exe`, `test-inject.exe` — the test suites.
+- `test-common.exe`, `test-core-e2e.exe`, `test-inject.exe`, `test-portable.exe`,
+  `test-ui.exe` — the test suites.
 
 ## Tests
 
@@ -36,6 +37,11 @@ ctest --test-dir build -C Release --output-on-failure
 - `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`) and the instance helpers (`FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `IsAncestorOf`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA`, `GetAttributeChangedSignal`, `GetAttributes`, `ClearAllChildren`).
 - `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
 - `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, the find-in-all-tabs scan (`search::find_all`, `search::summarize`), `update_feed` (GitHub release JSON and SHA256SUMS parsing), workspace presets (`workspace_presets`), the edit history (`transform_history`), the script run queue (`runqueue`), line bookmarks (`bookmarks`), the function outline (`outline`), case conversion (`caseops`), document statistics (`docstats`), encoding/BOM detection (`encoding`), replace preview (`replace::preview`), the run queue history (`queue_history`) and the Luau formatter (`luau_format::format`/`preview`, block indentation, selection, strings/comments skipped, settings and preview rows).
+- `ui-fx` — the window-free UI helpers behind the workspace: theme cycling, font zoom,
+  focus mode, command palette, hub search/sort/transfer, settings search/transfer,
+  toasts, tab pins/rename/reopen/duplicate, close guard, modal layout, log filter,
+  word wrap/count, status banner, backup reminder, session stats/export/streak,
+  preflight labels and the script rail filter.
 
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
@@ -52,7 +58,7 @@ The runner loads `caesium-core.dll` from its own folder, prints every `print`/`w
 
 ## Release binaries
 
-`.github/workflows/ci.yml` configures, builds Release and runs `ctest` on every push and pull request. `release.yml` builds, runs the three suites, packages `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`, the scripts, `caesium-signatures.json`, the licence and the limitations note into `caesium-<version>.zip`, writes `SHA256SUMS.txt` and uploads everything to the GitHub release for the tag. The owner creates the release first; on `workflow_dispatch` pass the version (for example `0.4.0`). Binaries are unsigned.
+`.github/workflows/ci.yml` configures, builds Release and runs `ctest` on every push and pull request. `release.yml` builds, runs `ctest`, packages `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`, the scripts, `caesium-signatures.json`, the licence and the limitations note into `caesium-<version>.zip`, writes `SHA256SUMS.txt` and uploads everything to the GitHub release for the tag. The owner creates the release first; on `workflow_dispatch` pass the version (for example `0.4.0`). Binaries are unsigned.
 
 Steps for a release:
 
