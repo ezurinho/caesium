@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.102.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.103.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Player execution is not implemented
 
@@ -29,7 +29,11 @@ The release includes `caesium-signatures.json` with an empty `symbols` array. Ad
 
 ## Sandbox, not Roblox
 
-The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. `Instance.new` tracks `Parent`, children, `GetFullName` and `IsA`, but it is local data with no engine behind it: no physics, no replication, no real properties. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring`, the workspace file API and HTTP with identity 7+.
+The sandbox has its own `game`, `workspace`, `Players`, `Instance` and camera stub. `Instance.new` takes an optional parent, tracks `Parent`, children, `GetFullName` and `IsA`, copies data and children in `Clone`, and fills common defaults (`Part.Size`, `Humanoid.Health`, `Camera.FieldOfView`, GUI fields). It is local data with no engine behind it: no physics, no replication, no real properties. Scripts that need real game data will see the stub and should be treated as unsupported there. The sandbox is for editing, syntax checks, `print`/`warn`, task scheduling, `loadstring`, the workspace file API and HTTP with identity 7+.
+
+`task.wait` yields the script thread and the engine wakes it after the real delay. `task.spawn` runs right away until its first yield, `task.defer` runs at the end of the cycle, `task.delay` waits real time and `task.cancel` stops a waiting thread. A script that waits at top level returns its `Result` with a `pending` count and keeps running while the pipe is idle; `Drain` waits for the queue (the CLI `--wait` flag). Timers use the real clock, so a long `task.wait` holds the thread for that time.
+
+The datatypes (`Vector3`, `Vector2`, `Color3`, `UDim`, `UDim2`, `Enum`, `BrickColor`, `CFrame`, `TweenInfo`, `NumberRange`, `NumberSequence`, `ColorSequence`, `Ray`, `Region3`, `Rect`, `Random`, `PhysicalProperties`, `Font`, `Axes`, `Faces`, `Vector3int16`, `Vector2int16`) are plain Lua tables with metatables and real math. `Enum` item names come from the API dump in dump order; `Value` is the 1-based position in that list, not Roblox's real numeric value. `BrickColor` rows come from the Roblox creator docs table.
 
 The file API resolves every path under `%APPDATA%\Caesium\workspace` and refuses absolute paths, drive letters and `..` segments. Each read or write is capped at 16 MiB. `request` sends GET only; other methods return `Success = false` instead of being downgraded, and custom headers are not forwarded. `loadfile` compiles a workspace file into a chunk, `dofile` compiles and runs it; neither can reach files outside the workspace folder.
 

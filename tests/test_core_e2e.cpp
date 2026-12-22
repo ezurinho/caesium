@@ -105,6 +105,43 @@ bool contains(const std::vector<std::string>& logs, std::string_view needle) {
     return false;
 }
 
+struct Drained {
+    bool got_result = false;
+    json::Value result;
+    std::vector<std::string> logs;
+};
+
+// Asks the core to wait until background script threads finish (or the
+// timeout passes) and collects the log lines they printed on the way.
+Drained drain(HANDLE pipe, proto::Reader& reader, int timeout_ms) {
+    Drained out;
+    if (!send(pipe, proto::MessageType::Drain, std::to_string(timeout_ms))) return out;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms + 3000);
+    while (!out.got_result && std::chrono::steady_clock::now() < deadline) {
+        const auto frame = wait_frame(pipe, reader, 5000);
+        if (!frame) break;
+        if (frame->type == proto::MessageType::Log) {
+            std::string error;
+            const auto parsed = json::parse(frame->body, error);
+            if (parsed) {
+                out.logs.push_back(parsed->find("text") ? parsed->find("text")->as_string() : "");
+            }
+        } else if (frame->type == proto::MessageType::Result) {
+            std::string error;
+            const auto parsed = json::parse(frame->body, error);
+            if (parsed) out.result = *parsed;
+            out.got_result = true;
+        } else if (frame->type == proto::MessageType::Error) {
+            out.got_result = true;
+            out.result = json::Value::object();
+            out.result["ok"] = false;
+            out.result["error"] = frame->body;
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 TEST(core_sandbox_runs_luau_and_speaks_the_protocol) {
@@ -533,6 +570,191 @@ print("place", game.PlaceId, game.JobId)
     CHECK(contains(extra.logs, "sunc string string"));
     CHECK(contains(extra.logs, "sunc_has true true"));
     CHECK(contains(extra.logs, "place 0 caesium-sandbox"));
+
+    // 0.103.0: the scheduler. task.wait yields the script thread instead of
+    // blocking the engine; task.spawn runs until its first yield; task.delay
+    // waits real time; task.defer runs at the end of the cycle; task.cancel
+    // stops a waiting thread.
+    const auto scheduler = run_script(
+        pipe, reader,
+        R"LUA_SCHED(
+local order = {}
+local function add(name) table.insert(order, name); print("order", name) end
+add("main-start")
+local spawned = task.spawn(function()
+    add("spawn-start")
+    local waited = task.wait(0.05)
+    add("spawn-after-wait")
+    print("waited", waited >= 0.04)
+end)
+print("spawn-thread", type(spawned), coroutine.status(spawned))
+task.defer(function() add("defer") end)
+local cancelled = task.delay(0.05, function() add("cancelled") end)
+task.cancel(cancelled)
+task.delay(0.08, function() add("delayed") end)
+add("main-end")
+print("order-now", table.concat(order, ","))
+)LUA_SCHED",
+        5000);
+    CHECK(scheduler.got_result);
+    CHECK(scheduler.result.find("ok") && scheduler.result.find("ok")->as_bool());
+    CHECK(scheduler.result.find("pending") && scheduler.result.find("pending")->as_number() >= 2);
+    CHECK(contains(scheduler.logs, "order main-start"));
+    CHECK(contains(scheduler.logs, "order spawn-start"));
+    CHECK(contains(scheduler.logs, "order main-end"));
+    CHECK(contains(scheduler.logs, "order defer"));
+    CHECK(contains(scheduler.logs, "spawn-thread thread suspended"));
+    CHECK(contains(scheduler.logs, "order-now main-start,spawn-start,main-end"));
+    const auto drained = drain(pipe, reader, 5000);
+    CHECK(drained.got_result);
+    CHECK(drained.result.find("pending") && drained.result.find("pending")->as_number() == 0);
+    CHECK(contains(drained.logs, "order spawn-after-wait"));
+    CHECK(contains(drained.logs, "waited true"));
+    CHECK(contains(drained.logs, "order delayed"));
+    CHECK(!contains(drained.logs, "order cancelled"));
+
+    // A script that waits at top level returns its Result right away and
+    // finishes in the background.
+    const auto main_wait = run_script(
+        pipe, reader,
+        R"LUA_MAINWAIT(
+print("main-wait-start")
+local elapsed = task.wait(0.06)
+print("main-wait-done", elapsed >= 0.05)
+)LUA_MAINWAIT",
+        5000);
+    CHECK(main_wait.got_result);
+    CHECK(main_wait.result.find("ok") && main_wait.result.find("ok")->as_bool());
+    CHECK(main_wait.result.find("pending") && main_wait.result.find("pending")->as_number() == 1);
+    CHECK(contains(main_wait.logs, "main-wait-start"));
+    CHECK(!contains(main_wait.logs, "main-wait-done"));
+    const auto main_drained = drain(pipe, reader, 5000);
+    CHECK(main_drained.got_result);
+    CHECK(main_drained.result.find("pending") &&
+          main_drained.result.find("pending")->as_number() == 0);
+    CHECK(contains(main_drained.logs, "main-wait-done true"));
+
+    // task.wait inside coroutine.wrap and dofile yields to the scheduler too.
+    const auto wrapped = run_script(
+        pipe, reader,
+        R"LUA_WRAP(
+local hits = {}
+local worker = coroutine.wrap(function()
+    table.insert(hits, "start")
+    task.wait(0.03)
+    table.insert(hits, "after")
+    print("wrap-done", table.concat(hits, ","))
+end)
+worker()
+print("wrap-now", table.concat(hits, ","))
+writefile("e2e-dofile-wait.lua", "task.wait(0.02)\nprint('dofile-waited')\n")
+dofile("e2e-dofile-wait.lua")
+print("dofile-returned")
+)LUA_WRAP",
+        5000);
+    CHECK(wrapped.got_result);
+    CHECK(wrapped.result.find("ok") && wrapped.result.find("ok")->as_bool());
+    CHECK(contains(wrapped.logs, "wrap-now start"));
+    const auto wrap_drained = drain(pipe, reader, 5000);
+    CHECK(wrap_drained.got_result);
+    CHECK(contains(wrap_drained.logs, "wrap-done start,after"));
+    CHECK(contains(wrap_drained.logs, "dofile-waited"));
+    CHECK(contains(wrap_drained.logs, "dofile-returned"));
+
+    // Errors in spawned threads go to the output log; the caller keeps going
+    // and the engine stays alive.
+    const auto bg_error = run_script(
+        pipe, reader,
+        R"LUA_BGERR(
+task.spawn(function() error("spawn-boom") end)
+task.delay(0.01, function() error("bg-boom") end)
+print("after-spawn-error")
+local ok = pcall(task.cancel, coroutine.running())
+print("cancel-self", ok)
+)LUA_BGERR",
+        5000);
+    CHECK(bg_error.got_result);
+    CHECK(bg_error.result.find("ok") && bg_error.result.find("ok")->as_bool());
+    CHECK(contains(bg_error.logs, "after-spawn-error"));
+    CHECK(contains(bg_error.logs, "cancel-self false"));
+    CHECK(contains(bg_error.logs, "spawn-boom"));
+    const auto bg_drained = drain(pipe, reader, 5000);
+    CHECK(bg_drained.got_result);
+    CHECK(contains(bg_drained.logs, "bg-boom"));
+    const auto alive = run_script(pipe, reader, "print('still-alive')", 5000);
+    CHECK(alive.got_result);
+    CHECK(contains(alive.logs, "still-alive"));
+
+    // 0.103.0: Roblox datatypes and Instance defaults in the sandbox.
+    const auto types = run_script(
+        pipe, reader,
+        R"LUA_TYPES(
+local a = Vector3.new(1, 2, 3)
+local b = Vector3.new(4, 5, 6)
+print("v3-add", tostring(a + b))
+print("v3-mag", a.Magnitude == math.sqrt(14), a.Unit.Magnitude > 0.999)
+print("v3-dot", a:Dot(b), a:Cross(Vector3.new(0, 1, 0)) == Vector3.new(-3, 0, 1))
+print("v3-type", typeof(a), a == Vector3.new(1, 2, 3))
+local cf = CFrame.lookAt(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1))
+print("cf-look", tostring(cf.LookVector), tostring(cf.RightVector), tostring(cf.UpVector))
+local moved = CFrame.new(10, 0, 0) * Vector3.new(0, 0, -1)
+print("cf-mul", tostring(moved))
+local inv = cf:Inverse()
+print("cf-inv", tostring(inv * Vector3.new(0, 0, -5)))
+local rot = CFrame.fromEulerAnglesXYZ(0, math.pi / 2, 0)
+print("cf-euler", tostring(rot.LookVector))
+local rx, ry, rz = CFrame.fromEulerAnglesXYZ(0.1, 0.2, 0.3):ToEulerAnglesXYZ()
+print("cf-round", math.abs(rx - 0.1) < 1e-6, math.abs(ry - 0.2) < 1e-6, math.abs(rz - 0.3) < 1e-6)
+local c = Color3.fromRGB(255, 128, 0)
+print("color", c.R == 1, math.abs(c.G - 128 / 255) < 1e-6, tostring(Color3.fromHex("#00ff00")))
+local u = UDim2.new(0.5, 10, 1, 20)
+print("udim2", u.X.Scale, u.X.Offset, u.Y.Scale, u.Y.Offset, tostring(UDim2.fromScale(1, 0.5)))
+print("enum", Enum.KeyCode.E.Name, tostring(Enum.KeyCode.E), Enum.KeyCode.E == Enum.KeyCode.E, Enum.Material.Plastic ~= Enum.Material.Glass)
+print("enum-items", #Enum.KeyCode:GetEnumItems() > 100)
+local brick = BrickColor.new("Really red")
+print("brick", brick.Name, brick.Number, brick.Color.R > 0.5)
+local part = Instance.new("Part")
+print("part-defaults", tostring(part.Size), tostring(part.Position), part.Anchored, part.Material == Enum.Material.Plastic)
+part.Name = "Base"
+local child = Instance.new("Part", part)
+child.Name = "Child"
+local copy = part:Clone()
+print("clone", copy.Name, #copy:GetChildren(), copy:GetChildren()[1].Name, copy.Parent == nil)
+print("isa", part:IsA("BasePart"), part:IsA("PVInstance"), part:IsA("Model"))
+local rng1 = Random.new(42)
+local rng2 = Random.new(42)
+print("random", rng1:NextInteger(1, 100) == rng2:NextInteger(1, 100), rng1:NextNumber() >= 0 and rng1:NextNumber() < 1)
+local list = {1, 2, 3, 4, 5}
+Random.new(7):Shuffle(list)
+table.sort(list)
+print("shuffle", table.concat(list, ","))
+print("ray", tostring(Ray.new(Vector3.new(0, 0, 0), Vector3.new(0, 0, -2)).Unit))
+print("tween", TweenInfo.new(2).Time, NumberRange.new(1, 3).Max)
+)LUA_TYPES",
+        8000);
+    CHECK(types.got_result);
+    CHECK(types.result.find("ok") && types.result.find("ok")->as_bool());
+    CHECK(contains(types.logs, "v3-add 5, 7, 9"));
+    CHECK(contains(types.logs, "v3-mag true true"));
+    CHECK(contains(types.logs, "v3-dot 32 true"));
+    CHECK(contains(types.logs, "v3-type Vector3 true"));
+    CHECK(contains(types.logs, "cf-look 0, 0, -1 1, 0, 0 0, 1, 0"));
+    CHECK(contains(types.logs, "cf-mul 10, 0, -1"));
+    CHECK(contains(types.logs, "cf-inv 0, 0, -5"));
+    CHECK(contains(types.logs, "cf-euler -1, 0, 0"));
+    CHECK(contains(types.logs, "cf-round true true true"));
+    CHECK(contains(types.logs, "color true true 0, 1, 0"));
+    CHECK(contains(types.logs, "udim2 0.5 10 1 20 {1, 0}, {0.5, 0}"));
+    CHECK(contains(types.logs, "enum E Enum.KeyCode.E true true"));
+    CHECK(contains(types.logs, "enum-items true"));
+    CHECK(contains(types.logs, "brick Really red 1004 true"));
+    CHECK(contains(types.logs, "part-defaults 4, 1, 2 0, 0, 0 false true"));
+    CHECK(contains(types.logs, "clone Base 1 Child true"));
+    CHECK(contains(types.logs, "isa true true false"));
+    CHECK(contains(types.logs, "random true true"));
+    CHECK(contains(types.logs, "shuffle 1,2,3,4,5"));
+    CHECK(contains(types.logs, "ray 0, 0, -1"));
+    CHECK(contains(types.logs, "tween 2 3"));
 
     // The sUNC test hooks a function and the hook stays linked through the
     // cached original/real closures (Luau then keeps them alive with barriers

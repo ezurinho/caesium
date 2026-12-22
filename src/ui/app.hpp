@@ -589,7 +589,7 @@ private:
 
     // Completion popup (Ctrl+Space).
     void draw_complete();
-    void complete_open_at_cursor();
+    void complete_open_at_cursor(bool auto_open = false);
     void complete_insert();
     bool complete_open_ = false;
     bool complete_focus_ = false;
@@ -597,7 +597,9 @@ private:
     char complete_trigger_ = 0;
     size_t complete_prefix_len_ = 0;
     std::string complete_receiver_;
+    std::string complete_context_;
     std::string complete_query_;
+    std::string complete_document_;
     std::vector<const complete::Item*> complete_items_;
 
     // Tabs and editor state.

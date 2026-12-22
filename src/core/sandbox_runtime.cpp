@@ -1,10 +1,12 @@
 #include "core/sandbox_runtime.hpp"
+#include "core/sandbox_types.hpp"
 #include "core/sunc_bind.hpp"
 #include "core/sunc_lib.hpp"
 
 #include "common/http.hpp"
 #include "common/json.hpp"
 #include "common/paths.hpp"
+#include "common/roblox_api.hpp"
 #include "common/sunc.hpp"
 
 #include <windows.h>
@@ -33,6 +35,18 @@ constexpr int kMaxTaskSteps = 64;
 // One read or one write may not exceed 16 MiB: enough for generated artifact
 // payloads, small enough that a runaway script cannot exhaust the heap.
 constexpr size_t kMaxFileBytes = 16u * 1024u * 1024u;
+// A single task.wait or task.delay may not park a thread for more than a day.
+constexpr double kMaxWaitSeconds = 86400.0;
+
+// task.wait yields this pointer plus the delay, so the scheduler can tell a
+// wait from a plain coroutine.yield.
+constexpr char kWaitMarkerStorage = 0;
+const void* const kWaitMarker = &kWaitMarkerStorage;
+
+double steady_now() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 
 const char kBootstrap[] = R"LUA(
 -- Live instance registry for getinstances/getnilinstances, per-instance
@@ -107,9 +121,125 @@ local function signalFor(object, name)
     return created
 end
 
+-- Default values for the classes scripts read most. They are plain local
+-- data: no physics, no engine.
+local function applyDefaults(className, data)
+    if className == "Part" or className == "WedgePart" or className == "CornerWedgePart"
+        or className == "MeshPart" or className == "TrussPart" or className == "SpawnLocation" then
+        data.Size = Vector3.new(4, 1, 2)
+        data.Position = Vector3.new(0, 0, 0)
+        data.CFrame = CFrame.new()
+        data.Color = Color3.fromRGB(163, 162, 165)
+        data.Anchored = false
+        data.CanCollide = true
+        data.Transparency = 0
+        data.Material = Enum.Material.Plastic
+        data.Shape = Enum.PartType.Block
+        data.TopSurface = Enum.SurfaceType.Smooth
+        data.BottomSurface = Enum.SurfaceType.Smooth
+    elseif className == "Humanoid" then
+        data.Health = 100
+        data.MaxHealth = 100
+        data.WalkSpeed = 16
+        data.JumpPower = 50
+        data.JumpHeight = 7.2
+        data.HipHeight = 2
+        data.AutoRotate = true
+        data.UseJumpPower = true
+    elseif className == "Camera" then
+        data.FieldOfView = 70
+        data.CFrame = CFrame.new()
+        data.Position = Vector3.new(0, 0, 0)
+        data.ViewportSize = Vector2.new(1280, 720)
+        data.CameraType = Enum.CameraType.Custom
+    elseif className == "Player" then
+        data.UserId = 0
+        data.DisplayName = data.Name
+        data.CameraMaxZoomDistance = 400
+        data.CameraMinZoomDistance = 0.5
+    elseif className == "ScreenGui" then
+        data.Enabled = true
+        data.IgnoreGuiInset = false
+        data.ResetOnSpawn = true
+        data.DisplayOrder = 0
+    elseif className == "Frame" or className == "TextLabel" or className == "TextButton"
+        or className == "ImageLabel" or className == "ImageButton" or className == "TextBox"
+        or className == "ScrollingFrame" then
+        data.Position = UDim2.new(0, 0, 0, 0)
+        data.Size = UDim2.new(0, 100, 0, 100)
+        data.Visible = true
+        data.BackgroundColor3 = Color3.fromRGB(163, 162, 165)
+        data.BackgroundTransparency = 0
+        data.BorderSizePixel = 1
+        data.AnchorPoint = Vector2.new(0, 0)
+        data.ZIndex = 1
+        if className == "TextLabel" or className == "TextButton" or className == "TextBox" then
+            data.Text = ""
+            data.TextColor3 = Color3.fromRGB(0, 0, 0)
+            data.TextSize = 14
+            data.Font = Enum.Font.Legacy
+            data.TextScaled = false
+            data.TextWrapped = false
+        end
+        if className == "ScrollingFrame" then
+            data.CanvasSize = UDim2.new(0, 0, 0, 0)
+            data.ScrollBarThickness = 12
+        end
+    elseif className == "Tool" then
+        data.CanBeDropped = true
+        data.RequiresHandle = true
+        data.Enabled = true
+    elseif className == "Sound" then
+        data.Volume = 0.5
+        data.Looped = false
+        data.Playing = false
+        data.TimePosition = 0
+        data.PlaybackSpeed = 1
+    elseif className == "Attachment" then
+        data.Position = Vector3.new(0, 0, 0)
+        data.CFrame = CFrame.new()
+        data.Visible = false
+    elseif className == "BillboardGui" or className == "SurfaceGui" then
+        data.Enabled = true
+        data.Size = UDim2.new(0, 200, 0, 50)
+        data.AlwaysOnTop = false
+    elseif className == "PointLight" or className == "SpotLight" or className == "SurfaceLight" then
+        data.Brightness = 1
+        data.Color = Color3.fromRGB(255, 255, 255)
+        data.Enabled = true
+        data.Range = 8
+        data.Shadows = false
+    end
+end
+
+-- Real superclass names for the classes scripts check with IsA.
+local superclasses = {
+    Part = { "BasePart", "PVInstance" },
+    WedgePart = { "BasePart", "PVInstance" },
+    CornerWedgePart = { "BasePart", "PVInstance" },
+    MeshPart = { "BasePart", "PVInstance" },
+    SpawnLocation = { "BasePart", "PVInstance" },
+    TrussPart = { "BasePart", "PVInstance" },
+    Seat = { "BasePart", "PVInstance" },
+    VehicleSeat = { "BasePart", "PVInstance" },
+    Model = { "PVInstance" },
+    Workspace = { "WorldRoot", "Model", "PVInstance" },
+    Camera = { "PVInstance" },
+    Frame = { "GuiObject", "GuiBase2d", "GuiBase" },
+    TextLabel = { "GuiLabel", "GuiObject", "GuiBase2d", "GuiBase" },
+    TextButton = { "GuiButton", "GuiObject", "GuiBase2d", "GuiBase" },
+    ImageLabel = { "GuiLabel", "GuiObject", "GuiBase2d", "GuiBase" },
+    ImageButton = { "GuiButton", "GuiObject", "GuiBase2d", "GuiBase" },
+    TextBox = { "GuiObject", "GuiBase2d", "GuiBase" },
+    ScrollingFrame = { "GuiObject", "GuiBase2d", "GuiBase" },
+    ScreenGui = { "LayerCollector", "GuiBase2d", "GuiBase" },
+    Tool = { "BackpackItem" },
+}
+
 local function makeInstance(className)
     local children = {}
     local data = { Parent = nil, Name = className }
+    applyDefaults(className, data)
     local object = { ClassName = className }
     registry[object] = true
     if className == "BindableEvent" then rawset(object, "Event", newSignal()) end
@@ -118,13 +248,18 @@ local function makeInstance(className)
     -- instance between its old and new parent's child lists. A readonly
     -- instance refuses every write except Destroy's own Parent clear.
     setmetatable(object, {
+        __type = "Instance",
         __index = function(_, key)
             local value = data[key]
             if value ~= nil then return value end
             if eventNames[key] then return signalFor(object, key) end
             return nil
         end,
-        __newindex = function(_, key, value)
+        __newindex = function(target, key, value)
+            if type(value) == "function" then
+                rawset(target, key, value)
+                return
+            end
             if readonly[object] and not (key == "Parent" and value == nil) then
                 error("attempt to modify a readonly instance (" .. tostring(key) .. ")", 2)
             end
@@ -177,7 +312,7 @@ local function makeInstance(className)
         return copy
     end
 
-    object._children = children
+    rawset(object, "_children", children)
 
     function object:GetChildren()
         local copy = {}
@@ -263,8 +398,11 @@ local function makeInstance(className)
     function object:WaitForChild(name) return self:FindFirstChild(name) end
     function object:IsA(name)
         if name == "Instance" or name == className then return true end
-        if className == "Part" and (name == "BasePart" or name == "PVInstance") then
-            return true
+        local parents = superclasses[className]
+        if parents then
+            for _, parent in ipairs(parents) do
+                if parent == name then return true end
+            end
         end
         return false
     end
@@ -274,7 +412,19 @@ local function makeInstance(className)
         self.Parent = nil
         destroyed[object] = true
     end
-    function object:Clone() return makeInstance(className) end
+    function object:Clone()
+        local copy = makeInstance(className)
+        for key, value in pairs(data) do
+            local skip = key == "Parent" or key == "_children"
+                or (type(key) == "string" and key:sub(1, 5) == "attr:")
+            if not skip then copy[key] = value end
+        end
+        for _, child in ipairs(children) do
+            local childCopy = child:Clone()
+            childCopy.Parent = copy
+        end
+        return copy
+    end
     function object:GetFullName()
         local parts = { self.Name }
         local parent = self.Parent
@@ -364,10 +514,12 @@ workspace.CurrentCamera = makeInstance("Camera")
 workspace.CurrentCamera.FieldOfView = 70
 
 Instance = setmetatable({}, {
-    __call = function(_, className) return makeInstance(className) end,
+    __call = function(_, className, parent) return Instance.new(className, parent) end,
 })
-function Instance.new(className)
-    return makeInstance(className)
+function Instance.new(className, parent)
+    local object = makeInstance(className)
+    if parent ~= nil then object.Parent = parent end
+    return object
 end
 
 -- Executor helpers that scripts expect (UNC names). The sandbox has no
@@ -450,6 +602,43 @@ end
 function getfpscap() return fpsCap end
 
 function firetouchinterest(_part, _target, _toggle) return nil end
+
+-- task.wait inside a coroutine created by the script yields to the scheduler.
+-- The wrapper catches the wait marker and hands the thread to the scheduler;
+-- the thread resumes later with the elapsed time as the task.wait result.
+do
+    local rawResume = coroutine.resume
+    local waitMarker = __caesium_wait_marker
+    local scheduleWait = __caesium_sched_wait
+    local pack = table.pack
+    local unpack = table.unpack
+    function coroutine.resume(co, ...)
+        local results = pack(rawResume(co, ...))
+        if results[1] and results[2] == waitMarker then
+            scheduleWait(co, results[3])
+            return true
+        end
+        return unpack(results, 1, results.n)
+    end
+    function coroutine.wrap(fn)
+        local co = coroutine.create(fn)
+        return function(...)
+            local results = pack(coroutine.resume(co, ...))
+            if not results[1] then error(results[2], 2) end
+            return unpack(results, 2, results.n)
+        end
+    end
+end
+
+-- dofile runs through Lua so a script it loads can call task.wait.
+local rawLoadfile = loadfile
+function dofile(path)
+    local chunk, message = rawLoadfile(path)
+    if not chunk then
+        error("dofile(" .. tostring(path) .. "): " .. tostring(message), 2)
+    end
+    return chunk()
+end
 )LUA";
 
 std::string stack_string(lua_State* state) {
@@ -514,13 +703,6 @@ bool compile_chunk(lua_State* state, std::string_view source, const std::string&
     return true;
 }
 
-int traceback(lua_State* state) {
-    const char* message = lua_tostring(state, 1);
-    if (message) luaL_traceback(state, state, message, 1);
-    else lua_pushliteral(state, "error object is not a string");
-    return 1;
-}
-
 void set_global(lua_State* state, const char* name, lua_CFunction function) {
     lua_pushcfunction(state, function, name);
     lua_setglobal(state, name);
@@ -536,6 +718,9 @@ SandboxRuntime::~SandboxRuntime() { close(); }
 
 void SandboxRuntime::close() {
     std::lock_guard lock(mutex_);
+    tasks_.clear();
+    free_refs_.clear();
+    next_ref_ = 1;
     if (state_) {
         lua_close(state_);
         state_ = nullptr;
@@ -617,8 +802,11 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     set_global(state_, "rconsolename", &SandboxRuntime::l_rconsolename);
     set_global(state_, "rconsoleinput", &SandboxRuntime::l_rconsoleinput);
     set_global(state_, "__caesium_sunc_report", &SandboxRuntime::l_sunc_report);
+    set_global(state_, "__caesium_sched_wait", &SandboxRuntime::l_sched_wait);
+    lua_pushlightuserdata(state_, const_cast<void*>(kWaitMarker));
+    lua_setglobal(state_, "__caesium_wait_marker");
 
-    lua_createtable(state_, 0, 4);
+    lua_createtable(state_, 0, 5);
     lua_pushcfunction(state_, &SandboxRuntime::l_task_wait, "wait");
     lua_setfield(state_, -2, "wait");
     lua_pushcfunction(state_, &SandboxRuntime::l_task_spawn, "spawn");
@@ -627,6 +815,8 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     lua_setfield(state_, -2, "defer");
     lua_pushcfunction(state_, &SandboxRuntime::l_task_delay, "delay");
     lua_setfield(state_, -2, "delay");
+    lua_pushcfunction(state_, &SandboxRuntime::l_task_cancel, "cancel");
+    lua_setfield(state_, -2, "cancel");
     lua_setglobal(state_, "task");
 
     // Legacy aliases that most executor scripts still call.
@@ -642,9 +832,10 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     lua_newtable(state_);
     lua_setfield(state_, LUA_REGISTRYINDEX, "caesium.genv");
     lua_newtable(state_);
-    lua_setfield(state_, LUA_REGISTRYINDEX, "caesium.task_queue");
-    lua_pushinteger(state_, 0);
-    lua_setfield(state_, LUA_REGISTRYINDEX, "caesium.task_count");
+    lua_setfield(state_, LUA_REGISTRYINDEX, "caesium.sched.refs");
+    tasks_.clear();
+    free_refs_.clear();
+    next_ref_ = 1;
     tasks_ready_ = true;
 
     g_runtime = this;
@@ -652,6 +843,39 @@ bool SandboxRuntime::initialize(LogSink sink, std::string& error) {
     // The sUNC C helpers must exist before the sandbox bootstrap runs: the
     // bootstrap chunk copies them into the global table the scripts see.
     cae::sunc::register_helpers(state_);
+
+    // Roblox datatypes first: the sandbox bootstrap uses Vector3, CFrame,
+    // Color3, UDim2 and Enum for the Instance defaults.
+    std::string types_error;
+    if (!run_chunk(kTypesBootstrap, types_error)) {
+        error = "sandbox types failed: " + types_error;
+        lua_close(state_);
+        state_ = nullptr;
+        g_runtime = nullptr;
+        return false;
+    }
+
+    // Enum items come from the API dump, so GetEnumItems returns the full
+    // list and not only the items a script touched.
+    lua_newtable(state_);
+    for (const std::string& enum_name : roblox_api::enums()) {
+        const auto& items = roblox_api::enum_items(enum_name);
+        if (items.empty()) continue;
+        lua_newtable(state_);
+        int index = 1;
+        for (const std::string& item : items) {
+            lua_pushstring(state_, item.c_str());
+            lua_rawseti(state_, -2, index++);
+        }
+        lua_setfield(state_, -2, enum_name.c_str());
+    }
+    lua_getglobal(state_, "__caesiumRegisterEnums");
+    if (lua_isfunction(state_, -1)) {
+        lua_insert(state_, -2);
+        lua_pcall(state_, 1, 0, 0);
+    } else {
+        lua_pop(state_, 2);
+    }
 
     std::string bootstrap_error;
     if (!run_chunk(kBootstrap, bootstrap_error)) {
@@ -685,7 +909,9 @@ ExecResult SandboxRuntime::execute(std::string_view source) {
         return result;
     }
     result.ok = run_chunk(source, result.error);
-    if (result.ok) flush_tasks();
+    // Deferred tasks run at the end of this resumption cycle, even when the
+    // main chunk yielded at task.wait or failed after scheduling them.
+    drain_deferred_locked();
     const auto finished = std::chrono::steady_clock::now();
     result.ms = std::chrono::duration<double, std::milli>(finished - started).count();
     return result;
@@ -698,6 +924,7 @@ std::string SandboxRuntime::describe() const {
     root["luau"] = "0.750";
     root["identity"] = identity_;
     root["max_script_bytes"] = 1024 * 1024;
+    root["pending_tasks"] = static_cast<int>(tasks_.size());
 
     // Environment panel data: each executor name is probed in the live global
     // table, so the answer is what a script can really call, not a copy of a
@@ -747,6 +974,7 @@ std::string SandboxRuntime::describe() const {
         "gcFunctions", "gcTables", "getfunctionhash", "base64encode", "base64decode",
         "lz4compress", "lz4decompress", "compilebytecode", "loadbytecode", "sha384",
         "Drawing", "WebSocket", "task.wait", "task.spawn", "task.defer", "task.delay",
+        "task.cancel", "Vector3", "Vector2", "CFrame", "Color3", "UDim2", "Enum",
         "print", "warn", "tick", "rconsoleprint", "rconsolecreate", "rconsoleshow",
         "rconsolehide", "rconsoleclear", "rconsoledestroy", "rconsolename",
         "rconsoleinfo", "rconsolewarn", "rconsoleerr", "rconsoleinput", "consoleprint",
@@ -782,6 +1010,36 @@ std::string SandboxRuntime::describe() const {
 
 int SandboxRuntime::identity() const { return identity_; }
 
+namespace {
+
+std::string error_text(lua_State* thread) {
+    if (!thread || lua_gettop(thread) == 0) return "unknown Luau error";
+    std::string message;
+    if (lua_type(thread, -1) == LUA_TSTRING) {
+        message = lua_tostring(thread, -1);
+    } else {
+        const char* text = luaL_tolstring(thread, -1, nullptr);
+        if (text) {
+            message = text;
+            lua_pop(thread, 1);
+        }
+    }
+    if (message.empty()) message = "unknown Luau error";
+    if (lua_checkstack(thread, 2)) {
+        luaL_traceback(thread, thread, message.c_str(), 1);
+        if (lua_type(thread, -1) == LUA_TSTRING) {
+            std::string with_trace = lua_tostring(thread, -1);
+            lua_pop(thread, 1);
+            if (with_trace.find("stack traceback") != std::string::npos) return with_trace;
+        } else {
+            lua_pop(thread, 1);
+        }
+    }
+    return message;
+}
+
+} // namespace
+
 bool SandboxRuntime::run_chunk(std::string_view source, std::string& error) {
     if (!state_) {
         error = "sandbox is not initialized";
@@ -796,72 +1054,259 @@ bool SandboxRuntime::run_chunk(std::string_view source, std::string& error) {
         error = "Luau compiler ran out of memory";
         return false;
     }
-
     lua_settop(state_, 0);
-    lua_pushcfunction(state_, &traceback, "traceback");
-    const int load = luau_load(state_, "=caesium", bytecode, bytecode_size, 0);
+    lua_State* thread = lua_newthread(state_); // thread object at stack index 1
+    const int ref_id = retain_thread(state_, 1);
+    const int load = luau_load(thread, "=caesium", bytecode, bytecode_size, 0);
     std::free(bytecode);
     if (load != 0) {
-        error = stack_string(state_);
+        error = stack_string(thread);
+        release_thread(ref_id);
+        lua_resetthread(thread);
         lua_settop(state_, 0);
         return false;
     }
-    const int call = lua_pcall(state_, 0, 0, 1);
-    if (call != 0) {
-        error = stack_string(state_);
-        lua_settop(state_, 0);
-        return false;
-    }
+    Task task;
+    task.thread = thread;
+    task.ref_id = ref_id;
+    task.kind = "script";
+    double delay = 0.0;
+    const ResumeResult result = resume_thread(thread, 0, delay, error);
+    after_resume(task, result, delay, error, /*log_error=*/false);
     lua_settop(state_, 0);
+    if (result == ResumeResult::Error) return false;
     error.clear();
     return true;
 }
 
-void SandboxRuntime::flush_tasks() {
-    if (!state_ || !tasks_ready_) return;
-    lua_settop(state_, 0);
-    lua_getfield(state_, LUA_REGISTRYINDEX, "caesium.task_queue");
-    if (!lua_istable(state_, -1)) {
-        lua_settop(state_, 0);
+SandboxRuntime::ResumeResult SandboxRuntime::resume_thread(lua_State* thread, int nargs,
+                                                            double& out_delay,
+                                                            std::string& error) {
+    const int status = lua_resume(thread, state_, nargs);
+    if (status == LUA_OK) return ResumeResult::Finished;
+    if (status == LUA_YIELD) {
+        if (lua_gettop(thread) >= 2 && lua_type(thread, 1) == LUA_TLIGHTUSERDATA &&
+            lua_touserdata(thread, 1) == kWaitMarker) {
+            out_delay = lua_tonumber(thread, 2);
+            if (!std::isfinite(out_delay) || out_delay < 0.0) out_delay = 0.0;
+            if (out_delay > kMaxWaitSeconds) out_delay = kMaxWaitSeconds;
+            return ResumeResult::Waiting;
+        }
+        return ResumeResult::Yielded;
+    }
+    error = error_text(thread);
+    return ResumeResult::Error;
+}
+
+int SandboxRuntime::retain_thread(lua_State* state, int thread_index) {
+    int ref_id = 0;
+    if (!free_refs_.empty()) {
+        ref_id = free_refs_.back();
+        free_refs_.pop_back();
+    } else {
+        ref_id = next_ref_++;
+    }
+    lua_getfield(state, LUA_REGISTRYINDEX, "caesium.sched.refs");
+    if (!lua_istable(state, -1)) {
+        lua_pop(state, 1);
+        lua_newtable(state);
+        lua_pushvalue(state, -1);
+        lua_setfield(state, LUA_REGISTRYINDEX, "caesium.sched.refs");
+    }
+    lua_pushvalue(state, thread_index);
+    lua_rawseti(state, -2, ref_id);
+    lua_pop(state, 1);
+    return ref_id;
+}
+
+void SandboxRuntime::release_thread(int ref_id) {
+    if (ref_id <= 0 || !state_) return;
+    lua_getfield(state_, LUA_REGISTRYINDEX, "caesium.sched.refs");
+    if (lua_istable(state_, -1)) {
+        lua_pushnil(state_);
+        lua_rawseti(state_, -2, ref_id);
+    }
+    lua_pop(state_, 1);
+    free_refs_.push_back(ref_id);
+}
+
+void SandboxRuntime::after_resume(const Task& task, ResumeResult result, double delay,
+                                  const std::string& error, bool log_error) {
+    if (result == ResumeResult::Waiting) {
+        Task next = task;
+        const double now = steady_now();
+        next.started = true;
+        next.waiting = true;
+        next.deferred = false;
+        next.wait_start = now;
+        next.wake_at = now + delay;
+        tasks_.push_back(std::move(next));
         return;
     }
-    const int scheduled = lua_objlen(state_, -1);
-    const int limit = scheduled < kMaxTaskSteps ? scheduled : kMaxTaskSteps;
-
-    for (int index = 1; index <= limit; ++index) {
-        lua_rawgeti(state_, -1, index);
-        if (!lua_istable(state_, -1)) {
-            lua_pop(state_, 1);
-            continue;
-        }
-        const int task_index = lua_gettop(state_);
-        const int slots = lua_objlen(state_, task_index);
-        if (slots < 1) {
-            lua_pop(state_, 1);
-            continue;
-        }
-        lua_rawgeti(state_, task_index, 1);
-        if (lua_type(state_, -1) != LUA_TFUNCTION) {
-            lua_pop(state_, 2);
-            continue;
-        }
-        const int arguments = slots - 1;
-        for (int argument = 0; argument < arguments; ++argument) {
-            lua_rawgeti(state_, task_index, argument + 2);
-        }
-        if (lua_pcall(state_, arguments, 0, 0) != 0) {
-            const std::string message = stack_string(state_);
-            emit("error", "deferred task: " + message);
-        }
-        lua_settop(state_, task_index);
-        lua_pop(state_, 1);
+    release_thread(task.ref_id);
+    if (result == ResumeResult::Finished) {
+        lua_resetthread(task.thread);
+    } else if (result == ResumeResult::Error) {
+        lua_resetthread(task.thread);
+        if (log_error && sink_) sink_("error", "thread: " + error);
     }
+    // Yielded: a plain coroutine.yield. The thread stays suspended and the
+    // script's own reference can resume it later.
+}
 
-    lua_newtable(state_);
-    lua_setfield(state_, LUA_REGISTRYINDEX, "caesium.task_queue");
-    lua_pushinteger(state_, 0);
-    lua_setfield(state_, LUA_REGISTRYINDEX, "caesium.task_count");
-    lua_settop(state_, 0);
+int SandboxRuntime::task_create(lua_State* state, int fn_index, double duration, bool deferred,
+                                bool immediate) {
+    if (!state_) luaL_error(state, "sandbox is not initialized");
+    const int top = lua_gettop(state);
+    const int type = lua_type(state, fn_index);
+    lua_State* thread = nullptr;
+    int nargs = 0;
+    if (type == LUA_TFUNCTION) {
+        if (!immediate && static_cast<int>(tasks_.size()) >= kMaxTaskQueue) {
+            luaL_error(state, "task queue is full (max %d)", kMaxTaskQueue);
+        }
+        thread = lua_newthread(state);
+        for (int index = fn_index; index <= top; ++index) {
+            lua_pushvalue(state, index);
+            lua_xmove(state, thread, 1);
+        }
+        nargs = top - fn_index;
+    } else if (type == LUA_TTHREAD) {
+        thread = lua_tothread(state, fn_index);
+        if (thread == state) luaL_error(state, "task: cannot resume the running thread");
+        if (!immediate && static_cast<int>(tasks_.size()) >= kMaxTaskQueue) {
+            luaL_error(state, "task queue is full (max %d)", kMaxTaskQueue);
+        }
+        for (size_t index = tasks_.size(); index > 0; --index) {
+            if (tasks_[index - 1].thread == thread) {
+                release_thread(tasks_[index - 1].ref_id);
+                tasks_.erase(tasks_.begin() + static_cast<std::ptrdiff_t>(index - 1));
+            }
+        }
+        for (int index = fn_index + 1; index <= top; ++index) {
+            lua_pushvalue(state, index);
+            lua_xmove(state, thread, 1);
+        }
+        nargs = top - fn_index;
+    } else {
+        luaL_error(state, "task: expected a function or thread");
+        return 0;
+    }
+    const int thread_index = type == LUA_TFUNCTION ? top + 1 : fn_index;
+    const int ref_id = retain_thread(state, thread_index);
+    Task task;
+    task.thread = thread;
+    task.ref_id = ref_id;
+    task.first_nargs = nargs;
+    task.kind = immediate ? "spawn" : (deferred ? "defer" : "delay");
+
+    if (!immediate) {
+        if (deferred) {
+            task.deferred = true;
+            task.wake_at = -1.0;
+        } else {
+            task.wake_at = steady_now() + duration;
+        }
+        tasks_.push_back(std::move(task));
+    } else {
+        double delay = 0.0;
+        std::string error;
+        const ResumeResult result = resume_thread(thread, nargs, delay, error);
+        if (result == ResumeResult::Waiting && static_cast<int>(tasks_.size()) >= kMaxTaskQueue) {
+            release_thread(ref_id);
+            lua_resetthread(thread);
+            luaL_error(state, "task queue is full (max %d)", kMaxTaskQueue);
+            return 0;
+        }
+        after_resume(task, result, delay, error, /*log_error=*/true);
+    }
+    if (type == LUA_TFUNCTION) return 1; // the new thread object is on top
+    lua_pushvalue(state, fn_index);
+    return 1;
+}
+
+void SandboxRuntime::drain_deferred_locked() {
+    if (!state_ || !tasks_ready_) return;
+    int budget = kMaxTaskSteps;
+    while (budget-- > 0) {
+        size_t index = tasks_.size();
+        for (size_t i = 0; i < tasks_.size(); ++i) {
+            if (tasks_[i].deferred) {
+                index = i;
+                break;
+            }
+        }
+        if (index == tasks_.size()) break;
+        Task task = tasks_[index];
+        tasks_.erase(tasks_.begin() + static_cast<std::ptrdiff_t>(index));
+        double delay = 0.0;
+        std::string error;
+        const ResumeResult result = resume_thread(task.thread, task.first_nargs, delay, error);
+        after_resume(task, result, delay, error, /*log_error=*/true);
+    }
+}
+
+void SandboxRuntime::tick_locked() {
+    if (!state_ || !tasks_ready_) return;
+    drain_deferred_locked();
+    const double due = steady_now();
+    int budget = kMaxTaskSteps;
+    while (budget-- > 0) {
+        size_t index = tasks_.size();
+        double best = 0.0;
+        for (size_t i = 0; i < tasks_.size(); ++i) {
+            const Task& task = tasks_[i];
+            if (task.deferred || task.wake_at > due) continue;
+            if (index == tasks_.size() || task.wake_at < best) {
+                best = task.wake_at;
+                index = i;
+            }
+        }
+        if (index == tasks_.size()) break;
+        Task task = tasks_[index];
+        tasks_.erase(tasks_.begin() + static_cast<std::ptrdiff_t>(index));
+        double delay = 0.0;
+        std::string error;
+        ResumeResult result;
+        if (task.started && task.waiting) {
+            const double now = steady_now();
+            const double elapsed = now - task.wait_start;
+            lua_pushnumber(task.thread, elapsed > 0.0 ? elapsed : 0.0);
+            result = resume_thread(task.thread, 1, delay, error);
+        } else {
+            result = resume_thread(task.thread, task.first_nargs, delay, error);
+        }
+        after_resume(task, result, delay, error, /*log_error=*/true);
+    }
+    // Timers may have deferred work; run it at the end of this cycle.
+    drain_deferred_locked();
+}
+
+void SandboxRuntime::tick() {
+    std::lock_guard lock(mutex_);
+    tick_locked();
+}
+
+size_t SandboxRuntime::pending_tasks() const {
+    std::lock_guard lock(mutex_);
+    return tasks_.size();
+}
+
+size_t SandboxRuntime::wait_idle(int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 0);
+    for (;;) {
+        {
+            std::lock_guard lock(mutex_);
+            tick_locked();
+            if (tasks_.empty()) return 0;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            std::lock_guard lock(mutex_);
+            return tasks_.size();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
 }
 
 int SandboxRuntime::l_print(lua_State* state) {
@@ -1021,62 +1466,82 @@ int SandboxRuntime::l_identifyexecutor(lua_State* state) {
 int SandboxRuntime::l_task_wait(lua_State* state) {
     double seconds = luaL_optnumber(state, 1, 0.0);
     if (!std::isfinite(seconds) || seconds < 0.0) seconds = 0.0;
-    if (seconds > 5.0) seconds = 5.0;
-    std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<int>(seconds * 1000.0)));
+    if (seconds > kMaxWaitSeconds) seconds = kMaxWaitSeconds;
+    lua_pushlightuserdata(state, const_cast<void*>(kWaitMarker));
     lua_pushnumber(state, seconds);
-    return 1;
+    return lua_yield(state, 2);
 }
 
 int SandboxRuntime::l_task_spawn(lua_State* state) {
-    luaL_checktype(state, 1, LUA_TFUNCTION);
-    const int arguments = lua_gettop(state) - 1;
-    if (arguments < 0) return 0;
-    if (lua_pcall(state, arguments, 0, 0) != 0) {
-        lua_error(state);
-    }
-    return 0;
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    return g_runtime->task_create(state, 1, 0.0, false, true);
 }
 
 int SandboxRuntime::l_task_defer(lua_State* state) {
-    luaL_checktype(state, 1, LUA_TFUNCTION);
     if (!g_runtime) luaL_error(state, "sandbox is not initialized");
-    const int values = lua_gettop(state);
-
-    lua_getfield(state, LUA_REGISTRYINDEX, "caesium.task_count");
-    const int count = static_cast<int>(lua_tointeger(state, -1));
-    lua_pop(state, 1);
-    if (count >= kMaxTaskQueue) {
-        luaL_error(state, "task queue is full (max %d)", kMaxTaskQueue);
-    }
-
-    lua_getfield(state, LUA_REGISTRYINDEX, "caesium.task_queue");
-    if (!lua_istable(state, -1)) {
-        lua_pop(state, 1);
-        lua_newtable(state);
-        lua_pushvalue(state, -1);
-        lua_setfield(state, LUA_REGISTRYINDEX, "caesium.task_queue");
-    }
-
-    lua_newtable(state);
-    const int task_index = lua_gettop(state);
-    for (int value = 1; value <= values; ++value) {
-        lua_pushvalue(state, value);
-        lua_rawseti(state, task_index, value);
-    }
-    lua_rawseti(state, -2, count + 1);
-
-    lua_pushinteger(state, count + 1);
-    lua_setfield(state, LUA_REGISTRYINDEX, "caesium.task_count");
-    lua_settop(state, 0);
-    return 0;
+    return g_runtime->task_create(state, 1, 0.0, true, false);
 }
 
 int SandboxRuntime::l_task_delay(lua_State* state) {
-    // The sandbox has no scheduler clock: a delayed task joins the deferred
-    // queue and runs after the main chunk, in insertion order.
-    luaL_checktype(state, 2, LUA_TFUNCTION);
-    lua_remove(state, 1);
-    return l_task_defer(state);
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    double duration = luaL_optnumber(state, 1, 0.0);
+    if (!std::isfinite(duration) || duration < 0.0) duration = 0.0;
+    if (duration > kMaxWaitSeconds) duration = kMaxWaitSeconds;
+    return g_runtime->task_create(state, 2, duration, false, false);
+}
+
+int SandboxRuntime::l_task_cancel(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    lua_State* thread = lua_tothread(state, 1);
+    if (!thread) luaL_error(state, "task.cancel: expected a thread");
+    if (thread == state) luaL_error(state, "task.cancel: cannot cancel the running thread");
+    if (lua_costatus(state, thread) == LUA_CONOR) {
+        luaL_error(state, "task.cancel: the thread is running");
+    }
+    for (size_t index = 0; index < g_runtime->tasks_.size(); ++index) {
+        if (g_runtime->tasks_[index].thread == thread) {
+            g_runtime->release_thread(g_runtime->tasks_[index].ref_id);
+            g_runtime->tasks_.erase(g_runtime->tasks_.begin() +
+                                    static_cast<std::ptrdiff_t>(index));
+            break;
+        }
+    }
+    lua_resetthread(thread);
+    return 0;
+}
+
+int SandboxRuntime::l_sched_wait(lua_State* state) {
+    if (!g_runtime) luaL_error(state, "sandbox is not initialized");
+    lua_State* thread = lua_tothread(state, 1);
+    if (!thread) luaL_error(state, "__caesium_sched_wait: expected a thread");
+    double delay = luaL_optnumber(state, 2, 0.0);
+    if (!std::isfinite(delay) || delay < 0.0) delay = 0.0;
+    if (delay > kMaxWaitSeconds) delay = kMaxWaitSeconds;
+    const double now = steady_now();
+    for (Task& task : g_runtime->tasks_) {
+        if (task.thread == thread) {
+            task.started = true;
+            task.waiting = true;
+            task.deferred = false;
+            task.wait_start = now;
+            task.wake_at = now + delay;
+            return 0;
+        }
+    }
+    if (static_cast<int>(g_runtime->tasks_.size()) >= kMaxTaskQueue) {
+        luaL_error(state, "task queue is full (max %d)", kMaxTaskQueue);
+    }
+    const int ref_id = g_runtime->retain_thread(state, 1);
+    Task task;
+    task.thread = thread;
+    task.ref_id = ref_id;
+    task.wake_at = now + delay;
+    task.wait_start = now;
+    task.started = true;
+    task.waiting = true;
+    task.kind = "wait";
+    g_runtime->tasks_.push_back(std::move(task));
+    return 0;
 }
 
 // ---------------------------------------------------------------------------

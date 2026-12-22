@@ -57,17 +57,23 @@ bool wait_connect(HANDLE& pipe, const std::wstring& name) {
 
 int wmain(int argc, wchar_t** argv) {
     bool diagnose = false;
+    double wait_seconds = 5.0;
     std::wstring script_path;
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view arg(argv[i]);
         if (arg == L"--diagnose") {
             diagnose = true;
+        } else if (arg == L"--wait" && i + 1 < argc) {
+            wait_seconds = _wtof(argv[++i]);
+            if (!(wait_seconds >= 0.0)) wait_seconds = 0.0;
+            if (wait_seconds > 120.0) wait_seconds = 120.0;
         } else if (script_path.empty()) {
             script_path = argv[i];
         }
     }
     if (!diagnose && script_path.empty()) {
-        std::fwprintf(stderr, L"usage: caesium-sandbox <script.lua> [--diagnose]\n");
+        std::fwprintf(stderr,
+                      L"usage: caesium-sandbox <script.lua> [--diagnose] [--wait <seconds>]\n");
         return 2;
     }
 
@@ -115,6 +121,7 @@ int wmain(int argc, wchar_t** argv) {
     cae::proto::Reader reader;
     std::vector<char> buffer(16 * 1024);
     bool finished = false;
+    bool draining = false;
     int exit_code = 1;
     while (!finished) {
         DWORD read = 0;
@@ -138,10 +145,27 @@ int wmain(int argc, wchar_t** argv) {
             } else if (frame->type == cae::proto::MessageType::Result) {
                 std::string parse_error;
                 const auto parsed = cae::json::parse(frame->body, parse_error);
+                if (draining) {
+                    const int pending =
+                        parsed && parsed->find("pending") && parsed->find("pending")->is_number()
+                            ? static_cast<int>(parsed->find("pending")->as_number())
+                            : 0;
+                    if (pending > 0) {
+                        std::fprintf(stderr, "tasks still running: %d (stopped after %.1f s)\n",
+                                     pending, wait_seconds);
+                    }
+                    finished = true;
+                    break;
+                }
+                bool ok = false;
+                int pending = 0;
                 if (parsed) {
-                    const bool ok = parsed->find("ok") && parsed->find("ok")->as_bool();
+                    ok = parsed->find("ok") && parsed->find("ok")->as_bool();
                     const double ms =
                         parsed->find("ms") ? parsed->find("ms")->as_number() : 0.0;
+                    if (parsed->find("pending") && parsed->find("pending")->is_number()) {
+                        pending = static_cast<int>(parsed->find("pending")->as_number());
+                    }
                     if (ok) {
                         std::printf("ok  %.2f ms\n", ms);
                         exit_code = 0;
@@ -151,6 +175,17 @@ int wmain(int argc, wchar_t** argv) {
                                                   : "unknown error";
                         std::fprintf(stderr, "error: %s\n", message.c_str());
                     }
+                }
+                if (ok && !diagnose && pending > 0 && wait_seconds > 0.0) {
+                    const long timeout_ms = static_cast<long>(wait_seconds * 1000.0);
+                    if (!cae::pipe::write_all(
+                            pipe, cae::proto::encode(cae::proto::MessageType::Drain,
+                                                     std::to_string(timeout_ms)))) {
+                        finished = true;
+                        break;
+                    }
+                    draining = true;
+                    continue;
                 }
                 finished = true;
             } else if (frame->type == cae::proto::MessageType::Diagnostics) {

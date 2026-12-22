@@ -4,6 +4,7 @@
 #include "common/caseops.hpp"
 #include "common/color.hpp"
 #include "common/complete.hpp"
+#include "common/roblox_api.hpp"
 #include "common/docstats.hpp"
 #include "common/encoding.hpp"
 #include "common/editops.hpp"
@@ -36,6 +37,7 @@
 #include "common/transform_history.hpp"
 #include "common/version.hpp"
 
+#include <algorithm>
 #include <string>
 
 using namespace cae;
@@ -1258,4 +1260,122 @@ TEST(script_first_match_picks_the_top_row_and_handles_empty_lists) {
     const std::vector<Row> first_hidden = {{"walkspeed.lua"}, {"hubs/esp.lua"}};
     CHECK(script_first_match(first_hidden, "lua") == 0);
     CHECK(script_first_match(first_hidden, "esp") == 1);
+}
+
+TEST(roblox_api_data_covers_services_classes_enums_and_members) {
+    // 0.103.0: the API table comes from the official Roblox API dump.
+    using namespace cae::roblox_api;
+    CHECK(is_service("Players"));
+    CHECK(is_service("TweenService"));
+    CHECK(!is_service("Part"));
+    CHECK(is_creatable("Part"));
+    CHECK(is_creatable("Folder"));
+    CHECK(!is_creatable("Workspace"));
+    CHECK(is_class("DataModel"));
+    CHECK(is_class("BasePart"));
+    CHECK(!is_class("NotAClass"));
+    CHECK(is_enum("KeyCode"));
+    CHECK(!is_enum("NotAnEnum"));
+    const auto& key_items = enum_items("KeyCode");
+    CHECK(std::find(key_items.begin(), key_items.end(), "E") != key_items.end());
+    CHECK(enum_items("NotAnEnum").empty());
+    const auto& data_model = members_of("DataModel");
+    bool has_get_service = false;
+    for (const auto& member : data_model) {
+        if (member.name == "GetService" && member.kind == 'F') has_get_service = true;
+    }
+    CHECK(has_get_service);
+    const auto& players = members_of("Players");
+    bool has_get_players = false;
+    for (const auto& member : players) {
+        if (member.name == "GetPlayers" && member.kind == 'F') has_get_players = true;
+    }
+    CHECK(has_get_players);
+    const auto& part = members_of("Part");
+    bool has_anchored = false;
+    bool has_destroy = false;
+    bool has_touched = false;
+    for (const auto& member : part) {
+        if (member.name == "Anchored" && member.kind == 'P') has_anchored = true;
+        if (member.name == "Destroy" && member.kind == 'F') has_destroy = true;
+        if (member.name == "Touched" && member.kind == 'E') has_touched = true;
+    }
+    CHECK(has_anchored);
+    CHECK(has_destroy);
+    CHECK(has_touched);
+    CHECK(members_of("NotAClass").empty());
+    CHECK(!services().empty());
+    CHECK(!creatable_classes().empty());
+    CHECK(!enums().empty());
+    CHECK(std::is_sorted(services().begin(), services().end()));
+    CHECK(std::is_sorted(creatable_classes().begin(), creatable_classes().end()));
+    CHECK(std::is_sorted(enums().begin(), enums().end()));
+}
+
+TEST(completion_uses_roblox_api_and_type_hints) {
+    // 0.103.0: completion reads the API dump and local variable types.
+    using namespace cae::complete;
+    const auto game_get = suggest("game:Get");
+    CHECK(!game_get.empty() && game_get.front()->label == "GetService");
+    const auto game_dot = suggest("game.Pla");
+    CHECK(!game_dot.empty() && game_dot.front()->label == "PlaceId");
+    const auto game_service = suggest("game.Twe");
+    CHECK(!game_service.empty() && game_service.front()->label == "TweenService");
+    const auto workspace_methods = suggest("workspace:FindFirstChild");
+    CHECK(!workspace_methods.empty() && workspace_methods.front()->label == "FindFirstChild");
+    const auto enum_names = suggest("Enum.Key");
+    CHECK(!enum_names.empty() && enum_names.front()->label == "KeyCode");
+    const auto enum_items = suggest("Enum.KeyCode.E");
+    CHECK(!enum_items.empty() && enum_items.front()->label == "Escape");
+    bool has_e = false;
+    for (const auto* item : enum_items) has_e = has_e || item->label == "E";
+    CHECK(has_e);
+    const auto services = suggest("local p = game:GetService(\"Players");
+    CHECK(!services.empty() && services.front()->label == "Players");
+    const auto classes = suggest("local p = Instance.new(\"Part");
+    CHECK(!classes.empty() && classes.front()->label == "Part");
+    const auto string_members = suggest("string.", 100);
+    bool has_upper = false;
+    for (const auto* item : string_members) has_upper = has_upper || item->label == "upper";
+    CHECK(has_upper);
+    const auto vector_members = suggest("Vector3.");
+    CHECK(!vector_members.empty() && vector_members.front()->label == "new");
+
+    const std::string part_doc =
+        "local Players = game:GetService(\"Players\")\n"
+        "local part = Instance.new(\"Part\")\n"
+        "part:";
+    const auto part_members = suggest_in_text(part_doc, part_doc.size(), 100);
+    bool has_destroy = false;
+    for (const auto* item : part_members) has_destroy = has_destroy || item->label == "Destroy";
+    CHECK(has_destroy);
+    const std::string players_doc =
+        "local Players = game:GetService(\"Players\")\n"
+        "Players:GetPlayers";
+    const auto players_members = suggest_in_text(players_doc, players_doc.size());
+    CHECK(!players_members.empty() && players_members.front()->label == "GetPlayers");
+    const std::string hum_doc = "local hum: Humanoid = nil\nhum.";
+    const auto hum_members = suggest_in_text(hum_doc, hum_doc.size(), 100);
+    bool has_health = false;
+    for (const auto* item : hum_members) has_health = has_health || item->label == "Health";
+    CHECK(has_health);
+    const auto hints = type_hints(part_doc);
+    CHECK(hints.find("part") != hints.end() && hints.at("part") == "Part");
+    CHECK(hints.find("Players") != hints.end() && hints.at("Players") == "Players");
+
+    const auto method = suggest("workspace:FindFirstChild");
+    CHECK(!method.empty());
+    if (!method.empty()) {
+        const std::string text = "workspace:FindFirstChild";
+        const auto applied = apply(text, text.size(), std::string("FindFirstChild").size(),
+                                   *method.front());
+        CHECK(applied.ok);
+        CHECK(applied.text == "workspace:FindFirstChild()");
+        CHECK(applied.cursor == applied.text.size() - 1);
+    }
+    const std::string call = "local p = game:GetService(\"Players";
+    const auto closed = close_call_string(call, call.size(), '"');
+    CHECK(closed.ok);
+    CHECK(closed.text == "local p = game:GetService(\"Players\")");
+    CHECK(closed.cursor == closed.text.size());
 }

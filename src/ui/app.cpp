@@ -4665,6 +4665,7 @@ void App::apply_typing_helpers(TextEditor& editor, const std::string& before_tex
     const std::string after_text = editor.GetText();
     const size_t after_offset = offset_for_coordinates(after_text, editor.GetCursorPosition());
     editops::TypingResult result;
+    char typed = 0;
     if (after_text.size() == before_text.size() + 1) {
         // One character was typed (or replaced a selection): only auto-pair a
         // pure single-character insertion at the cursor.
@@ -4673,7 +4674,8 @@ void App::apply_typing_helpers(TextEditor& editor, const std::string& before_tex
         if (at == before_offset && after_offset == at + 1 &&
             after_text.compare(0, at, before_text, 0, at) == 0 &&
             after_text.compare(at + 1, std::string::npos, before_text, at, std::string::npos) == 0) {
-            result = editops::auto_pair(after_text, after_offset, after_text[at]);
+            typed = after_text[at];
+            result = editops::auto_pair(after_text, after_offset, typed);
         }
     } else if (before_text.size() == after_text.size() + 1) {
         size_t at = 0;
@@ -4687,11 +4689,17 @@ void App::apply_typing_helpers(TextEditor& editor, const std::string& before_tex
     if (!result.changed && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
         result = editops::auto_indent(after_text, after_offset);
     }
-    if (!result.ok || !result.changed) return;
-    editor.SetText(result.text);
-    editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
-    sync_active_tab();
-    touch_state();
+    if (result.ok && result.changed) {
+        editor.SetText(result.text);
+        editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
+        sync_active_tab();
+        touch_state();
+    }
+    // Typing a dot, a colon or a quote opens the suggestion list when there
+    // is something to suggest (members, services, classes).
+    if (typed == '.' || typed == ':' || typed == '"' || typed == '\'') {
+        complete_open_at_cursor(true);
+    }
 }
 
 void App::open_goto() {
@@ -7017,7 +7025,7 @@ void App::preview_diagnostics() {
         std::lock_guard lock(console_mutex_);
         diag_snapshot_.has_data = true;
         diag_snapshot_.pid = "7040";
-        diag_snapshot_.version = "0.102.0";
+        diag_snapshot_.version = "0.103.0";
         diag_snapshot_.mode = "sandbox";
         diag_snapshot_.pipe = "\\\\.\\pipe\\caesium-workspace-7040";
         diag_snapshot_.init_error.clear();
@@ -7878,7 +7886,10 @@ void App::frame() {
         return;
     }
     if (complete_open_) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) complete_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            complete_open_ = false;
+            ImGui::SetWindowFocus("##text");
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
@@ -7960,7 +7971,7 @@ void App::frame() {
 // ---------------------------------------------------------------------------
 // Completion popup
 
-void App::complete_open_at_cursor() {
+void App::complete_open_at_cursor(bool auto_open) {
     if (tabs_.items().empty()) return;
     if (tabs_.active_index() < 0 ||
         tabs_.active_index() >= static_cast<int>(tabs_.items().size())) return;
@@ -7970,12 +7981,18 @@ void App::complete_open_at_cursor() {
     const std::string before = text.substr(0, offset);
     const size_t newline = before.rfind('\n');
     const std::string line = newline == std::string::npos ? before : before.substr(newline + 1);
-    const complete::Query query = complete::parse_query(line);
+    const complete::Query query = complete::parse_line(line);
     complete_trigger_ = query.trigger;
     complete_receiver_ = query.receiver;
+    complete_context_ = query.context;
     complete_prefix_len_ = query.prefix.size();
     complete_query_ = query.prefix;
-    complete_items_ = complete::filter(query.trigger, query.receiver, query.prefix, 20);
+    complete_document_ = text;
+    // Auto-open only for a member trigger or a call context, never for a
+    // plain quote or a number dot.
+    if (auto_open && query.context.empty() && query.trigger == 0) return;
+    complete_items_ = complete::filter_query(query, query.prefix, 20, text);
+    if (auto_open && complete_items_.empty()) return;
     complete_selected_ = 0;
     complete_open_ = true;
     complete_focus_ = true;
@@ -7991,12 +8008,21 @@ void App::complete_insert() {
     const std::string text = editor.GetText();
     const size_t offset = offset_for_coordinates(text, editor.GetCursorPosition());
     const complete::Item& item = *complete_items_[static_cast<size_t>(complete_selected_)];
-    const complete::Replacement result = complete::apply(text, offset, complete_prefix_len_, item);
+    complete::Replacement result = complete::apply(text, offset, complete_prefix_len_, item);
     if (!result.ok) return;
+    if (!complete_context_.empty() && offset > complete_prefix_len_) {
+        const char quote = text[offset - complete_prefix_len_ - 1];
+        if (quote == '"' || quote == '\'') {
+            const complete::Replacement closed =
+                complete::close_call_string(result.text, result.cursor, quote);
+            if (closed.ok) result = closed;
+        }
+    }
     editor.SetText(result.text);
     editor.SetCursorPosition(coordinates_for_offset(result.text, result.cursor));
     sync_active_tab();
     touch_state();
+    ImGui::SetWindowFocus("##text");
     toast("inserted " + item.label);
 }
 
@@ -8033,8 +8059,12 @@ void App::draw_complete() {
         }
         if (ImGui::InputTextWithHint("##complete-query", "filter · enter inserts · esc closes",
                                      &complete_query_)) {
-            complete_items_ =
-                complete::filter(complete_trigger_, complete_receiver_, complete_query_, 20);
+            complete::Query query;
+            query.trigger = complete_trigger_;
+            query.receiver = complete_receiver_;
+            query.context = complete_context_;
+            query.prefix = complete_query_;
+            complete_items_ = complete::filter_query(query, complete_query_, 20, complete_document_);
             complete_selected_ = 0;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true) && !complete_items_.empty()) {
