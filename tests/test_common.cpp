@@ -321,6 +321,8 @@ TEST(named_pipe_round_trips) {
             bool has_user = false;
             bool has_app = false;
             bool has_world = false;
+            bool can_create_instance = false;
+            bool can_read_write = false;
             if (dacl) {
                 for (DWORD i = 0; i < dacl->AceCount; ++i) {
                     void* raw = nullptr;
@@ -331,11 +333,20 @@ TEST(named_pipe_round_trips) {
                     if (user_sid && EqualSid(sid, user_sid)) has_user = true;
                     if (app_sid && EqualSid(sid, app_sid)) has_app = true;
                     if (world_sid && EqualSid(sid, world_sid)) has_world = true;
+                    if (ace->Mask & FILE_CREATE_PIPE_INSTANCE) can_create_instance = true;
+                    if ((ace->Mask & (FILE_READ_DATA | FILE_WRITE_DATA)) ==
+                        (FILE_READ_DATA | FILE_WRITE_DATA)) {
+                        can_read_write = true;
+                    }
                 }
             }
             CHECK(has_user);
             CHECK(has_app);
             CHECK(!has_world);
+            // Clients read and write data, but cannot create pipe instances
+            // (FILE_CREATE_PIPE_INSTANCE shares the FILE_APPEND_DATA bit).
+            CHECK(can_read_write);
+            CHECK(!can_create_instance);
         }
     }
     CHECK(pipe::write_all(client, proto::encode(proto::MessageType::Ping, "hello")));
@@ -363,6 +374,27 @@ TEST(named_pipe_round_trips) {
     HANDLE server_handle = server.load();
     if (pipe::valid(server_handle)) pipe::close(server_handle);
 }
+
+TEST(session_token_round_trips_and_compares) {
+    const std::string token = pipe::make_token();
+    CHECK(token.size() == 64);
+    CHECK(token != pipe::make_token());
+    CHECK(pipe::token_matches(token, token));
+    CHECK(!pipe::token_matches(token, token + "x"));
+    CHECK(!pipe::token_matches(token, std::string(token.size(), '0')));
+    CHECK(!pipe::token_matches("", ""));
+
+    const uint32_t pid = static_cast<uint32_t>(GetCurrentProcessId());
+    std::string error;
+    CHECK(pipe::write_token_file(pid, token, error));
+    CHECK(error.empty());
+    const auto read = pipe::read_token_file(pid);
+    CHECK(read.has_value());
+    if (read) CHECK(*read == token);
+    pipe::remove_token_file(pid);
+    CHECK(!pipe::read_token_file(pid).has_value());
+}
+
 TEST(lint_flags_deprecated_globals_with_lines) {
     const auto clean = lint_luau("task.wait(1)\nprint(\"x\")\n");
     CHECK(clean.findings.empty());

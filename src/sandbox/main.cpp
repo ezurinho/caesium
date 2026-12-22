@@ -53,6 +53,13 @@ bool wait_connect(HANDLE& pipe, const std::wstring& name) {
     return false;
 }
 
+struct TokenFile {
+    uint32_t pid = 0;
+    ~TokenFile() {
+        if (pid != 0) cae::pipe::remove_token_file(pid);
+    }
+};
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -87,6 +94,14 @@ int wmain(int argc, wchar_t** argv) {
         script = *text;
     }
 
+    const uint32_t self_pid = static_cast<uint32_t>(GetCurrentProcessId());
+    const std::string token = cae::pipe::make_token();
+    std::string token_error;
+    if (token.empty() || !cae::pipe::write_token_file(self_pid, token, token_error)) {
+        std::fwprintf(stderr, L"could not write the session token: %hs\n", token_error.c_str());
+        return 1;
+    }
+    TokenFile token_file{self_pid};
     const std::wstring directory = executable_directory();
     Core core = load_core(directory);
     if (!core.module || !core.start) {
@@ -99,11 +114,16 @@ int wmain(int argc, wchar_t** argv) {
         return 1;
     }
 
-    const std::wstring name =
-        cae::pipe::name_for(L"workspace", static_cast<uint32_t>(GetCurrentProcessId()));
+    const std::wstring name = cae::pipe::name_for(L"workspace", self_pid);
     HANDLE pipe = INVALID_HANDLE_VALUE;
     if (!wait_connect(pipe, name)) {
         std::fwprintf(stderr, L"could not connect to the core pipe %ls\n", name.c_str());
+        core.shutdown();
+        return 1;
+    }
+    if (!cae::pipe::write_all(pipe, cae::proto::encode(cae::proto::MessageType::Auth, token))) {
+        std::fwprintf(stderr, L"could not send the session token\n");
+        cae::pipe::close(pipe);
         core.shutdown();
         return 1;
     }

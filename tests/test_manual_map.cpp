@@ -68,6 +68,26 @@ std::vector<uint8_t> make_pe(uint32_t size_of_image, std::vector<pe::DataDir> di
     return b;
 }
 
+struct SessionToken {
+    uint32_t pid = 0;
+    std::string token;
+    ~SessionToken() {
+        if (pid != 0) pipe::remove_token_file(pid);
+    }
+};
+
+SessionToken make_session_token(uint32_t pid) {
+    SessionToken out;
+    out.pid = pid;
+    out.token = pipe::make_token();
+    std::string error;
+    if (out.token.empty() || !pipe::write_token_file(pid, out.token, error)) {
+        std::fprintf(stderr, "session token error: %s\n", error.c_str());
+        out.token.clear();
+    }
+    return out;
+}
+
 }  // namespace
 
 TEST(pe_parse_layout_and_relocate_dir64) {
@@ -325,6 +345,8 @@ TEST(manual_map_injects_the_core_and_serves_the_pipe) {
     if (target.pid == 0) return;
     // Print how every import resolved (stderr shows up in ctest --output-on-failure).
     SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
+    SessionToken token = make_session_token(target.pid);
+    CHECK(!token.token.empty());
     std::string error;
     const bool mapped = inject::manual_inject(target.pid, core_file(), error);
     if (!mapped) std::fprintf(stderr, "manual map error: %s\n", error.c_str());
@@ -349,6 +371,7 @@ TEST(manual_map_injects_the_core_and_serves_the_pipe) {
                      static_cast<unsigned long>(code));
         return;
     }
+    CHECK(pipe::write_all(pipe, proto::encode(proto::MessageType::Auth, token.token)));
 
     proto::Reader reader;
     std::vector<char> buffer(8192);
@@ -801,6 +824,8 @@ TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
     CHECK(inject::remote_module_base(target.handle, target.pid, "bcrypt.dll") == 0);
 
     SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
+    SessionToken token = make_session_token(target.pid);
+    CHECK(!token.token.empty());
     std::string error;
     const bool mapped = inject::manual_inject(target.pid, core_file(), error);
     if (!mapped) std::fprintf(stderr, "bare manual map error: %s\n", error.c_str());
@@ -859,6 +884,7 @@ TEST(manual_map_into_a_bare_target_maps_the_cpp_runtime_and_serves_the_pipe) {
         return;
     }
 
+    CHECK(pipe::write_all(pipe, proto::encode(proto::MessageType::Auth, token.token)));
     proto::Reader reader;
     std::vector<char> buffer(8192);
     std::string read_error;
@@ -968,6 +994,8 @@ TEST(manual_map_hijack_waits_past_a_delayed_main_module_window) {
         SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", nullptr);
         return;
     }
+    SessionToken token = make_session_token(target.pid);
+    CHECK(!token.token.empty());
     std::string error;
     const bool mapped = inject::manual_inject(target.pid, core_file(), error);
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
@@ -991,6 +1019,8 @@ TEST(manual_map_hijack_path_polls_for_a_game_thread_without_remote_thread) {
     if (target.pid == 0) return;
     SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", "1");
+    SessionToken token = make_session_token(target.pid);
+    CHECK(!token.token.empty());
     std::string error;
     const bool mapped = inject::manual_inject(target.pid, core_file(), error);
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
@@ -1008,5 +1038,8 @@ TEST(manual_map_hijack_path_polls_for_a_game_thread_without_remote_thread) {
         if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     CHECK(pipe::valid(pipe));
+    if (pipe::valid(pipe)) {
+        CHECK(pipe::write_all(pipe, proto::encode(proto::MessageType::Auth, token.token)));
+    }
     pipe::close(pipe);
 }

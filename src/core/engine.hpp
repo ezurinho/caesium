@@ -25,6 +25,8 @@ public:
 
 private:
     bool read_frame(proto::Frame& frame, std::string& error);
+    bool authenticate(std::string_view token);
+    bool wait_for_client();
     bool ensure_bridge();
     void send(proto::MessageType type, std::string_view body);
     void send_json(proto::MessageType type, const std::string& text);

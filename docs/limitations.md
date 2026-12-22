@@ -1,6 +1,12 @@
 # Limitations
 
-Caesium 0.103.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.104.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+
+## Workspace pipe
+
+The core listens on `\\.\pipe\caesium-workspace-<pid>`. The DACL gives the current user and ALL APPLICATION PACKAGES only the rights to read and write data, read and write attributes and synchronize; no client gets `FILE_CREATE_PIPE_INSTANCE`, so a client cannot create another pipe instance with the same name. The host writes a random 32-byte token to `%APPDATA%\Caesium\session-<pid>.token` before it loads or injects the core. The core reads the token at start and requires it in the first frame (`Auth`, message type 12); a client with the wrong token or no token gets an error and is disconnected, and the core keeps accepting new clients. The token file stays while the core runs (so the workspace can reconnect) and is removed on shutdown; stale files for dead processes are removed on start.
+
+The token file lives in the user's profile folder, so AppContainer clients can open the pipe but cannot read the token. A full-trust process running as the same user can still read the token file and connect; the token does not stop a process that already has the user's rights.
 
 ## Player execution is not implemented
 

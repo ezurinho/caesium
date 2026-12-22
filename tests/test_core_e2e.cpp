@@ -145,6 +145,16 @@ Drained drain(HANDLE pipe, proto::Reader& reader, int timeout_ms) {
 } // namespace
 
 TEST(core_sandbox_runs_luau_and_speaks_the_protocol) {
+    const uint32_t self_pid = static_cast<uint32_t>(GetCurrentProcessId());
+    const std::string token = pipe::make_token();
+    CHECK(!token.empty());
+    std::string token_error;
+    CHECK(pipe::write_token_file(self_pid, token, token_error));
+    struct TokenCleanup {
+        uint32_t pid = 0;
+        ~TokenCleanup() { pipe::remove_token_file(pid); }
+    } token_cleanup{self_pid};
+
     const Core core = load_core();
     CHECK(core.module != nullptr);
     CHECK(core.start != nullptr);
@@ -162,9 +172,24 @@ TEST(core_sandbox_runs_luau_and_speaks_the_protocol) {
         return;
     }
 
-    const std::wstring name =
-        pipe::name_for(L"workspace", static_cast<uint32_t>(GetCurrentProcessId()));
+    const std::wstring name = pipe::name_for(L"workspace", self_pid);
     DWORD error = 0;
+
+    // A client with the wrong token, and one that skips Auth, are both
+    // rejected. The pipe stays usable for the real host.
+    const auto rejected = [&](proto::MessageType type, std::string_view body) {
+        HANDLE bad = pipe::connect(name, 8000, &error);
+        CHECK(pipe::valid(bad));
+        if (!pipe::valid(bad)) return;
+        CHECK(pipe::write_all(bad, proto::encode(type, body)));
+        proto::Reader bad_reader;
+        const auto reply = wait_frame(bad, bad_reader, 3000);
+        CHECK(!reply || reply->type == proto::MessageType::Error);
+        pipe::close(bad);
+    };
+    rejected(proto::MessageType::Auth, "wrong-token");
+    rejected(proto::MessageType::Execute, "print('nope')");
+
     HANDLE pipe = pipe::connect(name, 8000, &error);
     CHECK(pipe::valid(pipe));
     if (!pipe::valid(pipe)) {
@@ -172,6 +197,7 @@ TEST(core_sandbox_runs_luau_and_speaks_the_protocol) {
         FreeLibrary(core.module);
         return;
     }
+    CHECK(send(pipe, proto::MessageType::Auth, token));
 
     proto::Reader reader;
     const auto hello = wait_frame(pipe, reader, 8000);
