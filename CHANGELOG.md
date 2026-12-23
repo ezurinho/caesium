@@ -5,6 +5,7 @@
 - **Rename symbol.** `Ctrl+F12` opens a rename box with the current name typed; Enter or the rename button replaces the declaration and every use in the tab, keeps the cursor near its place, toasts `renamed 'x' to 'y' in N places` and records the change in the edit history (`symbols::rename_symbol`, `draw_symbol_rename_modal`). Empty names, keywords and bad identifiers get a clear message.
 - **Entry points.** Palette entries `go to declaration`, `find references` and `rename symbol...`, the Ctrl+K command list, the shortcuts sheet and the settings shortcut table.
 - **Ctrl+Click mapping.** `problem_byte_at_column` in `src/ui/problems_model.hpp` turns the mouse column into a byte offset with the same geometry as the lint underlines.
+- **Modal footers.** `modal_footer_hint` in `src/ui/look.cpp` now ellipsizes the hint to the window width, so long footers no longer clip on narrow windows like 390 px.
 - **Renders.** New `-references` and `-rename-symbol` captures at six sizes; both previews clear the close-confirm strip and the session banner.
 - **Tests:** `test-common` 68/68, `test-ui` 173/173, `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 432 hidden renders at six sizes including `-references` and `-rename-symbol`, 0 failures.
 - **Docs:** README, `docs/limitations.md`, `docs/FEATURES.md`, `docs/RELEASE_NOTES.md`, new `docs/research/round-0.114.0.md`.

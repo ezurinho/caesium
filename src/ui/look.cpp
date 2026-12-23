@@ -639,7 +639,16 @@ void modal_footer_hint(const Theme& theme, const char* text) {
     const float hh = ImGui::GetWindowHeight();
     dl->AddRectFilled(ImVec2(org.x + 1.0f, org.y + hh - 34.0f),
                       ImVec2(org.x + ww - 1.0f, org.y + hh - 33.0f), theme.color(ThemeField::Border));
-    dl->AddText(ImVec2(org.x + 20.0f, org.y + hh - 24.0f), theme.color(ThemeField::TextFaint), text);
+    std::string shown = text;
+    const float max_w = std::max(40.0f, ww - 40.0f);
+    if (ImGui::CalcTextSize(shown.c_str()).x > max_w) {
+        while (shown.size() > 3 && ImGui::CalcTextSize((shown + "...").c_str()).x > max_w) {
+            shown.pop_back();
+        }
+        shown += "...";
+    }
+    dl->AddText(ImVec2(org.x + 20.0f, org.y + hh - 24.0f), theme.color(ThemeField::TextFaint),
+                shown.c_str());
 }
 
 // ---------------------------------------------------------------------------
