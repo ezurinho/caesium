@@ -9,6 +9,9 @@ add_library(caesium-portable STATIC
     ../src/common/color.cpp
     ../src/common/complete.cpp
     ../src/common/inlay.cpp
+    ../src/common/workspace_symbols.cpp
+    ../src/common/call_hierarchy.cpp
+    ../src/common/streamer.cpp
     ../src/common/roblox_api.cpp
     ../src/common/roblox_api_data.cpp
     ../src/common/replace.cpp

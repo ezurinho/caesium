@@ -3044,4 +3044,492 @@ void App::preview_lints3() {
     toasts_.clear();
 }
 
+// Workspace symbols (0.120.0): every function, method, local and for loop
+// name from the open tabs, searched from one box.
+void App::open_workspace_symbols() {
+    sync_active_tab();
+    std::vector<wsym::TabText> tabs;
+    tabs.reserve(static_cast<size_t>(tabs_.count()));
+    for (size_t i = 0; i < tabs_.count(); ++i) {
+        tabs.push_back({tabs_.items()[i].name, tabs_.items()[i].text});
+    }
+    workspace_symbols_all_ = wsym::collect(tabs);
+    workspace_symbols_query_[0] = '\0';
+    workspace_symbols_rows_ = wsym::filter(workspace_symbols_all_, "");
+    workspace_symbols_status_ = wsym::status_line(workspace_symbols_rows_.size(),
+                                                  workspace_symbols_all_.size(), tabs.size());
+    workspace_symbols_cursor_ = workspace_symbols_rows_.empty() ? -1 : 0;
+    workspace_symbols_focus_ = true;
+    problems_open_ = false;
+    explorer_open_ = false;
+    diag_open_ = false;
+    env_open_ = false;
+    hub_open_ = false;
+    log_open_ = false;
+    settings_open_ = false;
+    shortcuts_open_ = false;
+    palette_is_open_ = false;
+    command_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    goto_open_ = false;
+    tab_search_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    format_preview_open_ = false;
+    replace_preview_open_ = false;
+    symbol_rename_open_ = false;
+    references_open_ = false;
+    call_hierarchy_open_ = false;
+    workspace_symbols_open_ = true;
+}
+
+void App::draw_workspace_symbols_modal() {
+    if (!workspace_symbols_open_) return;
+    const Theme& theme = active_theme_;
+    const ModalSpec spec{"##workspace-symbols", "Workspace symbols",
+                         workspace_symbols_status_.c_str(), 620.0f, 480.0f,
+                         &workspace_symbols_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(avail);
+    if (workspace_symbols_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        workspace_symbols_focus_ = false;
+    }
+    if (ImGui::InputTextWithHint("##wsym-query", "search functions, locals and for names...",
+                                 workspace_symbols_query_, sizeof(workspace_symbols_query_))) {
+        workspace_symbols_rows_ = wsym::filter(workspace_symbols_all_, workspace_symbols_query_);
+        workspace_symbols_status_ = wsym::status_line(
+            workspace_symbols_rows_.size(), workspace_symbols_all_.size(),
+            static_cast<size_t>(tabs_.count()));
+        workspace_symbols_cursor_ = workspace_symbols_rows_.empty() ? -1 : 0;
+    }
+    draw_focus_ring(theme, ImGui::IsItemActive());
+    const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+    const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow, false);
+    const bool down = ImGui::IsKeyPressed(ImGuiKey_DownArrow, false);
+    if (up && !workspace_symbols_rows_.empty()) {
+        workspace_symbols_cursor_ =
+            workspace_symbols_cursor_ <= 0
+                ? static_cast<int>(workspace_symbols_rows_.size()) - 1
+                : workspace_symbols_cursor_ - 1;
+    }
+    if (down && !workspace_symbols_rows_.empty()) {
+        workspace_symbols_cursor_ =
+            (workspace_symbols_cursor_ + 1) % static_cast<int>(workspace_symbols_rows_.size());
+    }
+    ImGui::Dummy(ImVec2(avail, 4.0f));
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 34.0f);
+    int jump_tab = -1;
+    int jump_line = 0;
+    int jump_column = 0;
+    ImGui::BeginChild("##wsym-list", ImVec2(avail, list_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (workspace_symbols_rows_.empty()) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 90.0f), row_w, "no symbols match",
+                 "try another name or open more tabs");
+    }
+    for (size_t i = 0; i < workspace_symbols_rows_.size(); ++i) {
+        const wsym::Symbol& sym = workspace_symbols_rows_[i];
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+        const float row_h = 38.0f;
+        const bool selected = static_cast<int>(i) == workspace_symbols_cursor_;
+        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                          selected ? with_alpha(theme.color(ThemeField::Accent), 0.16f)
+                                   : with_alpha(theme.color(ThemeField::SurfaceRaised), 0.55f),
+                          10.0f);
+        dl->AddRect(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                    selected ? with_alpha(theme.color(ThemeField::Accent), 0.7f)
+                             : with_alpha(theme.color(ThemeField::Border), 0.8f),
+                    10.0f);
+        const bool is_fn = sym.kind != "local" && sym.kind != "for";
+        dl->AddCircleFilled(ImVec2(row_pos.x + 14.0f, row_pos.y + 19.0f), 3.4f,
+                            is_fn ? theme.color(ThemeField::Accent)
+                                  : theme.color(ThemeField::TextFaint),
+                            12);
+        const std::string tab_name =
+            sym.tab >= 0 && sym.tab < static_cast<int>(tabs_.count())
+                ? tabs_.items()[static_cast<size_t>(sym.tab)].name
+                : std::string("?");
+        const std::string where = tab_name + " \xc2\xb7 " + sym.kind + " \xc2\xb7 line " +
+                                  std::to_string(sym.line);
+        const float loc_w = 190.0f;
+        const std::string shown_where = ellipsize_text(where, loc_w - 6.0f, false);
+        dl->AddText(ImVec2(row_pos.x + 26.0f, row_pos.y + 10.0f),
+                    theme.color(ThemeField::TextDim), shown_where.c_str());
+        const float text_x = row_pos.x + 26.0f + loc_w;
+        const float text_max = row_pos.x + row_w - 12.0f - text_x;
+        if (text_max > 40.0f) {
+            const std::string shown = ellipsize_text(sym.name + "  " + sym.preview, text_max, false);
+            dl->AddText(ImVec2(text_x, row_pos.y + 10.0f), theme.color(ThemeField::Text),
+                        shown.c_str());
+        }
+        ImGui::SetCursorScreenPos(row_pos);
+        ImGui::InvisibleButton("##wsym-row", ImVec2(row_w, row_h));
+        if (ImGui::IsItemClicked()) {
+            workspace_symbols_cursor_ = static_cast<int>(i);
+            jump_tab = sym.tab;
+            jump_line = sym.line;
+            jump_column = sym.column;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("jump to %s line %d", tab_name.c_str(), sym.line);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(row_pos.x, row_pos.y + row_h + 6.0f));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (enter && workspace_symbols_cursor_ >= 0 &&
+        workspace_symbols_cursor_ < static_cast<int>(workspace_symbols_rows_.size())) {
+        const wsym::Symbol& sym = workspace_symbols_rows_[static_cast<size_t>(workspace_symbols_cursor_)];
+        jump_tab = sym.tab;
+        jump_line = sym.line;
+        jump_column = sym.column;
+    }
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 Up/Down move \xc2\xb7 Enter jumps \xc2\xb7 Ctrl+Shift+P opens this list");
+    end_modal();
+    if (jump_tab >= 0 && jump_line > 0 && jump_tab < static_cast<int>(tabs_.count())) {
+        workspace_symbols_open_ = false;
+        select_tab(jump_tab);
+        if (jump_tab < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(jump_tab);
+            const int target = std::clamp(jump_line - 1, 0, std::max(0, editor.GetTotalLines() - 1));
+            editor.SetCursorPosition(TextEditor::Coordinates(target, jump_column));
+            ImGui::SetWindowFocus("##text");
+        }
+    }
+}
+
+// Call hierarchy (0.120.0): callers and calls of the symbol under the cursor.
+void App::open_call_hierarchy() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    sync_active_tab();
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    std::vector<callhier::TabText> tabs;
+    tabs.reserve(static_cast<size_t>(tabs_.count()));
+    for (size_t i = 0; i < tabs_.count(); ++i) {
+        tabs.push_back({tabs_.items()[i].name, tabs_.items()[i].text});
+    }
+    call_hierarchy_ = callhier::for_symbol(tabs, index, offset);
+    if (!call_hierarchy_.found) {
+        toast("no symbol under the cursor");
+        return;
+    }
+    const size_t callers = call_hierarchy_.callers.size();
+    const size_t callees = call_hierarchy_.callees.size();
+    call_hierarchy_status_ = call_hierarchy_.name + " \xc2\xb7 " + std::to_string(callers) +
+                             (callers == 1 ? " caller" : " callers") + " \xc2\xb7 " +
+                             std::to_string(callees) + (callees == 1 ? " call" : " calls");
+    problems_open_ = false;
+    explorer_open_ = false;
+    diag_open_ = false;
+    env_open_ = false;
+    hub_open_ = false;
+    log_open_ = false;
+    settings_open_ = false;
+    shortcuts_open_ = false;
+    palette_is_open_ = false;
+    command_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    goto_open_ = false;
+    tab_search_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    format_preview_open_ = false;
+    replace_preview_open_ = false;
+    symbol_rename_open_ = false;
+    references_open_ = false;
+    workspace_symbols_open_ = false;
+    call_hierarchy_open_ = true;
+}
+
+void App::draw_call_hierarchy_modal() {
+    if (!call_hierarchy_open_) return;
+    const Theme& theme = active_theme_;
+    const ModalSpec spec{"##call-hierarchy", "Call hierarchy", call_hierarchy_status_.c_str(),
+                         620.0f, 480.0f, &call_hierarchy_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 34.0f);
+    int jump_tab = -1;
+    int jump_line = 0;
+    int jump_column = 0;
+    ImGui::BeginChild("##callhier-list", ImVec2(avail, list_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    auto section = [&](const std::string& title) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        dl->AddText(ImVec2(p.x + 4.0f, p.y + 4.0f), theme.color(ThemeField::TextFaint),
+                    title.c_str());
+        ImGui::Dummy(ImVec2(row_w, 24.0f));
+    };
+    auto row = [&](const callhier::Call& call, const std::string& where) {
+        ImGui::PushID(&call);
+        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+        const float row_h = 38.0f;
+        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                          with_alpha(theme.color(ThemeField::SurfaceRaised), 0.55f), 10.0f);
+        dl->AddRect(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                    with_alpha(theme.color(ThemeField::Border), 0.8f), 10.0f);
+        dl->AddCircleFilled(ImVec2(row_pos.x + 14.0f, row_pos.y + 19.0f), 3.4f,
+                            theme.color(ThemeField::Accent), 12);
+        const float loc_w = 190.0f;
+        const std::string shown_where = ellipsize_text(where, loc_w - 6.0f, false);
+        dl->AddText(ImVec2(row_pos.x + 26.0f, row_pos.y + 10.0f),
+                    theme.color(ThemeField::TextDim), shown_where.c_str());
+        const float text_x = row_pos.x + 26.0f + loc_w;
+        const float text_max = row_pos.x + row_w - 12.0f - text_x;
+        if (text_max > 40.0f) {
+            const std::string shown = ellipsize_text(call.preview, text_max, false);
+            dl->AddText(ImVec2(text_x, row_pos.y + 10.0f), theme.color(ThemeField::Text),
+                        shown.c_str());
+        }
+        ImGui::SetCursorScreenPos(row_pos);
+        ImGui::InvisibleButton("##call-row", ImVec2(row_w, row_h));
+        if (ImGui::IsItemClicked()) {
+            jump_tab = call.tab;
+            jump_line = call.line;
+            jump_column = call.column;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("jump to line %d", call.line);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(row_pos.x, row_pos.y + row_h + 6.0f));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::PopID();
+    };
+    section("callers (" + std::to_string(call_hierarchy_.callers.size()) + ")");
+    if (call_hierarchy_.callers.empty()) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 40.0f), row_w, "no callers in open tabs",
+                 "open more tabs or check the name");
+    }
+    for (const callhier::Call& call : call_hierarchy_.callers) {
+        const std::string tab_name =
+            call.tab >= 0 && call.tab < static_cast<int>(tabs_.count())
+                ? tabs_.items()[static_cast<size_t>(call.tab)].name
+                : std::string("?");
+        const std::string where = tab_name + " \xc2\xb7 line " + std::to_string(call.line) +
+                                  " \xc2\xb7 " + call.caller;
+        row(call, where);
+    }
+    ImGui::Dummy(ImVec2(row_w, 6.0f));
+    section("calls (" + std::to_string(call_hierarchy_.callees.size()) + ")");
+    if (call_hierarchy_.callees.empty()) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 40.0f), row_w,
+                 "no calls found in this function", "the body may be empty or call only builtins");
+    }
+    for (const callhier::Call& call : call_hierarchy_.callees) {
+        row(call, "line " + std::to_string(call.line));
+    }
+    ImGui::EndChild();
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump \xc2\xb7 Shift+Alt+H opens this list");
+    end_modal();
+    if (jump_tab >= 0 && jump_line > 0 && jump_tab < static_cast<int>(tabs_.count())) {
+        call_hierarchy_open_ = false;
+        select_tab(jump_tab);
+        if (jump_tab < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(jump_tab);
+            const int target = std::clamp(jump_line - 1, 0, std::max(0, editor.GetTotalLines() - 1));
+            editor.SetCursorPosition(TextEditor::Coordinates(target, jump_column));
+            ImGui::SetWindowFocus("##text");
+        }
+    }
+}
+
+// --render: workspace symbols across two tabs with a query typed (0.120.0).
+void App::preview_workspace_symbols() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    call_hierarchy_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    while (tabs_.count() > 2) close_tab(static_cast<int>(tabs_.count()) - 1);
+    while (tabs_.count() < 2) new_tab();
+    if (tabs_.count() >= 2 && editors_.size() >= 2) {
+        TextEditor& first = editor_at(0);
+        first.SetText(
+            "local items = {}\n"
+            "local function getCoins(player)\n"
+            "    return player.coins\n"
+            "end\n"
+            "local function buyItem(player, id)\n"
+            "    local price = 10\n"
+            "    if getCoins(player) < price then\n"
+            "        return false\n"
+            "    end\n"
+            "    table.insert(items, id)\n"
+            "    return true\n"
+            "end\n"
+            "print(buyItem)\n");
+        tabs_.items()[0].name = "shop.lua";
+        tabs_.items()[0].text = normalize_text(first.GetText());
+        tabs_.items()[0].dirty = false;
+        TextEditor& second = editor_at(1);
+        second.SetText(
+            "local function formatCoins(n)\n"
+            "    return tostring(n)\n"
+            "end\n"
+            "local total = 0\n"
+            "print(formatCoins(total))\n");
+        tabs_.items()[1].name = "util.lua";
+        tabs_.items()[1].text = normalize_text(second.GetText());
+        tabs_.items()[1].dirty = false;
+    }
+    select_tab(0);
+    open_workspace_symbols();
+    std::snprintf(workspace_symbols_query_, sizeof(workspace_symbols_query_), "co");
+    workspace_symbols_rows_ = wsym::filter(workspace_symbols_all_, workspace_symbols_query_);
+    workspace_symbols_status_ = wsym::status_line(workspace_symbols_rows_.size(),
+                                                  workspace_symbols_all_.size(),
+                                                  static_cast<size_t>(tabs_.count()));
+    workspace_symbols_cursor_ = 0;
+    workspace_symbols_focus_ = false;
+    toasts_.clear();
+}
+
+// --render: call hierarchy of a function with callers and calls (0.120.0).
+void App::preview_call_hierarchy() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    workspace_symbols_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    while (tabs_.count() > 2) close_tab(static_cast<int>(tabs_.count()) - 1);
+    while (tabs_.count() < 2) new_tab();
+    const std::string script =
+        "local function getCoins(player)\n"
+        "    local stats = player:FindFirstChild(\"Stats\")\n"
+        "    return stats and stats.Coins or 0\n"
+        "end\n"
+        "local function buyItem(player, id)\n"
+        "    local price = 10\n"
+        "    if getCoins(player) < price then\n"
+        "        return false\n"
+        "    end\n"
+        "    print(\"bought\", id)\n"
+        "    return true\n"
+        "end\n"
+        "function M.giveItem(player, id)\n"
+        "    return buyItem(player, id)\n"
+        "end\n"
+        "print(getCoins, buyItem, M.giveItem)\n";
+    if (tabs_.count() >= 2 && editors_.size() >= 2) {
+        TextEditor& first = editor_at(0);
+        first.SetText(script);
+        tabs_.items()[0].name = "shop.lua";
+        tabs_.items()[0].text = normalize_text(first.GetText());
+        tabs_.items()[0].dirty = false;
+        TextEditor& second = editor_at(1);
+        second.SetText(
+            "local function showBalance(player)\n"
+            "    print(\"coins\", getCoins(player))\n"
+            "end\n"
+            "print(showBalance)\n");
+        tabs_.items()[1].name = "util.lua";
+        tabs_.items()[1].text = normalize_text(second.GetText());
+        tabs_.items()[1].dirty = false;
+    }
+    select_tab(0);
+    if (editors_.size() > 0) {
+        TextEditor& editor = editor_at(0);
+        const size_t at = script.find("getCoins(player)");
+        if (at != std::string::npos) {
+            editor.SetCursorPosition(coordinates_for_offset(script, at));
+            editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        }
+    }
+    open_call_hierarchy();
+    toasts_.clear();
+}
+
+// --render: streamer mode on with masked paths in the output and a toast (0.120.0).
+void App::preview_streamer() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    workspace_symbols_open_ = false;
+    call_hierarchy_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
+    streamer_mode_ = true;
+    user_name_ = "Administrator";
+    if (editors_.size() > 0) {
+        TextEditor& editor = editor_at(0);
+        editor.SetText(
+            "local function saveShop()\n"
+            "    print(\"shop saved\")\n"
+            "end\n"
+            "saveShop()\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[0].name = "shop.lua";
+        sync_active_tab();
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        console_.clear();
+        console_.push_back({"app", "opened C:\\Users\\Administrator\\scripts\\shop.lua", "16:24:30"});
+        console_.push_back({"app", "saved C:\\Users\\Administrator\\scripts\\shop.lua", "16:24:31"});
+        console_.push_back({"app", "autosaved C:\\Users\\Administrator\\scripts\\shop.lua", "16:24:32"});
+        console_.push_back({"print", "shop saved", "16:24:33"});
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    toasts_.clear();
+    toast("backup saved \xc2\xb7 C:\\Users\\Administrator\\scripts\\shop.lua", fx::ToastKind::Success);
+}
+
 } // namespace cae::ui

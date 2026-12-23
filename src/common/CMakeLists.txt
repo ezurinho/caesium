@@ -11,6 +11,9 @@ add_library(caesium-common STATIC
     color.cpp
     complete.cpp
     inlay.cpp
+    workspace_symbols.cpp
+    call_hierarchy.cpp
+    streamer.cpp
     roblox_api.cpp
     roblox_api_data.cpp
     replace.cpp

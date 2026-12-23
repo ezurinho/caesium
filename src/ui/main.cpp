@@ -752,6 +752,21 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_lints3();
             draw(3);
             if (!capture(L"-lints3")) ++failures;
+            // Workspace symbols (0.120.0): functions, locals and for names
+            // from every open tab, filtered by a query.
+            app.preview_workspace_symbols();
+            draw(3);
+            if (!capture(L"-wsym")) ++failures;
+            // Call hierarchy (0.120.0): callers and calls of the function
+            // under the cursor across the open tabs.
+            app.preview_call_hierarchy();
+            draw(3);
+            if (!capture(L"-callhier")) ++failures;
+            // Streamer mode (0.120.0): the user name and profile paths masked
+            // in the output and a toast.
+            app.preview_streamer();
+            draw(3);
+            if (!capture(L"-streamer")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

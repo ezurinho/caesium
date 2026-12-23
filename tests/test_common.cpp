@@ -17,6 +17,9 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/inlay.hpp"
+#include "common/workspace_symbols.hpp"
+#include "common/call_hierarchy.hpp"
+#include "common/streamer.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
 #include "common/offsets_feed.hpp"
@@ -2720,6 +2723,140 @@ TEST(inlay_hints_show_inferred_types) {
     }
     CHECK(inlay::hints_for("print(1)\n").empty());
     CHECK(inlay::hints_for("local x = 1\nprint(x)\n").empty());
+}
+
+TEST(workspace_symbols_collect_and_filter) {
+    const std::vector<wsym::TabText> tabs = {
+        {"shop.lua",
+         "local items = {}\n"
+         "local function getCoins(player)\n"
+         "    return player.coins\n"
+         "end\n"
+         "local function buyItem(player, id)\n"
+         "    local price = 10\n"
+         "    if getCoins(player) < price then\n"
+         "        return false\n"
+         "    end\n"
+         "    table.insert(items, id)\n"
+         "    return true\n"
+         "end\n"
+         "function M.giveItem(player, id)\n"
+         "    return buyItem(player, id)\n"
+         "end\n"
+         "function M:reset()\n"
+         "    for i = 1, 3 do\n"
+         "        print(i)\n"
+         "    end\n"
+         "end\n"},
+        {"util.lua",
+         "local function formatCoins(n)\n"
+         "    return tostring(n)\n"
+         "end\n"
+         "local total = 0\n"
+         "print(formatCoins(total))\n"},
+    };
+    const std::vector<wsym::Symbol> all = wsym::collect(tabs);
+    auto find = [&](const std::string& name) -> const wsym::Symbol* {
+        for (const wsym::Symbol& s : all) {
+            if (s.name == name) return &s;
+        }
+        return nullptr;
+    };
+    const wsym::Symbol* coins = find("getCoins");
+    CHECK(coins != nullptr);
+    if (coins) {
+        CHECK(coins->tab == 0 && coins->line == 2 && coins->column == 15);
+        CHECK(coins->kind == "local function");
+        CHECK(coins->preview == "local function getCoins(player)");
+    }
+    const wsym::Symbol* items = find("items");
+    CHECK(items != nullptr && items->kind == "local" && items->line == 1 && items->column == 6);
+    const wsym::Symbol* price = find("price");
+    CHECK(price != nullptr && price->kind == "local" && price->line == 6);
+    const wsym::Symbol* give = find("M.giveItem");
+    CHECK(give != nullptr && give->kind == "function" && give->line == 13);
+    const wsym::Symbol* reset = find("M:reset");
+    CHECK(reset != nullptr && reset->kind == "method" && reset->line == 16);
+    const wsym::Symbol* loop = find("i");
+    CHECK(loop != nullptr && loop->kind == "for" && loop->line == 17);
+    const wsym::Symbol* fmt = find("formatCoins");
+    CHECK(fmt != nullptr && fmt->tab == 1 && fmt->line == 1 && fmt->kind == "local function");
+    const wsym::Symbol* total = find("total");
+    CHECK(total != nullptr && total->tab == 1 && total->kind == "local" && total->line == 4);
+    // Prefix matches come first, then word start, then substring.
+    const std::vector<wsym::Symbol> item_rows = wsym::filter(all, "item");
+    CHECK(!item_rows.empty());
+    if (!item_rows.empty()) CHECK(item_rows[0].name == "items");
+    const std::vector<wsym::Symbol> get_rows = wsym::filter(all, "GET");
+    CHECK(get_rows.size() == 1 && get_rows[0].name == "getCoins");
+    CHECK(wsym::filter(all, "zzz").empty());
+    CHECK(wsym::filter(all, "").size() == all.size());
+    CHECK(wsym::status_line(3, 8, 2) == "3 of 8 symbols in 2 tabs");
+    CHECK(wsym::status_line(1, 1, 1) == "1 symbol in 1 tab");
+}
+
+TEST(call_hierarchy_finds_callers_and_callees) {
+    const std::vector<callhier::TabText> tabs = {
+        {"shop.lua",
+         "local function getCoins(player)\n"
+         "    local stats = player:FindFirstChild(\"Stats\")\n"
+         "    return stats and stats.Coins or 0\n"
+         "end\n"
+         "local function buyItem(player, id)\n"
+         "    local price = 10\n"
+         "    if getCoins(player) < price then\n"
+         "        return false\n"
+         "    end\n"
+         "    print(\"bought\", id)\n"
+         "    return true\n"
+         "end\n"
+         "function M.giveItem(player, id)\n"
+         "    return buyItem(player, id)\n"
+         "end\n"
+         "print(getCoins, buyItem)\n"},
+        {"util.lua",
+         "local function showBalance(player)\n"
+         "    print(\"coins\", getCoins(player))\n"
+         "end\n"
+         "print(showBalance)\n"},
+    };
+    const std::string& active = tabs[0].text;
+    const size_t at = active.find("getCoins(player)");
+    const callhier::Result result = callhier::for_symbol(tabs, 0, at);
+    CHECK(result.found);
+    CHECK(result.name == "getCoins");
+    CHECK(result.callers.size() == 2);
+    if (result.callers.size() == 2) {
+        CHECK(result.callers[0].tab == 0 && result.callers[0].line == 7);
+        CHECK(result.callers[0].caller == "buyItem");
+        CHECK(result.callers[1].tab == 1 && result.callers[1].line == 2);
+        CHECK(result.callers[1].caller == "showBalance");
+    }
+    CHECK(result.callees.size() == 1);
+    if (!result.callees.empty()) {
+        CHECK(result.callees[0].line == 2);
+        CHECK(result.callees[0].preview.find("FindFirstChild") != std::string::npos);
+    }
+    const callhier::Result none = callhier::for_symbol(tabs, 0, 0);
+    CHECK(!none.found);
+}
+
+TEST(streamer_masks_user_and_profile_paths) {
+    CHECK(streamer::mask_text("C:\\Users\\Administrator\\scripts\\a.lua", "Administrator") ==
+          "~\\scripts\\a.lua");
+    CHECK(streamer::mask_text("C:/Users/Administrator/scripts/a.lua", "Administrator") ==
+          "~/scripts/a.lua");
+    CHECK(streamer::mask_text("saved C:\\Users\\Administrator\\a.lua ok", "Administrator") ==
+          "saved ~\\a.lua ok");
+    CHECK(streamer::mask_text("hello Administrator!", "Administrator") == "hello user!");
+    CHECK(streamer::mask_text("administrator and ADMINISTRATOR", "Administrator") ==
+          "user and user");
+    CHECK(streamer::mask_text("C:\\Users\\Bob\\x.lua", "Administrator") == "~\\x.lua");
+    CHECK(streamer::mask_text("no paths here", "Administrator") == "no paths here");
+    CHECK(streamer::mask_text("C:\\Users\\Administrator", "Administrator") == "~");
+    CHECK(streamer::mask_text("hello", "") == "hello");
+    CHECK(streamer::mask_path("C:\\Users\\Administrator\\Documents\\script.lua", "Administrator") ==
+          "~\\Documents\\script.lua");
 }
 
 #ifdef _WIN32

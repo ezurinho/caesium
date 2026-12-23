@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.119.0](https://img.shields.io/badge/Download-Caesium%200.119.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.119.0-setup.exe)
+[![Download Caesium 0.120.0](https://img.shields.io/badge/Download-Caesium%200.120.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.120.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.119.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.120.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.119.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.120.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -47,6 +47,15 @@ same release.
   inferred type in a faint color (`local Players = game:GetService("Players")`
   shows `: Players`, `Instance.new("Part")` shows `: Part`). Toggle it in
   settings, the palette or the Ctrl+K list.
+- Workspace symbols: `Ctrl+Shift+P` opens a search box over every function,
+  method, local and for loop name in every open tab; Up/Down and Enter jump
+  to the tab, line and column.
+- Call hierarchy: `Shift+Alt+H` shows who calls the function under the cursor
+  (across open tabs) and what that function calls; click a row to jump.
+- Streamer mode: a settings toggle, palette entry and Ctrl+K command hide
+  your Windows user name and profile paths (`C:\Users\you\...` becomes
+  `~\...`) in the output, toasts, activity log, copied output and recent
+  files.
 - Find and replace across all open tabs: `Ctrl+Shift+F` lists every match in
   every open tab; the replace row and `Ctrl+Shift+H` preview every change per
   tab before `apply all` rewrites them in one go.
@@ -94,7 +103,7 @@ same release.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
   support, an always-on-top window toggle, and layouts checked from 390 px to
-  1920 px (498 renders).
+  1920 px (516 renders).
 - Live instance explorer: the core walks the game's DataModel tree (services
   and their children up to 3 levels, 400 rows) through the live build offsets
   and the panel lists them with class, name and a Lua path; filter by class,
@@ -181,6 +190,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the signature help, two more quick fixes and five lints round.
 - [docs/research/round-0.119.0.md](docs/research/round-0.119.0.md) - sources and
   changes for the nine more Luau lints, two quick fixes and inlay hints round.
+- [docs/research/round-0.120.0.md](docs/research/round-0.120.0.md) - sources and
+  changes for the workspace symbols, call hierarchy and streamer mode round.
 
 ## License
 
