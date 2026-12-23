@@ -888,6 +888,136 @@ print("dec-call", src_call ~= nil and src_call:find("local x = math.floor(t.x)",
     CHECK(contains(decomp2.logs, "dec-method true"));
     CHECK(contains(decomp2.logs, "dec-closure true"));
     CHECK(contains(decomp2.logs, "dec-call true"));
+    const auto decomp3 = run_script(
+        pipe, reader,
+        R"LUA_DECOMP3(
+local function f_and(a, b) if a and b then return 1 end return 0 end
+local function f_or(a, b) if a or b then return 1 end return 0 end
+local function f_cmp(a, b) if a == 1 and b == 2 then return 1 end return 0 end
+local function f_orcmp(a, b) if a == 1 or b == 2 then return 1 end return 0 end
+local function f_andor(a, b, c) if a and b or c then return 1 end return 0 end
+local function f_while(a, b) local n = 0 while a and b do n = n + 1 end return n end
+local function f_break(n) local i = 0 while i < n do i = i + 1 if i == 3 then break end end return i end
+local function f_continue(n) local s = 0 for i = 1, n do if i == 2 then continue end s = s + i end return s end
+local function f_repeatbreak(n) local i = 0 repeat i = i + 1 if i == n then break end until i > 10 return i end
+local function f_repeater(n) local i = 0 repeat i = i + 1 until i >= n and i < 0 end
+local function f_chain(obj) return obj:FindFirstChild("A"):GetChildren() end
+local function f_ternary(a, b, c) local x = if a then b else c return x end
+local function f_nested(a, b, c) return if a then b else (if c then 1 else 2) end
+local function f_andval(a, b, c) return a and b or c end
+local function f_cmpval(a, b) local ok = a > 1 and b < 5 return ok end
+local function f_orval(a, b) local ok = a > 1 or b < 5 return ok end
+local function f_cmp3(a, b, c) local ok = a > 1 and b < 5 and c == 3 return ok end
+local function f_ifassign(a) local r = 0 if a then r = 5 end return r end
+local function f_andcall(a, f) return a and f() end
+local function f_or3(a, b, c) return a or b or c end
+local function f_table(a, b)
+    local cfg = { name = a or "default", count = b > 0 and b or 0, enabled = true }
+    return cfg
+end
+local function f_for(list)
+    local out = {}
+    for _, item in ipairs(list) do
+        if item > 2 and item < 9 then
+            table.insert(out, item)
+        else
+            if item == 0 then break end
+        end
+    end
+    return out
+end
+local function f_guard(player)
+    if not player or not player.Character then return end
+    return player.Character
+end
+local function f_nested(t)
+    local found = nil
+    for k, v in pairs(t) do
+        if v > 0 then
+            for i = 1, v do
+                if i == 3 then
+                    found = k
+                    break
+                end
+            end
+            if found then break end
+        end
+    end
+    return found
+end
+local function f_str(x) return ("value: %*"):format(x) end
+local srcs = {
+    and_ = decompile(f_and), or_ = decompile(f_or), cmp = decompile(f_cmp), orcmp = decompile(f_orcmp),
+    andor = decompile(f_andor), wh = decompile(f_while), brk = decompile(f_break), cont = decompile(f_continue),
+    rbrk = decompile(f_repeatbreak), repeater = decompile(f_repeater), chain = decompile(f_chain),
+    tern = decompile(f_ternary), nest = decompile(f_nested), andval = decompile(f_andval),
+    cmpval = decompile(f_cmpval), orval = decompile(f_orval), cmp3 = decompile(f_cmp3),
+    ifassign = decompile(f_ifassign), andcall = decompile(f_andcall), or3 = decompile(f_or3),
+    tbl = decompile(f_table), for_ = decompile(f_for),
+    guard = decompile(f_guard), nested = decompile(f_nested), str = decompile(f_str),
+}
+local function has(src, text) return src ~= nil and src:find(text, 1, true) ~= nil end
+print("dec3-and", has(srcs.and_, "if a and b then"))
+print("dec3-or", has(srcs.or_, "if a or b then"))
+print("dec3-cmp", has(srcs.cmp, "if (a == 1) and (b == 2) then"))
+print("dec3-orcmp", has(srcs.orcmp, "if (a == 1) or (b == 2) then"))
+print("dec3-andor", has(srcs.andor, "if (a and b) or c then"))
+print("dec3-while", has(srcs.wh, "while a and b do"))
+print("dec3-break", has(srcs.brk, "if (i == 3) then break end"))
+print("dec3-continue", has(srcs.cont, "if (i == 2) then continue end"))
+print("dec3-repeatbreak", has(srcs.rbrk, "repeat") and has(srcs.rbrk, "until (i == n) or (10 < i)"))
+print("dec3-repeater", has(srcs.repeater, "until (n <= i) and (i < 0)"))
+print("dec3-chain", has(srcs.chain, 'obj:FindFirstChild("A"):GetChildren()'))
+print("dec3-ternary", has(srcs.tern, "local x = (if a then b else c)"))
+print("dec3-nested", has(srcs.nest, "(if a then b else (if c then 1 else 2))"))
+print("dec3-andval", has(srcs.andval, "return (a and b or c)"))
+print("dec3-cmpval", has(srcs.cmpval, "local ok = (1 < a) and (b < 5)"))
+print("dec3-orval", has(srcs.orval, "local ok = (1 < a) or (b < 5)"))
+print("dec3-cmp3", has(srcs.cmp3, "local ok = (1 < a) and (b < 5) and (c == 3)"))
+print("dec3-ifassign", has(srcs.ifassign, "if a then") and has(srcs.ifassign, "r = 5") and not has(srcs.ifassign, "a = (a and a)"))
+print("dec3-andcall", has(srcs.andcall, "return (a and f())"))
+print("dec3-or3", has(srcs.or3, "return (a or (b or c))"))
+print("dec3-table", has(srcs.tbl, 'local cfg = { enabled = true, name = (a or "default"), count = ((0 < b) and b or 0) }'))
+print("dec3-for", has(srcs.for_, "if (2 < item) and (item < 9) then") and has(srcs.for_, "if (item == 0) then break end"))
+print("dec3-guard", has(srcs.guard, "if not player or not player.Character then") and has(srcs.guard, "then\n    return\n  end"))
+print("dec3-nested", has(srcs.nested, "found = k\n      break") and has(srcs.nested, "if found then break end"))
+print("dec3-str", has(srcs.str, 'return ("value: %*"):format(x)'))
+local compiled = 0
+local total = 0
+for _, src in pairs(srcs) do
+    total = total + 1
+    if src ~= nil and loadstring(src) ~= nil then compiled = compiled + 1 end
+end
+print("dec3-compile", compiled, total)
+)LUA_DECOMP3",
+        8000);
+    CHECK(decomp3.got_result);
+    CHECK(contains(decomp3.logs, "dec3-and true"));
+    CHECK(contains(decomp3.logs, "dec3-or true"));
+    CHECK(contains(decomp3.logs, "dec3-cmp true"));
+    CHECK(contains(decomp3.logs, "dec3-orcmp true"));
+    CHECK(contains(decomp3.logs, "dec3-andor true"));
+    CHECK(contains(decomp3.logs, "dec3-while true"));
+    CHECK(contains(decomp3.logs, "dec3-break true"));
+    CHECK(contains(decomp3.logs, "dec3-continue true"));
+    CHECK(contains(decomp3.logs, "dec3-repeatbreak true"));
+    CHECK(contains(decomp3.logs, "dec3-repeater true"));
+    CHECK(contains(decomp3.logs, "dec3-chain true"));
+    CHECK(contains(decomp3.logs, "dec3-ternary true"));
+    CHECK(contains(decomp3.logs, "dec3-nested true"));
+    CHECK(contains(decomp3.logs, "dec3-andval true"));
+    CHECK(contains(decomp3.logs, "dec3-cmpval true"));
+    CHECK(contains(decomp3.logs, "dec3-orval true"));
+    CHECK(contains(decomp3.logs, "dec3-cmp3 true"));
+    CHECK(contains(decomp3.logs, "dec3-ifassign true"));
+    CHECK(contains(decomp3.logs, "dec3-andcall true"));
+    CHECK(contains(decomp3.logs, "dec3-or3 true"));
+    CHECK(contains(decomp3.logs, "dec3-table true"));
+    CHECK(contains(decomp3.logs, "dec3-for true"));
+    CHECK(contains(decomp3.logs, "dec3-guard true"));
+    CHECK(contains(decomp3.logs, "dec3-nested true"));
+    CHECK(contains(decomp3.logs, "dec3-str true"));
+    CHECK(contains(decomp3.logs, "dec3-compile 25 25"));
     const auto genvmark = run_script(pipe, reader, "print('genvmark', getgenv().GENV_MARK)", 5000);
     CHECK(genvmark.got_result);
     CHECK(contains(genvmark.logs, "genvmark 7"));
