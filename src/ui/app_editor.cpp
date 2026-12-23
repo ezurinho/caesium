@@ -1452,6 +1452,60 @@ void App::fix_duplicate_condition_tab(int index, int line, int column) {
     record_transform("fix_branch", "remove the duplicate elseif branch", {}, before, now_ms() - t0);
 }
 
+void App::fix_same_line_tab(int index, int line, int column) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_same_line_statement(text, line, column);
+    if (!result.changed) {
+        toast("could not split the line");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "moved the statement to its own line";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_same_line", "move statement to its own line", {}, before, now_ms() - t0);
+}
+
+void App::fix_table_operation_tab(int index, int line, int column, const std::string& token) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_table_operation(text, line, column, token);
+    if (!result.changed) {
+        toast("could not fix the table operation");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "fixed the table operation";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_table_op", "fix table operation", {}, before, now_ms() - t0);
+}
+
 void App::fix_all_problems() {
     const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
                                     static_cast<int>(editors_.size()));
@@ -1488,6 +1542,10 @@ void App::fix_all_problems() {
                 r = fix_misleading_and_or(text, f.line, f.column);
             } else if (f.kind == LintKind::DuplicateCondition) {
                 r = fix_duplicate_condition(text, f.line, f.column);
+            } else if (f.kind == LintKind::SameLineStatement) {
+                r = fix_same_line_statement(text, f.line, f.column);
+            } else if (f.kind == LintKind::TableOperations) {
+                r = fix_table_operation(text, f.line, f.column, f.token);
             }
             if (r.changed) {
                 text = r.text;
@@ -2529,6 +2587,34 @@ void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
         }
         dl->PopClipRect();
     }
+    // Inlay hints (0.119.0): the inferred type after local declarations that
+    // have no type annotation, drawn in a faint color after the code.
+    if (inlay_hints_) {
+        size_t hash = static_cast<size_t>(1469598103934665603ull);
+        for (unsigned char c : text) {
+            hash ^= c;
+            hash *= static_cast<size_t>(1099511628211ull);
+        }
+        if (hash != inlay_hash_) {
+            inlay_hash_ = hash;
+            inlay_cache_ = inlay::hints_for(text);
+        }
+        if (!inlay_cache_.empty()) {
+            dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
+            const ImU32 hint_ink = theme.color(ThemeField::TextFaint);
+            for (const inlay::Hint& hint : inlay_cache_) {
+                const int line0 = hint.line - 1;
+                if (line0 < 0 || line0 >= static_cast<int>(lines.size())) continue;
+                const float y = origin.y + static_cast<float>(line0) * row_h;
+                if (y + row_h < child->ClipRect.Min.y || y > child->ClipRect.Max.y) continue;
+                const int visual =
+                    fx::problem_visual_column(lines[static_cast<size_t>(line0)], hint.column, tab_size);
+                const float x = text_x + static_cast<float>(visual) * ch_w + 6.0f;
+                dl->AddText(ImVec2(x, y), hint_ink, hint.text.c_str());
+            }
+            dl->PopClipRect();
+        }
+    }
     // 0.116.0: hover info for the symbol under the mouse: kind, name, line,
     // declaration preview and doc comment. The render capture forces the
     // offset and moves the mouse onto the symbol so the tooltip sits there.
@@ -2890,6 +2976,67 @@ void App::preview_lints2() {
         console_.swap(kept);
         warn_count_ = 0;
         error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_open_ = true;
+    rebuild_problems();
+    toasts_.clear();
+}
+
+// --render: inlay hints after local declarations without a type (0.119.0).
+void App::preview_inlay() {
+    preview_signature();
+    while (tabs_.count() > 1) {
+        const int active = tabs_.active_index();
+        close_tab(active == 0 ? 1 : 0);
+    }
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        const std::string script =
+            "local Players = game:GetService(\"Players\")\n"
+            "local player = Players.LocalPlayer\n"
+            "local part = Instance.new(\"Part\")\n"
+            "local camera = workspace.CurrentCamera\n"
+            "local count: number = 3\n"
+            "print(player, part, camera, count)\n";
+        editor.SetText(script);
+        editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "hints.lua";
+        sync_active_tab();
+    }
+    inlay_hints_ = true;
+    toasts_.clear();
+}
+
+// --render: the problems view with the 0.119.0 lints and the two new quick
+// fixes (0.119.0).
+void App::preview_lints3() {
+    preview_lints2();
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local items = { 1, 2 }\n"
+            "local function add(v)\n"
+            "    table.insert(items, #items + 1, v)\n"
+            "end\n"
+            "local function add(v)\n"
+            "    print(v)\n"
+            "end\n"
+            "local function pick(flag)\n"
+            "    if flag then\n"
+            "        return 1\n"
+            "    end\n"
+            "end\n"
+            "print(1) print(2)\n"
+            "local label = string.format(\"%z\", 1)\n"
+            "print(items, add, pick, label, missing)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(2, 4));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
     }
     problems_sig_ = 0;
     problems_open_ = true;

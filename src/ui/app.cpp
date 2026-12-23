@@ -222,6 +222,9 @@ void App::load_state() {
             if (const auto* sig = settings->find("signature_help"); sig && sig->is_bool()) {
                 signature_help_ = sig->as_bool();
             }
+            if (const auto* inlay = settings->find("inlay_hints"); inlay && inlay->is_bool()) {
+                inlay_hints_ = inlay->as_bool();
+            }
             if (const auto* top = settings->find("always_on_top"); top && top->is_bool()) {
                 always_on_top_ = top->as_bool();
             }
@@ -343,6 +346,7 @@ void App::save_state() {
     settings.set("autoexec", json::Value(autoexec_enabled_));
     settings.set("auto_attach", json::Value(auto_attach_enabled_));
     settings.set("signature_help", json::Value(signature_help_));
+    settings.set("inlay_hints", json::Value(inlay_hints_));
     settings.set("always_on_top", json::Value(always_on_top_));
     settings.set("autosave", json::Value(autosave_enabled_));
     settings.set("auto_save", json::Value(auto_save_enabled_));
@@ -1439,6 +1443,14 @@ void App::toggle_signature_help() {
     toast(signature_help_ ? "signature help on" : "signature help off", fx::ToastKind::Success);
 }
 
+// Inlay hints: the inferred type after local declarations without a type.
+void App::toggle_inlay_hints() {
+    inlay_hints_ = !inlay_hints_;
+    touch_state();
+    log_action("app", inlay_hints_ ? "inlay hints on" : "inlay hints off");
+    toast(inlay_hints_ ? "inlay hints on" : "inlay hints off", fx::ToastKind::Success);
+}
+
 // Always on top: keep the window above other windows.
 void App::toggle_always_on_top() {
     always_on_top_ = !always_on_top_;
@@ -2158,6 +2170,13 @@ void App::draw_settings_modal() {
     if (shown({"signature help", "signature", "arguments", "editor"})) {
         if (ui_toggle_row(theme, "##set-signature-help", "signature help",
                           "show the call signature while you type arguments", &signature_help_,
+                          reduce_motion_)) {
+            saved();
+        }
+    }
+    if (shown({"inlay hints", "inlay", "hints", "types", "editor"})) {
+        if (ui_toggle_row(theme, "##set-inlay-hints", "inlay hints",
+                          "show the inferred type after local declarations", &inlay_hints_,
                           reduce_motion_)) {
             saved();
         }
@@ -6019,6 +6038,10 @@ void App::draw_problems_modal() {
                         fix_misleading_and_or_tab(tab_index, row.line, row.column);
                     } else if (row.fix == fx::ProblemFix::DropBranch) {
                         fix_duplicate_condition_tab(tab_index, row.line, row.column);
+                    } else if (row.fix == fx::ProblemFix::SameLine) {
+                        fix_same_line_tab(tab_index, row.line, row.column);
+                    } else if (row.fix == fx::ProblemFix::TableOp) {
+                        fix_table_operation_tab(tab_index, row.line, row.column, row.token);
                     } else {
                         fix_deprecated_tab(tab_index);
                     }
@@ -6036,6 +6059,10 @@ void App::draw_problems_modal() {
                     ImGui::SetTooltip("remove the dead 'and false or' part in %s", row.file.c_str());
                 } else if (row.fix == fx::ProblemFix::DropBranch) {
                     ImGui::SetTooltip("remove the duplicate elseif branch in %s", row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::SameLine) {
+                    ImGui::SetTooltip("move the statement to its own line in %s", row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::TableOp) {
+                    ImGui::SetTooltip("fix the table operation in %s", row.file.c_str());
                 } else {
                     ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
                 }
@@ -6063,7 +6090,7 @@ void App::draw_problems_modal() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names, comparisons and dead branches \xc2\xb7 fix all does every safe fix");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names, comparisons, dead branches, same-line statements and table operations \xc2\xb7 fix all does every safe fix");
     end_modal();
 }
 

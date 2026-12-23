@@ -5,8 +5,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 
 namespace cae {
 
@@ -19,7 +23,7 @@ bool is_ident_char(char c) {
 
 // True when `text` at `at` starts a long bracket with `eq` equals signs:
 // `[` `=`{eq} `[` when opening, `]` `=`{eq} `]` when closing.
-bool long_bracket_at(const std::string& text, size_t at, size_t eq, char edge) {
+bool long_bracket_at(std::string_view text, size_t at, size_t eq, char edge) {
     if (at >= text.size() || text[at] != edge) return false;
     if (at + eq + 1 >= text.size()) return false;
     for (size_t k = 0; k < eq; ++k) {
@@ -1292,6 +1296,7 @@ bool is_builtin_global(const std::string& name) {
         "getping", "getserverip", "getplaceid", "getgameid", "getjobid", "getuserid", "getname",
         "getdisplayname", "getavatar", "isnetworkowner", "getnetworkowner", "getnetworkping",
         "getmemoryusage", "getcpuusage", "getgpuusage", "getallthreads", "getthreads",
+        "PluginManager", "UserSettings", "gcinfo", "self",
     };
     for (const char* item : kList) {
         if (name == item) return true;
@@ -1795,6 +1800,1986 @@ void add_uninitialized_locals(const std::vector<symbols::Token>& tokens, LintRes
     }
 }
 
+// ---------------------------------------------------------------------------
+// 0.119.0 lints: the rest of the Luau list that needs no type checker.
+
+bool is_number_token(const symbols::Token& t) {
+    if (t.ident || is_string_token(t) || t.text.empty()) return false;
+    const char c = t.text[0];
+    return (c >= '0' && c <= '9') || (c == '.' && t.text.size() > 1);
+}
+
+bool is_compound_assign(const std::string& s) {
+    return s == "+=" || s == "-=" || s == "*=" || s == "/=" || s == "%=" || s == "^=" ||
+           s == "..=" || s == "//=";
+}
+
+bool is_luau_keyword(const std::string& s) {
+    static const char* const kWords[] = {
+        "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto",
+        "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until",
+        "while", "continue", "export"};
+    for (const char* w : kWords) {
+        if (s == w) return true;
+    }
+    return false;
+}
+
+bool is_table_field_key(const std::vector<symbols::Token>& tokens, int i) {
+    if (i <= 0 || i + 1 >= static_cast<int>(tokens.size())) return false;
+    if (tokens[i + 1].text != "=") return false;
+    const std::string& prev = tokens[i - 1].text;
+    return prev == "{" || prev == "," || prev == ";";
+}
+
+// Skips a type expression starting at `i` and returns the index of the first
+// token after it. Stops at statement boundaries, operators and closers.
+int skip_type_expr(const std::vector<symbols::Token>& tokens, int i) {
+    const int n = static_cast<int>(tokens.size());
+    int nest = 0;
+    int angle = 0;
+    while (i < n) {
+        const symbols::Token& t = tokens[i];
+        const std::string& s = t.text;
+        if (s == "(" || s == "{" || s == "[") {
+            ++nest;
+            ++i;
+            continue;
+        }
+        if (s == ")" || s == "}" || s == "]") {
+            if (nest == 0) break;
+            --nest;
+            ++i;
+            continue;
+        }
+        if (s == "<") {
+            ++angle;
+            ++i;
+            continue;
+        }
+        if (s == ">") {
+            if (angle == 0) break;
+            --angle;
+            ++i;
+            continue;
+        }
+        if (nest == 0 && angle == 0) {
+            if (s == "," || s == ";" || s == "=" || s == "in" || s == "then" || s == "do" ||
+                s == "and" || s == "or" || s == "==" || s == "~=" || s == "<=" || s == ">=" ||
+                s == "+" || s == "-" || s == "*" || s == "/" || s == "//" || s == "%" ||
+                s == "^" || s == ".." || s == "end" || s == "else" || s == "elseif" ||
+                s == "until" || s == "return" || s == "local" || s == "if" || s == "for" ||
+                s == "while" || s == "repeat" || s == "function" || s == "break" ||
+                s == "continue") {
+                break;
+            }
+            if (i > 0 && t.line > tokens[i - 1].line) {
+                if (s != "|" && s != "&" && s != "->" && s != "?" && s != "." && s != ":") break;
+            }
+        }
+        ++i;
+    }
+    return i;
+}
+
+// Marks every token that is part of a type annotation or a type alias, so
+// UnknownGlobal never treats a type name as a global read.
+std::vector<bool> mark_type_tokens(const std::vector<symbols::Token>& tokens) {
+    const int n = static_cast<int>(tokens.size());
+    std::vector<bool> type(static_cast<size_t>(n), false);
+    auto mark_range = [&](int from, int to) {
+        for (int k = from; k < to && k < n; ++k) type[static_cast<size_t>(k)] = true;
+    };
+    auto skip_generics = [&](int& i) {
+        if (i >= n || tokens[i].text != "<") return;
+        const int start = i;
+        int angle = 0;
+        while (i < n) {
+            if (tokens[i].text == "<") {
+                ++angle;
+            } else if (tokens[i].text == ">") {
+                --angle;
+                ++i;
+                if (angle <= 0) break;
+                continue;
+            } else if (tokens[i].text == ">>") {
+                angle -= 2;
+                ++i;
+                if (angle <= 0) break;
+                continue;
+            }
+            ++i;
+        }
+        mark_range(start, i);
+    };
+    auto skip_params = [&](int open) {
+        if (open >= n || tokens[open].text != "(") return;
+        int i = open + 1;
+        while (i < n && tokens[i].text != ")") {
+            if (tokens[i].text == ",") {
+                ++i;
+                continue;
+            }
+            if (tokens[i].text == "...") {
+                ++i;
+                if (i < n && tokens[i].text == ":") {
+                    ++i;
+                    const int end = skip_type_expr(tokens, i);
+                    mark_range(i, end);
+                    i = end;
+                }
+                continue;
+            }
+            if (tokens[i].ident) {
+                ++i;
+                if (i < n && tokens[i].text == ":") {
+                    ++i;
+                    const int end = skip_type_expr(tokens, i);
+                    mark_range(i, end);
+                    i = end;
+                }
+                continue;
+            }
+            ++i;
+        }
+    };
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.member) continue;
+        if (t.text == "export") {
+            type[static_cast<size_t>(i)] = true;
+            continue;
+        }
+        if (t.text == "type" && i + 2 < n && tokens[i + 1].ident && !tokens[i + 1].member &&
+            (tokens[i + 2].text == "=" || tokens[i + 2].text == "<")) {
+            int j = i;
+            int nest = 0;
+            while (j < n) {
+                const std::string& s = tokens[j].text;
+                if (s == "{" || s == "(" || s == "[") {
+                    ++nest;
+                } else if (s == "}" || s == ")" || s == "]") {
+                    if (nest > 0) --nest;
+                }
+                if (nest == 0 && j > i && tokens[j].line > tokens[j - 1].line) {
+                    if (s != "|" && s != "&" && s != "->" && s != "?" && s != "." && s != ":") break;
+                }
+                ++j;
+            }
+            mark_range(i, j);
+            i = j - 1;
+            continue;
+        }
+        if (t.text == "local") {
+            int j = i + 1;
+            if (j < n && tokens[j].text == "function") {
+                ++j;
+                if (j < n && tokens[j].ident) ++j;
+                skip_generics(j);
+                if (j < n && tokens[j].text == "(") {
+                    skip_params(j);
+                    int k = j;
+                    while (k < n && tokens[k].text != ")") ++k;
+                    j = k + 1;
+                }
+                if (j < n && tokens[j].text == ":") {
+                    ++j;
+                    const int end = skip_type_expr(tokens, j);
+                    mark_range(j, end);
+                    j = end;
+                }
+                i = j - 1;
+                continue;
+            }
+            while (j < n && tokens[j].ident) {
+                ++j;
+                if (j < n && tokens[j].text == "<") skip_generics(j);
+                if (j < n && tokens[j].text == ":") {
+                    ++j;
+                    const int end = skip_type_expr(tokens, j);
+                    mark_range(j, end);
+                    j = end;
+                }
+                if (j < n && tokens[j].text == ",") {
+                    ++j;
+                    continue;
+                }
+                break;
+            }
+            i = j - 1;
+            continue;
+        }
+        if (t.text == "function") {
+            int j = i + 1;
+            if (j < n && tokens[j].ident) {
+                ++j;
+                while (j + 1 < n && (tokens[j].text == "." || tokens[j].text == ":") &&
+                       tokens[j + 1].ident) {
+                    j += 2;
+                }
+            }
+            skip_generics(j);
+            if (j < n && tokens[j].text == "(") {
+                skip_params(j);
+                int k = j;
+                while (k < n && tokens[k].text != ")") ++k;
+                j = k + 1;
+            }
+            if (j < n && tokens[j].text == ":") {
+                ++j;
+                const int end = skip_type_expr(tokens, j);
+                mark_range(j, end);
+                j = end;
+            }
+            i = j - 1;
+            continue;
+        }
+        if (t.text == "for") {
+            int j = i + 1;
+            while (j < n && tokens[j].ident) {
+                ++j;
+                if (j < n && tokens[j].text == ":") {
+                    ++j;
+                    const int end = skip_type_expr(tokens, j);
+                    mark_range(j, end);
+                    j = end;
+                }
+                if (j < n && tokens[j].text == ",") {
+                    ++j;
+                    continue;
+                }
+                break;
+            }
+            i = j - 1;
+            continue;
+        }
+        if (t.text == "::") {
+            const int end = skip_type_expr(tokens, i + 1);
+            mark_range(i + 1, end);
+            i = end - 1;
+            continue;
+        }
+    }
+    return type;
+}
+
+// UnknownGlobal (1): a global read that is not a builtin and is never assigned
+// or defined in the script. Scripts that inject globals with setfenv or
+// getfenv stay quiet.
+void add_unknown_globals(const std::vector<symbols::Token>& tokens, const TokenInfo& info,
+                         LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    std::unordered_map<std::string, bool> locals;
+    for (const Decl& d : collect_declarations(tokens, info.fn_level)) locals[d.name] = true;
+    locals["self"] = true;
+    locals["_"] = true;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.member && t.ident && (t.text == "setfenv" || t.text == "getfenv")) return;
+    }
+    const std::vector<bool> type_tokens = mark_type_tokens(tokens);
+    std::unordered_map<std::string, bool> assigned;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.ident || t.member || type_tokens[static_cast<size_t>(i)]) continue;
+        if (is_luau_keyword(t.text)) continue;
+        if (i > 0 && tokens[i - 1].text == "function" && !tokens[i - 1].member &&
+            at_statement_start(tokens, i - 1)) {
+            if (i + 1 < n && (tokens[i + 1].text == "." || tokens[i + 1].text == ":")) continue;
+            assigned[t.text] = true;
+            continue;
+        }
+        if (i + 1 < n) {
+            const std::string& next = tokens[i + 1].text;
+            if ((next == "=" || is_compound_assign(next)) && at_statement_start(tokens, i)) {
+                assigned[t.text] = true;
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.ident || t.member || type_tokens[static_cast<size_t>(i)]) continue;
+        if (!at_statement_start(tokens, i)) continue;
+        std::vector<std::string> names;
+        int j = i;
+        while (j < n && tokens[j].ident && !tokens[j].member) {
+            names.push_back(tokens[j].text);
+            int k = j + 1;
+            int depth = 0;
+            while (k < n) {
+                const std::string& s = tokens[k].text;
+                if (s == "(" || s == "{" || s == "[") {
+                    ++depth;
+                } else if (s == ")" || s == "}" || s == "]") {
+                    if (depth == 0) break;
+                    --depth;
+                } else if (depth == 0 && (s == "," || s == "=" || is_compound_assign(s))) {
+                    break;
+                }
+                ++k;
+            }
+            if (k < n && tokens[k].text == ",") {
+                j = k + 1;
+                continue;
+            }
+            if (k < n && (tokens[k].text == "=" || is_compound_assign(tokens[k].text))) {
+                for (const std::string& name : names) assigned[name] = true;
+            }
+            break;
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.ident || t.member || type_tokens[static_cast<size_t>(i)]) continue;
+        if (is_luau_keyword(t.text)) continue;
+        if (locals.count(t.text) || assigned.count(t.text) || is_builtin_global(t.text)) continue;
+        if (is_table_field_key(tokens, i)) continue;
+        result.unknown_global += 1;
+        add_finding(result, t.line, "unknown global '" + t.text + "'; consider assigning to it first",
+                    LintKind::UnknownGlobal, t.column, static_cast<int>(t.text.size()), t.text);
+    }
+}
+
+bool same_line_statement_end(const symbols::Token& t) {
+    if (t.ident) return t.text != "type" && t.text != "export";
+    if (is_number_token(t) || is_string_token(t)) return true;
+    const std::string& s = t.text;
+    return s == ")" || s == "]" || s == "}" || s == "end" || s == "break" || s == "continue" ||
+           s == "..." || s == "true" || s == "false" || s == "nil";
+}
+
+bool same_line_statement_start(const std::vector<symbols::Token>& tokens, int i) {
+    const int n = static_cast<int>(tokens.size());
+    const symbols::Token& t = tokens[i];
+    if (t.ident) {
+        if (t.text == "type" && i + 1 < n && tokens[i + 1].ident) return true;
+        if (t.text == "export" && i + 1 < n && tokens[i + 1].text == "type") return true;
+        if (i + 1 >= n) return false;
+        const symbols::Token& next = tokens[i + 1];
+        if (next.text == "(" || next.text == "=" || next.text == "." || next.text == ":" ||
+            next.text == "," || next.text == "[" || next.text == "{" ||
+            is_string_token(next) || is_compound_assign(next.text)) {
+            return true;
+        }
+        return false;
+    }
+    const std::string& s = t.text;
+    return s == "local" || s == "if" || s == "for" || s == "while" || s == "repeat" ||
+           s == "return" || s == "break" || s == "continue" || s == "function";
+}
+
+bool is_function_header_close(const std::vector<symbols::Token>& tokens, int i) {
+    if (tokens[i].text != ")") return false;
+    int depth = 0;
+    for (int j = i; j >= 0; --j) {
+        if (tokens[j].text == ")") {
+            ++depth;
+        } else if (tokens[j].text == "(") {
+            --depth;
+            if (depth == 0) {
+                int k = j - 1;
+                if (k >= 0 && tokens[k].ident) {
+                    while (k >= 2 && (tokens[k - 1].text == "." || tokens[k - 1].text == ":") &&
+                           tokens[k - 2].ident) {
+                        k -= 2;
+                    }
+                    return k >= 1 && tokens[k - 1].text == "function";
+                }
+                return k >= 0 && tokens[k].text == "function";
+            }
+        }
+    }
+    return false;
+}
+
+// SameLineStatement (5): a second statement on the same line without a
+// semi-colon after the first one. One finding per line.
+void add_same_line_statements(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    int last_flagged_line = -1;
+    for (int i = 0; i + 1 < n; ++i) {
+        const symbols::Token& prev = tokens[i];
+        const symbols::Token& next = tokens[i + 1];
+        if (next.line != prev.line) continue;
+        if (prev.text == ")" && is_function_header_close(tokens, i)) continue;
+        if (!same_line_statement_end(prev)) continue;
+        if (!same_line_statement_start(tokens, i + 1)) continue;
+        if (next.line == last_flagged_line) continue;
+        last_flagged_line = next.line;
+        result.same_line_statement += 1;
+        add_finding(result, next.line,
+                    "a new statement is on the same line; add a semi-colon on the previous statement to silence",
+                    LintKind::SameLineStatement, next.column, static_cast<int>(next.text.size()),
+                    next.text);
+    }
+}
+
+bool multiline_continues_after(const std::string& s) {
+    static const char* const kList[] = {",", "=", "+", "-", "*", "/", "%", "^", "..", "and", "or",
+                                        "not", "(", "{", "[", "==", "~=", "<=", ">=", "//", "<<",
+                                        ">>", "+=", "-=", "*=", "/=", "%=", "^=", "..=", "//=", "#"};
+    for (const char* item : kList) {
+        if (s == item) return true;
+    }
+    return false;
+}
+
+// MultiLineStatement (6): a statement that continues on a later line at or
+// left of the column where the statement started. Table literals stay quiet,
+// like the Luau linter.
+void add_multiline_statements(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    if (n == 0) return;
+    std::vector<int> table_depth(static_cast<size_t>(n), 0);
+    int tables = 0;
+    for (int i = 0; i < n; ++i) {
+        table_depth[static_cast<size_t>(i)] = tables;
+        const std::string& s = tokens[i].text;
+        if (s == "{") {
+            ++tables;
+        } else if (s == "}" && tables > 0) {
+            --tables;
+        }
+    }
+    int stmt_col = tokens[0].column;
+    bool flagged = false;
+    int prev_code = 0;
+    for (int i = 1; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.line == tokens[prev_code].line) {
+            prev_code = i;
+            continue;
+        }
+        const std::string& prev = tokens[prev_code].text;
+        const std::string& cur = t.text;
+        const bool closer = cur == ")" || cur == "}" || cur == "]" || cur == "{" || cur == "end" ||
+                            cur == "until" || cur == "else" || cur == "elseif" || cur == "then" ||
+                            cur == "do";
+        const bool starts_with_op = cur == "and" || cur == "or" || cur == "," || cur == "." ||
+                                    cur == ":" || cur == ")" || cur == "}" || cur == "]" ||
+                                    cur == "then" || cur == "do" || cur == "else" ||
+                                    cur == "elseif" || cur == "until" || cur == "==" ||
+                                    cur == "~=" || cur == "<=" || cur == ">=" || cur == "+" ||
+                                    cur == "-" || cur == "*" || cur == "/" || cur == "//" ||
+                                    cur == "%" || cur == "^" || cur == ".." || cur == "|" ||
+                                    cur == "&" || cur == "?" || cur == "::" || cur == "->";
+        if (!multiline_continues_after(prev)) {
+            if (!closer && !starts_with_op) {
+                stmt_col = t.column;
+                flagged = false;
+            }
+            prev_code = i;
+            continue;
+        }
+        if (!flagged && !closer && !starts_with_op && table_depth[static_cast<size_t>(i)] == 0 &&
+            t.column <= stmt_col) {
+            flagged = true;
+            result.multiline_statement += 1;
+            add_finding(result, t.line, "statement spans multiple lines; use indentation to silence",
+                        LintKind::MultiLineStatement, t.column, static_cast<int>(t.text.size()),
+                        t.text);
+        }
+        prev_code = i;
+    }
+}
+
+// Block structure per token: which block owns each token and the matching
+// closer of every opener.
+struct Blocks {
+    std::vector<int> owner;
+    std::vector<int> close_of;
+    std::vector<int> open_of;
+    std::vector<int> kind;
+    std::vector<int> parent;
+    std::vector<int> open_token;
+    std::vector<int> close_token;
+};
+
+Blocks compute_blocks(const std::vector<symbols::Token>& tokens) {
+    const int n = static_cast<int>(tokens.size());
+    Blocks b;
+    b.owner.assign(static_cast<size_t>(n), -1);
+    b.close_of.assign(static_cast<size_t>(n), -1);
+    b.open_of.assign(static_cast<size_t>(n), -1);
+    struct Open {
+        int id;
+        int kind;
+        int open;
+        int parent;
+    };
+    std::vector<Open> stack;
+    auto current = [&]() { return stack.empty() ? -1 : stack.back().id; };
+    auto push_block = [&](int kind, int open_idx, int parent) {
+        const int id = static_cast<int>(b.kind.size());
+        b.kind.push_back(kind);
+        b.parent.push_back(parent);
+        b.open_token.push_back(open_idx);
+        b.close_token.push_back(-1);
+        stack.push_back({id, kind, open_idx, parent});
+        return id;
+    };
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        const int next_depth = i + 1 < n ? tokens[i + 1].depth : t.depth;
+        if (t.text == "function") {
+            b.owner[static_cast<size_t>(i)] = current();
+            push_block('f', i, current());
+            continue;
+        }
+        if (t.text == "if") {
+            b.owner[static_cast<size_t>(i)] = current();
+            if (next_depth > t.depth) push_block('i', i, current());
+            continue;
+        }
+        if (t.text == "for" || t.text == "while") {
+            b.owner[static_cast<size_t>(i)] = current();
+            push_block('l', i, current());
+            continue;
+        }
+        if (t.text == "do") {
+            b.owner[static_cast<size_t>(i)] = current();
+            if (next_depth > t.depth) push_block('d', i, current());
+            continue;
+        }
+        if (t.text == "repeat") {
+            b.owner[static_cast<size_t>(i)] = current();
+            push_block('r', i, current());
+            continue;
+        }
+        if (t.text == "elseif" || t.text == "else") {
+            if (!stack.empty() && (stack.back().kind == 'i' || stack.back().kind == 'b')) {
+                const int id = stack.back().id;
+                b.close_token[static_cast<size_t>(id)] = i;
+                b.close_of[static_cast<size_t>(b.open_token[static_cast<size_t>(id)])] = i;
+                b.open_of[static_cast<size_t>(i)] = b.open_token[static_cast<size_t>(id)];
+                stack.pop_back();
+            }
+            b.owner[static_cast<size_t>(i)] = current();
+            push_block('b', i, current());
+            continue;
+        }
+        if (t.text == "end" || t.text == "until") {
+            if (!stack.empty()) {
+                const Open top = stack.back();
+                stack.pop_back();
+                b.close_token[static_cast<size_t>(top.id)] = i;
+                b.close_of[static_cast<size_t>(top.open)] = i;
+                b.open_of[static_cast<size_t>(i)] = top.open;
+                b.owner[static_cast<size_t>(i)] = current();
+            } else {
+                b.owner[static_cast<size_t>(i)] = current();
+            }
+            continue;
+        }
+        b.owner[static_cast<size_t>(i)] = current();
+    }
+    return b;
+}
+
+// DuplicateFunction (21): two functions with the same name in the same block.
+void add_duplicate_functions(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    const Blocks blocks = compute_blocks(tokens);
+    std::unordered_map<int, std::unordered_map<std::string, int>> seen;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.text != "function" || t.member) continue;
+        const bool local_fn = i > 0 && tokens[i - 1].text == "local" && !tokens[i - 1].member;
+        if (!local_fn && !at_statement_start(tokens, i)) continue;
+        int name_idx = -1;
+        std::string name;
+        if (i + 1 < n && tokens[i + 1].ident) {
+            name_idx = i + 1;
+            name = tokens[i + 1].text;
+            int k = i + 2;
+            while (k + 1 < n && (tokens[k].text == "." || tokens[k].text == ":") &&
+                   tokens[k + 1].ident) {
+                name += "." + tokens[k + 1].text;
+                k += 2;
+            }
+        }
+        if (name.empty() || name_idx < 0) continue;
+        const int block = blocks.owner[static_cast<size_t>(local_fn ? i - 1 : i)];
+        auto& defs = seen[block];
+        auto it = defs.find(name);
+        if (it == defs.end()) {
+            defs[name] = tokens[static_cast<size_t>(name_idx)].line;
+            continue;
+        }
+        const symbols::Token& nt = tokens[static_cast<size_t>(name_idx)];
+        result.duplicate_function += 1;
+        add_finding(result, nt.line,
+                    "duplicate function definition: '" + name + "' also defined on line " +
+                        std::to_string(it->second),
+                    LintKind::DuplicateFunction, nt.column, static_cast<int>(nt.text.size()), name);
+    }
+}
+
+int edit_distance(const std::string& a, const std::string& b) {
+    const int na = static_cast<int>(a.size());
+    const int nb = static_cast<int>(b.size());
+    std::vector<int> prev(static_cast<size_t>(nb + 1), 0);
+    std::vector<int> cur(static_cast<size_t>(nb + 1), 0);
+    for (int j = 0; j <= nb; ++j) prev[static_cast<size_t>(j)] = j;
+    for (int i = 1; i <= na; ++i) {
+        cur[0] = i;
+        for (int j = 1; j <= nb; ++j) {
+            const int cost = a[static_cast<size_t>(i - 1)] == b[static_cast<size_t>(j - 1)] ? 0 : 1;
+            int best = prev[static_cast<size_t>(j)] + 1;
+            if (cur[static_cast<size_t>(j - 1)] + 1 < best) best = cur[static_cast<size_t>(j - 1)] + 1;
+            if (prev[static_cast<size_t>(j - 1)] + cost < best) best = prev[static_cast<size_t>(j - 1)] + cost;
+            cur[static_cast<size_t>(j)] = best;
+        }
+        prev.swap(cur);
+    }
+    return prev[static_cast<size_t>(nb)];
+}
+
+const char* fuzzy_lint_name(const std::string& word, const char* const* names, size_t count) {
+    int best = 4;
+    const char* match = nullptr;
+    for (size_t i = 0; i < count; ++i) {
+        const int d = edit_distance(word, names[i]);
+        if (d <= best) {
+            best = d;
+            match = names[i];
+        }
+    }
+    return match;
+}
+
+// CommentDirective (26): checks `--!` comments: unknown directives, unknown
+// nolint rule names, a second type mode, bad optimize levels and directives
+// placed after code.
+void add_comment_directives(std::string_view source, LintResult& result) {
+    static const char* const kLintNames[] = {
+        "UnknownGlobal", "DeprecatedGlobal", "GlobalUsedAsLocal", "LocalShadow",
+        "SameLineStatement", "MultiLineStatement", "LocalUnused", "FunctionUnused",
+        "ImportUnused", "BuiltinGlobalWrite", "PlaceholderRead", "UnreachableCode",
+        "UnknownType", "ForRange", "UnbalancedAssignment", "ImplicitReturn", "DuplicateLocal",
+        "FormatString", "TableLiteral", "UninitializedLocal", "DuplicateFunction",
+        "DeprecatedApi", "TableOperations", "DuplicateCondition", "MisleadingAndOr",
+        "CommentDirective", "IntegerParsing", "ComparisonPrecedence", "RedundantNativeAttribute"};
+    static const char* const kDirectives[] = {"nolint", "nocheck", "nonstrict", "strict",
+                                              "optimize", "native"};
+    const size_t n = source.size();
+    bool seen_code = false;
+    bool seen_mode = false;
+    size_t i = 0;
+    int line = 1;
+    size_t line_start = 0;
+    auto advance = [&](size_t from, size_t to) {
+        for (size_t k = from; k < to && k < n; ++k) {
+            if (source[k] == '\n') {
+                ++line;
+                line_start = k + 1;
+            }
+        }
+    };
+    while (i < n) {
+        const char c = source[i];
+        if (c == '\n') {
+            ++line;
+            line_start = i + 1;
+            ++i;
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r') {
+            ++i;
+            continue;
+        }
+        if (c == '-' && i + 1 < n && source[i + 1] == '-') {
+            size_t j = i + 2;
+            if (j < n && source[j] == '[') {
+                size_t eq = 0;
+                size_t p = j + 1;
+                while (p < n && source[p] == '=') {
+                    ++eq;
+                    ++p;
+                }
+                if (p < n && source[p] == '[') {
+                    size_t end = p + 1;
+                    while (end < n && !long_bracket_at(source, end, eq, ']')) ++end;
+                    end = end < n ? end + eq + 2 : n;
+                    advance(i, end);
+                    i = end;
+                    continue;
+                }
+            }
+            const size_t start = i;
+            size_t end = i + 2;
+            while (end < n && source[end] != '\n') ++end;
+            const bool hot = end > i + 2 && source[i + 2] == '!';
+            if (hot) {
+                std::string content(source.substr(i + 3, end - (i + 3)));
+                if (!content.empty() && content.back() == '\r') content.pop_back();
+                const int col = static_cast<int>(start - line_start);
+                const int length = static_cast<int>(end - start);
+                if (!content.empty() && content[0] != ' ' && content[0] != '\t') {
+                    const size_t space = content.find_first_of(" \t");
+                    const std::string first = content.substr(0, space);
+                    if (!seen_code) {
+                        const std::string rest =
+                            space == std::string::npos ? std::string() : content.substr(space + 1);
+                        const size_t rest_start = rest.find_first_not_of(" \t");
+                        const std::string arg =
+                            rest_start == std::string::npos ? std::string() : rest.substr(rest_start);
+                        auto flag = [&](const std::string& message) {
+                            result.comment_directive += 1;
+                            add_finding(result, line, message, LintKind::CommentDirective, col,
+                                        length, first);
+                        };
+                        if (first == "nolint") {
+                            if (!arg.empty()) {
+                                bool known = false;
+                                for (const char* name : kLintNames) {
+                                    if (arg == name) {
+                                        known = true;
+                                        break;
+                                    }
+                                }
+                                if (!known) {
+                                    const char* hint = fuzzy_lint_name(
+                                        arg, kLintNames, sizeof(kLintNames) / sizeof(kLintNames[0]));
+                                    if (hint) {
+                                        flag("nolint directive refers to unknown lint rule '" + arg +
+                                             "'; did you mean '" + hint + "'?");
+                                    } else {
+                                        flag("nolint directive refers to unknown lint rule '" + arg + "'");
+                                    }
+                                }
+                            }
+                        } else if (first == "nocheck" || first == "nonstrict" || first == "strict") {
+                            if (space != std::string::npos) {
+                                flag("comment directive with the type checking mode has extra symbols at the end of the line");
+                            } else if (seen_mode) {
+                                flag("comment directive with the type checking mode has already been used");
+                            } else {
+                                seen_mode = true;
+                            }
+                        } else if (first == "optimize") {
+                            if (arg.empty()) {
+                                flag("optimize directive requires an optimization level");
+                            } else if (arg != "0" && arg != "1" && arg != "2") {
+                                flag("optimize directive uses unknown optimization level '" + arg +
+                                     "', 0..2 expected");
+                            }
+                        } else if (first == "native") {
+                            if (space != std::string::npos) {
+                                flag("native directive has extra symbols at the end of the line");
+                            }
+                        } else {
+                            const char* hint = fuzzy_lint_name(
+                                first, kDirectives, sizeof(kDirectives) / sizeof(kDirectives[0]));
+                            if (hint) {
+                                flag("unknown comment directive '" + first + "'; did you mean '" +
+                                     hint + "'?");
+                            } else {
+                                flag("unknown comment directive '" + first + "'");
+                            }
+                        }
+                    } else {
+                        result.comment_directive += 1;
+                        add_finding(result, line,
+                                    "comment directive is ignored because it is placed after the first non-comment token",
+                                    LintKind::CommentDirective, col, length, first);
+                    }
+                }
+            }
+            advance(i, end);
+            i = end;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            size_t j = i + 1;
+            while (j < n && source[j] != '\n') {
+                if (source[j] == '\\' && j + 1 < n) {
+                    j += 2;
+                    continue;
+                }
+                if (source[j] == c) {
+                    ++j;
+                    break;
+                }
+                ++j;
+            }
+            advance(i, j);
+            i = j;
+            continue;
+        }
+        if (c == '[') {
+            size_t eq = 0;
+            size_t p = i + 1;
+            while (p < n && source[p] == '=') {
+                ++eq;
+                ++p;
+            }
+            if (p < n && source[p] == '[') {
+                size_t end = p + 1;
+                while (end < n && !long_bracket_at(source, end, eq, ']')) ++end;
+                end = end < n ? end + eq + 2 : n;
+                advance(i, end);
+                i = end;
+                continue;
+            }
+        }
+        seen_code = true;
+        ++i;
+    }
+}
+
+// Decimal integer exactness: strips factors of two and checks the odd part
+// fits in 53 bits.
+struct BigInt {
+    std::vector<uint32_t> limbs; // base 1e9, little endian
+};
+
+BigInt big_from_digits(const std::string& digits) {
+    BigInt out;
+    out.limbs.push_back(0);
+    for (char c : digits) {
+        uint64_t carry = static_cast<uint64_t>(c - '0');
+        for (uint32_t& limb : out.limbs) {
+            const uint64_t v = static_cast<uint64_t>(limb) * 10 + carry;
+            limb = static_cast<uint32_t>(v % 1000000000ull);
+            carry = v / 1000000000ull;
+        }
+        if (carry > 0) out.limbs.push_back(static_cast<uint32_t>(carry));
+    }
+    while (out.limbs.size() > 1 && out.limbs.back() == 0) out.limbs.pop_back();
+    return out;
+}
+
+bool big_is_zero(const BigInt& v) {
+    return v.limbs.size() == 1 && v.limbs[0] == 0;
+}
+
+bool big_ge_pow53(const BigInt& v) {
+    // 2^53 = 9007199254740992 -> limbs [740992, 9007199]
+    static const uint32_t kHigh = 9007199;
+    static const uint32_t kLow = 740992;
+    if (v.limbs.size() > 2) return true;
+    if (v.limbs.size() < 2) return false;
+    if (v.limbs[1] != kHigh) return v.limbs[1] > kHigh;
+    return v.limbs[0] >= kLow;
+}
+
+bool big_is_even(const BigInt& v) {
+    return !v.limbs.empty() && (v.limbs[0] % 2 == 0);
+}
+
+void big_halve(BigInt& v) {
+    uint64_t carry = 0;
+    for (size_t k = v.limbs.size(); k > 0; --k) {
+        const uint64_t cur = carry * 1000000000ull + v.limbs[k - 1];
+        v.limbs[k - 1] = static_cast<uint32_t>(cur / 2);
+        carry = cur % 2;
+    }
+    while (v.limbs.size() > 1 && v.limbs.back() == 0) v.limbs.pop_back();
+}
+
+bool decimal_integer_is_exact(const std::string& digits) {
+    BigInt v = big_from_digits(digits);
+    if (big_is_zero(v)) return true;
+    if (!big_ge_pow53(v)) return true;
+    while (big_is_even(v)) big_halve(v);
+    return !big_ge_pow53(v);
+}
+
+bool uint64_is_exact(uint64_t v) {
+    if (v < (1ull << 53)) return true;
+    while ((v & 1ull) == 0) v >>= 1;
+    return v < (1ull << 53);
+}
+
+// IntegerParsing (27): hex and binary literals past 2^64, and integer literals
+// that lose precision when parsed as a double.
+void add_integer_parsing(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    for (const symbols::Token& t : tokens) {
+        if (!is_number_token(t)) continue;
+        const std::string& s = t.text;
+        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+            uint64_t value = 0;
+            bool overflow = false;
+            int digits = 0;
+            for (size_t k = 2; k < s.size(); ++k) {
+                const char c = s[k];
+                int d = -1;
+                if (c >= '0' && c <= '9') d = c - '0';
+                else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                else {
+                    overflow = false;
+                    digits = -1;
+                    break;
+                }
+                if (digits == 0 && d == 0) continue;
+                ++digits;
+                if (digits > 16) {
+                    overflow = true;
+                    break;
+                }
+                value = (value << 4) | static_cast<uint64_t>(d);
+            }
+            if (digits < 0) continue;
+            if (overflow) {
+                result.integer_parsing += 1;
+                add_finding(result, t.line,
+                            "hexadecimal number literal exceeded available precision and was truncated to 2^64",
+                            LintKind::IntegerParsing, t.column, static_cast<int>(s.size()), s);
+            } else if (!uint64_is_exact(value)) {
+                result.integer_parsing += 1;
+                add_finding(result, t.line,
+                            "number literal exceeded available precision and was truncated to closest representable number",
+                            LintKind::IntegerParsing, t.column, static_cast<int>(s.size()), s);
+            }
+            continue;
+        }
+        if (s.size() > 2 && s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) {
+            uint64_t value = 0;
+            bool overflow = false;
+            int digits = 0;
+            for (size_t k = 2; k < s.size(); ++k) {
+                const char c = s[k];
+                if (c != '0' && c != '1') {
+                    digits = -1;
+                    break;
+                }
+                if (digits == 0 && c == '0') continue;
+                ++digits;
+                if (digits > 64) {
+                    overflow = true;
+                    break;
+                }
+                value = (value << 1) | static_cast<uint64_t>(c - '0');
+            }
+            if (digits < 0) continue;
+            if (overflow) {
+                result.integer_parsing += 1;
+                add_finding(result, t.line,
+                            "binary number literal exceeded available precision and was truncated to 2^64",
+                            LintKind::IntegerParsing, t.column, static_cast<int>(s.size()), s);
+            } else if (!uint64_is_exact(value)) {
+                result.integer_parsing += 1;
+                add_finding(result, t.line,
+                            "number literal exceeded available precision and was truncated to closest representable number",
+                            LintKind::IntegerParsing, t.column, static_cast<int>(s.size()), s);
+            }
+            continue;
+        }
+        bool integer = !s.empty();
+        for (char c : s) {
+            if (c < '0' || c > '9') {
+                integer = false;
+                break;
+            }
+        }
+        if (!integer) continue;
+        if (!decimal_integer_is_exact(s)) {
+            result.integer_parsing += 1;
+            add_finding(result, t.line,
+                        "number literal exceeded available precision and was truncated to closest representable number",
+                        LintKind::IntegerParsing, t.column, static_cast<int>(s.size()), s);
+        }
+    }
+}
+
+// ImplicitReturn (16): a function with an explicit value return that can also
+// fall off the end without returning anything.
+
+struct StmtRange {
+    int kind = 0; // 1 simple, 2 return, 3 break, 4 if, 5 loop, 6 do, 7 repeat, 8 function
+    int open = -1;
+    int close = -1;
+    int end_line = 0;
+};
+
+int find_block_word(const std::vector<symbols::Token>& tokens, const Blocks& blocks, int block_id,
+                    const char* word, int from, int to) {
+    for (int i = from; i < to; ++i) {
+        if (blocks.owner[static_cast<size_t>(i)] == block_id && tokens[i].text == word) return i;
+    }
+    return -1;
+}
+
+int block_body_start(const std::vector<symbols::Token>& tokens, const Blocks& blocks, int block_id) {
+    const int open = blocks.open_token[static_cast<size_t>(block_id)];
+    const int close = blocks.close_token[static_cast<size_t>(block_id)];
+    if (open < 0 || close < 0) return -1;
+    const char kind = static_cast<char>(blocks.kind[static_cast<size_t>(block_id)]);
+    if (kind == 'f') {
+        int j = open + 1;
+        if (j < close && tokens[j].ident) {
+            ++j;
+            while (j + 1 < close && (tokens[j].text == "." || tokens[j].text == ":") &&
+                   tokens[j + 1].ident) {
+                j += 2;
+            }
+        }
+        if (j < close && tokens[j].text == "<") {
+            int angle = 0;
+            while (j < close) {
+                if (tokens[j].text == "<") {
+                    ++angle;
+                } else if (tokens[j].text == ">") {
+                    --angle;
+                    ++j;
+                    if (angle <= 0) break;
+                    continue;
+                } else if (tokens[j].text == ">>") {
+                    angle -= 2;
+                    ++j;
+                    if (angle <= 0) break;
+                    continue;
+                }
+                ++j;
+            }
+        }
+        if (j < close && tokens[j].text == "(") {
+            int depth = 0;
+            while (j < close) {
+                if (tokens[j].text == "(") {
+                    ++depth;
+                } else if (tokens[j].text == ")") {
+                    --depth;
+                    ++j;
+                    if (depth <= 0) break;
+                    continue;
+                }
+                ++j;
+            }
+        }
+        if (j < close && tokens[j].text == ":") {
+            ++j;
+            j = skip_type_expr(tokens, j);
+        }
+        return j;
+    }
+    if (kind == 'i' || kind == 'b') {
+        if (tokens[open].text == "else") return open + 1;
+        const int then_idx = find_block_word(tokens, blocks, block_id, "then", open + 1, close);
+        return then_idx >= 0 ? then_idx + 1 : open + 1;
+    }
+    if (kind == 'l') {
+        const int do_idx = find_block_word(tokens, blocks, block_id, "do", open + 1, close);
+        return do_idx >= 0 ? do_idx + 1 : open + 1;
+    }
+    return open + 1;
+}
+
+bool stmt_continues(const std::vector<symbols::Token>& tokens, int prev, int next) {
+    if (multiline_continues_after(tokens[static_cast<size_t>(prev)].text)) return true;
+    const std::string& s = tokens[static_cast<size_t>(next)].text;
+    return s == "and" || s == "or" || s == "," || s == "." || s == ":" || s == ")" || s == "}" ||
+           s == "]" || s == "then" || s == "do" || s == "else" || s == "elseif" || s == "until" ||
+           s == "==" || s == "~=" || s == "<=" || s == ">=" || s == "+" || s == "-" || s == "*" ||
+           s == "/" || s == "//" || s == "%" || s == "^" || s == ".." || s == "|" || s == "&" ||
+           s == "?" || s == "::" || s == "->";
+}
+
+int simple_statement_end(const std::vector<symbols::Token>& tokens, const Blocks& blocks, int start,
+                         int limit) {
+    int j = start;
+    int nest = 0;
+    auto update_nest = [&](const std::string& s) {
+        if (s == "(" || s == "{" || s == "[") {
+            ++nest;
+        } else if (s == ")" || s == "}" || s == "]") {
+            if (nest > 0) --nest;
+        }
+    };
+    update_nest(tokens[static_cast<size_t>(j)].text);
+    while (j + 1 < limit) {
+        const symbols::Token& next = tokens[static_cast<size_t>(j + 1)];
+        if (next.text == "function" && !next.member) {
+            const int close = blocks.close_of[static_cast<size_t>(j + 1)];
+            if (close > j + 1 && close < limit) {
+                j = close;
+                continue;
+            }
+        }
+        if (next.text == ";") break;
+        if (next.line == tokens[static_cast<size_t>(j)].line || nest > 0) {
+            update_nest(next.text);
+            ++j;
+            continue;
+        }
+        if (stmt_continues(tokens, j, j + 1)) {
+            update_nest(next.text);
+            ++j;
+            continue;
+        }
+        break;
+    }
+    return j;
+}
+
+int if_statement_end(const std::vector<symbols::Token>& tokens, const Blocks& blocks, int if_idx) {
+    int end = blocks.close_of[static_cast<size_t>(if_idx)];
+    int guard = 0;
+    while (end >= 0 && guard++ < 64 &&
+           (tokens[static_cast<size_t>(end)].text == "elseif" ||
+            tokens[static_cast<size_t>(end)].text == "else")) {
+        end = blocks.close_of[static_cast<size_t>(end)];
+    }
+    return end;
+}
+
+StmtRange last_statement(const std::vector<symbols::Token>& tokens, const Blocks& blocks,
+                         int block_id) {
+    StmtRange last;
+    const int close = blocks.close_token[static_cast<size_t>(block_id)];
+    if (close < 0) return last;
+    int start = block_body_start(tokens, blocks, block_id);
+    if (start < 0 || start >= close) return last;
+    int j = start;
+    while (j < close) {
+        while (j < close && blocks.owner[static_cast<size_t>(j)] != block_id) ++j;
+        if (j >= close) break;
+        const symbols::Token& t = tokens[static_cast<size_t>(j)];
+        StmtRange st;
+        st.open = j;
+        if (t.text == "if" || t.text == "for" || t.text == "while" || t.text == "do") {
+            const int end = t.text == "if" ? if_statement_end(tokens, blocks, j)
+                                           : blocks.close_of[static_cast<size_t>(j)];
+            if (end < 0) break;
+            st.kind = t.text == "if" ? 4 : (t.text == "do" ? 6 : 5);
+            st.close = end;
+            st.end_line = tokens[static_cast<size_t>(end)].line;
+            j = end + 1;
+        } else if (t.text == "repeat") {
+            const int end = blocks.close_of[static_cast<size_t>(j)];
+            if (end < 0) break;
+            st.kind = 7;
+            st.close = end;
+            st.end_line = tokens[static_cast<size_t>(end)].line;
+            j = end + 1;
+            while (j < close && blocks.owner[static_cast<size_t>(j)] == block_id &&
+                   (tokens[static_cast<size_t>(j)].line == tokens[static_cast<size_t>(end)].line ||
+                    stmt_continues(tokens, j - 1, j))) {
+                ++j;
+            }
+        } else if (t.text == "function" ||
+                   (t.text == "local" && j + 1 < close && tokens[static_cast<size_t>(j + 1)].text == "function")) {
+            const int fn_idx = t.text == "function" ? j : j + 1;
+            const int end = blocks.close_of[static_cast<size_t>(fn_idx)];
+            if (end < 0) break;
+            st.kind = 8;
+            st.close = end;
+            st.end_line = tokens[static_cast<size_t>(end)].line;
+            j = end + 1;
+        } else {
+            const int end = simple_statement_end(tokens, blocks, j, close);
+            st.kind = t.text == "return" ? 2 : ((t.text == "break" || t.text == "continue") ? 3 : 1);
+            st.close = end;
+            st.end_line = tokens[static_cast<size_t>(end)].line;
+            j = end + 1;
+        }
+        last = st;
+        if (st.kind == 2 || st.kind == 3) break;
+    }
+    return last;
+}
+
+bool block_falls_through(const std::vector<symbols::Token>& tokens, const Blocks& blocks,
+                         int block_id, int depth);
+
+int block_opened_at(const Blocks& blocks, int token_index) {
+    for (size_t id = 0; id < blocks.kind.size(); ++id) {
+        if (blocks.open_token[id] == token_index) return static_cast<int>(id);
+    }
+    return -1;
+}
+
+bool loop_has_break(const std::vector<symbols::Token>& tokens, const Blocks& blocks, int from,
+                    int to) {
+    for (int k = from; k < to; ++k) {
+        if (tokens[static_cast<size_t>(k)].text == "function" && !tokens[static_cast<size_t>(k)].member) {
+            const int end = blocks.close_of[static_cast<size_t>(k)];
+            if (end > k) {
+                k = end;
+                continue;
+            }
+        }
+        if (tokens[static_cast<size_t>(k)].text == "break") return true;
+    }
+    return false;
+}
+
+bool statement_falls_through(const std::vector<symbols::Token>& tokens, const Blocks& blocks,
+                             const StmtRange& st, int depth) {
+    if (depth > 32) return true;
+    if (st.kind == 2 || st.kind == 3) return false;
+    if (st.kind == 1) {
+        const symbols::Token& t = tokens[static_cast<size_t>(st.open)];
+        if (t.ident && !t.member && (t.text == "error" || t.text == "assert")) {
+            const int next = st.open + 1;
+            if (next <= st.close) {
+                const std::string& s = tokens[static_cast<size_t>(next)].text;
+                if (t.text == "error" && (s == "(" || s == "{" || is_string_token(tokens[static_cast<size_t>(next)]))) {
+                    return false;
+                }
+                if (t.text == "assert" && s == "(") {
+                    if (next + 1 <= st.close && tokens[static_cast<size_t>(next + 1)].text == ")") return false;
+                    if (next + 1 <= st.close && tokens[static_cast<size_t>(next + 1)].text == "false") return false;
+                }
+            }
+        }
+        return true;
+    }
+    if (st.kind == 4) {
+        int block = block_opened_at(blocks, st.open);
+        if (block < 0) return true;
+        bool has_else = false;
+        while (block >= 0) {
+            const int close = blocks.close_token[static_cast<size_t>(block)];
+            if (close < 0) break;
+            if (block_falls_through(tokens, blocks, block, depth + 1)) return true;
+            const std::string& closer = tokens[static_cast<size_t>(close)].text;
+            if (closer == "elseif" || closer == "else") {
+                if (closer == "else") has_else = true;
+                block = block_opened_at(blocks, close);
+            } else {
+                break;
+            }
+        }
+        return !has_else;
+    }
+    if (st.kind == 5) {
+        if (tokens[static_cast<size_t>(st.open)].text == "while") {
+            const int block = block_opened_at(blocks, st.open);
+            if (block >= 0) {
+                const int close = blocks.close_token[static_cast<size_t>(block)];
+                const int do_idx = find_block_word(tokens, blocks, block, "do", st.open + 1, close);
+                if (do_idx == st.open + 2 && tokens[static_cast<size_t>(st.open + 1)].text == "true" &&
+                    !loop_has_break(tokens, blocks, do_idx + 1, close)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    if (st.kind == 6) {
+        const int block = block_opened_at(blocks, st.open);
+        if (block < 0) return true;
+        return block_falls_through(tokens, blocks, block, depth + 1);
+    }
+    if (st.kind == 7) {
+        const int block = block_opened_at(blocks, st.open);
+        if (block < 0) return true;
+        if (!block_falls_through(tokens, blocks, block, depth + 1)) return false;
+        const int until_idx = blocks.close_token[static_cast<size_t>(block)];
+        if (until_idx >= 0 && until_idx + 1 < static_cast<int>(tokens.size()) &&
+            tokens[static_cast<size_t>(until_idx + 1)].text == "false" &&
+            !loop_has_break(tokens, blocks, blocks.open_token[static_cast<size_t>(block)] + 1, until_idx)) {
+            return false;
+        }
+        return true;
+    }
+    return true;
+}
+
+bool block_falls_through(const std::vector<symbols::Token>& tokens, const Blocks& blocks,
+                         int block_id, int depth) {
+    if (depth > 32) return true;
+    const StmtRange last = last_statement(tokens, blocks, block_id);
+    if (last.kind == 0) return true;
+    return statement_falls_through(tokens, blocks, last, depth);
+}
+
+void add_implicit_returns(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const Blocks blocks = compute_blocks(tokens);
+    for (size_t id = 0; id < blocks.kind.size(); ++id) {
+        if (blocks.kind[id] != 'f') continue;
+        const int open = blocks.open_token[id];
+        const int close = blocks.close_token[id];
+        if (open < 0 || close < 0) continue;
+        std::string name;
+        if (open + 1 < close && tokens[static_cast<size_t>(open + 1)].ident) {
+            name = tokens[static_cast<size_t>(open + 1)].text;
+            int k = open + 2;
+            while (k + 1 < close && (tokens[static_cast<size_t>(k)].text == "." ||
+                                     tokens[static_cast<size_t>(k)].text == ":") &&
+                   tokens[static_cast<size_t>(k + 1)].ident) {
+                name += "." + tokens[static_cast<size_t>(k + 1)].text;
+                k += 2;
+            }
+        }
+        int return_line = 0;
+        for (int k = open + 1; k < close; ++k) {
+            if (tokens[static_cast<size_t>(k)].text == "function" && !tokens[static_cast<size_t>(k)].member) {
+                const int end = blocks.close_of[static_cast<size_t>(k)];
+                if (end > k) {
+                    k = end;
+                    continue;
+                }
+            }
+            if (tokens[static_cast<size_t>(k)].text != "return") continue;
+            const int next = k + 1;
+            bool value = next < close;
+            if (value) {
+                const std::string& s = tokens[static_cast<size_t>(next)].text;
+                if (s == "end" || s == "else" || s == "elseif" || s == "until" || s == ";") value = false;
+            }
+            if (value) {
+                return_line = tokens[static_cast<size_t>(k)].line;
+                break;
+            }
+        }
+        if (return_line == 0) continue;
+        const StmtRange last = last_statement(tokens, blocks, static_cast<int>(id));
+        if (last.kind == 0) continue;
+        if (!statement_falls_through(tokens, blocks, last, 0)) continue;
+        std::string message = name.empty() ? "function can implicitly return no values"
+                                           : "function '" + name + "' can implicitly return no values";
+        message += " even though there's an explicit return at line " + std::to_string(return_line) +
+                   "; add explicit return to silence";
+        result.implicit_return += 1;
+        add_finding(result, last.end_line, message, LintKind::ImplicitReturn, 0, 0, name);
+    }
+}
+
+// TableOperations (23): table.insert/remove/move/create mistakes that can be
+// seen from the call alone.
+
+struct CallArg {
+    int first = -1;
+    int last = -1;
+};
+
+std::vector<CallArg> call_args(const std::vector<symbols::Token>& tokens, int open_paren) {
+    std::vector<CallArg> args;
+    const int n = static_cast<int>(tokens.size());
+    int depth = 0;
+    CallArg cur;
+    for (int i = open_paren + 1; i < n; ++i) {
+        const std::string& s = tokens[static_cast<size_t>(i)].text;
+        if (s == "(" || s == "{" || s == "[") {
+            ++depth;
+        } else if (s == ")" || s == "}" || s == "]") {
+            if (depth == 0) {
+                if (s == ")") {
+                    if (cur.first >= 0) {
+                        cur.last = i - 1;
+                        args.push_back(cur);
+                    }
+                    break;
+                }
+            } else {
+                --depth;
+            }
+        } else if (s == "," && depth == 0) {
+            if (cur.first >= 0) {
+                cur.last = i - 1;
+                args.push_back(cur);
+            }
+            cur = CallArg();
+            continue;
+        }
+        if (cur.first < 0) cur.first = i;
+    }
+    return args;
+}
+
+bool arg_is_number(const std::vector<symbols::Token>& tokens, const CallArg& arg, double value) {
+    if (arg.first < 0 || arg.first != arg.last) return false;
+    const symbols::Token& t = tokens[static_cast<size_t>(arg.first)];
+    if (!is_number_token(t)) return false;
+    char* end = nullptr;
+    const double v = std::strtod(t.text.c_str(), &end);
+    return end && *end == '\0' && v == value;
+}
+
+bool arg_matches_table(const std::vector<symbols::Token>& tokens, int at, const CallArg& table) {
+    const int tlen = table.last - table.first + 1;
+    for (int k = 0; k < tlen; ++k) {
+        if (tokens[static_cast<size_t>(at + k)].text != tokens[static_cast<size_t>(table.first + k)].text) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool arg_is_length_of(const std::vector<symbols::Token>& tokens, const CallArg& arg,
+                      const CallArg& table) {
+    if (arg.first < 0 || table.first < 0) return false;
+    const int tlen = table.last - table.first + 1;
+    if (arg.last - arg.first + 1 != tlen + 1) return false;
+    if (tokens[static_cast<size_t>(arg.first)].text != "#") return false;
+    return arg_matches_table(tokens, arg.first + 1, table);
+}
+
+bool arg_is_length_plus_one(const std::vector<symbols::Token>& tokens, const CallArg& arg,
+                            const CallArg& table) {
+    if (arg.first < 0 || table.first < 0) return false;
+    const int tlen = table.last - table.first + 1;
+    if (arg.last - arg.first + 1 != tlen + 3) return false;
+    if (tokens[static_cast<size_t>(arg.first)].text != "#") return false;
+    if (!arg_matches_table(tokens, arg.first + 1, table)) return false;
+    return tokens[static_cast<size_t>(arg.first + tlen + 1)].text == "+" &&
+           tokens[static_cast<size_t>(arg.first + tlen + 2)].text == "1";
+}
+
+bool arg_is_length_minus_one(const std::vector<symbols::Token>& tokens, const CallArg& arg,
+                             const CallArg& table) {
+    if (arg.first < 0 || table.first < 0) return false;
+    const int tlen = table.last - table.first + 1;
+    if (arg.last - arg.first + 1 != tlen + 3) return false;
+    if (tokens[static_cast<size_t>(arg.first)].text != "#") return false;
+    if (!arg_matches_table(tokens, arg.first + 1, table)) return false;
+    return tokens[static_cast<size_t>(arg.first + tlen + 1)].text == "-" &&
+           tokens[static_cast<size_t>(arg.first + tlen + 2)].text == "1";
+}
+
+bool arg_is_table_literal(const std::vector<symbols::Token>& tokens, const CallArg& arg) {
+    if (arg.first < 0 || tokens[static_cast<size_t>(arg.first)].text != "{") return false;
+    int depth = 0;
+    for (int i = arg.first; i <= arg.last; ++i) {
+        const std::string& s = tokens[static_cast<size_t>(i)].text;
+        if (s == "{" || s == "(" || s == "[") {
+            ++depth;
+        } else if (s == "}" || s == ")" || s == "]") {
+            --depth;
+            if (depth == 0) {
+                if (i == arg.last) return true;
+                return i + 1 <= arg.last && tokens[static_cast<size_t>(i + 1)].text == "::";
+            }
+        }
+    }
+    return false;
+}
+
+void add_table_operations(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    for (int i = 0; i + 3 < n; ++i) {
+        const symbols::Token& t = tokens[static_cast<size_t>(i)];
+        if (t.text != "table" || t.member || !t.ident) continue;
+        if (tokens[static_cast<size_t>(i + 1)].text != "." || !tokens[static_cast<size_t>(i + 2)].ident) continue;
+        if (tokens[static_cast<size_t>(i + 3)].text != "(") continue;
+        const std::string& fn = tokens[static_cast<size_t>(i + 2)].text;
+        if (fn != "insert" && fn != "remove" && fn != "move" && fn != "create") continue;
+        const std::vector<CallArg> args = call_args(tokens, i + 3);
+        auto flag = [&](int idx, const std::string& message, const std::string& token) {
+            const symbols::Token& at = tokens[static_cast<size_t>(idx)];
+            result.table_operations += 1;
+            add_finding(result, at.line, message, LintKind::TableOperations, at.column,
+                        static_cast<int>(at.text.size()), token);
+        };
+        if (fn == "insert" && args.size() >= 3) {
+            const CallArg& table = args[0];
+            const CallArg& pos = args[1];
+            if (arg_is_number(tokens, pos, 0.0)) {
+                flag(pos.first,
+                     "table.insert uses index 0 but arrays are 1-based; did you mean 1 instead?",
+                     "insert-zero");
+            } else if (arg_is_length_of(tokens, pos, table)) {
+                flag(pos.first,
+                     "table.insert will insert the value before the last element, which is likely a bug; consider removing the second argument or wrap it in parentheses to silence",
+                     "insert");
+            } else if (arg_is_length_plus_one(tokens, pos, table)) {
+                flag(pos.first,
+                     "table.insert will append the value to the table; consider removing the second argument for efficiency",
+                     "insert-append");
+            }
+        }
+        if (fn == "remove" && args.size() >= 2) {
+            const CallArg& table = args[0];
+            const CallArg& pos = args[1];
+            if (arg_is_number(tokens, pos, 0.0)) {
+                flag(pos.first,
+                     "table.remove uses index 0 but arrays are 1-based; did you mean 1 instead?",
+                     "remove-zero");
+            } else if (arg_is_length_minus_one(tokens, pos, table)) {
+                flag(pos.first,
+                     "table.remove will remove the value before the last element, which is likely a bug; consider removing the second argument or wrap it in parentheses to silence",
+                     "remove");
+            }
+        }
+        if (fn == "move" && args.size() >= 4) {
+            if (arg_is_number(tokens, args[1], 0.0)) {
+                flag(args[1].first,
+                     "table.move uses index 0 but arrays are 1-based; did you mean 1 instead?",
+                     "move-zero");
+            } else if (arg_is_number(tokens, args[3], 0.0)) {
+                flag(args[3].first,
+                     "table.move uses index 0 but arrays are 1-based; did you mean 1 instead?",
+                     "move-zero-to");
+            }
+        }
+        if (fn == "create" && args.size() == 2) {
+            if (arg_is_table_literal(tokens, args[1])) {
+                flag(args[1].first,
+                     "table.create with a table literal will reuse the same object for all elements; consider using a for loop instead",
+                     "create");
+            }
+        }
+    }
+}
+
+// FormatString (18): literal format strings, pack formats, match patterns,
+// gsub replacements and os.date formats checked against the Lua rules.
+
+bool fs_is_alpha(char ch) {
+    const unsigned char u = static_cast<unsigned char>(ch);
+    return static_cast<unsigned char>((u | ' ') - 'a') < 26;
+}
+
+bool fs_is_digit(char ch) { return ch >= '0' && ch <= '9'; }
+
+const char* check_string_format(const std::string& data) {
+    const char* flags = "-+ #0";
+    const char* options = "cdiouxXeEfgGqs*";
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (data[i] == '%') {
+            i++;
+            if (i < data.size() && data[i] == '%') continue;
+            while (i < data.size() && std::strchr(flags, data[i])) i++;
+            if (i < data.size() && fs_is_digit(data[i])) i++;
+            if (i < data.size() && fs_is_digit(data[i])) i++;
+            if (i < data.size() && data[i] == '.') {
+                i++;
+                if (i < data.size() && fs_is_digit(data[i])) i++;
+                if (i < data.size() && fs_is_digit(data[i])) i++;
+            }
+            if (i == data.size()) return "unfinished format specifier";
+            if (!std::strchr(options, data[i])) {
+                return "invalid format specifier: must be a string format specifier or %";
+            }
+        }
+    }
+    return nullptr;
+}
+
+const char* check_string_pack(const std::string& data, bool fixed) {
+    const char* options = "<>=!bBhHlLjJTiIfdnczsxX ";
+    const char* unsized = "<>=!zX ";
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (!std::strchr(options, data[i])) {
+            return "unexpected character; must be a pack specifier or space";
+        }
+        if (data[i] == 'c' && (i + 1 == data.size() || !fs_is_digit(data[i + 1]))) {
+            return "fixed-sized string format must specify the size";
+        }
+        if (data[i] == 'X' && (i + 1 == data.size() || std::strchr(unsized, data[i + 1]))) {
+            return "X must be followed by a size specifier";
+        }
+        if (fixed && (data[i] == 'z' || data[i] == 's')) return "pack specifier must be fixed-size";
+        if ((data[i] == '!' || data[i] == 'i' || data[i] == 'I' || data[i] == 'c' || data[i] == 's') &&
+            i + 1 < data.size() && fs_is_digit(data[i + 1])) {
+            const bool isc = data[i] == 'c';
+            unsigned int v = 0;
+            while (i + 1 < data.size() && fs_is_digit(data[i + 1]) && v <= (INT_MAX - 9) / 10) {
+                v = v * 10 + static_cast<unsigned int>(data[i + 1] - '0');
+                i++;
+            }
+            if (i + 1 < data.size() && fs_is_digit(data[i + 1])) return "size specifier is too large";
+            if (!isc && (v == 0 || v > 16)) return "integer size must be in range [1,16]";
+        }
+    }
+    return nullptr;
+}
+
+const char* check_string_match_set(const std::string& data, const char* magic, const char* classes) {
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (data[i] == '%') {
+            i++;
+            if (i == data.size()) return "unfinished character class";
+            if (fs_is_digit(data[i])) {
+                return "sets can not contain capture references";
+            } else if (fs_is_alpha(data[i])) {
+                if (!std::strchr(classes, static_cast<char>(static_cast<unsigned char>(data[i]) | ' '))) {
+                    return "invalid character class, must refer to a defined class or its inverse";
+                }
+            } else {
+                if (!std::strchr(magic, data[i])) return "expected a magic character after %";
+            }
+            if (i + 1 < data.size() && data[i + 1] == '-') {
+                return "character range can't include character sets";
+            }
+        } else if (data[i] == '-') {
+            if (i + 1 < data.size() && data[i + 1] == '%') {
+                return "character range can't include character sets";
+            }
+        }
+    }
+    return nullptr;
+}
+
+const char* check_string_match(const std::string& data, int* out_captures = nullptr) {
+    const char* magic = "^$()%.[]*+-?)";
+    const char* classes = "acdglpsuwxz";
+    std::vector<int> open_captures;
+    int total_captures = 0;
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (data[i] == '%') {
+            i++;
+            if (i == data.size()) return "unfinished character class";
+            if (fs_is_digit(data[i])) {
+                if (data[i] == '0') return "invalid capture reference, must be 1-9";
+                const int capture_index = data[i] - '0';
+                if (capture_index > total_captures) {
+                    return "invalid capture reference, must refer to a valid capture";
+                }
+                for (int open : open_captures) {
+                    if (open == capture_index) {
+                        return "invalid capture reference, must refer to a closed capture";
+                    }
+                }
+            } else if (fs_is_alpha(data[i])) {
+                if (data[i] == 'b') {
+                    if (i + 2 >= data.size()) return "missing brace characters for balanced match";
+                    i += 2;
+                } else if (data[i] == 'f') {
+                    if (i + 1 >= data.size() || data[i + 1] != '[') {
+                        return "missing set after a frontier pattern";
+                    }
+                } else {
+                    if (!std::strchr(classes, static_cast<char>(static_cast<unsigned char>(data[i]) | ' '))) {
+                        return "invalid character class, must refer to a defined class or its inverse";
+                    }
+                }
+            } else {
+                if (!std::strchr(magic, data[i])) return "expected a magic character after %";
+            }
+        } else if (data[i] == '[') {
+            size_t j = i + 1;
+            if (j < data.size() && data[j] == '^') j++;
+            if (j < data.size() && data[j] == ']') j++;
+            while (j < data.size() && data[j] != ']') {
+                if (j + 1 < data.size() && data[j] == '%') j++;
+                j++;
+            }
+            if (j == data.size()) return "expected ] at the end of the string to close a set";
+            if (const char* error = check_string_match_set(data.substr(i + 1, j - i - 1), magic, classes)) {
+                return error;
+            }
+            i = j;
+        } else if (data[i] == '(') {
+            total_captures++;
+            open_captures.push_back(total_captures);
+        } else if (data[i] == ')') {
+            if (open_captures.empty()) return "unexpected ) without a matching (";
+            open_captures.pop_back();
+        }
+    }
+    if (!open_captures.empty()) return "expected ) at the end of the string to close a capture";
+    if (out_captures) *out_captures = total_captures;
+    return nullptr;
+}
+
+const char* check_string_replace(const std::string& data, int captures) {
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (data[i] == '%') {
+            i++;
+            if (i == data.size()) return "unfinished replacement";
+            if (data[i] != '%' && !fs_is_digit(data[i])) {
+                return "unexpected replacement character; must be a digit or %";
+            }
+            if (fs_is_digit(data[i]) && captures >= 0 && data[i] - '0' > captures) {
+                return "invalid capture index, must refer to pattern capture";
+            }
+        }
+    }
+    return nullptr;
+}
+
+const char* check_date_format(const std::string& data) {
+    const char* options = "aAbBcdHIjmMpSUwWxXyYzZ";
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (data[i] == '%') {
+            i++;
+            if (i == data.size()) return "unfinished replacement";
+            if (data[i] != '%' && !std::strchr(options, data[i])) {
+                return "unexpected replacement character; must be a date format specifier or %";
+            }
+        }
+        if (data[i] == '\0') return "date format can not contain null characters";
+    }
+    return nullptr;
+}
+
+bool read_string_literal(std::string_view source, size_t start, std::string& out) {
+    out.clear();
+    if (start >= source.size()) return false;
+    const char quote = source[start];
+    if (quote == '"' || quote == '\'') {
+        size_t i = start + 1;
+        while (i < source.size() && source[i] != '\n') {
+            const char c = source[i];
+            if (c == quote) return true;
+            if (c == '\\' && i + 1 < source.size()) {
+                ++i;
+                const char e = source[i];
+                switch (e) {
+                    case 'n': out += '\n'; break;
+                    case 't': out += '\t'; break;
+                    case 'r': out += '\r'; break;
+                    case 'a': out += '\a'; break;
+                    case 'b': out += '\b'; break;
+                    case 'f': out += '\f'; break;
+                    case 'v': out += '\v'; break;
+                    case '\\': out += '\\'; break;
+                    case '"': out += '"'; break;
+                    case '\'': out += '\''; break;
+                    case 'x': {
+                        int value = 0;
+                        int digits = 0;
+                        while (digits < 2 && i + 1 < source.size()) {
+                            const char h = source[i + 1];
+                            int d = -1;
+                            if (h >= '0' && h <= '9') d = h - '0';
+                            else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+                            else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+                            if (d < 0) break;
+                            value = value * 16 + d;
+                            ++i;
+                            ++digits;
+                        }
+                        out += static_cast<char>(value);
+                        break;
+                    }
+                    case 'z': {
+                        while (i + 1 < source.size() &&
+                               (source[i + 1] == ' ' || source[i + 1] == '\t' ||
+                                source[i + 1] == '\n' || source[i + 1] == '\r')) {
+                            ++i;
+                        }
+                        break;
+                    }
+                    case 'u': {
+                        if (i + 1 < source.size() && source[i + 1] == '{') {
+                            ++i;
+                            while (i + 1 < source.size() && source[i + 1] != '}') ++i;
+                            if (i + 1 < source.size()) ++i;
+                        }
+                        out += '?';
+                        break;
+                    }
+                    default:
+                        if (e >= '0' && e <= '9') {
+                            int value = e - '0';
+                            int digits = 1;
+                            while (digits < 3 && i + 1 < source.size() && source[i + 1] >= '0' &&
+                                   source[i + 1] <= '9') {
+                                value = value * 10 + (source[i + 1] - '0');
+                                ++i;
+                                ++digits;
+                            }
+                            out += static_cast<char>(value);
+                        } else {
+                            out += e;
+                        }
+                        break;
+                }
+                ++i;
+                continue;
+            }
+            out += c;
+            ++i;
+        }
+        return false;
+    }
+    if (quote == '[') {
+        size_t eq = 0;
+        size_t p = start + 1;
+        while (p < source.size() && source[p] == '=') {
+            ++eq;
+            ++p;
+        }
+        if (p >= source.size() || source[p] != '[') return false;
+        size_t i = p + 1;
+        if (i < source.size() && source[i] == '\n') {
+            ++i;
+        } else if (i + 1 < source.size() && source[i] == '\r' && source[i + 1] == '\n') {
+            i += 2;
+        }
+        while (i < source.size()) {
+            if (source[i] == ']') {
+                size_t j = i + 1;
+                size_t lv = 0;
+                while (j < source.size() && source[j] == '=') {
+                    ++lv;
+                    ++j;
+                }
+                if (lv == eq && j < source.size() && source[j] == ']') return true;
+            }
+            out += source[i];
+            ++i;
+        }
+        return false;
+    }
+    return false;
+}
+
+size_t string_token_length(std::string_view source, size_t start) {
+    if (start >= source.size()) return 1;
+    const char q = source[start];
+    if (q == '"' || q == '\'') {
+        size_t end = start + 1;
+        while (end < source.size() && source[end] != '\n') {
+            if (source[end] == '\\' && end + 1 < source.size()) {
+                end += 2;
+                continue;
+            }
+            if (source[end] == q) return end + 1 - start;
+            ++end;
+        }
+        return end > start ? end - start : 1;
+    }
+    if (q == '[') {
+        size_t eq = 0;
+        size_t p = start + 1;
+        while (p < source.size() && source[p] == '=') {
+            ++eq;
+            ++p;
+        }
+        if (p >= source.size() || source[p] != '[') return 1;
+        size_t end = p + 1;
+        while (end < source.size()) {
+            if (source[end] == ']') {
+                size_t j = end + 1;
+                size_t lv = 0;
+                while (j < source.size() && source[j] == '=') {
+                    ++lv;
+                    ++j;
+                }
+                if (lv == eq && j < source.size() && source[j] == ']') return j + 1 - start;
+            }
+            ++end;
+        }
+        return end - start;
+    }
+    return 1;
+}
+
+void add_format_strings(const std::vector<symbols::Token>& tokens, std::string_view source,
+                        LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    auto literal = [&](int idx, std::string& out) -> bool {
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        if (!is_string_token(t)) return false;
+        return read_string_literal(source, t.start, out);
+    };
+    auto flag = [&](int idx, const std::string& message, const std::string& token) {
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        const int len = is_string_token(t)
+                            ? static_cast<int>(string_token_length(source, t.start))
+                            : static_cast<int>(t.text.size());
+        result.format_string += 1;
+        add_finding(result, t.line, message, LintKind::FormatString, t.column, len, token);
+    };
+    auto check_call = [&](const std::string& name, int self_idx, int args_open, bool method) {
+        const std::vector<CallArg> args = call_args(tokens, args_open);
+        std::string text;
+        auto arg_literal = [&](size_t k, std::string& out) -> bool {
+            if (k >= args.size()) return false;
+            if (args[k].first != args[k].last) return false;
+            return literal(args[k].first, out);
+        };
+        if (name == "format") {
+            if (self_idx >= 0 && literal(self_idx, text)) {
+                if (const char* err = check_string_format(text)) {
+                    flag(self_idx, std::string("invalid format string: ") + err, "format");
+                }
+            } else if (!method && arg_literal(0, text)) {
+                if (const char* err = check_string_format(text)) {
+                    flag(args[0].first, std::string("invalid format string: ") + err, "format");
+                }
+            }
+        } else if (name == "pack" || name == "packsize" || name == "unpack") {
+            const bool fixed = name == "packsize";
+            if (self_idx >= 0 && literal(self_idx, text)) {
+                if (const char* err = check_string_pack(text, fixed)) {
+                    flag(self_idx, std::string("invalid pack format: ") + err, name);
+                }
+            } else if (!method && arg_literal(0, text)) {
+                if (const char* err = check_string_pack(text, fixed)) {
+                    flag(args[0].first, std::string("invalid pack format: ") + err, name);
+                }
+            }
+        } else if (name == "match" || name == "gmatch") {
+            const size_t pat_index = method ? 0 : 1;
+            if (arg_literal(pat_index, text)) {
+                if (const char* err = check_string_match(text)) {
+                    flag(args[pat_index].first, std::string("invalid match pattern: ") + err, name);
+                }
+            }
+        } else if (name == "find") {
+            const size_t pat_index = method ? 0 : 1;
+            const size_t rest = args.size() - (method ? 0 : 1);
+            bool check = false;
+            if (args.size() > pat_index) {
+                if (rest <= 2) {
+                    check = true;
+                } else if (rest >= 3) {
+                    const size_t plain_index = method ? 2 : 3;
+                    if (plain_index < args.size() && args[plain_index].first == args[plain_index].last &&
+                        tokens[static_cast<size_t>(args[plain_index].first)].text == "false") {
+                        check = true;
+                    }
+                }
+            }
+            if (check && arg_literal(pat_index, text)) {
+                if (const char* err = check_string_match(text)) {
+                    flag(args[pat_index].first, std::string("invalid match pattern: ") + err, "find");
+                }
+            }
+        } else if (name == "gsub") {
+            const size_t pat_index = method ? 0 : 1;
+            const size_t rep_index = method ? 1 : 2;
+            int captures = -1;
+            if (arg_literal(pat_index, text)) {
+                if (const char* err = check_string_match(text, &captures)) {
+                    flag(args[pat_index].first, std::string("invalid match pattern: ") + err, "gsub");
+                }
+            }
+            if (arg_literal(rep_index, text)) {
+                if (const char* err = check_string_replace(text, captures)) {
+                    flag(args[rep_index].first, std::string("invalid match replacement: ") + err, "gsub");
+                }
+            }
+        }
+    };
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[static_cast<size_t>(i)];
+        if (t.text == "string" && t.ident && !t.member && i + 3 < n &&
+            tokens[static_cast<size_t>(i + 1)].text == "." && tokens[static_cast<size_t>(i + 2)].ident &&
+            tokens[static_cast<size_t>(i + 3)].text == "(") {
+            check_call(tokens[static_cast<size_t>(i + 2)].text, -1, i + 3, false);
+            continue;
+        }
+        if (t.text == "os" && t.ident && !t.member && i + 3 < n &&
+            tokens[static_cast<size_t>(i + 1)].text == "." &&
+            tokens[static_cast<size_t>(i + 2)].text == "date" &&
+            tokens[static_cast<size_t>(i + 3)].text == "(") {
+            const std::vector<CallArg> args = call_args(tokens, i + 3);
+            if (!args.empty() && args[0].first == args[0].last) {
+                std::string text;
+                if (literal(args[0].first, text)) {
+                    if (const char* err = check_date_format(text)) {
+                        flag(args[0].first, std::string("invalid date format: ") + err, "date");
+                    }
+                }
+            }
+            continue;
+        }
+        if (t.text == "(" && i + 5 < n && is_string_token(tokens[static_cast<size_t>(i + 1)]) &&
+            tokens[static_cast<size_t>(i + 2)].text == ")" &&
+            tokens[static_cast<size_t>(i + 3)].text == ":" &&
+            tokens[static_cast<size_t>(i + 4)].ident &&
+            tokens[static_cast<size_t>(i + 5)].text == "(") {
+            check_call(tokens[static_cast<size_t>(i + 4)].text, i + 1, i + 5, true);
+            continue;
+        }
+        if (is_string_token(t) && i + 3 < n && tokens[static_cast<size_t>(i + 1)].text == ":" &&
+            tokens[static_cast<size_t>(i + 2)].ident &&
+            tokens[static_cast<size_t>(i + 3)].text == "(") {
+            check_call(tokens[static_cast<size_t>(i + 2)].text, i, i + 3, true);
+            continue;
+        }
+    }
+}
+
 } // namespace
 
 std::string lint_message(const LintFinding& finding) {
@@ -1858,6 +3843,15 @@ LintResult lint_luau(std::string_view source) {
     add_unknown_types(rich, source, result);
     add_table_literals(rich, source, result);
     add_uninitialized_locals(rich, result);
+    add_unknown_globals(rich, info, result);
+    add_same_line_statements(rich, result);
+    add_multiline_statements(rich, result);
+    add_duplicate_functions(rich, result);
+    add_comment_directives(source, result);
+    add_integer_parsing(rich, result);
+    add_implicit_returns(rich, result);
+    add_table_operations(rich, result);
+    add_format_strings(rich, source, result);
 
     std::stable_sort(result.findings.begin(), result.findings.end(),
                      [](const LintFinding& a, const LintFinding& b) { return a.line < b.line; });
@@ -2220,6 +4214,110 @@ FixResult fix_duplicate_condition(std::string_view source, int line, int column)
     result.text.erase(del_start, del_end - del_start);
     result.count = 1;
     result.changed = true;
+    return result;
+}
+
+// Quick fix for SameLineStatement: moves the second statement to its own line
+// with the indentation of the block it sits in.
+FixResult fix_same_line_statement(std::string_view source, int line, int column) {
+    FixResult result;
+    result.text = std::string(source);
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    int idx = -1;
+    for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
+        if (tokens[i].line == line && tokens[i].column == column) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) return result;
+    int first_on_line = idx;
+    while (first_on_line > 0 && tokens[first_on_line - 1].line == line) --first_on_line;
+    if (first_on_line == idx) return result;
+    const size_t line_start = tokens[idx].start - static_cast<size_t>(tokens[idx].column);
+    size_t indent_end = line_start;
+    while (indent_end < source.size() && (source[indent_end] == ' ' || source[indent_end] == '\t')) {
+        ++indent_end;
+    }
+    const std::string base_indent(source.substr(line_start, indent_end - line_start));
+    const bool tabs = base_indent.find('\t') != std::string::npos;
+    const int levels = std::max(0, tokens[idx].depth - tokens[first_on_line].depth);
+    std::string indent = base_indent;
+    for (int k = 0; k < levels; ++k) indent += tabs ? "\t" : "    ";
+    size_t insert_at = tokens[idx].start;
+    while (insert_at > line_start && (source[insert_at - 1] == ' ' || source[insert_at - 1] == '\t')) {
+        --insert_at;
+    }
+    result.text.erase(insert_at, tokens[idx].start - insert_at);
+    result.text.insert(insert_at, "\n" + indent);
+    result.changed = true;
+    result.count = 1;
+    return result;
+}
+
+// Quick fix for the TableOperations rows that have a safe rewrite:
+// `table.insert(t, #t + 1, v)` -> `table.insert(t, v)`, and an index 0
+// argument becomes 1.
+FixResult fix_table_operation(std::string_view source, int line, int column,
+                              std::string_view token) {
+    FixResult result;
+    result.text = std::string(source);
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    int idx = -1;
+    for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
+        if (tokens[i].line == line && tokens[i].column == column) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) return result;
+    if (token == "insert-zero" || token == "remove-zero" || token == "move-zero" ||
+        token == "move-zero-to") {
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        if (t.text != "0" && t.text != "0.0") return result;
+        result.text.replace(t.start, t.end - t.start, "1");
+        result.changed = true;
+        result.count = 1;
+        return result;
+    }
+    if (token == "insert-append") {
+        if (tokens[static_cast<size_t>(idx)].text != "#") return result;
+        int end_idx = -1;
+        int depth = 0;
+        for (int k = idx + 1; k < static_cast<int>(tokens.size()); ++k) {
+            const std::string& s = tokens[static_cast<size_t>(k)].text;
+            if (s == "(" || s == "{" || s == "[") {
+                ++depth;
+            } else if (s == ")" || s == "}" || s == "]") {
+                if (depth == 0) break;
+                --depth;
+            } else if (depth == 0 && s == ",") {
+                break;
+            } else if (depth == 0 && s == "+" && k + 1 < static_cast<int>(tokens.size()) &&
+                       tokens[static_cast<size_t>(k + 1)].text == "1") {
+                end_idx = k + 1;
+                break;
+            }
+        }
+        if (end_idx < 0) return result;
+        size_t from = tokens[static_cast<size_t>(idx)].start;
+        size_t to = tokens[static_cast<size_t>(end_idx)].end;
+        const int n = static_cast<int>(tokens.size());
+        if (end_idx + 1 < n && tokens[static_cast<size_t>(end_idx + 1)].text == ",") {
+            to = tokens[static_cast<size_t>(end_idx + 1)].end;
+            while (to < source.size() && (source[to] == ' ' || source[to] == '\t')) ++to;
+        } else if (idx > 0 && tokens[static_cast<size_t>(idx - 1)].text == ",") {
+            from = tokens[static_cast<size_t>(idx - 1)].start;
+        } else {
+            return result;
+        }
+        result.text.erase(from, to - from);
+        result.changed = true;
+        result.count = 1;
+        return result;
+    }
     return result;
 }
 

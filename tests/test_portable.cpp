@@ -230,15 +230,16 @@ TEST(lint_skips_long_comments_with_equals) {
         "--[=[ wait(1) ]=]\n"
         "wait(2)\n"
         "--[==[ long comment\n"
-        "spawn(f)\n"
+        "spawn(print)\n"
         "]==]\n"
-        "delay(1, f)\n";
+        "delay(1, print)\n";
     const LintResult result = lint_luau(source);
     CHECK(result.deprecated == 2);
     CHECK(result.findings.size() == 2);
     CHECK(result.findings[0].line == 2);
     CHECK(result.findings[1].line == 6);
-    const std::string long_line(121, 'x');
+    std::string long_line = "local _s = 1";
+    for (int i = 0; i < 60; ++i) long_line += "+1";
     const LintResult after = lint_luau("--[=[ note ]=]\n" + long_line + "\n");
     CHECK(after.long_line == 1 && after.findings.size() == 1 && after.findings[0].line == 2);
 }

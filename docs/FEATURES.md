@@ -6,6 +6,15 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.119.0 - Nine more Luau lints, two quick fixes and inlay hints
+
+- Nine new lints (`LintKind::UnknownGlobal`, `SameLineStatement`, `MultiLineStatement`, `DuplicateFunction`, `CommentDirective`, `IntegerParsing`, `ImplicitReturn`, `TableOperations`, `FormatString` in `src/common/lint.cpp`): unknown globals (`unknown global 'typo'; consider assigning to it first`; `setfenv` scripts, table keys, members, type names and labels stay quiet); a second statement on the same line without a semi-colon (`a new statement is on the same line; add a semi-colon on the previous statement to silence`; one finding per line, function headers and type aliases stay quiet); a statement that continues on a later line at or left of its start column (`statement spans multiple lines; use indentation to silence`; table literals stay quiet); duplicate functions in one block (`duplicate function definition: 'f' also defined on line N`); comment directives (`--!strict` twice, unknown `--!nolint` rule with a did-you-mean suggestion, bad `--!optimize` level, extra `--!native` symbols, directives after the first code token); integer literals (`binary number literal exceeded available precision and was truncated to 2^64`, the hex version, and `number literal exceeded available precision and was truncated to closest representable number`); implicit returns (`function 'f' can implicitly return no values even though there's an explicit return at line N; add explicit return to silence`; `error(...)`, `assert(false)`, `while true` without break and if/else where both sides return stay quiet); table operations (`table.insert`/`remove`/`move` index 0, `table.insert(t, #t, v)` before the last element, `table.insert(t, #t + 1, v)` append, `table.move` zero destination, `table.create(n, {})` with a table literal); and format strings (`string.format` and `("%d"):format` specifiers, `string.pack` sizes, `string.match`/`gmatch`/`find`/`gsub` patterns and captures, `gsub` replacement capture indexes and `os.date` specifiers).
+- Quick fix for same-line statements (`fix_same_line_statement`, `ProblemFix::SameLine`): moves the second statement to its own line with the indentation of the block it sits in.
+- Quick fix for table operations (`fix_table_operation`, `ProblemFix::TableOp`): rewrites `table.insert(t, #t + 1, v)` to `table.insert(t, v)` and changes an index 0 argument to 1 for insert, remove and move. Both fixes run in `fix all` and record the change in the edit history.
+- Inlay hints (`inlay::hints_for` in `src/common/inlay.cpp`, drawn in `App::draw_editor_diags`): after a local declaration with no type annotation, the editor shows the inferred type in a faint color (`local Players = game:GetService("Players")` shows `: Players`, `Instance.new("Part")` shows `: Part`, `workspace.CurrentCamera` shows `: Camera`). The hint sits at the end of the code before a trailing comment, is cached by text hash, and has an `inlay_hints` setting (on by default), a settings row, a palette entry and a Ctrl+K command.
+- Renders: new `-inlay` and `-lints3` captures at six sizes. `-inlay` shows the inferred types after four local declarations; `-lints3` shows the Problems view with the new lints and the two new fix buttons.
+- Tests: `test-common` 94/94 with `lint_flags_unknown_globals`, `lint_flags_same_line_and_multiline_statements`, `lint_flags_duplicate_functions_and_implicit_returns`, `lint_flags_comment_directives_and_integer_parsing`, `lint_flags_table_operations_and_format_strings`, `fix_same_line_statement_and_table_operations` and `inlay_hints_show_inferred_types`. `test-ui` 178/178 with `problems_same_line_and_table_operation_fixes`. `test-portable` 55/55, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 498 hidden renders at six sizes, 0 failures.
+
 ## 0.118.0 - Signature help, two more quick fixes and five lints
 
 - Signature help (`sighelp::signature_at` / `sighelp::lookup` in `src/common/sighelp.cpp`, `App::draw_signature_help` in `src/ui/app_editor.cpp`): while you type arguments inside a call, a small popup under the line (above it when there is no room) shows the function name, every parameter with the active one in the accent colour and the return type. It reads functions in the file (`local function f`, `function f`, `function M.f`, `function M:f`, with parameter text and `: return` type), the Roblox API dump through the receiver (`game` is `DataModel`, `workspace` is `Workspace`, `script` is `Instance`, `Instance.new`, `IsA`, and local type hints like `local Players = game:GetService(...)` or `Instance.new("Part")`) and the builtins (globals, constructors, `task`, `string`, `table`, `math`, `os`, `coroutine`, `utf8`, `debug`, `buffer`). The popup hides while a modal or the completion list is open, follows the cursor only when the editor has focus, and caches the lookup by text hash and offset. `signature_help` setting (on by default), a settings row, a palette entry and a Ctrl+K command.
@@ -325,9 +334,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    0.116.0 adds hover info with doc comments and full sticky scroll (the
    enclosing block headers stack in a band above the editor). 0.117.0 adds
    replace in all tabs with a preview and apply all. 0.118.0 adds signature
-   help while typing arguments. Folding is still not in the bundled editor
-   and would need a custom layer; inlay hints, call hierarchy and workspace
-   symbols from the Luau LSP list are still open.
+   help while typing arguments. 0.119.0 adds inlay hints after local
+   declarations. Folding is still not in the bundled editor and would need a
+   custom layer; call hierarchy, workspace symbols, semantic tokens and
+   document link from the Luau LSP list are still open.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -353,8 +363,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    lint. 0.118.0 adds quick fixes for `and false or` and duplicate conditions
    and five more lints (deprecated globals, a global used as a local, unknown
    types and classes, duplicate table fields and keys, uninitialized locals).
-   Still open from the Luau list: `UnknownGlobal`, `SameLineStatement`,
-   `MultiLineStatement`, `ImplicitReturn` and `FormatString`.
+   0.119.0 adds nine more lints (unknown globals, same-line and multi-line
+   statements, duplicate functions, comment directives, integer parsing,
+   implicit returns, table operations and format strings) with quick fixes
+   for same-line statements and table operations. Still open from the Luau
+   list: `DeprecatedApi` (the API dump has no deprecated flags yet).
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.
