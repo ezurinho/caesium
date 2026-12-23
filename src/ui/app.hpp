@@ -208,11 +208,25 @@ public:
     // --render: duplicate the active tab — the clone lands right after the
     // original, named " (copy)", with the success toast.
     void compare_tabs();
-    // 0.99.0: the block header above the cursor (VS Code sticky scroll, one
-    // line), drawn over the editor's top edge when the cursor is deep in a
-    // function.
-    sticky::Header sticky_header_;
-    void refresh_sticky_header();
+    // 0.116.0: full sticky scroll. Every enclosing block header at least 6
+    // lines above the cursor stacks at the top of the editor, outermost first.
+    std::vector<sticky::Header> sticky_headers_;
+    std::vector<sticky::Header> sticky_rows_for() const;
+    // 0.116.0: hover info. -1 follows the mouse; a byte offset forces the
+    // tooltip for the render capture.
+    int hover_force_offset_ = -1;
+    size_t hover_hash_ = 0;
+    size_t hover_offset_ = 0;
+    std::string hover_cache_;
+    bool any_modal_open() const {
+        return updates_open_ || env_open_ || diag_open_ || log_open_ || hub_open_ ||
+               explorer_open_ || problems_open_ || rename_open_ || palette_is_open_ ||
+               command_open_ || complete_open_ || goto_open_ || tab_search_open_ ||
+               presets_open_ || history_open_ || stats_open_ || colors_open_ ||
+               references_open_ || symbol_rename_open_ || encoding_open_ ||
+               format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
+               shortcuts_open_ || tips_open_ || settings_open_ || find_open_;
+    }
     void draw_tab_diff_modal();
     // --render: the tab-diff panel over a two-tab session.
     void preview_tab_diff() {
@@ -415,6 +429,7 @@ public:
     // --render: a stacked success/info/error toast corner for the capture.
     void preview_toasts() {
         problems_open_ = false;
+        hover_force_offset_ = -1;
         toasts_.clear();
         const ULONGLONG now = GetTickCount64();
         toasts_.push_back(Toast{"settings saved", now, now + 8000, fx::ToastKind::Success});
@@ -547,6 +562,10 @@ public:
     void preview_underlines();
     // --render: the problems view over a script with the new 0.115.0 lints.
     void preview_lints();
+    // --render: the hover tooltip over a documented function (0.116.0).
+    void preview_hover();
+    // --render: the stacked sticky headers over a deep nested block (0.116.0).
+    void preview_sticky();
     // --render: the references list of the local under the cursor (0.114.0).
     void preview_references();
     // --render: the rename symbol box with the new name typed (0.114.0).
@@ -589,6 +608,7 @@ private:
     void problem_step(bool forward);
     void fix_deprecated_tab(int index);
     void fix_unused_name_tab(int index, int line, const std::string& name);
+    void fix_comparison_tab(int index, int line, int column);
     // Symbol navigation (0.114.0): go to declaration (F12 / Ctrl+Click), find
     // references (Shift+F12) and rename symbol (Ctrl+F12).
     void goto_declaration();

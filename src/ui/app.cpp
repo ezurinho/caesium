@@ -2422,6 +2422,36 @@ size_t editor_text_hash(const std::string& text) {
 }
 } // namespace
 
+std::vector<sticky::Header> App::sticky_rows_for() const {
+    std::vector<sticky::Header> rows;
+    if (sticky_headers_.empty()) return rows;
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    ImGuiWindow* parent = ImGui::GetCurrentWindow();
+    float scroll_y = 0.0f;
+    if (ctx) {
+        for (ImGuiWindow* win : ctx->Windows) {
+            if (win && win->ParentWindow == parent && win->Name && std::strstr(win->Name, "/##text_")) {
+                scroll_y = win->Scroll.y;
+                break;
+            }
+        }
+    }
+    const float row_h = ImGui::GetTextLineHeightWithSpacing();
+    if (row_h <= 0.0f) return rows;
+    const int first_visible = static_cast<int>(std::ceil(std::max(0.0f, scroll_y) / row_h));
+    for (const sticky::Header& h : sticky_headers_) {
+        if (!h.text.empty() && h.line > 0 && h.line - 1 < first_visible) rows.push_back(h);
+    }
+    if (rows.size() > 3) {
+        std::vector<sticky::Header> kept;
+        kept.push_back(rows.front());
+        kept.push_back(rows[rows.size() - 2]);
+        kept.push_back(rows.back());
+        rows.swap(kept);
+    }
+    return rows;
+}
+
 void App::draw_editor() {
     const Theme& theme = active_theme_;
     sync_active_tab();
@@ -2452,9 +2482,9 @@ void App::draw_editor() {
             problems_sig_ = 0;
         }
         if (problems_sig_ == 0) rebuild_problems();
-        // 0.99.0: keep the sticky header current; drawn after the editor so
-        // it overlaps the top line when the cursor is deep in a block.
-        sticky_header_ = sticky::header_above(before_text, before_offset);
+        // 0.116.0: keep the sticky header chain current; drawn after the
+        // editor so it overlaps the top lines when the cursor is deep in a block.
+        sticky_headers_ = sticky::headers_above(before_text, before_offset);
         // Welcome panel: a fresh scratch tab shows the brand, a short line and
         // four quick actions instead of an empty grid. The editor child gets a
         // clear background so the panel on the parent draw list shows through.
@@ -2508,6 +2538,17 @@ void App::draw_editor() {
         const bool show_map = minimap_ && !show_welcome && avail_w > 460.0f * scale;
         const float line_h = ImGui::GetTextLineHeightWithSpacing();
         const float editor_w = show_map ? std::max(160.0f, avail_w - map_w - 6.0f) : 0.0f;
+        // 0.116.0: full sticky scroll. Headers that scrolled out of the view
+        // stack in a band above the editor, so no code is covered.
+        std::vector<sticky::Header> sticky_rows;
+        float sticky_h = 0.0f;
+        if (!show_welcome) {
+            sticky_rows = sticky_rows_for();
+            if (!sticky_rows.empty()) {
+                sticky_h = static_cast<float>(sticky_rows.size()) * line_h + 2.0f;
+                ImGui::SetCursorPos(ImVec2(0.0f, crumb_h + sticky_h));
+            }
+        }
         editor.Render("##text", ImVec2(editor_w, 0.0f));
         if (show_map) {
             ImGui::SameLine(0.0f, 6.0f);
@@ -2529,25 +2570,53 @@ void App::draw_editor() {
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
             apply_typing_helpers(editor, before_text, before_offset);
         }
-        // 0.99.0: sticky header over the editor's first line, only when the
-        // cursor sits at least 6 lines below the header (near the top it
-        // would just duplicate what is already visible).
-        if (!sticky_header_.text.empty() && sticky_header_.line > 0) {
-            const int cursor_line = 1 + static_cast<int>(std::count(before_text.begin(),
-                before_text.begin() + static_cast<std::ptrdiff_t>(std::min(before_offset, before_text.size())), '\n'));
-            if (cursor_line - sticky_header_.line >= 6) {
-                const float row_h = static_cast<float>(font_size_) * scale + 2.0f;
-                const float pad_x = 12.0f;
-                ImGui::SetCursorPos(ImVec2(pad_x, crumb_h + 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, color_of(active_theme_, ThemeField::TextFaint));
-                ImGui::PushClipRect(ImVec2(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y + crumb_h),
-                                    ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(),
-                                           ImGui::GetWindowPos().y + crumb_h + row_h), true);
-                ImGui::Text("%d %s", sticky_header_.line, sticky_header_.text.c_str());
-                ImGui::PopClipRect();
-                ImGui::PopStyleColor();
-                ImGui::SetCursorPos(ImVec2(0, 0));
+        // 0.116.0: full sticky scroll. The band above the editor shows the
+        // enclosing block headers that scrolled out of view, outermost first;
+        // click a row to jump to its opener line.
+        if (!sticky_rows.empty()) {
+            if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
+            const float row_h = line_h;
+            const float pad_x = 12.0f;
+            const float top = crumb_h + 1.0f;
+            const float width = std::max(120.0f, ImGui::GetWindowWidth() - pad_x * 2.0f -
+                                                   (show_map ? map_w + 6.0f : 0.0f));
+            const ImVec2 org = ImGui::GetWindowPos();
+            const ImVec2 p0(org.x + pad_x, org.y + top);
+            const ImVec2 p1(org.x + pad_x + width, org.y + top + row_h * static_cast<float>(sticky_rows.size()));
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p0, p1, with_alpha(active_theme_.color(ThemeField::Surface), 0.97f), 4.0f);
+            dl->AddRect(p0, p1, with_alpha(active_theme_.color(ThemeField::Border), 0.85f), 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(p0.x, p0.y + 4.0f), ImVec2(p0.x + 2.5f, p1.y - 4.0f),
+                              active_theme_.color(ThemeField::Accent), 1.2f);
+            int jump_line = 0;
+            for (size_t r = 0; r < sticky_rows.size(); ++r) {
+                const ImVec2 rp(p0.x, p0.y + row_h * static_cast<float>(r));
+                ImGui::PushID(static_cast<int>(r));
+                ImGui::SetCursorScreenPos(rp);
+                ImGui::InvisibleButton("##stickyrow", ImVec2(width, row_h));
+                const bool hovered = ImGui::IsItemHovered();
+                if (ImGui::IsItemClicked()) jump_line = sticky_rows[r].line;
+                if (hovered) {
+                    dl->AddRectFilled(rp, ImVec2(rp.x + width, rp.y + row_h),
+                                      with_alpha(active_theme_.color(ThemeField::SurfaceRaised), 0.55f), 3.0f);
+                    ImGui::SetTooltip("jump to line %d", sticky_rows[r].line);
+                }
+                const std::string label = std::to_string(sticky_rows[r].line) + " " + sticky_rows[r].text;
+                dl->PushClipRect(ImVec2(rp.x + 8.0f, rp.y), ImVec2(rp.x + width - 8.0f, rp.y + row_h), true);
+                dl->AddText(ImVec2(rp.x + 10.0f, rp.y + 1.0f),
+                            r + 1 == sticky_rows.size() ? active_theme_.color(ThemeField::TextDim)
+                                                        : active_theme_.color(ThemeField::TextFaint),
+                            label.c_str());
+                dl->PopClipRect();
+                ImGui::PopID();
             }
+            if (jump_line > 0) {
+                const int target = std::clamp(jump_line - 1, 0, std::max(0, editor.GetTotalLines() - 1));
+                editor.SetCursorPosition(TextEditor::Coordinates(target, 0));
+                ImGui::SetWindowFocus("##text");
+            }
+            ImGui::SetCursorPos(ImVec2(0, 0));
+            if (mono) ImGui::PopFont();
         }
         if (show_welcome) {
             // A transparent child window created after the editor child paints
@@ -5177,6 +5246,106 @@ void App::preview_lints() {
     toasts_.clear();
 }
 
+void App::preview_hover() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        const std::string script =
+            "--- Returns the distance between two points.\n"
+            "--- Used by the scan loop.\n"
+            "local function distance(a, b)\n"
+            "    return math.abs(a - b)\n"
+            "end\n"
+            "\n"
+            "--[[ The radius of the scan circle. ]]\n"
+            "local radius = 8\n"
+            "local hits = distance(radius, 2)\n"
+            "print(hits)\n";
+        editor.SetText(script);
+        editor.SetCursorPosition(TextEditor::Coordinates(8, 13));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+        const size_t at = script.find("distance(radius");
+        hover_force_offset_ = at == std::string::npos ? -1 : static_cast<int>(at + 2);
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_hash_tab_ = -2;
+    rebuild_problems();
+    toasts_.clear();
+}
+
+void App::preview_sticky() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    hover_force_offset_ = -1;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        std::string script =
+            "local function scan(parts)\n"
+            "    local hits = 0\n"
+            "    for _, part in ipairs(parts) do\n"
+            "        if part:IsA(\"Part\") then\n";
+        for (int i = 1; i <= 48; ++i) {
+            script += "            hits = hits + " + std::to_string(i) + "\n";
+        }
+        script += "            print(part.Name, hits)\n"
+                  "        end\n"
+                  "    end\n"
+                  "    return hits\n"
+                  "end\n"
+                  "print(scan({}))\n";
+        editor.SetText(script);
+        editor.SetCursorPosition(TextEditor::Coordinates(50, 12));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_hash_tab_ = -2;
+    rebuild_problems();
+    toasts_.clear();
+}
+
 void App::preview_references() {
     format_preview_open_ = false;
     clear_session_banner();
@@ -5596,6 +5765,8 @@ void App::draw_problems_modal() {
                 if (tab_index >= 0 && tab_index < static_cast<int>(tabs_.count())) {
                     if (row.fix == fx::ProblemFix::Underscore) {
                         fix_unused_name_tab(tab_index, row.line, row.token);
+                    } else if (row.fix == fx::ProblemFix::Parens) {
+                        fix_comparison_tab(tab_index, row.line, row.column);
                     } else {
                         fix_deprecated_tab(tab_index);
                     }
@@ -5605,6 +5776,8 @@ void App::draw_problems_modal() {
             if (ImGui::IsItemHovered()) {
                 if (row.fix == fx::ProblemFix::Underscore) {
                     ImGui::SetTooltip("prefix '%s' with _ in %s", row.token.c_str(), row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::Parens) {
+                    ImGui::SetTooltip("wrap the comparison in parentheses in %s", row.file.c_str());
                 } else {
                     ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
                 }
@@ -5632,7 +5805,7 @@ void App::draw_problems_modal() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay and unused names");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names and not comparisons");
     end_modal();
 }
 

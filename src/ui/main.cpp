@@ -544,6 +544,16 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_lints();
             draw(3);
             if (!capture(L"-lints")) ++failures;
+            // Hover info (0.116.0): the tooltip over a documented function,
+            // with the doc comment above its declaration.
+            app.preview_hover();
+            draw(3);
+            if (!capture(L"-hover")) ++failures;
+            // Full sticky scroll (0.116.0): the enclosing block headers
+            // stacked at the top of the editor while the cursor is deep inside.
+            app.preview_sticky();
+            draw(3);
+            if (!capture(L"-sticky")) ++failures;
             // Toast corner: a success, an info and an error stacked bottom-right.
             app.preview_toasts();
             draw(1);

@@ -6,6 +6,14 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.116.0 - Hover info, full sticky scroll and comparison fix
+
+- Hover info (`symbols::hover_text` in `src/common/symbols.cpp`): hovering a local, a local function, a function, a method, a parameter or a for loop variable shows a tooltip with its kind and name, the line number, a preview of the declaration line and the doc comment above it. Doc comments are consecutive `---` lines or a `--[[ ... ]]` / `--[=[ ... ]=]` block that ends on the line above the declaration; plain `--` comments stay out. The tooltip wraps at 30 font sizes and stays hidden while a modal is open.
+- Full sticky scroll (`sticky::headers_above` in `src/common/sticky.hpp`, `App::sticky_rows_for` in `src/ui/app.cpp`): the block stack that holds the cursor (function, statement `if`, `for`/`while`, standalone `do`, `repeat`) is tracked with the shared tokenizer, and every header that scrolled out of the editor viewport stacks in a band above the editor, outermost first, up to 3 rows (the outermost plus the last two). The band reserves its own space so no code is covered, each row shows the line number and the header text, a click jumps to the opener line, and hovering shows `jump to line N`. A closed block above the cursor no longer shows a sticky header.
+- Comparison quick fix (`fix_comparison_precedence` in `src/common/lint.cpp`, `ProblemFix::Parens` in `src/ui/problems_model.hpp`): the Problems view shows a `fix` button on a `not X == Y` row; pressing it wraps the comparison in parentheses (`not (X == Y)`), toasts `wrapped the comparison in parentheses` and records the change in the edit history. Chained comparisons (`a == b == c`) still have no fix.
+- Renders: new `-hover` and `-sticky` captures at six sizes. `-hover` shows the tooltip on `distance` with its two `---` doc lines and a `--[[ ... ]]` block on the radius below; `-sticky` shows three stacked headers above a scrolled 58-line script. Hover info is off in render mode unless a capture forces it, so other renders stay clean.
+- Tests: `test-common` 76/76 with `symbols_hover_text_and_doc_comments` and `fix_comparison_precedence_wraps_the_comparison`. `test-ui` 175/175 with `problems_comparison_row_gets_parens_fix`. `test-portable` 54/54 with `sticky_headers_chain_and_closed_blocks`. `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 450 hidden renders at six sizes, 0 failures.
+
 ## 0.115.0 - More Luau lints: shadowing, duplicates, ranges and comparisons
 
 - Shared token pass: `lint_luau` now tokenizes the script once with `symbols::tokenize` after masking strings to one placeholder token (`mask_strings` in `src/common/lint.cpp`), so the new checks see punctuation, block depth, line and column while comments and string text stay out. A small block stack (`analyze_tokens`) gives each token its function nesting level and tells an `else` of an if expression from an `else` of an if statement.
@@ -293,9 +301,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
 3. **Editor: minimap, folding, sticky scroll, bracket colours.** Potassium's
    Monaco set. 0.108.0 adds the minimap and bracket pair colours; 0.113.0
    adds live lint underlines, a hover message and the status bar problems
-   chip; 0.114.0 adds go to declaration, find references and rename symbol.
-   Folding and full sticky scroll are still not in the bundled editor and
-   would need a custom layer.
+   chip; 0.114.0 adds go to declaration, find references and rename symbol;
+   0.116.0 adds hover info with doc comments and full sticky scroll (the
+   enclosing block headers stack in a band above the editor). Folding is
+   still not in the bundled editor and would need a custom layer.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -314,9 +323,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    one-click `_` fix for unused locals and the built-in global write lint.
    0.115.0 adds seven more lints (local shadowing, duplicate names, duplicate
    conditions, misleading `and`/`or`, numeric `for` ranges, unbalanced
-   assignments and comparison precedence) with exact spans; quick fixes for
-   the new checks and lints that need full parsing (types, unknown globals)
-   are still open.
+   assignments and comparison precedence) with exact spans. 0.116.0 adds a
+   quick fix for `not X == Y` (wraps the comparison in parentheses); quick
+   fixes for the other new checks and lints that need full parsing (types,
+   unknown globals) are still open.
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.

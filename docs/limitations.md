@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.115.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.116.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
