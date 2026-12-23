@@ -687,6 +687,7 @@ std::string utf8_from_wide(std::wstring_view text) {
 bool compile_chunk(lua_State* state, std::string_view source, const std::string& chunk,
                    std::string& error) {
     lua_CompileOptions options{};
+    options.debugLevel = 2;
     size_t bytecode_size = 0;
     char* bytecode = luau_compile(source.data(), source.size(), &options, &bytecode_size);
     if (!bytecode) {
@@ -1046,8 +1047,9 @@ bool SandboxRuntime::run_chunk(std::string_view source, std::string& error) {
         return false;
     }
     lua_CompileOptions options{};
-    // Level 1 keeps line info, so debug.getstack(level, 0) returns the line.
-    options.debugLevel = 1;
+    // Level 2 keeps line info and local names: debug.getstack(level, 0)
+    // returns the line and the decompiler can name locals and parameters.
+    options.debugLevel = 2;
     size_t bytecode_size = 0;
     char* bytecode = luau_compile(source.data(), source.size(), &options, &bytecode_size);
     if (!bytecode) {
@@ -1400,6 +1402,7 @@ int SandboxRuntime::l_loadstring(lua_State* state) {
     (void)chunk_length;
 
     lua_CompileOptions options{};
+    options.debugLevel = 2;
     size_t bytecode_size = 0;
     char* bytecode = luau_compile(source, length, &options, &bytecode_size);
     if (!bytecode) {

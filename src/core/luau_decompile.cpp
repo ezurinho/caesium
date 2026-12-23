@@ -94,6 +94,7 @@ struct Constant {
     std::string str;
     uint32_t importId = 0;
     std::vector<std::pair<int, int>> tableItems; // key constant index -> value constant index (-1 nil)
+    std::vector<std::pair<Constant, Constant>> tableEntries; // live-proto table keys and values
     uint32_t keyCount = 0;
     uint32_t protoIndex = 0;
     double vx = 0, vy = 0, vz = 0, vw = 0;
@@ -169,6 +170,12 @@ Constant readConstant(Reader& r, uint8_t type, const std::vector<std::string>& s
     return c;
 }
 
+std::string readStringRef(Reader& r, const std::vector<std::string>& strings) {
+    uint32_t id = r.varint();
+    if (id == 0 || id - 1 >= strings.size()) return {};
+    return strings[id - 1];
+}
+
 Proto decodeProto(Reader& r, Chunk& chunk, int index) {
     Proto p;
     p.index = index;
@@ -201,17 +208,16 @@ Proto decodeProto(Reader& r, Chunk& chunk, int index) {
     }
 
     int32_t childCount = int32_t(r.varint());
+    if (childCount < 0 || childCount > 1 << 20) { r.bad = true; return p; }
+    // Children are stored as function ids into the chunk's proto table, not
+    // inline: the chunk lists every proto in order and each one names its
+    // children by index.
     for (int32_t i = 0; i < childCount; ++i) {
-        int childIndex = int(chunk.protos.size());
-        chunk.protos.emplace_back();
-        Proto child = decodeProto(r, chunk, childIndex);
-        chunk.protos[size_t(childIndex)] = std::move(child);
-        p.childProtos.push_back(childIndex);
-        if (r.bad) return p;
+        p.childProtos.push_back(int(r.varint()));
     }
 
     p.lineDefined = int32_t(r.varint());
-    p.debugName = r.str();
+    p.debugName = readStringRef(r, chunk.strings);
 
     uint8_t lineinfo = r.u8();
     if (lineinfo) {
@@ -239,14 +245,14 @@ Proto decodeProto(Reader& r, Chunk& chunk, int index) {
         p.localStart.resize(localCount);
         p.localEnd.resize(localCount);
         for (uint32_t i = 0; i < localCount; ++i) {
-            p.localNames[i] = r.str();
+            p.localNames[i] = readStringRef(r, chunk.strings);
             p.localStart[i] = r.varint();
             p.localEnd[i] = r.varint();
             p.localReg[i] = r.u8();
         }
         uint32_t upvals = r.varint();
         p.upvalueNames.resize(upvals);
-        for (uint32_t i = 0; i < upvals; ++i) p.upvalueNames[i] = r.str();
+        for (uint32_t i = 0; i < upvals; ++i) p.upvalueNames[i] = readStringRef(r, chunk.strings);
     }
 
     if (chunk.version >= 11) {
@@ -427,6 +433,13 @@ void disassembleProto(const Chunk& chunk, const Proto& p, int depth, std::ostrin
         out << "\n";
         pc += len;
     }
+    if (!p.localNames.empty()) {
+        out << pad << "  locals:";
+        for (size_t i = 0; i < p.localNames.size(); ++i) {
+            out << " " << p.localNames[i] << "=r" << int(p.localReg[i]) << "[" << p.localStart[i] << "," << p.localEnd[i] << ")";
+        }
+        out << "\n";
+    }
     for (int child : p.childProtos) {
         if (child >= 0 && child < int(chunk.protos.size())) disassembleProto(chunk, chunk.protos[size_t(child)], depth + 1, out);
     }
@@ -466,24 +479,70 @@ std::string sanitizeIdent(const std::string& s) {
 // The decompiler keeps one struct of state per proto and walks the code
 // linearly, emitting Luau lines. Register expressions are tracked so simple
 // chains like a.b.c:Fire(x) collapse into one expression.
+struct LocalInfo {
+    int reg = 0;
+    int start = 0;
+    int end = 0;
+    std::string name;
+};
+
+bool isIdentifier(const std::string& text) {
+    if (text.empty()) return false;
+    const auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    if (!alpha(text[0])) return false;
+    for (char c : text) {
+        if (!alpha(c) && !(c >= '0' && c <= '9')) return false;
+    }
+    static const char* const kKeywords[] = {
+        "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in",
+        "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"};
+    for (const char* word : kKeywords) {
+        if (text == word) return false;
+    }
+    return true;
+}
+
+std::string table_key_text(const Constant& c) {
+    if (c.kind == Constant::String && isIdentifier(c.str)) return c.str;
+    return "[" + constantText(c) + "]";
+}
+
 class Decompiler {
 public:
     Decompiler(const Chunk& chunk, int protoIndex, int depth) : chunk_(chunk), p_(chunk.protos[size_t(protoIndex)]), depth_(depth) {
-        regs_.reset(p_.maxStack + 4);
-        for (int r = 0; r < p_.maxStack + 8; ++r) regs_[r] = "";
-        for (int i = 0; i < int(p_.numParams); ++i) regs_[i] = "arg" + std::to_string(i + 1);
-        // Apply debug local names: the first local starting at pc 0 for a register wins.
+        const int slots = p_.maxStack + 8;
+        regs_.reset(slots);
+        for (int r = 0; r < slots; ++r) regs_[r] = "";
+        declared_.assign(size_t(slots), false);
+        table_open_.assign(size_t(slots), false);
+        table_local_.assign(size_t(slots), false);
+        table_items_.assign(size_t(slots), {});
+        table_name_.assign(size_t(slots), "");
+        claimed_.assign(size_t(slots), false);
+        claimed_start_.assign(size_t(slots), -1);
+        loop_var_.assign(size_t(slots), false);
+        // Debug locals: every scope (register, start, end, name) is kept so a
+        // register can be named, declared and reassigned at the right pc.
         for (size_t i = 0; i < p_.localNames.size(); ++i) {
-            if (p_.localReg[i] < p_.maxStack + 4 && p_.localStart[i] <= 1) {
-                std::string n = sanitizeIdent(p_.localNames[i]);
-                if (!n.empty()) regs_[p_.localReg[i]] = n;
-            }
+            std::string n = sanitizeIdent(p_.localNames[i]);
+            if (n.empty()) continue;
+            LocalInfo info;
+            info.reg = int(p_.localReg[i]);
+            info.start = int(p_.localStart[i]);
+            info.end = int(p_.localEnd[i]);
+            info.name = n;
+            locals_.push_back(info);
         }
+        // Parameters are declared by the header; a debug name on a parameter
+        // register replaces the a1/a2 fallback.
         for (int i = 0; i < int(p_.numParams); ++i) {
-            if (regs_[int(i)] == "arg" + std::to_string(i + 1)) regs_[i] = "a" + std::to_string(i + 1);
+            std::string name;
+            for (const auto& loc : locals_) {
+                if (loc.reg == i && loc.start <= 0) { name = loc.name; break; }
+            }
+            regs_[i] = name.empty() ? ("a" + std::to_string(i + 1)) : name;
+            declared_[size_t(i)] = true;
         }
-        // Debug local names starting later: remember per pc.
-        locals_ = p_.localNames;
     }
 
     std::string run() {
@@ -504,101 +563,374 @@ public:
         std::vector<Block> stack;
         int n = int(p_.code.size());
         int pc = 0;
+        int nextPc = 1;
+        int topReg = 0;
         auto indent = [&]() { out << std::string(size_t(depth_ + 1 + int(stack.size())) * 2, ' '); };
+        auto emit = [&](const std::string& line) { indent(); out << line << "\n"; };
+        auto table_literal = [&](int r) -> std::string {
+            const auto& items = table_items_[size_t(r)];
+            if (items.empty()) return "{}";
+            std::string text = "{ ";
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (i) text += ", ";
+                text += items[i].second;
+            }
+            text += " }";
+            return text;
+        };
+        auto flush_table = [&](int r) {
+            if (r < 0 || r >= int(table_open_.size()) || !table_open_[size_t(r)]) return;
+            table_open_[size_t(r)] = false;
+            const std::string lit = table_literal(r);
+            table_items_[size_t(r)].clear();
+            const std::string name = table_name_[size_t(r)];
+            if (table_local_[size_t(r)] && !declared_[size_t(r)]) {
+                emit("local " + name + " = " + lit);
+                declared_[size_t(r)] = true;
+                regs_.names[size_t(r)] = name;
+            } else if (!name.empty() && declared_[size_t(r)]) {
+                emit(name + " = " + lit);
+                regs_.names[size_t(r)] = name;
+            } else {
+                regs_.names[size_t(r)] = lit;
+            }
+            table_local_[size_t(r)] = false;
+        };
+        auto flush_all_tables = [&]() {
+            for (int r = 0; r < int(table_open_.size()); ++r) flush_table(r);
+        };
+        auto expr = [&](int r) -> std::string {
+            if (r >= 0 && r < int(table_open_.size()) && table_open_[size_t(r)]) flush_table(r);
+            return regs_[r].empty() ? ("r" + std::to_string(r)) : regs_[r];
+        };
+        auto assign = [&](int r, const std::string& value) {
+            if (r < 0 || r >= int(regs_.names.size())) return;
+            if (r > topReg) topReg = r;
+            if (table_open_[size_t(r)]) flush_table(r);
+            const LocalInfo* loc = active_local(r, pc);
+            if (!loc) {
+                // A local becomes active right after its initializer, so the
+                // write one instruction before its start pc declares it.
+                for (const auto& candidate : locals_) {
+                    if (candidate.reg == r && candidate.start == nextPc && !declared_[size_t(r)] &&
+                        !loop_var_[size_t(r)] && !claimed_[size_t(r)]) {
+                        loc = &candidate;
+                        break;
+                    }
+                }
+            }
+            if (loc && loc->start == pc && !declared_[size_t(r)]) {
+                emit("local " + loc->name + " = " + value);
+                declared_[size_t(r)] = true;
+                regs_.names[size_t(r)] = loc->name;
+            } else if (loc && loc->start == nextPc && !declared_[size_t(r)]) {
+                emit("local " + loc->name + " = " + value);
+                declared_[size_t(r)] = true;
+                claimed_[size_t(r)] = true;
+                claimed_start_[size_t(r)] = loc->start;
+                regs_.names[size_t(r)] = loc->name;
+            } else if (loc && declared_[size_t(r)]) {
+                emit(loc->name + " = " + value);
+                regs_.names[size_t(r)] = loc->name;
+            } else {
+                regs_.names[size_t(r)] = value;
+            }
+        };
+        auto constK = [&](uint32_t idx) -> std::string { return idx < p_.constants.size() ? constantText(p_.constants[idx]) : "?"; };
+        auto constRaw = [&](uint32_t idx) -> std::string {
+            return idx < p_.constants.size() && p_.constants[idx].kind == Constant::String ? p_.constants[idx].str : std::string();
+        };
+        auto key_text = [&](uint32_t idx) -> std::string {
+            const std::string raw = constRaw(idx);
+            return isIdentifier(raw) ? raw : "[" + constK(idx) + "]";
+        };
+        auto member = [](const std::string& base, const std::string& key) -> std::string {
+            return (!key.empty() && key[0] != '[') ? base + "." + key : base + key;
+        };
+        auto append_item = [&](int r, const std::string& key, const std::string& item) -> bool {
+            if (r < 0 || r >= int(table_open_.size()) || !table_open_[size_t(r)]) return false;
+            if (!key.empty()) {
+                for (auto& existing : table_items_[size_t(r)]) {
+                    if (existing.first == key) {
+                        existing.second = item;
+                        return true;
+                    }
+                }
+            }
+            table_items_[size_t(r)].push_back({key, item});
+            return true;
+        };
+        std::vector<std::string> local_start_expr(table_open_.size());
+        // Repeat loops: a backward jump whose exit test is the comparison
+        // jump right before it. Mark the loop start and the until test.
+        std::vector<int> repeat_start(size_t(n) + 1, -1);
+        std::vector<int> repeat_end(size_t(n) + 1, -1);
+        std::vector<int> repeat_until(size_t(n) + 1, -1);
+        int prevStart = -1;
+        for (int p = 0; p < n; ) {
+            uint32_t ins = p_.code[size_t(p)];
+            uint8_t o = opOf(ins);
+            int len = Luau::getOpLength(LuauOpcode(o));
+            if (len <= 0) len = 1;
+            if (o == LOP_JUMPBACK && dOf(ins) < 0) {
+                int target = p + 1 + dOf(ins);
+                int testPc = prevStart;
+                if (testPc >= 0) {
+                    uint32_t tins = p_.code[size_t(testPc)];
+                    uint8_t to = opOf(tins);
+                    int ttarget = testPc + 1 + dOf(tins);
+                    bool isTest = (to == LOP_JUMPIF || to == LOP_JUMPIFNOT || to == LOP_JUMPIFEQ || to == LOP_JUMPIFLE ||
+                                   to == LOP_JUMPIFLT || to == LOP_JUMPIFNOTEQ || to == LOP_JUMPIFNOTLE || to == LOP_JUMPIFNOTLT ||
+                                   to == LOP_JUMPXEQKNIL || to == LOP_JUMPXEQKB || to == LOP_JUMPXEQKN || to == LOP_JUMPXEQKS);
+                    if (isTest && ttarget == p + 1 && target >= 0 && target <= testPc) {
+                        repeat_start[size_t(target)] = testPc;
+                        repeat_end[size_t(target)] = ttarget;
+                        repeat_until[size_t(testPc)] = target;
+                    }
+                }
+            }
+            prevStart = p;
+            p += len;
+        }
         while (pc < n) {
             // Close blocks that end here. Every structured block (if, while,
             // for) needs its own `end`; before this only kinds 0..2 printed one.
             while (!stack.empty() && pc >= stack.back().end) {
-                indent();
-                out << "end\n";
+                flush_all_tables();
+                const int kind = stack.back().kind;
                 stack.pop_back();
-            }
-            // Debug locals that start here.
-            for (size_t i = 0; i < p_.localNames.size(); ++i) {
-                if (int(p_.localStart[i]) == pc && p_.localReg[i] < regs_.names.size()) {
-                    std::string nm = sanitizeIdent(p_.localNames[i]);
-                    if (!nm.empty()) regs_.names[p_.localReg[i]] = nm;
+                if (kind != 6) {
+                    indent();
+                    out << "end\n";
                 }
+            }
+            if (pc <= n && repeat_start[size_t(pc)] >= 0) {
+                emit("repeat");
+                stack.push_back({6, pc, repeat_end[size_t(pc)]});
+            }
+            // New locals starting at this pc: a fresh scope, so the register
+            // points at its name and the declaration has not been printed yet.
+            for (const auto& loc : locals_) {
+                if (loc.start != pc || loc.reg < 0 || loc.reg >= int(regs_.names.size())) continue;
+                if (loc.start == 0 && loc.reg < int(p_.numParams)) continue;
+                if (loop_var_[size_t(loc.reg)]) continue;
+                const int r = loc.reg;
+                if (claimed_[size_t(r)] && claimed_start_[size_t(r)] == pc) continue;
+                claimed_[size_t(r)] = false;
+                if (table_open_[size_t(r)] && !declared_[size_t(r)]) {
+                    // The initializer built a table before the local became
+                    // active: declare it now with the fields collected so far.
+                    table_local_[size_t(r)] = true;
+                    table_name_[size_t(r)] = loc.name;
+                    regs_.names[size_t(r)] = loc.name;
+                    flush_table(r);
+                    claimed_[size_t(r)] = true;
+                    claimed_start_[size_t(r)] = pc;
+                    continue;
+                }
+                if (!declared_[size_t(r)] && !regs_.names[size_t(r)].empty()) {
+                    // The register already holds the initializer value.
+                    emit("local " + loc.name + " = " + regs_.names[size_t(r)]);
+                    declared_[size_t(r)] = true;
+                    claimed_[size_t(r)] = true;
+                    claimed_start_[size_t(r)] = pc;
+                    regs_.names[size_t(r)] = loc.name;
+                    continue;
+                }
+                if (table_open_[size_t(r)]) flush_table(r);
+                local_start_expr[size_t(r)] = regs_.names[size_t(r)];
+                declared_[size_t(r)] = false;
+                regs_.names[size_t(r)] = loc.name;
             }
             uint32_t insn = p_.code[size_t(pc)];
             uint8_t op = opOf(insn);
             uint8_t A = aOf(insn), B = bOf(insn), C = cOf(insn);
             int32_t D = dOf(insn);
-            auto emit = [&](const std::string& line) { indent(); out << line << "\n"; };
-            auto expr = [&](int r) -> std::string { return regs_[r].empty() ? ("r" + std::to_string(r)) : regs_[r]; };
-            auto set = [&](int r, const std::string& e) { regs_.names[size_t(r)] = e; };
-            auto constK = [&](uint32_t idx) -> std::string { return idx < p_.constants.size() ? constantText(p_.constants[idx]) : "?"; };
-
+            nextPc = pc + Luau::getOpLength(LuauOpcode(op));
+            // Control flow ends a straight-line run: a table literal built so
+            // far is declared before the branch instead of leaking into it.
+            switch (op) {
+            case LOP_JUMP: case LOP_JUMPBACK: case LOP_JUMPX:
+            case LOP_JUMPIF: case LOP_JUMPIFNOT:
+            case LOP_JUMPIFEQ: case LOP_JUMPIFLE: case LOP_JUMPIFLT:
+            case LOP_JUMPIFNOTEQ: case LOP_JUMPIFNOTLE: case LOP_JUMPIFNOTLT:
+            case LOP_JUMPXEQKNIL: case LOP_JUMPXEQKB: case LOP_JUMPXEQKN: case LOP_JUMPXEQKS:
+            case LOP_FORNPREP: case LOP_FORNLOOP: case LOP_FORGPREP: case LOP_FORGPREP_INEXT:
+            case LOP_FORGPREP_NEXT: case LOP_FORGLOOP:
+            case LOP_RETURN:
+                flush_all_tables();
+                break;
+            default: break;
+            }
             switch (op) {
             case LOP_NOP: case LOP_BREAK: case LOP_COVERAGE: break;
             case LOP_PREPVARARGS: break;
-            case LOP_LOADNIL: set(A, "nil"); break;
-            case LOP_LOADB: set(A, (D & 0xFFFF) || true ? "true" : "false"); if (D != 0) { /* jump if boolean is true and D>0 is skip */ } set(A, (D & 1) ? "true" : "false"); break;
-            case LOP_LOADN: set(A, numberText(double(int16_t(D)))); break;
-            case LOP_LOADK: set(A, constK(uint32_t(D))); break;
-            case LOP_LOADKX: { uint32_t k = p_.code[size_t(pc + 1)]; set(A, constK(k)); break; }
-            case LOP_MOVE: set(A, expr(B)); break;
-            case LOP_GETGLOBAL: { uint32_t k = auxConstant(p_, pc); set(A, constK(k)); break; }
-            case LOP_SETGLOBAL: { uint32_t k = auxConstant(p_, pc); emit(constK(k) + " = " + expr(A)); break; }
-            case LOP_GETUPVAL: set(A, upval(B)); break;
+            case LOP_LOADNIL: assign(A, "nil"); break;
+            case LOP_LOADB: assign(A, (D & 1) ? "true" : "false"); break;
+            case LOP_LOADN: assign(A, numberText(double(int16_t(D)))); break;
+            case LOP_LOADK: assign(A, constK(uint32_t(D))); break;
+            case LOP_LOADKX: { uint32_t k = p_.code[size_t(pc + 1)]; assign(A, constK(k)); break; }
+            case LOP_MOVE: {
+                if (loop_var_[size_t(A)] && loop_var_[size_t(B)]) break;
+                assign(A, expr(B));
+                break;
+            }
+            case LOP_GETGLOBAL: { uint32_t k = auxConstant(p_, pc); const std::string raw = constRaw(k); assign(A, raw.empty() ? constK(k) : raw); break; }
+            case LOP_SETGLOBAL: { uint32_t k = auxConstant(p_, pc); const std::string raw = constRaw(k); emit((raw.empty() ? constK(k) : raw) + " = " + expr(A)); break; }
+            case LOP_GETUPVAL: assign(A, upval(B)); break;
             case LOP_SETUPVAL: emit(upval(B) + " = " + expr(A)); break;
             case LOP_CLOSEUPVALS: break;
-            case LOP_GETIMPORT: { uint32_t k = auxConstant(p_, pc); const Constant& c = p_.constants[k]; set(A, c.kind == Constant::String ? c.str : constK(k)); break; }
+            case LOP_GETIMPORT: {
+                uint32_t k = auxConstant(p_, pc);
+                const std::string text = k < p_.constants.size() && p_.constants[k].kind == Constant::String
+                                             ? p_.constants[k].str
+                                             : constK(k);
+                assign(A, text);
+                break;
+            }
             case LOP_GETTABLE: case LOP_GETTABLEKS: {
-                std::string key = op == LOP_GETTABLE ? expr(C) : constK(auxConstant(p_, pc));
-                set(A, expr(B) + (op == LOP_GETTABLE ? "[" + key + "]" : "." + key));
+                if (op == LOP_GETTABLE) {
+                    assign(A, expr(B) + "[" + expr(C) + "]");
+                } else {
+                    assign(A, member(expr(B), key_text(auxConstant(p_, pc))));
+                }
                 break;
             }
             case LOP_SETTABLE: case LOP_SETTABLEKS: {
                 // SETTABLEKS: A field value, B object, AUX constant key. SETTABLE: A value, B table, C key reg.
-                std::string key = op == LOP_SETTABLE ? expr(C) : constK(auxConstant(p_, pc));
-                std::string target = expr(B) + (op == LOP_SETTABLE ? "[" + key + "]" : "." + key);
-                emit(target + " = " + expr(A));
+                const std::string value = expr(A);
+                if (op == LOP_SETTABLEKS) {
+                    const std::string key = key_text(auxConstant(p_, pc));
+                    if (append_item(B, key, key + " = " + value)) break;
+                    if (B < int(table_open_.size()) && table_open_[size_t(B)]) flush_table(B);
+                    emit(member(expr(B), key) + " = " + value);
+                } else {
+                    const std::string keyExpr = expr(C);
+                    std::string key = "[" + keyExpr + "]";
+                    if (keyExpr.size() >= 2 && keyExpr.front() == '"' && keyExpr.back() == '"') {
+                        const std::string raw = keyExpr.substr(1, keyExpr.size() - 2);
+                        if (isIdentifier(raw)) key = raw;
+                    }
+                    if (append_item(B, key, key + " = " + value)) break;
+                    if (B < int(table_open_.size()) && table_open_[size_t(B)]) flush_table(B);
+                    emit(member(expr(B), key) + " = " + value);
+                }
                 break;
             }
-            case LOP_GETTABLEN: set(A, expr(B) + "[" + std::to_string(C + 1) + "]"); break;
-            case LOP_SETTABLEN: emit(expr(B) + "[" + std::to_string(C + 1) + "] = " + expr(A)); break;
+            case LOP_GETTABLEN: assign(A, expr(B) + "[" + std::to_string(C + 1) + "]"); break;
+            case LOP_SETTABLEN: {
+                const std::string value = expr(A);
+                const std::string key = "[" + std::to_string(C + 1) + "]";
+                if (append_item(B, key, key + " = " + value)) break;
+                if (B < int(table_open_.size()) && table_open_[size_t(B)]) flush_table(B);
+                emit(member(expr(B), key) + " = " + value);
+                break;
+            }
             case LOP_NEWCLOSURE: case LOP_DUPCLOSURE: {
                 int child = int(D) < int(p_.childProtos.size()) ? p_.childProtos[size_t(D)] : -1;
                 if (child >= 0) {
-                    Decompiler sub(chunk_, child, depth_ + 2);
+                    Decompiler sub(chunk_, child, depth_ + 1);
                     std::string src = sub.run();
-                    set(A, "function(" + sub.paramList() + ")\n" + src + "\nend");
-                } else set(A, "function() end");
+                    const size_t nl = src.find('\n');
+                    if (nl != std::string::npos) src = src.substr(nl + 1);
+                    const size_t baseIndent = size_t(depth_ + 1 + int(stack.size())) * 2;
+                    const std::string pad(size_t(stack.size()) * 2, ' ');
+                    std::string body;
+                    size_t pos = 0;
+                    while (pos < src.size()) {
+                        size_t e = src.find('\n', pos);
+                        std::string line = src.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+                        if (!line.empty()) body += pad + line + "\n";
+                        if (e == std::string::npos) break;
+                        pos = e + 1;
+                    }
+                    assign(A, "function(" + sub.paramList() + ")\n" + body + std::string(baseIndent, ' ') + "end");
+                } else assign(A, "function() end");
                 break;
             }
             case LOP_NAMECALL: {
-                std::string key = constK(auxConstant(p_, pc));
-                // NAMECALL: A result, B object; result = object.key, method call follows in CALL.
-                set(A, expr(B) + ":" + key);
+                const uint32_t k = auxConstant(p_, pc);
+                const std::string raw = constRaw(k);
+                if (table_open_[size_t(A)]) flush_table(A);
+                const std::string base = expr(B);
+                regs_.names[size_t(A)] = isIdentifier(raw) ? base + ":" + raw : base + "[" + constK(k) + "]";
+                regs_.names[size_t(A) + 1] = base;
                 break;
             }
-            case LOP_CALL: {
-                // CALL A B C: A function, B args+1 (0 = varargs to top), C results+1 (0 = all)
-                int args = int(B) - 1;
+            case LOP_CALL: case LOP_CALLFB: {
+                // CALL/CALLFB A B C: A function, B args+1 (0 = varargs to top), C results+1 (0 = all)
+                int args = B == 0 ? topReg - int(A) : int(B) - 1;
                 std::string fn = regs_.names[size_t(A)];
-                std::string call;
-                bool method = false;
-                if (!fn.empty() && fn.find(':') != std::string::npos && fn.find('(') == std::string::npos) {
-                    method = true;
-                }
-                call = (method ? fn : (fn.empty() ? "r" + std::to_string(A) : fn)) + "(";
+                bool method = !fn.empty() && fn.find(':') != std::string::npos && fn.find('(') == std::string::npos;
+                int argStart = A + 1;
+                if (method) { argStart = A + 2; args -= 1; }
+                if (args < 0) args = 0;
+                std::string call = (fn.empty() ? "r" + std::to_string(A) : fn) + "(";
                 for (int i = 0; i < args; ++i) {
                     if (i) call += ", ";
-                    int argReg = A + 1 + i;
-                    call += regs_[argReg].empty() ? ("r" + std::to_string(argReg)) : regs_.names[size_t(argReg)];
+                    call += expr(argStart + i);
                 }
                 call += ")";
-                if (C == 1) emit(call);
-                else if (C == 0) { emit("local " + expr(A) + " = " + call); }
-                else { set(A, call); for (int i = 1; i < int(C); ++i) if (A + i < int(regs_.names.size())) regs_.names[size_t(A + i)] = "r" + std::to_string(A + i); }
+                if (C == 1) {
+                    emit(call);
+                    topReg = int(A);
+                } else if (C == 0) {
+                    // All results: usually a tail call (`return f()`); keep the
+                    // call as the register expression so RETURN prints it.
+                    if (table_open_[size_t(A)]) flush_table(A);
+                    regs_.names[size_t(A)] = call;
+                    topReg = int(A);
+                } else {
+                    const int results = int(C) - 1;
+                    std::vector<std::string> names;
+                    std::vector<int> starts;
+                    for (int i = 0; i < results; ++i) {
+                        const int r = A + i;
+                        const LocalInfo* loc = active_local(r, pc);
+                        if (!loc) {
+                            for (const auto& candidate : locals_) {
+                                if (candidate.reg == r && candidate.start == nextPc && !declared_[size_t(r)] &&
+                                    !loop_var_[size_t(r)] && !claimed_[size_t(r)]) {
+                                    loc = &candidate;
+                                    break;
+                                }
+                            }
+                        }
+                        if (loc && (loc->start == pc || loc->start == nextPc) && !declared_[size_t(r)]) {
+                            names.push_back(loc->name);
+                            starts.push_back(loc->start);
+                        } else break;
+                    }
+                    if (names.size() >= 2) {
+                        std::string lhs;
+                        for (size_t i = 0; i < names.size(); ++i) {
+                            if (i) lhs += ", ";
+                            lhs += names[i];
+                        }
+                        emit("local " + lhs + " = " + call);
+                        for (size_t i = 0; i < names.size(); ++i) {
+                            declared_[size_t(A + int(i))] = true;
+                            claimed_[size_t(A + int(i))] = true;
+                            claimed_start_[size_t(A + int(i))] = starts[i];
+                            regs_.names[size_t(A + int(i))] = names[i];
+                        }
+                        for (int i = int(names.size()); i < results; ++i) {
+                            regs_.names[size_t(A + i)] = "r" + std::to_string(A + i);
+                        }
+                        topReg = int(A) + results - 1;
+                    } else {
+                        assign(A, call);
+                        for (int i = 1; i < results; ++i) regs_.names[size_t(A + i)] = "r" + std::to_string(A + i);
+                        topReg = int(A) + results - 1;
+                    }
+                }
                 break;
             }
             case LOP_RETURN: {
                 std::string line = "return";
-                int count = int(B) - 1;
-                if (B == 0) line += " ...";
-                for (int i = 0; i < count; ++i) { line += (i ? ", " : " ") + expr(A + i); }
+                int count = B == 0 ? topReg - int(A) + 1 : int(B) - 1;
+                if (count < 1) count = 1;
+                for (int i = 0; i < count; ++i) line += (i ? ", " : " ") + expr(A + i);
                 emit(line);
                 break;
             }
@@ -608,8 +940,7 @@ public:
                     target > stack.back().end && target <= n) {
                     // The then-body ends with a jump past its own end: what sits
                     // between the end and the jump target is the else branch.
-                    indent();
-                    out << "else\n";
+                    out << std::string(size_t(depth_ + 1 + int(stack.size()) - 1) * 2, ' ') << "else\n";
                     stack.back().end = target;
                 }
                 if (op == LOP_JUMPBACK && D < 0 && !p_.code.empty()) {
@@ -626,10 +957,13 @@ public:
             case LOP_JUMPIF: case LOP_JUMPIFNOT: {
                 int target = pc + 1 + D;
                 std::string cond = expr(A);
-                bool negate = op == LOP_JUMPIFNOT;
+                // JUMPIF jumps when the register is truthy, JUMPIFNOT when it
+                // is falsy; the body runs when the jump is not taken.
+                bool negate = op == LOP_JUMPIF;
                 // Pattern: JUMPIFNOT r cond-target <body...> JUMP back to header -> while
                 if (D < 0) {
                     // JUMPIFNOT back to an earlier pc: repeat ... until (cond)
+                    if (!stack.empty() && stack.back().kind == 6) stack.pop_back();
                     emit(std::string("until ") + (negate ? "not " : "") + cond);
                 } else if (target > pc && target <= n) {
                     // Could be "if cond then ... end" or "while cond do ... end".
@@ -649,12 +983,13 @@ public:
                             uint8_t sop = opOf(s);
                             if ((sop == LOP_JUMPBACK || sop == LOP_JUMP) && scan + 1 + dOf(s) <= pc + 0) { isLoop = true; break; }
                             if (scan + 1 >= target) break;
-                            scan += Luau::getOpLength(LuauOpcode(sop));
+                            int stride = Luau::getOpLength(LuauOpcode(sop));
+                            scan += stride > 0 ? stride : 1;
                         }
                     }
                     if (isLoop) {
                         emit(std::string("while ") + (negate ? "not " : "") + cond + " do");
-                        stack.push_back({3, target, n});
+                        stack.push_back({3, pc, target});
                     } else {
                         emit(std::string("if ") + (negate ? "not " : "") + cond + " then");
                         stack.push_back({4, pc, target});
@@ -663,25 +998,38 @@ public:
                 break;
             }
             case LOP_JUMPIFEQ: case LOP_JUMPIFLE: case LOP_JUMPIFLT: case LOP_JUMPIFNOTEQ: case LOP_JUMPIFNOTLE: case LOP_JUMPIFNOTLT: {
-                std::string lhs = expr(A), rhs = expr(B);
+                // Two-word instruction: A is the left register and the AUX
+                // word holds the right register (not the B field of word one).
+                const int rhs_reg = int(p_.code[size_t(pc + 1)] & 0xFF);
+                std::string lhs = expr(A), rhs = expr(rhs_reg);
                 const char* cmp = "==";
-                bool invert = false;
+                bool negate = false;  // body runs when the comparison is negated
                 switch (op) {
-                case LOP_JUMPIFEQ: cmp = "=="; break;
-                case LOP_JUMPIFNOTEQ: cmp = "=="; invert = true; break;
-                case LOP_JUMPIFLE: cmp = "<="; break;
-                case LOP_JUMPIFNOTLE: cmp = "<="; invert = true; break;
-                case LOP_JUMPIFLT: cmp = "<"; break;
-                case LOP_JUMPIFNOTLT: cmp = "<"; invert = true; break;
+                case LOP_JUMPIFEQ: cmp = "=="; negate = true; break;
+                case LOP_JUMPIFNOTEQ: cmp = "=="; negate = false; break;
+                case LOP_JUMPIFLE: cmp = "<="; negate = true; break;
+                case LOP_JUMPIFNOTLE: cmp = "<="; negate = false; break;
+                case LOP_JUMPIFLT: cmp = "<"; negate = true; break;
+                case LOP_JUMPIFNOTLT: cmp = "<"; negate = false; break;
                 default: break;
                 }
                 std::string cond = lhs + " " + cmp + " " + rhs;
                 int target = pc + 1 + D;
-                if (target <= n && target > pc) {
+                if (pc <= n && repeat_until[size_t(pc)] >= 0) {
+                    // repeat ... until: the test exits forward and the jump
+                    // back to the body start sits right after it.
+                    if (!stack.empty() && stack.back().kind == 6) stack.pop_back();
+                    emit("until " + std::string(negate ? "(" : "not (") + cond + ")");
+                } else if (target <= n && target > pc) {
+                    bool useNot = negate;
+                    if (cmp[0] == '=' && cmp[1] == '=' && negate) {
+                        cond = lhs + " ~= " + rhs;
+                        useNot = false;
+                    }
                     // A backward jump from inside the body to this pc closes a
                     // while loop; the body ends with that jump instead of `if`.
                     bool loop = false;
-                    int scan = pc + 1;
+                    int scan = pc + 2;
                     while (scan < target) {
                         uint32_t si = p_.code[size_t(scan)];
                         uint8_t sop = opOf(si);
@@ -690,10 +1038,10 @@ public:
                         scan += stride > 0 ? stride : 1;
                     }
                     if (loop) {
-                        emit("while not (" + cond + ") do");
+                        emit("while " + std::string(useNot ? "not " : "") + "(" + cond + ") do");
                         stack.push_back({3, pc, target});
                     } else {
-                        emit("if " + std::string(invert ? "not " : "") + "(" + cond + ") then");
+                        emit("if " + std::string(useNot ? "not " : "") + "(" + cond + ") then");
                         stack.push_back({4, pc, target});
                     }
                 }
@@ -704,21 +1052,29 @@ public:
                 int target = pc + 1 + D;
                 // Luau numeric for layout: A = limit, A+1 = step, A+2 = index
                 // (it holds the start value before the loop runs). The visible
-                // loop variable is the index register; its debug local name is
-                // the loop variable when the compiler emitted one.
+                // loop variable is the index register; its debug local starts
+                // right after the loop header.
                 std::string start = expr(A + 2);
                 std::string var;
-                for (size_t i = 0; i < p_.localNames.size(); ++i) {
-                    if (int(p_.localReg[i]) == int(A) + 2 && int(p_.localStart[i]) <= pc) {
-                        std::string nm = sanitizeIdent(p_.localNames[i]);
-                        if (!nm.empty()) var = nm;
+                int varReg = int(A) + 2;
+                for (const auto& loc : locals_) {
+                    if (loc.reg >= int(A) + 2 && loc.reg <= int(A) + 4 && loc.start <= pc + 2 &&
+                        (loc.end == 0 || loc.end > pc + 1)) {
+                        var = loc.name;
+                        varReg = loc.reg;
+                        break;
                     }
                 }
                 if (var.empty()) var = "i" + std::to_string(A);
+                loop_var_[size_t(A) + 2] = true;
+                loop_var_[size_t(varReg)] = true;
+                declared_[size_t(A) + 2] = true;
+                declared_[size_t(varReg)] = true;
                 regs_.names[size_t(A) + 2] = var;
-                std::string header = "for " + var + " = " + start + ", " + expr(A);
-                if (expr(A + 1) != "1") header += ", " + expr(A + 1);
-                emit(header + " do");
+                regs_.names[size_t(varReg)] = var;
+                std::string loopHeader = "for " + var + " = " + start + ", " + expr(A);
+                if (expr(A + 1) != "1") loopHeader += ", " + expr(A + 1);
+                emit(loopHeader + " do");
                 stack.push_back({5, target, target});
                 break;
             }
@@ -731,112 +1087,207 @@ public:
                 // pairs(t) reads like the source instead of "pairs", t.
                 std::string vars;
                 int found = 0;
-                for (int r = int(A) + 3; r < int(A) + 9; ++r) {
+                for (int r = int(A) + 3; r < int(A) + 11; ++r) {
                     std::string nm;
-                    for (size_t i = 0; i < p_.localNames.size(); ++i) {
-                        if (int(p_.localReg[i]) == r && int(p_.localStart[i]) <= pc) {
-                            std::string s = sanitizeIdent(p_.localNames[i]);
-                            if (!s.empty()) nm = s;
-                        }
+                    for (const auto& loc : locals_) {
+                        if (loc.reg == r && loc.start <= pc + 2 && (loc.end == 0 || loc.end > pc + 1)) nm = loc.name;
                     }
                     if (nm.empty()) break;
                     if (found) vars += ", ";
                     vars += nm;
+                    loop_var_[size_t(r)] = true;
+                    declared_[size_t(r)] = true;
+                    regs_.names[size_t(r)] = nm;
                     ++found;
                 }
                 if (found == 0) vars = "v1, v2";
                 std::string gen = expr(A);
                 if (gen.size() >= 2 && gen.front() == '"' && gen.back() == '"') gen = gen.substr(1, gen.size() - 2);
                 std::string state = expr(A + 1);
-                std::string header;
-                if ((gen == "pairs" || gen == "ipairs") && state != "nil") {
-                    header = "for " + vars + " in " + gen + "(" + state + ") do";
+                std::string loopHeader;
+                if ((gen.rfind("pairs(", 0) == 0 || gen.rfind("ipairs(", 0) == 0) && gen.back() == ')') {
+                    loopHeader = "for " + vars + " in " + gen + " do";
+                } else if ((gen == "pairs" || gen == "ipairs") && state != "nil") {
+                    loopHeader = "for " + vars + " in " + gen + "(" + state + ") do";
                 } else if (gen == "next" && state != "nil") {
-                    header = "for " + vars + " in next, " + state + " do";
+                    loopHeader = "for " + vars + " in next, " + state + " do";
                 } else {
-                    header = "for " + vars + " in " + gen + (state != "nil" ? ", " + state : "") + " do";
+                    loopHeader = "for " + vars + " in " + gen + (state != "nil" ? ", " + state : "") + " do";
                 }
-                emit(header);
+                emit(loopHeader);
                 stack.push_back({5, target, target});
                 break;
             }
             case LOP_FORGLOOP: break;
             case LOP_ADD: case LOP_SUB: case LOP_MUL: case LOP_DIV: case LOP_MOD: case LOP_POW: case LOP_IDIV: {
-                const char* o = "+"; const char* o2 = "+";
-                switch (op) { case LOP_SUB: o = o2 = "-"; break; case LOP_MUL: o = o2 = "*"; break; case LOP_DIV: o = o2 = "/"; break; case LOP_MOD: o = o2 = "%"; break; case LOP_POW: o = o2 = "^"; break; case LOP_IDIV: o = o2 = "//"; break; default: break; }
-                set(A, "(" + expr(B) + " " + (o == o2 ? o : o2) + " " + expr(C) + ")");
+                const char* o = "+";
+                switch (op) { case LOP_SUB: o = "-"; break; case LOP_MUL: o = "*"; break; case LOP_DIV: o = "/"; break; case LOP_MOD: o = "%"; break; case LOP_POW: o = "^"; break; case LOP_IDIV: o = "//"; break; default: break; }
+                assign(A, "(" + expr(B) + " " + o + " " + expr(C) + ")");
                 break;
             }
             case LOP_ADDK: case LOP_SUBK: case LOP_MULK: case LOP_DIVK: case LOP_MODK: case LOP_POWK: case LOP_IDIVK: {
                 const char* o = "+";
                 switch (op) { case LOP_SUBK: o = "-"; break; case LOP_MULK: o = "*"; break; case LOP_DIVK: o = "/"; break; case LOP_MODK: o = "%"; break; case LOP_POWK: o = "^"; break; case LOP_IDIVK: o = "//"; break; default: break; }
-                set(A, "(" + expr(B) + " " + o + " " + constK(C) + ")");
+                assign(A, "(" + expr(B) + " " + o + " " + constK(C) + ")");
                 break;
             }
             case LOP_SUBRK: case LOP_DIVRK: {
                 const char* o = op == LOP_SUBRK ? "-" : "/";
-                set(A, "(" + constK(C) + " " + o + " " + expr(B) + ")");
+                assign(A, "(" + constK(C) + " " + o + " " + expr(B) + ")");
                 break;
             }
             case LOP_AND: case LOP_OR: case LOP_ANDK: case LOP_ORK: {
                 const char* o = (op == LOP_AND || op == LOP_ANDK) ? "and" : "or";
                 std::string rhs = (op == LOP_ANDK || op == LOP_ORK) ? constK(C) : expr(C);
-                set(A, "(" + expr(B) + " " + o + " " + rhs + ")");
+                assign(A, "(" + expr(B) + " " + o + " " + rhs + ")");
                 break;
             }
             case LOP_CONCAT: {
                 std::string e = expr(B);
                 for (int r = B + 1; r <= C; ++r) e += " .. " + expr(r);
-                set(A, e);
+                assign(A, e);
                 break;
             }
-            case LOP_NOT: set(A, "(not " + expr(B) + ")"); break;
-            case LOP_MINUS: set(A, "(-" + expr(B) + ")"); break;
-            case LOP_LENGTH: set(A, "#" + expr(B)); break;
-            case LOP_NEWTABLE: set(A, "{}"); break;
-            case LOP_DUPTABLE: {
-                std::string t = "{";
-                if (uint32_t k = uint32_t(D); k < p_.constants.size()) {
-                    const Constant& c = p_.constants[k];
-                    bool first = true;
-                    for (auto& item : c.tableItems) {
-                        if (!first) t += ", ";
-                        first = false;
-                        std::string key = item.first < int(p_.constants.size()) ? constantText(p_.constants[size_t(item.first)]) : "?";
-                        std::string val = item.second >= 0 && item.second < int(p_.constants.size()) ? constantText(p_.constants[size_t(item.second)]) : "nil";
-                        t += "[" + key + "] = " + val;
+            case LOP_NOT: assign(A, "(not " + expr(B) + ")"); break;
+            case LOP_MINUS: assign(A, "(-" + expr(B) + ")"); break;
+            case LOP_LENGTH: assign(A, "#" + expr(B)); break;
+            case LOP_NEWTABLE: {
+                if (table_open_[size_t(A)]) flush_table(A);
+                const LocalInfo* loc = active_local(A, pc);
+                if (!loc) {
+                    for (const auto& candidate : locals_) {
+                        if (candidate.reg == int(A) && candidate.start == nextPc && !declared_[size_t(A)] &&
+                            !loop_var_[size_t(A)] && !claimed_[size_t(A)]) {
+                            loc = &candidate;
+                            break;
+                        }
                     }
                 }
-                t += "}";
-                set(A, t);
+                table_open_[size_t(A)] = true;
+                table_items_[size_t(A)].clear();
+                if (loc && loc->start == pc && !declared_[size_t(A)]) {
+                    table_local_[size_t(A)] = true;
+                    table_name_[size_t(A)] = loc->name;
+                    regs_.names[size_t(A)] = loc->name;
+                } else if (loc && loc->start == nextPc && !declared_[size_t(A)]) {
+                    table_local_[size_t(A)] = true;
+                    table_name_[size_t(A)] = loc->name;
+                    regs_.names[size_t(A)] = loc->name;
+                    claimed_[size_t(A)] = true;
+                    claimed_start_[size_t(A)] = loc->start;
+                } else if (loc && declared_[size_t(A)]) {
+                    table_local_[size_t(A)] = false;
+                    table_name_[size_t(A)] = loc->name;
+                    regs_.names[size_t(A)] = loc->name;
+                } else {
+                    table_local_[size_t(A)] = false;
+                    table_name_[size_t(A)].clear();
+                    regs_.names[size_t(A)] = "{}";
+                }
+                break;
+            }
+            case LOP_DUPTABLE: {
+                if (table_open_[size_t(A)]) flush_table(A);
+                const LocalInfo* loc = active_local(A, pc);
+                if (!loc) {
+                    for (const auto& candidate : locals_) {
+                        if (candidate.reg == int(A) && candidate.start == nextPc && !declared_[size_t(A)] &&
+                            !loop_var_[size_t(A)] && !claimed_[size_t(A)]) {
+                            loc = &candidate;
+                            break;
+                        }
+                    }
+                }
+                table_open_[size_t(A)] = true;
+                table_items_[size_t(A)].clear();
+                if (uint32_t k = uint32_t(D); k < p_.constants.size()) {
+                    const Constant& c = p_.constants[k];
+                    if (!c.tableEntries.empty()) {
+                        for (const auto& entry : c.tableEntries) {
+                            const std::string key = table_key_text(entry.first);
+                            append_item(A, key, key + " = " + constantText(entry.second));
+                        }
+                    } else {
+                        for (const auto& item : c.tableItems) {
+                            const std::string key = item.first >= 0 && item.first < int(p_.constants.size())
+                                                        ? table_key_text(p_.constants[size_t(item.first)])
+                                                        : "?";
+                            const std::string val = item.second >= 0 && item.second < int(p_.constants.size())
+                                                        ? constantText(p_.constants[size_t(item.second)])
+                                                        : "nil";
+                            append_item(A, key, key + " = " + val);
+                        }
+                    }
+                }
+                if (loc && loc->start == pc && !declared_[size_t(A)]) {
+                    table_local_[size_t(A)] = true;
+                    table_name_[size_t(A)] = loc->name;
+                    regs_.names[size_t(A)] = loc->name;
+                } else if (loc && loc->start == nextPc && !declared_[size_t(A)]) {
+                    table_local_[size_t(A)] = true;
+                    table_name_[size_t(A)] = loc->name;
+                    regs_.names[size_t(A)] = loc->name;
+                    claimed_[size_t(A)] = true;
+                    claimed_start_[size_t(A)] = loc->start;
+                } else if (loc && declared_[size_t(A)]) {
+                    table_local_[size_t(A)] = false;
+                    table_name_[size_t(A)] = loc->name;
+                    regs_.names[size_t(A)] = loc->name;
+                } else {
+                    table_local_[size_t(A)] = false;
+                    table_name_[size_t(A)].clear();
+                    regs_.names[size_t(A)] = "{}";
+                }
                 break;
             }
             case LOP_SETLIST: {
-                // SETLIST A C aux: table in A, list values start at A+1; C=count+1 or 0 -> last = aux low byte
-                int count = int(C) - 1;
-                std::string items;
-                for (int i = 0; i < count; ++i) { if (i) items += ", "; items += expr(A + 1 + i); }
-                (void)items;
+                // SETLIST A B C aux: table in A, source values start at B,
+                // C = count + 1 (0 = multret), aux = first table index (1-based).
+                const int start = pc + 1 < n ? int(p_.code[size_t(pc + 1)]) : 1;
+                const int count = C == 0 ? 1 : int(C) - 1;
+                for (int i = 0; i < count; ++i) {
+                    const std::string value = expr(B + i);
+                    if (start == 1) {
+                        if (append_item(A, "", value)) continue;
+                    } else {
+                        const std::string key = "[" + std::to_string(start + i) + "]";
+                        if (append_item(A, key, key + " = " + value)) continue;
+                    }
+                    if (A < int(table_open_.size()) && table_open_[size_t(A)]) flush_table(A);
+                    emit(expr(A) + "[" + std::to_string(start + i) + "] = " + value);
+                }
                 break;
             }
-            case LOP_GETVARARGS: set(A, "..."); break;
-            case LOP_FASTCALL: case LOP_FASTCALL1: case LOP_FASTCALL2: case LOP_FASTCALL2K: case LOP_FASTCALL3: case LOP_FASTPCALL: case LOP_CALLFB: break;
+            case LOP_GETVARARGS: {
+                if (B == 0) {
+                    assign(A, "...");
+                    topReg = std::max(topReg, int(A));
+                } else {
+                    for (int i = 0; i < int(B) - 1; ++i) assign(A + i, "...");
+                }
+                break;
+            }
+            case LOP_FASTCALL: case LOP_FASTCALL1: case LOP_FASTCALL2: case LOP_FASTCALL2K: case LOP_FASTCALL3: case LOP_FASTPCALL: break;
             case LOP_JUMPXEQKNIL: case LOP_JUMPXEQKB: case LOP_JUMPXEQKN: case LOP_JUMPXEQKS: {
-                // jump if A == constant; treat as if
+                const uint32_t aux = p_.code[size_t(pc + 1)];
+                const bool not_flag = (aux >> 31) != 0;
                 std::string rhs;
-                uint32_t aux = p_.code[size_t(pc + 1)];
                 switch (op) {
                 case LOP_JUMPXEQKNIL: rhs = "nil"; break;
                 case LOP_JUMPXEQKB: rhs = (aux & 1) ? "true" : "false"; break;
-                case LOP_JUMPXEQKN: case LOP_JUMPXEQKS: rhs = constK(aux >> 8); break;
+                case LOP_JUMPXEQKN: case LOP_JUMPXEQKS: {
+                    uint32_t k = aux & 0xFFFFFF;
+                    if (k >= p_.constants.size()) k = aux >> 8;
+                    rhs = constK(k);
+                    break;
+                }
                 default: rhs = "?"; break;
                 }
                 int target = pc + 1 + D;
-                bool invert = (aux & 1) && op != LOP_JUMPXEQKB ? false : (aux & 1) != 0;
-                if (op == LOP_JUMPXEQKNIL || op == LOP_JUMPXEQKN || op == LOP_JUMPXEQKS) invert = (aux & 0) != 0;
-                (void)invert;
                 if (target > pc && target <= n) {
-                    emit("if " + expr(A) + " == " + rhs + " then");
+                    // The jump is taken when (A == rhs) != not_flag, so the
+                    // body runs when the comparison matches the flag.
+                    emit("if " + expr(A) + (not_flag ? " == " : " ~= ") + rhs + " then");
                     stack.push_back({4, pc, target});
                 }
                 break;
@@ -844,11 +1295,22 @@ public:
             case LOP_CAPTURE: break;
             default: break;
             }
+            // A local that started here without a write still gets its line.
+            for (const auto& loc : locals_) {
+                if (loc.start != pc || loc.reg < 0 || loc.reg >= int(regs_.names.size())) continue;
+                if (loc.start == 0 && loc.reg < int(p_.numParams)) continue;
+                if (loop_var_[size_t(loc.reg)] || (claimed_[size_t(loc.reg)] && claimed_start_[size_t(loc.reg)] == pc)) continue;
+                if (!declared_[size_t(loc.reg)] && !table_open_[size_t(loc.reg)]) {
+                    emit("local " + loc.name);
+                    declared_[size_t(loc.reg)] = true;
+                }
+            }
             int len = Luau::getOpLength(LuauOpcode(op));
             if (len <= 0) len = 1;
             pc += len;
         }
-        while (!stack.empty()) { indent(); out << "end\n"; stack.pop_back(); }
+        flush_all_tables();
+        while (!stack.empty()) { stack.pop_back(); indent(); out << "end\n"; }
         return out.str();
     }
 
@@ -873,7 +1335,25 @@ private:
     const Proto& p_;
     int depth_;
     NameTable regs_;
-    std::vector<std::string> locals_;
+    const LocalInfo* active_local(int r, int pc) const {
+        const LocalInfo* best = nullptr;
+        for (const auto& loc : locals_) {
+            if (loc.reg != r) continue;
+            if (loc.start > pc) continue;
+            if (loc.end != 0 && pc >= loc.end) continue;
+            if (!best || loc.start >= best->start) best = &loc;
+        }
+        return best;
+    }
+    std::vector<LocalInfo> locals_;
+    std::vector<bool> declared_;
+    std::vector<bool> table_open_;
+    std::vector<bool> table_local_;
+    std::vector<std::vector<std::pair<std::string, std::string>>> table_items_;
+    std::vector<std::string> table_name_;
+    std::vector<bool> claimed_;
+    std::vector<int> claimed_start_;
+    std::vector<bool> loop_var_;
 };
 
 } // namespace
@@ -919,6 +1399,38 @@ Proto protoFromVm(const ::Proto* p, int index) {
         else if (ttisboolean(k)) { c.kind = Constant::Boolean; c.boolean = bvalue(k); }
         else if (ttisnumber(k)) { c.kind = Constant::Number; c.number = nvalue(k); }
         else if (ttisstring(k)) { c.kind = Constant::String; c.str.assign(getstr(tsvalue(k)), tsvalue(k)->len); }
+        else if (ttistable(k)) {
+            // Table constants hold the template keys (values are 0.0 until the
+            // SETTABLE instructions after DUPTABLE fill them in).
+            c.kind = Constant::Table;
+            const LuaTable* h = hvalue(k);
+            for (int n = 0; n < sizenode(h); ++n) {
+                const LuaNode& node = h->node[n];
+                if (ttisnil(&node.val)) continue;
+                Constant key, val;
+                if (node.key.tt == LUA_TSTRING) {
+                    TString* ts = &node.key.value.gc->ts;
+                    key.kind = Constant::String;
+                    key.str.assign(getstr(ts), ts->len);
+                } else if (node.key.tt == LUA_TNUMBER) {
+                    key.kind = Constant::Number;
+                    key.number = node.key.value.n;
+                } else continue;
+                if (ttisboolean(&node.val)) { val.kind = Constant::Boolean; val.boolean = bvalue(&node.val); }
+                else if (ttisnumber(&node.val)) { val.kind = Constant::Number; val.number = nvalue(&node.val); }
+                else if (ttisstring(&node.val)) { val.kind = Constant::String; val.str.assign(getstr(tsvalue(&node.val)), tsvalue(&node.val)->len); }
+                else val.kind = Constant::Nil;
+                c.tableEntries.push_back({key, val});
+            }
+        }
+        else if (ttisfunction(k)) {
+            // Import constants are resolved to their value in the VM; keep the
+            // function or table name so GETIMPORT still reads like source.
+            c.kind = Constant::String;
+            const Closure* cl = clvalue(k);
+            if (cl->isC) c.str = cl->c.debugname ? std::string(getstr(cl->c.debugname), cl->c.debugname->len) : std::string("function");
+            else c.str = cl->l.p && cl->l.p->debugname ? std::string(getstr(cl->l.p->debugname), cl->l.p->debugname->len) : std::string("function");
+        }
         else { c.kind = Constant::Nil; }
         out.constants.push_back(c);
     }

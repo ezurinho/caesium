@@ -9,6 +9,7 @@
 namespace {
 cae::Engine* g_engine = nullptr;
 std::atomic<int> g_started{0};
+HANDLE g_worker = nullptr;
 
 DWORD WINAPI engine_loop(LPVOID raw) {
     cae_boot_trace("engine: run enter");
@@ -38,7 +39,7 @@ CAESIUM_API int CaesiumStart() {
     SetLastError(0);
     HANDLE worker = CreateThread(nullptr, 0, &engine_loop, engine, 0, nullptr);
     if (worker) {
-        CloseHandle(worker);
+        g_worker = worker;
         cae_boot_trace("start: engine thread created");
     } else {
         cae_boot_trace("start: CreateThread failed");
@@ -60,4 +61,12 @@ CAESIUM_API int CaesiumDiagnostics(char* buffer, int capacity) {
 
 CAESIUM_API void CaesiumShutdown() {
     if (g_engine) g_engine->request_stop();
+    // Wait for the engine thread before returning: a host that unloads the
+    // DLL right after this call would otherwise pull the code out from under
+    // a thread that is still leaving run() and crash with an access violation.
+    if (g_worker) {
+        WaitForSingleObject(g_worker, 2000);
+        CloseHandle(g_worker);
+        g_worker = nullptr;
+    }
 }
