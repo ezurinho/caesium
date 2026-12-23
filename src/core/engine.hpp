@@ -33,6 +33,7 @@ private:
     void send_log(std::string_view level, std::string_view text);
     void handle_execute(std::string_view source);
     void handle_drain(std::string_view body);
+    void handle_explorer();
     std::string hello_json() const;
     std::string diagnostics_json();
     std::string pipe_name() const;

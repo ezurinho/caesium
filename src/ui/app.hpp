@@ -533,6 +533,9 @@ public:
     void preview_script_filter(const char* query);
     void preview_script_filter_clear();
     void preview_explorer();
+    // --render: the explorer with a filter typed, the match count in the
+    // subtitle and only the matching rows in the list.
+    void preview_explorer_filter();
     void preview_problems();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
@@ -565,6 +568,9 @@ private:
     bool update_blocks_attach(std::string& reason);
     void draw_rename_modal();
     void open_hub();
+    // Instance explorer: opens the modal and asks the core for the live tree.
+    void open_explorer();
+    void request_explorer();
     void hub_fetch(const std::string& query, bool trending);
     void hub_run(int index);
     void hub_view(int index);
@@ -815,6 +821,7 @@ private:
     int explorer_selected_ = 0;
     std::vector<InstanceNode> explorer_nodes_;
     std::string explorer_status_;
+    ULONGLONG explorer_requested_at_ = 0;
     // Problems tab: warnings and errors pulled from the output log.
     bool problems_open_ = false;
 

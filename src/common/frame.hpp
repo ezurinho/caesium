@@ -27,6 +27,9 @@ enum class MessageType : uint8_t {
     Drain = 11,
     // First frame from the host: the session token from the token file.
     Auth = 12,
+    // Instance explorer: the core walks the live DataModel tree and replies
+    // with the same type (ok, nodes, services, scanned).
+    Explorer = 13,
 };
 
 constexpr uint32_t kMaxFrameBytes = 8u * 1024u * 1024u;

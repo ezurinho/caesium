@@ -269,6 +269,20 @@ std::string select_player_fields(std::string_view offsets_json, std::string& err
         error = "missing " + missing;
         return {};
     }
+    // Optional fields for the modern instance layout. Tables without them
+    // still work with the old layout, so a missing one is skipped.
+    static const Need optional_needs[] = {
+        {"Instance", "NameContainer"},
+        {"Instance", "ClassDescriptor"},
+        {"Instance", "ClassName"},
+    };
+    for (const auto& need : optional_needs) {
+        const auto* cls = root->find(need.cls);
+        const auto* field = (cls && cls->is_object()) ? cls->find(need.field) : nullptr;
+        const double value = field && field->is_number() ? field->as_number(-1.0) : -1.0;
+        if (value < 0.0 || value > 65536.0) continue;
+        out[std::string(need.cls) + "." + need.field] = static_cast<int>(value);
+    }
     return json::dump(out);
 }
 

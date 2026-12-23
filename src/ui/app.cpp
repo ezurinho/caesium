@@ -751,11 +751,61 @@ void App::reader_loop() {
                     diag_snapshot_ = std::move(snapshot);
                     diag_refreshed_at_ = GetTickCount64();
                 }
+            } else if (frame->type == proto::MessageType::Explorer) {
+                std::string parse_error;
+                const auto body = json::parse(frame->body, parse_error);
+                if (body && body->is_object()) {
+                    const bool ok = body->find("ok") && body->find("ok")->as_bool(false);
+                    if (ok) {
+                        std::vector<InstanceNode> nodes;
+                        if (const auto* list = body->find("nodes"); list && list->is_array()) {
+                            for (const auto& item : list->items()) {
+                                if (!item.is_object()) continue;
+                                InstanceNode node;
+                                if (const auto* depth = item.find("depth"); depth && depth->is_number()) {
+                                    node.depth = static_cast<int>(depth->as_number());
+                                }
+                                if (const auto* cls = item.find("class"); cls && cls->is_string()) {
+                                    node.cls = cls->as_string();
+                                }
+                                if (const auto* name = item.find("name"); name && name->is_string()) {
+                                    node.name = name->as_string();
+                                }
+                                if (const auto* path = item.find("path"); path && path->is_string()) {
+                                    node.path = path->as_string();
+                                }
+                                if (const auto* service = item.find("service");
+                                    service && service->is_bool()) {
+                                    node.service = service->as_bool(false);
+                                }
+                                nodes.push_back(std::move(node));
+                            }
+                        }
+                        int services = 0;
+                        if (const auto* count = body->find("services"); count && count->is_number()) {
+                            services = static_cast<int>(count->as_number());
+                        }
+                        explorer_nodes_ = std::move(nodes);
+                        explorer_status_ = "live \xc2\xb7 " + std::to_string(explorer_nodes_.size()) +
+                                           " instances \xc2\xb7 " + std::to_string(services) + " services";
+                        if (explorer_selected_ >= static_cast<int>(explorer_nodes_.size())) {
+                            explorer_selected_ = 0;
+                        }
+                    } else {
+                        std::string message = "could not read the instance tree";
+                        if (const auto* text = body->find("error"); text && text->is_string()) {
+                            message = text->as_string();
+                        }
+                        explorer_nodes_.clear();
+                        explorer_status_ = message;
+                    }
+                }
             }
         }
     }
 
     connected_ = false;
+    explorer_requested_at_ = 0;
     {
         std::lock_guard lock(session_mutex_);
         session_.connected = false;
@@ -4251,6 +4301,9 @@ void App::frame() {
         diag_requested_at_ = GetTickCount64();
         write_frame(proto::encode(proto::MessageType::Diagnose, ""));
     }
+    // The explorer opened before the attach finished: ask for the tree as soon
+    // as the core is connected.
+    if (explorer_open_ && connected_.load() && explorer_requested_at_ == 0) request_explorer();
     if (queue_advance_pending_.exchange(false) && run_queue_.active) {
         const cae::runqueue::Job* done = cae::runqueue::current_job(run_queue_);
         const std::string done_name = done ? done->name : std::string();
@@ -4870,6 +4923,27 @@ void App::draw_log_modal() {
 }
 
 
+void App::open_explorer() {
+    explorer_open_ = true;
+    explorer_filter_[0] = '\0';
+    explorer_selected_ = 0;
+    explorer_status_ = connected_.load() ? "asking the core..." : "not attached \xc2\xb7 open Roblox and attach to browse";
+    request_explorer();
+    toasts_.clear();
+}
+
+void App::request_explorer() {
+    if (!connected_.load()) {
+        explorer_status_ = "not attached \xc2\xb7 open Roblox and attach to browse";
+        return;
+    }
+    if (!write_frame(proto::encode(proto::MessageType::Explorer, ""))) {
+        explorer_status_ = "could not ask the core";
+        return;
+    }
+    explorer_requested_at_ = GetTickCount64();
+}
+
 void App::preview_explorer() {
     format_preview_open_ = false;
     clear_session_banner();
@@ -4880,22 +4954,29 @@ void App::preview_explorer() {
     explorer_nodes_ = {
         {0, "DataModel", "game", "game", true},
         {1, "Workspace", "Workspace", "game:GetService(\"Workspace\")", true},
-        {2, "Model", "Map", "game.Workspace.Map", false},
-        {2, "RemoteEvent", "Hit", "game.Workspace.Hit", false},
+        {2, "Model", "Map", "game:GetService(\"Workspace\").Map", false},
+        {2, "RemoteEvent", "Hit", "game:GetService(\"Workspace\").Hit", false},
         {1, "Players", "Players", "game:GetService(\"Players\")", true},
-        {2, "Player", "LocalPlayer", "game.Players.LocalPlayer", false},
-        {3, "Part", "HumanoidRootPart", "game.Players.LocalPlayer.Character.HumanoidRootPart", false},
+        {2, "Player", "Ezur", "game:GetService(\"Players\").Ezur", false},
+        {3, "Part", "HumanoidRootPart", "game:GetService(\"Players\").Ezur.Character.HumanoidRootPart", false},
         {1, "ReplicatedStorage", "ReplicatedStorage", "game:GetService(\"ReplicatedStorage\")", true},
-        {2, "RemoteFunction", "Fire", "game.ReplicatedStorage.Fire", false},
-        {2, "ModuleScript", "Config", "game.ReplicatedStorage.Config", false},
+        {2, "RemoteFunction", "Fire", "game:GetService(\"ReplicatedStorage\").Fire", false},
+        {2, "ModuleScript", "Config", "game:GetService(\"ReplicatedStorage\").Config", false},
         {1, "Lighting", "Lighting", "game:GetService(\"Lighting\")", true},
         {1, "StarterGui", "StarterGui", "game:GetService(\"StarterGui\")", true},
     };
     explorer_selected_ = 6;
     explorer_filter_[0] = '\0';
     explorer_status_ = "live \xc2\xb7 12 instances \xc2\xb7 5 services";
+    explorer_requested_at_ = GetTickCount64();
     explorer_open_ = true;
     toasts_.clear();
+}
+
+void App::preview_explorer_filter() {
+    preview_explorer();
+    std::snprintf(explorer_filter_, sizeof(explorer_filter_), "remote");
+    explorer_selected_ = 0;
 }
 
 void App::preview_problems() {
@@ -4926,7 +5007,23 @@ void App::preview_problems() {
 void App::draw_explorer_modal() {
     if (!explorer_open_) return;
     const Theme& theme = active_theme_;
-    const std::string subtitle = explorer_status_.empty() ? "browse the live instance tree" : explorer_status_;
+    std::string filter = explorer_filter_;
+    for (char& c : filter) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    int visible_count = 0;
+    for (const auto& node : explorer_nodes_) {
+        if (filter.empty()) {
+            ++visible_count;
+            continue;
+        }
+        std::string hay = node.cls + " " + node.name + " " + node.path;
+        for (char& c : hay) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (hay.find(filter) != std::string::npos) ++visible_count;
+    }
+    std::string subtitle = explorer_status_.empty() ? "browse the live instance tree" : explorer_status_;
+    if (!filter.empty()) {
+        subtitle += " \xc2\xb7 " + std::to_string(visible_count) +
+                    (visible_count == 1 ? " match" : " matches");
+    }
     const ModalSpec spec{"##explorer", "Instance explorer", subtitle.c_str(), 580.0f, 540.0f, &explorer_open_};
     if (!begin_modal(theme, spec)) return;
     const float avail = ImGui::GetContentRegionAvail().x;
@@ -4956,9 +5053,7 @@ void App::draw_explorer_modal() {
         draw_focus_ring(theme, ImGui::IsItemActive());
         ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##ex-refresh", "refresh", 78.0f, 30.0f, 0, false, reduce_motion_)) {
-            explorer_status_ = connected_.load()
-                                   ? "live · " + std::to_string(explorer_nodes_.size()) + " instances"
-                                   : "not attached · open Roblox and attach to browse";
+            request_explorer();
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##ex-insert", "insert", 78.0f, 30.0f, 1, false, reduce_motion_)) do_insert();
@@ -4969,9 +5064,7 @@ void App::draw_explorer_modal() {
         draw_focus_ring(theme, ImGui::IsItemActive());
         ImGui::Dummy(ImVec2(avail, 2.0f));
         if (ui_button(theme, "##ex-refresh", "refresh", 84.0f, 30.0f, 0, false, reduce_motion_)) {
-            explorer_status_ = connected_.load()
-                                   ? "live · " + std::to_string(explorer_nodes_.size()) + " instances"
-                                   : "not attached · open Roblox and attach to browse";
+            request_explorer();
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##ex-insert", "insert", 84.0f, 30.0f, 1, false, reduce_motion_)) do_insert();
@@ -4981,12 +5074,14 @@ void App::draw_explorer_modal() {
     ImGui::BeginChild("##ex-list", ImVec2(avail, list_h), false);
     const float row_w = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    std::string filter = explorer_filter_;
-    for (char& c : filter) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (explorer_nodes_.empty()) {
         const ImVec2 c = ImGui::GetCursorScreenPos();
         ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no instances yet",
                  "attach to Roblox to list services and their children");
+    } else if (visible_count == 0) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no matches",
+                 "try another class, name or path");
     }
     for (int i = 0; i < static_cast<int>(explorer_nodes_.size()); ++i) {
         const auto& node = explorer_nodes_[static_cast<size_t>(i)];
