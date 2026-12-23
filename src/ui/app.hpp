@@ -25,6 +25,7 @@
 #include "common/linediff.hpp"
 #include "common/sticky.hpp"
 #include "common/symbols.hpp"
+#include "common/sighelp.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/palette_recents.hpp"
 #include "ui/toast_copy.hpp"
@@ -218,6 +219,12 @@ public:
     size_t hover_hash_ = 0;
     size_t hover_offset_ = 0;
     std::string hover_cache_;
+    // 0.118.0: signature help. -1 follows the cursor; a byte offset forces the
+    // popup for the render capture.
+    int sig_force_offset_ = -1;
+    size_t sig_hash_ = 0;
+    size_t sig_offset_ = 0;
+    sighelp::Result sig_cache_;
     bool any_modal_open() const {
         return updates_open_ || env_open_ || diag_open_ || log_open_ || hub_open_ ||
                explorer_open_ || problems_open_ || rename_open_ || palette_is_open_ ||
@@ -577,6 +584,12 @@ public:
     void preview_replace_tabs_preview();
     // --render: the problems view with fix all and every safe fix kind (0.117.0).
     void preview_fixall();
+    // --render: signature help while typing a call (0.118.0).
+    void preview_signature();
+    // --render: signature help on a Roblox API call (0.118.0).
+    void preview_signature_api();
+    // --render: the problems view with the 0.118.0 lints and fixes (0.118.0).
+    void preview_lints2();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -598,6 +611,8 @@ private:
     void draw_minimap(TextEditor& editor, const std::string& text, float width, float line_height);
     // Live lint underlines, gutter bars and hover text over the active editor.
     void draw_editor_diags(TextEditor& editor, const std::string& text);
+    // Signature help popup while the cursor is inside a call (0.118.0).
+    void draw_signature_help(TextEditor& editor, const std::string& text);
     void draw_console();
     void draw_status_bar();
     void draw_updates_modal();
@@ -617,6 +632,8 @@ private:
     void fix_unused_name_tab(int index, int line, const std::string& name);
     void fix_comparison_tab(int index, int line, int column);
     void fix_chained_comparison_tab(int index, int line, int column);
+    void fix_misleading_and_or_tab(int index, int line, int column);
+    void fix_duplicate_condition_tab(int index, int line, int column);
     void fix_all_problems();
     // Symbol navigation (0.114.0): go to declaration (F12 / Ctrl+Click), find
     // references (Shift+F12) and rename symbol (Ctrl+F12).
@@ -828,6 +845,12 @@ private:
     // Minimap: the thin code preview on the right of the editor. Clicking it
     // jumps to that line. Saved in settings.json as "minimap".
     bool minimap_ = true;
+    // Signature help: the call signature popup while typing arguments. Saved
+    // in settings.json as "signature_help".
+    bool signature_help_ = true;
+    // Always on top: keep the window above other windows. Saved in
+    // settings.json as "always_on_top".
+    bool always_on_top_ = false;
     // True while a click that started on the minimap is held down.
     bool minimap_drag_ = false;
     // Focus mode (Ctrl+Alt+F): with the main editor focused, the sidebar tool
@@ -1181,6 +1204,9 @@ private:
     void toggle_focus_mode();
     void toggle_word_wrap();
     void toggle_minimap();
+    void toggle_signature_help();
+    void toggle_always_on_top();
+    void apply_always_on_top();
     void refresh_workspace_scripts();
     void run_autoexec();
     void open_presets();

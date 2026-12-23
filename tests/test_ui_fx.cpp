@@ -2713,23 +2713,30 @@ TEST(problems_new_lints_have_no_fix) {
          "print(score, pick, i, a, b)\n"},
     };
     const auto rows = editor_problems(tabs);
-    CHECK(rows.size() == 5);
+    CHECK(rows.size() == 6);
     for (const auto& row : rows) {
         CHECK(row.severity == ProblemSeverity::Warn);
-        CHECK(row.fix == ProblemFix::None);
         CHECK(row.source == ProblemSource::Editor);
     }
     CHECK(rows[0].line == 2 && rows[0].text == "variable 'score' shadows a previous declaration at line 1");
     CHECK(rows[0].column == 6 && rows[0].length == 5 && rows[0].token == "score");
+    CHECK(rows[0].fix == ProblemFix::None);
     CHECK(rows[1].line == 4 && rows[1].text == "condition 'score == 1' was already checked at line 3");
     CHECK(rows[1].column == 7 && rows[1].length == 10 && rows[1].token.empty());
+    CHECK(rows[1].fix == ProblemFix::DropBranch);
     CHECK(rows[2].line == 6 &&
           rows[2].text == "'and' followed by false or nil always picks the value after 'or'; use an if expression");
     CHECK(rows[2].column == 23 && rows[2].length == 5 && rows[2].token == "false");
+    CHECK(rows[2].fix == ProblemFix::DeadAndOr);
     CHECK(rows[3].line == 7 && rows[3].text == "this for loop never runs: start is greater than stop with step 1");
     CHECK(rows[3].column == 0 && rows[3].length == 3 && rows[3].token == "for");
+    CHECK(rows[3].fix == ProblemFix::None);
     CHECK(rows[4].line == 9 && rows[4].text == "2 names but 1 value; extra names get nil");
     CHECK(rows[4].column == 6 && rows[4].length == 8 && rows[4].token.empty());
+    CHECK(rows[4].fix == ProblemFix::None);
+    CHECK(rows[5].line == 10 &&
+          rows[5].text.find("variable 'b' defined at line 9 is never initialized") != std::string::npos);
+    CHECK(rows[5].fix == ProblemFix::None);
 }
 
 
@@ -2765,6 +2772,66 @@ TEST(problems_chained_comparison_row_gets_chain_fix) {
     CHECK(fixed.text == "local a = 1\nlocal b = 2\nlocal c = 3\nlocal same = (a == b) == c\nprint(same)\n");
     const auto after = editor_problems({{"script.lua", fixed.text}});
     CHECK(after.empty());
+}
+
+
+TEST(problems_new_lints_and_fixes) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua",
+         "local score = 1\n"
+         "local bonus\n"
+         "local pick = score and false or bonus\n"
+         "if score == 1 then\n"
+         "    print(\"one\")\n"
+         "elseif score == 1 then\n"
+         "    print(\"again\")\n"
+         "end\n"
+         "local cfg = { a = 1, a = 2 }\n"
+         "local part = Instance.new(\"Partt\")\n"
+         "local ok = ypcall(function() return part end)\n"
+         "print(pick, cfg, ok, bonus)\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    auto row_with = [&](const std::string& text) -> const ProblemRow* {
+        for (const ProblemRow& row : rows) {
+            if (row.text.find(text) != std::string::npos) return &row;
+        }
+        return nullptr;
+    };
+    const ProblemRow* and_or = row_with("always picks the value after 'or'");
+    CHECK(and_or != nullptr);
+    if (and_or) {
+        CHECK(and_or->fix == ProblemFix::DeadAndOr);
+        CHECK(and_or->line == 3);
+        const cae::FixResult fixed =
+            cae::fix_misleading_and_or(tabs[0].text, and_or->line, and_or->column);
+        CHECK(fixed.changed);
+        CHECK(fixed.text.find("local pick = bonus") != std::string::npos);
+    }
+    const ProblemRow* dup = row_with("was already checked at line 4");
+    CHECK(dup != nullptr);
+    if (dup) {
+        CHECK(dup->fix == ProblemFix::DropBranch);
+        CHECK(dup->line == 6);
+        const cae::FixResult fixed =
+            cae::fix_duplicate_condition(tabs[0].text, dup->line, dup->column);
+        CHECK(fixed.changed);
+        CHECK(fixed.text.find("elseif") == std::string::npos);
+    }
+    const ProblemRow* table = row_with("table field 'a' is a duplicate");
+    CHECK(table != nullptr && table->fix == ProblemFix::None);
+    const ProblemRow* cls = row_with("unknown class 'Partt'");
+    CHECK(cls != nullptr && cls->fix == ProblemFix::None);
+    const ProblemRow* dep = row_with("global 'ypcall' is deprecated");
+    CHECK(dep != nullptr && dep->fix == ProblemFix::None);
+    const ProblemRow* uninit = row_with("never initialized or assigned");
+    CHECK(uninit != nullptr && uninit->fix == ProblemFix::None);
+    // A call on the left side of `and false or` gets no fix button.
+    const auto call_rows =
+        editor_problems({{"call.lua", "local x = getFlag() and false or 5\nprint(x)\n"}});
+    CHECK(call_rows.size() == 1);
+    if (!call_rows.empty()) CHECK(call_rows[0].fix == ProblemFix::None);
 }
 
 TEST(problem_line_span_trims_the_line) {

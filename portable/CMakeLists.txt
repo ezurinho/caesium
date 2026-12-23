@@ -36,7 +36,8 @@ add_library(caesium-portable STATIC
     ../src/common/brackets.cpp
     ../src/common/minimap.cpp
     ../src/common/luau_tokens.cpp
-    ../src/common/symbols.cpp)
+    ../src/common/symbols.cpp
+    ../src/common/sighelp.cpp)
 
 target_include_directories(caesium-portable PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-portable PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

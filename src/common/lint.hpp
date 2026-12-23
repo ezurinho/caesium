@@ -12,7 +12,8 @@ namespace cae {
 enum class LintKind {
     Deprecated, LongLine, UnusedLocal, Unreachable, BuiltinWrite,
     LocalShadow, DuplicateLocal, DuplicateCondition, MisleadingAndOr,
-    ForRange, Unbalanced, ComparisonPrecedence, ImportUnused, PlaceholderRead
+    ForRange, Unbalanced, ComparisonPrecedence, ImportUnused, PlaceholderRead,
+    DeprecatedGlobal, GlobalUsedAsLocal, UnknownType, TableLiteral, UninitializedLocal
 };
 
 // Small static checks over a Luau script, run before F5 sends it. They are
@@ -48,6 +49,11 @@ struct LintResult {
     int comparison_precedence = 0;
     int import_unused = 0;
     int placeholder_read = 0;
+    int deprecated_global = 0;
+    int global_local = 0;
+    int unknown_type = 0;
+    int table_literal = 0;
+    int uninitialized = 0;
 };
 
 constexpr int kLintMaxLineLength = 120;
@@ -102,5 +108,19 @@ FixResult fix_comparison_precedence(std::string_view source, int line, int colum
 // and `column` is the 0-based byte column of the second comparison operator.
 // Nothing happens when the token is not there or the left side is empty.
 FixResult fix_chained_comparison(std::string_view source, int line, int column);
+
+// Quick fix for `a and false or b` / `a and nil or b`: the whole expression
+// always picks the value after `or`, so the dead `X and false or` prefix is
+// removed when the left side has no call. `line` is 1-based and `column` is
+// the 0-based byte column of the `false` or `nil` token.
+FixResult fix_misleading_and_or(std::string_view source, int line, int column);
+
+// True when fix_misleading_and_or would change the script.
+bool misleading_and_or_fixable(std::string_view source, int line, int column);
+
+// Quick fix for a duplicate `elseif` condition: removes the whole branch that
+// can never run. `line` is 1-based and `column` is the 0-based byte column of
+// the first token of the duplicate condition.
+FixResult fix_duplicate_condition(std::string_view source, int line, int column);
 
 } // namespace cae
