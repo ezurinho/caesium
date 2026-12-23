@@ -521,6 +521,7 @@ int thread_function(lua_State* L, int threadIndex) {
 // ---------------------------------------------------------------------------
 std::string compile_bytecode(std::string_view source) {
     lua_CompileOptions options{};
+    options.debugLevel = 2;
     size_t size = 0;
     char* out = luau_compile(source.data(), source.size(), &options, &size);
     if (!out) return {};

@@ -18,9 +18,9 @@ struct Core {
     HMODULE module = nullptr;
     StartFn start = nullptr;
     ShutdownFn shutdown = nullptr;
-    ~Core() {
-        if (module) FreeLibrary(module);
-    }
+    // The process exits right after main returns, so the module is never
+    // unloaded by hand: FreeLibrary while the engine thread is still leaving
+    // run() pulls the code out from under it and crashes on exit.
 };
 
 std::wstring executable_directory() {

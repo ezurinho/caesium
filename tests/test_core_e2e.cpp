@@ -841,9 +841,9 @@ local function f_gen(t) local s = 0 for k, v in pairs(t) do s = s + v end return
 local src_num = decompile(f_num)
 local src_step = decompile(f_step)
 local src_gen = decompile(f_gen)
-print("loop-num", src_num ~= nil and src_num:find("for i2 = 1, a1 do", 1, true) ~= nil)
-print("loop-step", src_step ~= nil and src_step:find("for i2 = 1, a1, 2 do", 1, true) ~= nil)
-print("loop-gen", src_gen ~= nil and src_gen:find("for v1, v2 in pairs(a1) do", 1, true) ~= nil)
+print("loop-num", src_num ~= nil and src_num:find("for i = 1, a do", 1, true) ~= nil)
+print("loop-step", src_step ~= nil and src_step:find("for i = 1, a, 2 do", 1, true) ~= nil)
+print("loop-gen", src_gen ~= nil and src_gen:find("for k, v in pairs(t) do", 1, true) ~= nil)
 local g = getgenv()
 print("genv", type(g.cloneref), type(g.writefile), type(g.hookfunction), type(g.getgc), type(g.pairs))
 getgenv().GENV_MARK = 7
@@ -854,6 +854,40 @@ getgenv().GENV_MARK = 7
     CHECK(contains(loops.logs, "loop-step true"));
     CHECK(contains(loops.logs, "loop-gen true"));
     CHECK(contains(loops.logs, "genv function function function function function"));
+    const auto decomp2 = run_script(
+        pipe, reader,
+        R"LUA_DECOMP2(
+local function f_while(n) local s = 0 local i = 1 while i <= n do s = s + i i = i + 1 end return s end
+local function f_table() local t = { a = 1, b = 2 } t.c = 3 return t end
+local function f_list() local t = { 10, 20, 30 } return t end
+local function f_repeat(n) local i = 0 repeat i = i + 1 until i >= n return i end
+local function f_method(obj, v) obj:Fire(v) return obj.Name end
+local function f_closure(n) local function inner(x) return x + n end return inner end
+local function f_call(t) local x = math.floor(t.x) print("x", x) return x end
+local src_while = decompile(f_while)
+local src_table = decompile(f_table)
+local src_list = decompile(f_list)
+local src_repeat = decompile(f_repeat)
+local src_method = decompile(f_method)
+local src_closure = decompile(f_closure)
+local src_call = decompile(f_call)
+print("dec-while", src_while ~= nil and src_while:find("local s = 0", 1, true) ~= nil and src_while:find("local i = 1", 1, true) ~= nil and src_while:find("while (i <= n) do", 1, true) ~= nil and src_while:find("s = (s + i)", 1, true) ~= nil)
+print("dec-table", src_table ~= nil and src_table:find("local t = { a = 1, b = 2 }", 1, true) ~= nil and src_table:find("t.c = 3", 1, true) ~= nil)
+print("dec-list", src_list ~= nil and src_list:find("local t = { 10, 20, 30 }", 1, true) ~= nil)
+print("dec-repeat", src_repeat ~= nil and src_repeat:find("repeat", 1, true) ~= nil and src_repeat:find("until (n <= i)", 1, true) ~= nil)
+print("dec-method", src_method ~= nil and src_method:find("obj:Fire(v)", 1, true) ~= nil and src_method:find("return obj.Name", 1, true) ~= nil)
+print("dec-closure", src_closure ~= nil and src_closure:find("local inner = function(x)", 1, true) ~= nil and src_closure:find("return (x + n)", 1, true) ~= nil)
+print("dec-call", src_call ~= nil and src_call:find("local x = math.floor(t.x)", 1, true) ~= nil and src_call:find('print("x", x)', 1, true) ~= nil)
+)LUA_DECOMP2",
+        8000);
+    CHECK(decomp2.got_result);
+    CHECK(contains(decomp2.logs, "dec-while true"));
+    CHECK(contains(decomp2.logs, "dec-table true"));
+    CHECK(contains(decomp2.logs, "dec-list true"));
+    CHECK(contains(decomp2.logs, "dec-repeat true"));
+    CHECK(contains(decomp2.logs, "dec-method true"));
+    CHECK(contains(decomp2.logs, "dec-closure true"));
+    CHECK(contains(decomp2.logs, "dec-call true"));
     const auto genvmark = run_script(pipe, reader, "print('genvmark', getgenv().GENV_MARK)", 5000);
     CHECK(genvmark.got_result);
     CHECK(contains(genvmark.logs, "genvmark 7"));
@@ -982,4 +1016,58 @@ print("second", target(9, 4))
     if (core.shutdown) core.shutdown();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     FreeLibrary(core.module);
+}
+
+TEST(sandbox_cli_diagnose_exits_clean) {
+    wchar_t modulePath[MAX_PATH * 2] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, modulePath, static_cast<DWORD>(sizeof(modulePath) / sizeof(modulePath[0])));
+    CHECK(length > 0);
+    std::wstring exe(modulePath, length);
+    const size_t slash = exe.find_last_of(L"\\/");
+    CHECK(slash != std::wstring::npos);
+    exe.resize(slash + 1);
+    exe += L"caesium-sandbox.exe";
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE readPipe = nullptr;
+    HANDLE writePipe = nullptr;
+    CHECK(CreatePipe(&readPipe, &writePipe, &sa, 0));
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = writePipe;
+    si.hStdError = writePipe;
+    PROCESS_INFORMATION pi{};
+    std::wstring command = L"\"" + exe + L"\" --diagnose";
+    std::vector<wchar_t> commandLine(command.begin(), command.end());
+    commandLine.push_back(L'\0');
+    const BOOL started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CHECK(started);
+    if (started) {
+        CloseHandle(writePipe);
+        writePipe = nullptr;
+        std::string output;
+        char buffer[4096];
+        DWORD read = 0;
+        while (ReadFile(readPipe, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
+            output.append(buffer, read);
+        }
+        const DWORD waited = WaitForSingleObject(pi.hProcess, 30000);
+        CHECK(waited == WAIT_OBJECT_0);
+        DWORD exitCode = 1;
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CHECK(exitCode == 0);
+        CHECK(output.find("\"version\"") != std::string::npos);
+        CHECK(output.find("\"mode\": \"sandbox\"") != std::string::npos);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (writePipe) CloseHandle(writePipe);
+    CloseHandle(readPipe);
 }
