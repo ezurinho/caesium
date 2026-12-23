@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <unordered_map>
 
 namespace cae {
 
@@ -141,6 +142,199 @@ int line_of(std::string_view code, size_t offset) {
     return line;
 }
 
+struct Token {
+    size_t start = 0;
+    std::string text;
+    bool member = false; // right after `.` or `:`: a field, never a local
+};
+
+// Words in the stripped code: the keyword checks and the unused-local count
+// both walk this list, so comments and strings never count as a use.
+std::vector<Token> tokens_of(const std::string& code) {
+    std::vector<Token> out;
+    const size_t n = code.size();
+    size_t i = 0;
+    while (i < n) {
+        const unsigned char c = static_cast<unsigned char>(code[i]);
+        if (std::isalpha(c) || c == '_') {
+            const size_t begin = i;
+            while (i < n && (std::isalnum(static_cast<unsigned char>(code[i])) || code[i] == '_')) ++i;
+            size_t p = begin;
+            while (p > 0 && (code[p - 1] == ' ' || code[p - 1] == '\t')) --p;
+            const bool member = p > 0 && (code[p - 1] == '.' || code[p - 1] == ':');
+            out.push_back({begin, code.substr(begin, i - begin), member});
+            continue;
+        }
+        ++i;
+    }
+    return out;
+}
+
+// First identifier inside `piece` (type annotations and attributes ride after
+// the name and never become a second declaration).
+std::string first_ident(const std::string& piece, size_t* at = nullptr) {
+    size_t i = 0;
+    while (i < piece.size() && !(std::isalpha(static_cast<unsigned char>(piece[i])) || piece[i] == '_')) ++i;
+    const size_t begin = i;
+    while (i < piece.size() && (std::isalnum(static_cast<unsigned char>(piece[i])) || piece[i] == '_')) ++i;
+    if (at) *at = begin;
+    return piece.substr(begin, i - begin);
+}
+
+// Walks one `local` statement: `local a = 1`, `local a, b = f()`,
+// `local x: number = 2`, `local x <const> = 3`. Returns the declared names
+// with their offset in `code`, in order.
+struct Declared {
+    std::string name;
+    size_t offset = 0;
+};
+
+std::vector<Declared> local_decl_names(const std::string& code, size_t from) {
+    std::vector<Declared> names;
+    size_t k = from;
+    int depth = 0;
+    while (k < code.size()) {
+        const char ch = code[k];
+        if (ch == '(' || ch == '{' || ch == '[') {
+            ++depth;
+        } else if (ch == ')' || ch == '}' || ch == ']') {
+            if (depth > 0) --depth;
+        } else if (depth == 0 && (ch == '=' || ch == '\n' || ch == ';')) {
+            break;
+        }
+        ++k;
+    }
+    const std::string segment = code.substr(from, k - from);
+    size_t piece_start = 0;
+    int piece_depth = 0;
+    auto take_piece = [&](size_t begin, size_t end) {
+        const std::string piece = segment.substr(begin, end - begin);
+        size_t rel = 0;
+        const std::string name = first_ident(piece, &rel);
+        if (!name.empty()) names.push_back({name, from + begin + rel});
+    };
+    for (size_t i = 0; i <= segment.size(); ++i) {
+        const char ch = i < segment.size() ? segment[i] : ',';
+        if (ch == '(' || ch == '{' || ch == '[' || ch == '<') ++piece_depth;
+        else if (ch == ')' || ch == '}' || ch == ']' || ch == '>') { if (piece_depth > 0) --piece_depth; }
+        else if (ch == ',' && piece_depth == 0) {
+            take_piece(piece_start, i);
+            piece_start = i + 1;
+        }
+    }
+    return names;
+}
+
+void add_unused_locals(const std::string& code, const std::vector<Token>& tokens, LintResult& result) {
+    std::unordered_map<std::string, int> uses;
+    for (const Token& token : tokens) {
+        if (!token.member) uses[token.text] += 1;
+    }
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+        const Token& keyword = tokens[i];
+        if (keyword.member || keyword.text != "local") continue;
+        const Token& next = tokens[i + 1];
+        if (next.text == "function") {
+            if (i + 2 >= tokens.size()) continue;
+            const Token& name = tokens[i + 2];
+            if (name.member || name.text.empty() || name.text[0] == '_') continue;
+            if (uses[name.text] > 1) continue;
+            result.unused += 1;
+            if (result.findings.size() < kLintMaxFindings) {
+                result.findings.push_back({line_of(code, name.start),
+                    "function '" + name.text + "' is never used; prefix with '_' to silence",
+                    LintKind::UnusedLocal});
+            }
+            continue;
+        }
+        for (const Declared& decl : local_decl_names(code, next.start)) {
+            if (decl.name.empty() || decl.name[0] == '_') continue;
+            if (uses[decl.name] > 1) continue;
+            result.unused += 1;
+            if (result.findings.size() < kLintMaxFindings) {
+                result.findings.push_back({line_of(code, decl.offset),
+                    "variable '" + decl.name + "' is never used; prefix with '_' to silence",
+                    LintKind::UnusedLocal});
+            }
+        }
+    }
+}
+
+std::string trimmed_line(const std::string& code, size_t begin, size_t end) {
+    while (begin < end && (code[begin] == ' ' || code[begin] == '\t' || code[begin] == '\r')) ++begin;
+    while (end > begin && (code[end - 1] == ' ' || code[end - 1] == '\t' || code[end - 1] == '\r')) --end;
+    return code.substr(begin, end - begin);
+}
+
+bool starts_keyword(const std::string& text, const char* keyword) {
+    const size_t n = std::strlen(keyword);
+    if (text.size() < n || text.compare(0, n, keyword) != 0) return false;
+    if (text.size() == n) return true;
+    const unsigned char c = static_cast<unsigned char>(text[n]);
+    return !(std::isalnum(c) || c == '_');
+}
+
+bool ends_with_word(const std::string& text, const char* word) {
+    const size_t n = std::strlen(word);
+    if (text.size() < n || text.compare(text.size() - n, n, word) != 0) return false;
+    if (text.size() == n) return true;
+    return text[text.size() - n - 1] == ' ';
+}
+
+// A `return` line that clearly continues on the next line: an empty return,
+// an operator or comma at the end, or a function body that starts here. The
+// check skips those so a wrapped expression is never marked unreachable.
+bool continues_next_line(const std::string& rest) {
+    if (rest.empty()) return true;
+    if (rest.find("function") != std::string::npos) return true;
+    const char last = rest.back();
+    if (std::strchr(",+-*/=.[{(<>:", last) != nullptr) return true;
+    if (rest.size() >= 2 && rest[rest.size() - 2] == '.' && last == '.') return true;
+    if (ends_with_word(rest, "and") || ends_with_word(rest, "or") || ends_with_word(rest, "not")) return true;
+    return false;
+}
+
+void add_unreachable(const std::string& code, LintResult& result) {
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start <= code.size()) {
+        const size_t newline = code.find('\n', start);
+        const size_t end = newline == std::string::npos ? code.size() : newline;
+        lines.push_back(trimmed_line(code, start, end));
+        if (newline == std::string::npos) break;
+        start = newline + 1;
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string& line = lines[i];
+        bool is_return = false;
+        bool is_break = false;
+        std::string rest;
+        if (starts_keyword(line, "return")) {
+            rest = line.substr(6);
+            while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.erase(rest.begin());
+            if (!continues_next_line(rest)) is_return = true;
+        } else if (starts_keyword(line, "break")) {
+            is_break = true;
+        }
+        if (!is_return && !is_break) continue;
+        size_t j = i + 1;
+        while (j < lines.size() && lines[j].empty()) ++j;
+        if (j >= lines.size()) break;
+        const std::string& next = lines[j];
+        if (starts_keyword(next, "end") || starts_keyword(next, "else") ||
+            starts_keyword(next, "elseif") || starts_keyword(next, "until")) {
+            continue;
+        }
+        if (next[0] == ')' || next[0] == '}' || next[0] == ']') continue;
+        result.unreachable += 1;
+        if (result.findings.size() < kLintMaxFindings) {
+            result.findings.push_back({static_cast<int>(j) + 1,
+                std::string("code after ") + (is_return ? "return" : "break") + " never runs",
+                LintKind::Unreachable});
+        }
+    }
+}
+
 } // namespace
 
 std::string lint_message(const LintFinding& finding) {
@@ -156,7 +350,8 @@ LintResult lint_luau(std::string_view source) {
     for (const DeprecatedCall& call : calls) {
         if (result.findings.size() >= kLintMaxFindings) break;
         result.findings.push_back({line_of(code, call.offset),
-            std::string(call.item->name) + "() is deprecated; use " + call.item->replacement + "()"});
+            std::string(call.item->name) + "() is deprecated; use " + call.item->replacement + "()",
+            LintKind::Deprecated});
     }
 
     // Long lines, on the stripped code: a long comment is not a finding.
@@ -173,7 +368,8 @@ LintResult lint_luau(std::string_view source) {
             ++result.long_line;
             if (result.findings.size() < kLintMaxFindings) {
                 result.findings.push_back({line_number,
-                    "line is longer than " + std::to_string(kLintMaxLineLength) + " characters"});
+                    "line is longer than " + std::to_string(kLintMaxLineLength) + " characters",
+                    LintKind::LongLine});
             }
         }
         if (newline == std::string::npos) break;
@@ -181,6 +377,11 @@ LintResult lint_luau(std::string_view source) {
         ++line_number;
     }
 
+    add_unused_locals(code, tokens_of(code), result);
+    add_unreachable(code, result);
+
+    std::stable_sort(result.findings.begin(), result.findings.end(),
+                     [](const LintFinding& a, const LintFinding& b) { return a.line < b.line; });
     return result;
 }
 

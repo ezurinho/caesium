@@ -525,10 +525,15 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_explorer_filter();
             draw(3);
             if (!capture(L"-explorer-filter")) ++failures;
-            // Problems tab: warnings and errors pulled from the output log.
+            // Problems view (0.112.0): live lint on the open tab plus errors
+            // from the output, the severity chips, search and the fix button.
             app.preview_problems();
             draw(3);
             if (!capture(L"-problems")) ++failures;
+            // The same view on the errors-only chip.
+            app.preview_problems_errors();
+            draw(3);
+            if (!capture(L"-problems-errors")) ++failures;
             // Toast corner: a success, an info and an error stacked bottom-right.
             app.preview_toasts();
             draw(1);

@@ -2272,7 +2272,7 @@ void App::draw_settings_modal() {
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
             {"Ctrl+Alt+F", "toggle focus mode"}, {"Ctrl+Alt+W", "toggle word wrap"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
-            {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"},
+            {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"}, {"F8", "next problem (Shift+F8 previous)"}, {"Ctrl+Shift+M", "problems view"},
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
         };
         for (const auto& row : kShortcuts) {
@@ -4136,6 +4136,7 @@ void App::preview_update_gate() {
 
 
 void App::preview_wc_popover() {
+    problems_open_ = false;
     presets_open_ = false;
     history_open_ = false;
     stats_open_ = false;
@@ -4578,6 +4579,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F2)) toggle_bookmark();
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) bookmark_step(ImGui::GetIO().KeyShift ? -1 : 1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O)) open_outline();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_M)) toggle_problems();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_U)) caseops_current(caseops::Mode::Upper);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_L)) caseops_current(caseops::Mode::Lower);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_I)) caseops_current(caseops::Mode::Invert);
@@ -4599,6 +4601,7 @@ void App::frame() {
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0)) reset_font();
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
+    if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) problem_step(!ImGui::GetIO().KeyShift);
     if (find_open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) find_open_ = false;
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
 }
@@ -4986,23 +4989,111 @@ void App::preview_problems() {
     diag_open_ = false;
     hub_open_ = false;
     explorer_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local radius = 8\n"
+            "local function scan(part)\n"
+            "    local hits = 0\n"
+            "    wait(0.5)\n"
+            "    return hits\n"
+            "    print(\"never runs\")\n"
+            "end\n"
+            "print(scan(nil), radius)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(3, 4));
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+    }
     {
         std::lock_guard lock(console_mutex_);
-        bool has_problem = false;
+        std::deque<ConsoleLine> kept;
         for (const auto& line : console_)
-            if (line.level == "error" || line.level == "warn") has_problem = true;
-        if (!has_problem) {
-            console_.push_back({"warn", "script.lua:4: unused local 'range'", "12:04:11"});
-            console_.push_back({"error", "script.lua:9: attempt to index nil with 'Character'", "12:04:12"});
-            console_.push_back({"warn", "script.lua:12: deprecated wait(), use task.wait()", "12:04:12"});
-            console_.push_back({"error", "script.lua:21: HttpPost is not available in this core", "12:04:13"});
-            warn_count_ = 2;
-            error_count_ = 2;
-        }
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        console_.push_back({"error", "script.lua:9: attempt to index nil with 'Character'", "12:04:12"});
+        console_.push_back({"warn", "lint: line 4: wait() is deprecated; use task.wait()", "12:04:12"});
+        console_.push_back({"error", "game.lua:12: HttpPost is not available in this core", "12:04:13"});
+        warn_count_ = 1;
+        error_count_ = 2;
     }
+    problems_sig_ = 0;
     problems_open_ = true;
+    rebuild_problems();
     toasts_.clear();
 }
+
+void App::preview_problems_errors() {
+    preview_problems();
+    problems_filter_ = 1;
+}
+
+void App::open_problems() {
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    sync_active_tab();
+    problems_sig_ = 0;
+    problems_cursor_ = -1;
+    problems_open_ = true;
+    rebuild_problems();
+    toasts_.clear();
+}
+
+void App::toggle_problems() {
+    if (problems_open_) {
+        problems_open_ = false;
+        return;
+    }
+    open_problems();
+}
+
+void App::rebuild_problems() {
+    std::vector<fx::ProblemTab> tab_rows;
+    tab_rows.reserve(tabs_.count());
+    size_t sig = tabs_.count() * 131 + 7;
+    for (const EditorTab& tab : tabs_.items()) {
+        tab_rows.push_back({tab.name, tab.text});
+        sig = sig * 131 + tab.text.size() + tab.name.size();
+    }
+    std::vector<fx::ProblemLogLine> log_rows;
+    {
+        std::lock_guard lock(console_mutex_);
+        sig = sig * 131 + console_.size();
+        log_rows.reserve(console_.size());
+        for (const auto& line : console_) log_rows.push_back({line.level, line.text, line.time});
+    }
+    problems_sig_ = sig;
+    problems_rows_ = fx::merge_problems(fx::editor_problems(tab_rows), fx::output_problems(log_rows));
+    fx::sort_problems(problems_rows_);
+    if (problems_cursor_ >= static_cast<int>(problems_rows_.size())) problems_cursor_ = -1;
+}
+
+void App::problem_step(bool forward) {
+    sync_active_tab();
+    rebuild_problems();
+    const int count = static_cast<int>(problems_rows_.size());
+    const int target = fx::step_problem_index(count, problems_cursor_, forward);
+    if (target < 0) {
+        toast("no problems to jump to");
+        return;
+    }
+    problems_cursor_ = target;
+    const fx::ProblemRow& row = problems_rows_[static_cast<size_t>(target)];
+    std::vector<std::string> titles;
+    titles.reserve(tabs_.count());
+    for (const EditorTab& tab : tabs_.items()) titles.push_back(tab.name);
+    const int tab_index = fx::tab_index_for_file(row.file, titles, tabs_.active_index());
+    if (row.line > 0 && tab_index >= 0) jump_to_line_in_tab(tab_index, row.line - 1);
+    const std::string where = fx::problem_location(row);
+    toast("problem " + std::to_string(target + 1) + " of " + std::to_string(count) +
+          (where.empty() ? std::string() : std::string(" \xc2\xb7 ") + where));
+}
+
 
 void App::draw_explorer_modal() {
     if (!explorer_open_) return;
@@ -5130,42 +5221,106 @@ void App::draw_explorer_modal() {
 void App::draw_problems_modal() {
     if (!problems_open_) return;
     const Theme& theme = active_theme_;
-    const ModalSpec spec{"##problems", "Problems", "warnings and errors from the output log", 680.0f, 500.0f,
-                         &problems_open_};
+    {
+        size_t live_sig = tabs_.count() * 131 + 7;
+        for (const EditorTab& tab : tabs_.items()) live_sig = live_sig * 131 + tab.text.size() + tab.name.size();
+        {
+            std::lock_guard lock(console_mutex_);
+            live_sig = live_sig * 131 + console_.size();
+        }
+        if (live_sig != problems_sig_) rebuild_problems();
+    }
+    const fx::ProblemCounts totals = fx::count_problems(problems_rows_);
+    const std::string subtitle =
+        std::to_string(totals.errors) + (totals.errors == 1 ? " error" : " errors") + " and " +
+        std::to_string(totals.warnings) + (totals.warnings == 1 ? " warning" : " warnings") +
+        " in open tabs and the output";
+    const ModalSpec spec{"##problems", "Problems", subtitle.c_str(), 720.0f, 560.0f, &problems_open_};
     if (!begin_modal(theme, spec)) return;
     const float avail = ImGui::GetContentRegionAvail().x;
-    std::vector<ConsoleLine> rows;
-    {
-        std::lock_guard lock(console_mutex_);
-        for (const auto& line : console_)
-            if (line.level == "error" || line.level == "warn") rows.push_back(line);
+    const bool narrow = avail < 460.0f;
+    const int filter_value = problems_filter_ < 0 ? 0 : (problems_filter_ > 2 ? 2 : problems_filter_);
+    const fx::ProblemFilter filter = static_cast<fx::ProblemFilter>(filter_value);
+    const std::vector<fx::ProblemRow> rows = fx::filter_problems(problems_rows_, filter, problems_query_);
+    bool has_any = !problems_rows_.empty();
+    bool has_output = false;
+    for (const fx::ProblemRow& row : problems_rows_) {
+        if (row.source == fx::ProblemSource::Output) has_output = true;
     }
-    size_t errors = 0, warns = 0;
-    for (const auto& line : rows) (line.level == "error" ? errors : warns) += 1;
-    const std::string err_label = std::to_string(errors) + (errors == 1 ? " error" : " errors");
-    const std::string warn_label = std::to_string(warns) + (warns == 1 ? " warning" : " warnings");
-    ui_badge(theme, err_label.c_str(), with_alpha(theme.color(ThemeField::Danger), 0.16f),
-             theme.color(ThemeField::Danger));
-    ImGui::SameLine(0.0f, 6.0f);
-    ui_badge(theme, warn_label.c_str(), with_alpha(theme.color(ThemeField::Warning), 0.16f),
-             theme.color(ThemeField::Warning));
-    ImGui::SameLine(avail - 146.0f);
-    if (ui_button(theme, "##problems-copy", "copy", 70.0f, 26.0f, 0, rows.empty(), reduce_motion_)) {
-        std::string text;
-        for (const auto& line : rows) text += "[" + line.level + "] " + line.text + "\n";
+    auto do_copy = [&]() {
+        const std::string text = fx::problem_copy_text(rows);
         ImGui::SetClipboardText(text.c_str());
         push("app", "problems copied");
-    }
-    ImGui::SameLine(0.0f, 6.0f);
-    if (ui_button(theme, "##problems-clear", "clear", 70.0f, 26.0f, 3, rows.empty(), reduce_motion_)) {
-        std::lock_guard lock(console_mutex_);
-        std::deque<ConsoleLine> kept;
-        for (const auto& line : console_)
-            if (line.level != "error" && line.level != "warn") kept.push_back(line);
-        console_.swap(kept);
+    };
+    auto do_clear = [&]() {
+        {
+            std::lock_guard lock(console_mutex_);
+            std::deque<ConsoleLine> kept;
+            for (const auto& line : console_)
+                if (line.level != "error" && line.level != "warn") kept.push_back(line);
+            console_.swap(kept);
+        }
         warn_count_ = 0;
         error_count_ = 0;
-        rows.clear();
+        problems_sig_ = 0;
+    };
+    auto tab_titles = [&]() {
+        std::vector<std::string> titles;
+        titles.reserve(tabs_.count());
+        for (const EditorTab& tab : tabs_.items()) titles.push_back(tab.name);
+        return titles;
+    };
+    auto chip = [&](const char* id, const std::string& label, int value, ThemeField tint) {
+        ImGui::PushID(id);
+        const float w = ImGui::CalcTextSize(label.c_str()).x + 26.0f;
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##chip", ImVec2(w, 28.0f));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) problems_filter_ = value;
+        const bool on = problems_filter_ == value;
+        const float e = ui_hover(hovered, reduce_motion_);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + 28.0f),
+                          on ? with_alpha(theme.color(tint), 0.14f + 0.08f * e)
+                             : with_alpha(theme.color(ThemeField::SurfaceRaised), 0.55f + 0.45f * e),
+                          14.0f);
+        dl->AddRect(pos, ImVec2(pos.x + w, pos.y + 28.0f),
+                    on ? with_alpha(theme.color(tint), 0.55f) : with_alpha(theme.color(ThemeField::Border), 0.9f),
+                    14.0f, 0, 1.0f);
+        const float tw = ImGui::CalcTextSize(label.c_str()).x;
+        dl->AddText(ImVec2(pos.x + (w - tw) * 0.5f, pos.y + 5.0f),
+                    on ? theme.color(tint) : theme.color(ThemeField::TextFaint), label.c_str());
+        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::PopID();
+    };
+    const std::string all_label = "all " + std::to_string(totals.errors + totals.warnings);
+    const std::string err_label = "errors " + std::to_string(totals.errors);
+    const std::string warn_label = "warnings " + std::to_string(totals.warnings);
+    chip("all", all_label, 0, ThemeField::Accent);
+    ImGui::SameLine(0.0f, 6.0f);
+    chip("errors", err_label, 1, ThemeField::Danger);
+    ImGui::SameLine(0.0f, 6.0f);
+    chip("warnings", warn_label, 2, ThemeField::Warning);
+    if (!narrow) {
+        ImGui::SameLine(avail - 134.0f);
+        if (ui_button(theme, "##problems-copy", "copy", 64.0f, 28.0f, 0, rows.empty(), reduce_motion_)) do_copy();
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ui_button(theme, "##problems-clear", "clear", 64.0f, 28.0f, 3, !has_output, reduce_motion_)) do_clear();
+    }
+    ImGui::Dummy(ImVec2(avail, narrow ? 2.0f : 4.0f));
+    ImGui::SetNextItemWidth(avail);
+    ImGui::InputTextWithHint("##problems-query", "filter by file, line or text", problems_query_,
+                             sizeof(problems_query_));
+    draw_focus_ring(theme, ImGui::IsItemActive());
+    if (narrow) {
+        ImGui::Dummy(ImVec2(avail, 2.0f));
+        if (ui_button(theme, "##problems-copy", "copy", (avail - 6.0f) * 0.5f, 28.0f, 0, rows.empty(), reduce_motion_)) {
+            do_copy();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ui_button(theme, "##problems-clear", "clear", (avail - 6.0f) * 0.5f, 28.0f, 3, !has_output, reduce_motion_)) {
+            do_clear();
+        }
     }
     ImGui::Dummy(ImVec2(avail, 4.0f));
     const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 42.0f);
@@ -5173,49 +5328,79 @@ void App::draw_problems_modal() {
     const float row_w = ImGui::GetContentRegionAvail().x;
     if (rows.empty()) {
         const ImVec2 c = ImGui::GetCursorScreenPos();
-        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no problems in the output",
-                 "errors and warnings show up here");
+        if (has_any) {
+            ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no problems match",
+                     "clear the filter or the search to see them all");
+        } else {
+            ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no problems right now",
+                     "open tabs and the output are clean");
+        }
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float loc_w = std::min(168.0f, row_w * 0.34f);
     for (size_t i = 0; i < rows.size(); ++i) {
-        const auto& line = rows[i];
-        ImGui::PushID(9500 + static_cast<int>(i));
+        const fx::ProblemRow& row = rows[i];
+        ImGui::PushID(9600 + static_cast<int>(i));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const float row_h = 30.0f;
-        ImGui::InvisibleButton("##prow", ImVec2(row_w, row_h));
+        const float row_h = 34.0f;
+        const float btn_area = row.fixable ? 58.0f : 0.0f;
+        ImGui::InvisibleButton("##prow", ImVec2(std::max(40.0f, row_w - btn_area), row_h));
         const bool hovered = ImGui::IsItemHovered();
-        const ImU32 ink = line.level == "error" ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Warning);
+        const bool clicked = ImGui::IsItemClicked();
+        const ImU32 ink = row.severity == fx::ProblemSeverity::Error ? theme.color(ThemeField::Danger)
+                                                                     : theme.color(ThemeField::Warning);
         if (hovered) {
             dl->AddRectFilled(pos, ImVec2(pos.x + row_w, pos.y + row_h),
                               with_alpha(theme.color(ThemeField::SurfaceRaised), 0.7f), 8.0f);
-            ImGui::SetTooltip("jump to line");
         }
-        if (ImGui::IsItemClicked()) {
-            // Jump to the first :<number> in the message (script.lua:12: ...).
-            int target = 0;
-            for (size_t k = 0; k + 1 < line.text.size(); ++k) {
-                if (line.text[k] == ':' && std::isdigit(static_cast<unsigned char>(line.text[k + 1]))) {
-                    size_t n = k + 1;
-                    int value = 0;
-                    while (n < line.text.size() && std::isdigit(static_cast<unsigned char>(line.text[n])) && value < 100000) {
-                        value = value * 10 + (line.text[n] - '0');
-                        ++n;
-                    }
-                    target = value;
-                    break;
+        dl->AddCircleFilled(ImVec2(pos.x + 10.0f, pos.y + 17.0f), 3.4f, ink, 12);
+        const std::string where = fx::problem_location(row);
+        const std::string shown_where = ellipsize_text(where.empty() ? std::string("-") : where, loc_w, false);
+        dl->AddText(ImVec2(pos.x + 22.0f, pos.y + 9.0f),
+                    row.source == fx::ProblemSource::Editor ? theme.color(ThemeField::TextDim)
+                                                            : theme.color(ThemeField::TextFaint),
+                    shown_where.c_str());
+        const float msg_x = pos.x + 22.0f + loc_w + 10.0f;
+        const float msg_w = std::max(40.0f, row_w - (msg_x - pos.x) - btn_area - 8.0f);
+        const std::string shown = ellipsize_text(row.text, msg_w, false);
+        dl->AddText(ImVec2(msg_x, pos.y + 9.0f), theme.color(ThemeField::Text), shown.c_str());
+        if (row.fixable) {
+            ImGui::SetCursorScreenPos(ImVec2(pos.x + row_w - 54.0f, pos.y + 5.0f));
+            if (ui_button(theme, "##pfix", "fix", 48.0f, 24.0f, 4, false, reduce_motion_)) {
+                const std::vector<std::string> titles = tab_titles();
+                const int tab_index = fx::tab_index_for_file(row.file, titles, tabs_.active_index());
+                if (tab_index >= 0 && tab_index < static_cast<int>(tabs_.count())) {
+                    fix_deprecated_tab(tab_index);
+                    rebuild_problems();
                 }
             }
-            if (target > 0) jump_to_line_in_tab(tabs_.active_index(), target - 1);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
+            }
         }
-        dl->AddCircleFilled(ImVec2(pos.x + 10.0f, pos.y + 15.0f), 3.4f, ink, 12);
-        dl->AddText(ImVec2(pos.x + 22.0f, pos.y + 7.0f), theme.color(ThemeField::TextFaint), line.time.c_str());
-        dl->AddText(ImVec2(pos.x + 76.0f, pos.y + 7.0f), ink, line.level.c_str());
-        const std::string shown = ellipsize_text(line.text, row_w - 134.0f, false);
-        dl->AddText(ImVec2(pos.x + 126.0f, pos.y + 7.0f), theme.color(ThemeField::Text), shown.c_str());
+        if (hovered) {
+            if (row.line > 0) {
+                ImGui::SetTooltip("jump to %s", where.c_str());
+            } else if (!row.time.empty()) {
+                ImGui::SetTooltip("shown at %s", row.time.c_str());
+            }
+        }
+        if (clicked) {
+            const std::vector<std::string> titles = tab_titles();
+            const int tab_index = fx::tab_index_for_file(row.file, titles, tabs_.active_index());
+            if (row.line > 0 && tab_index >= 0) {
+                problems_cursor_ = static_cast<int>(i);
+                jump_to_line_in_tab(tab_index, row.line - 1);
+                problems_open_ = false;
+            } else {
+                toast("this message names no line");
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + row_h));
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes · click a row to jump to its line");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn and delay");
     end_modal();
 }
 

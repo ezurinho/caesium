@@ -409,7 +409,7 @@ TEST(lint_flags_deprecated_globals_with_lines) {
     const auto clean = lint_luau("task.wait(1)\nprint(\"x\")\n");
     CHECK(clean.findings.empty());
     CHECK(clean.deprecated == 0 && clean.long_line == 0);
-    const auto bad = lint_luau("print(1)\nwait(0.1)\nlocal ok = task.spawn(f)\nx:wait(2)\nlocal my_wait = 1\nspawn(f)\ndelay(1, f)\n");
+    const auto bad = lint_luau("print(1)\nwait(0.1)\nlocal _ok = task.spawn(f)\nx:wait(2)\nlocal _my_wait = 1\nspawn(f)\ndelay(1, f)\n");
     CHECK(bad.deprecated == 3);
     CHECK(bad.findings.size() == 3);
     CHECK(bad.findings[0].line == 2);
@@ -426,7 +426,8 @@ TEST(lint_skips_comments_and_strings) {
         "--[[ long comment\n wait(2)\n]]\n"
         "local s = \"wait(3)\"\n"
         "local t = [[\nwait(4)\n]]\n"
-        "local u = \"wait(5)\"\n";
+        "local u = \"wait(5)\"\n"
+        "print(s, t, u)\n";
     const auto result = lint_luau(source);
     CHECK(result.deprecated == 0);
     CHECK(result.findings.empty());
@@ -434,7 +435,7 @@ TEST(lint_skips_comments_and_strings) {
 
 TEST(lint_flags_long_lines_and_caps_findings) {
     const std::string long_line(121, 'x');
-    const auto one = lint_luau("local a = 1\n" + long_line + "\n");
+    const auto one = lint_luau("print(1)\n" + long_line + "\n");
     CHECK(one.long_line == 1);
     CHECK(one.findings.size() == 1);
     CHECK(one.findings[0].line == 2);
@@ -451,11 +452,11 @@ TEST(lint_flags_long_lines_and_caps_findings) {
 
 TEST(lint_flags_deprecated_calls_inside_expressions) {
     const auto result = lint_luau(
-        "local x = wait(1)\n"
-        "return wait(2)\n"
+        "local x = wait(1) print(x)\n"
+        "function g() return wait(2) end\n"
         "print(wait(3))\n"
         "if wait(4) then end\n"
-        "local y = spawn(f)\n"
+        "local y = spawn(f) print(y)\n"
         "delay(1, f)\n");
     CHECK(result.deprecated == 6);
     CHECK(result.findings.size() == 6);
@@ -467,7 +468,7 @@ TEST(lint_flags_deprecated_calls_inside_expressions) {
     CHECK(result.findings[5].line == 6);
     // Definitions and members stay clean.
     const auto clean = lint_luau(
-        "local function wait(x) return x end\n"
+        "local function _wait(x) return x end\n"
         "function obj:wait(x) return x end\n"
         "task.wait(1)\n"
         "obj.wait(2)\n"
@@ -480,7 +481,8 @@ TEST(lint_skips_backtick_strings) {
         "local name = \"x\"\n"
         "local text = `wait(1) in a backtick string`\n"
         "local multi = `line one\nspawn(f)\nline three`\n"
-        "wait(2)\n";
+        "wait(2)\n"
+        "print(name, text, multi)\n";
     const auto result = lint_luau(source);
     CHECK(result.deprecated == 1);
     CHECK(result.findings.size() == 1 && result.findings[0].line == 6);
@@ -522,6 +524,104 @@ TEST(fix_deprecated_rewrites_only_real_calls) {
     const std::string clean = "task.wait(1)\nprint(\"ok\")\n";
     const auto untouched = fix_deprecated(clean);
     CHECK(!untouched.changed && untouched.count == 0 && untouched.text == clean);
+}
+
+TEST(lint_flags_unused_locals_and_functions) {
+    const auto result = lint_luau(
+        "local used = 1\n"
+        "local spare = 2\n"
+        "local _skip = 3\n"
+        "local a, b = 4, 5\n"
+        "print(used)\n"
+        "local function helper() end\n"
+        "local function _quiet() end\n"
+        "local part = nil\n"
+        "local count = 0\n"
+        "holding.part = count\n"
+        "return used\n");
+    CHECK(result.unused == 5);
+    CHECK(result.findings.size() == 5);
+    CHECK(result.findings[0].line == 2);
+    CHECK(result.findings[0].kind == LintKind::UnusedLocal);
+    CHECK(lint_message(result.findings[0]) == "line 2: variable 'spare' is never used; prefix with '_' to silence");
+    CHECK(result.findings[1].line == 4);
+    CHECK(lint_message(result.findings[1]) == "line 4: variable 'a' is never used; prefix with '_' to silence");
+    CHECK(result.findings[2].line == 4);
+    CHECK(lint_message(result.findings[2]) == "line 4: variable 'b' is never used; prefix with '_' to silence");
+    CHECK(result.findings[3].line == 6);
+    CHECK(lint_message(result.findings[3]) == "line 6: function 'helper' is never used; prefix with '_' to silence");
+    CHECK(result.findings[4].line == 8);
+    CHECK(lint_message(result.findings[4]) == "line 8: variable 'part' is never used; prefix with '_' to silence");
+}
+
+TEST(lint_handles_typed_and_attributed_locals) {
+    const auto typed = lint_luau(
+        "local x: number = 1\n"
+        "print(x)\n"
+        "local y: {a: number} = {a = 1}\n");
+    CHECK(typed.findings.size() == 1);
+    CHECK(typed.findings[0].line == 3);
+    CHECK(lint_message(typed.findings[0]) == "line 3: variable 'y' is never used; prefix with '_' to silence");
+    const auto attributed = lint_luau(
+        "local n <const> = 5\n"
+        "local m <const> = 6\n"
+        "print(n)\n");
+    CHECK(attributed.findings.size() == 1);
+    CHECK(attributed.findings[0].line == 2);
+    CHECK(attributed.findings[0].kind == LintKind::UnusedLocal);
+}
+
+TEST(lint_flags_code_after_return_or_break) {
+    const auto result = lint_luau(
+        "local function f(x)\n"
+        "    if x then\n"
+        "        return 1\n"
+        "    end\n"
+        "    return 2\n"
+        "    print(x)\n"
+        "end\n"
+        "for i = 1, 3 do\n"
+        "    break\n"
+        "    print(i)\n"
+        "end\n"
+        "return f\n");
+    CHECK(result.unreachable == 2);
+    CHECK(result.findings.size() == 2);
+    CHECK(result.findings[0].line == 6);
+    CHECK(result.findings[0].kind == LintKind::Unreachable);
+    CHECK(lint_message(result.findings[0]) == "line 6: code after return never runs");
+    CHECK(result.findings[1].line == 10);
+    CHECK(lint_message(result.findings[1]) == "line 10: code after break never runs");
+    // Closers, bare returns, wrapped expressions and function bodies stay quiet.
+    const auto clean = lint_luau(
+        "local function g()\n"
+        "    if true then\n"
+        "        return 1\n"
+        "    else\n"
+        "        return 2\n"
+        "    end\n"
+        "end\n"
+        "local function h()\n"
+        "    return\n"
+        "end\n"
+        "local function wrap()\n"
+        "    return setmetatable({\n"
+        "        a = 1,\n"
+        "    }, {})\n"
+        "end\n"
+        "return g, h, wrap\n");
+    CHECK(clean.unreachable == 0);
+    CHECK(clean.findings.empty());
+}
+
+TEST(lint_finding_kind_marks_the_check) {
+    const auto result = lint_luau("local unused = 1\nwait(0.1)\n");
+    CHECK(result.findings.size() == 2);
+    CHECK(result.findings[0].line == 1);
+    CHECK(result.findings[0].kind == LintKind::UnusedLocal);
+    CHECK(result.findings[1].line == 2);
+    CHECK(result.findings[1].kind == LintKind::Deprecated);
+    CHECK(result.deprecated == 1 && result.unused == 1 && result.unreachable == 0 && result.long_line == 0);
 }
 
 TEST(profile_slug_normalizes_and_refuses_escape) {

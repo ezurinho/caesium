@@ -1533,7 +1533,7 @@ void App::draw_sidebar() {
                                 "check for a newer release", "auto-execute workspace scripts on attach",
                                 "autosave tabs with a file path", "format the tab before save and autosave",
                                 "instance explorer: services and children of the game",
-                                "problems: warnings and errors in the output"};
+                                "problems: live checks on open tabs and the output"};
         const bool lit_state[11] = {false, false, false, false, false, false,
                                     autoexec_enabled_, autosave_enabled_, format_on_save_, false, false};
         const float bh = 48.0f;
@@ -1581,7 +1581,7 @@ void App::draw_sidebar() {
                     problems_open_ = false;
                     break;
                 case 10:
-                    problems_open_ = true;
+                    open_problems();
                     explorer_open_ = false;
                     break;
                 }
@@ -1629,6 +1629,29 @@ void App::draw_sidebar() {
             draw->AddText(ImVec2(bx + (tile_w - lw) * 0.5f, ty + 31.0f),
                           lit ? theme.color(ThemeField::Text) : mix(theme.color(ThemeField::TextFaint), theme.color(ThemeField::TextDim), 0.4f + 0.6f * e),
                           labels[i]);
+            if (i == 10) {
+                size_t badge_total = 0;
+                bool badge_error = false;
+                {
+                    std::lock_guard lock(console_mutex_);
+                    for (const auto& line : console_) {
+                        if (line.level == "error") {
+                            ++badge_total;
+                            badge_error = true;
+                        } else if (line.level == "warn") {
+                            ++badge_total;
+                        }
+                    }
+                }
+                if (badge_total > 0) {
+                    const std::string badge = std::to_string(badge_total);
+                    const float badge_w = ImGui::CalcTextSize(badge.c_str()).x + 10.0f;
+                    const ImVec2 b0(t1.x - badge_w - 5.0f, t0.y + 5.0f);
+                    const ImU32 badge_ink = badge_error ? theme.color(ThemeField::Danger) : theme.color(ThemeField::Warning);
+                    draw->AddRectFilled(b0, ImVec2(b0.x + badge_w, b0.y + 16.0f), fade(badge_ink, 0.18f), 8.0f);
+                    draw->AddText(ImVec2(b0.x + 5.0f, b0.y + 1.5f), badge_ink, badge.c_str());
+                }
+            }
             ImGui::PopID();
             if (i == 2 || i == 5 || i == 8 || i == 10) ty += bh + gap;
         }
@@ -2480,6 +2503,8 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+H", "replace"},
         {"F3", "next match (Shift+F3 previous)"},
         {"Ctrl+G", "go to line"},
+        {"F8", "next problem (Shift+F8 previous)"},
+        {"Ctrl+Shift+M", "problems: open tabs and output errors"},
         {"Ctrl+Shift+O", "function outline"},
         {"Ctrl+D", "duplicate the line"},
         {"Ctrl+/", "toggle line comment"},

@@ -1202,11 +1202,16 @@ bool App::apply_format_on_save(EditorTab* tab) {
 }
 
 void App::fix_deprecated_current() {
-    const int index = tabs_.active_index();
-    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+    fix_deprecated_tab(tabs_.active_index());
+}
+
+void App::fix_deprecated_tab(int index) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
         toast("no active tab", fx::ToastKind::Error);
         return;
     }
+    select_tab(index);
     TextEditor& editor = editor_at(index);
     const std::string text = editor.GetText();
     const double t0 = now_ms();

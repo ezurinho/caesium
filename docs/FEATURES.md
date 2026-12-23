@@ -6,6 +6,17 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.112.0 - Problems view: live lint, filters, quick fix and F8
+
+- Problems view rebuilt: it now shows two sources in one list. Every open tab is checked live with the linter (`editor_problems`), so unused locals, deprecated calls, unreachable code and long lines show up before pressing F5. The output log adds its errors and warnings (`output_problems`); a lint line the run printed is dropped while the live row for the same tab line is visible. Rows are sorted errors first, then by file and line (`sort_problems`).
+- Header: three single-select chips (`all N`, `errors N`, `warnings N`), a search field (`filter by file, line or text`), `copy` (visible rows, location first, one per line) and `clear` (removes warnings and errors from the output only). The subtitle counts both groups. On narrow windows the copy and clear buttons move to their own row under the search field.
+- Rows and jump: each row shows a severity dot, the location (`script.lua:9`, `game.lua:12`, `line 7` or `output`) and the message. Click a row to close the panel and jump to that line; a file named by the output (`script.lua:9`) switches to the matching open tab first (`tab_index_for_file`, folder and `.lua`/`.luau` ignored), and no match keeps the active tab. Messages with no line show a small notice instead.
+- Quick fix: a `fix` button on every deprecated call row rewrites every `wait`, `spawn` and `delay` call in that tab (`fix_deprecated_tab`, the same rewrite as the palette command) and refreshes the list. Hovering the button names the tab.
+- Keys and entry points: `F8` steps through the sorted problem list and jumps to each row (Shift+F8 steps back, wrap-around), `Ctrl+Shift+M` toggles the view, and the palette (`problems...`), the Ctrl+K command list (`open problems...`) and the sidebar problems tile all open it. The sidebar tile shows a count badge (red when an error is in the output, amber for warnings only) and its tooltip now says `live checks on open tabs and the output`. The shortcuts sheet and the settings shortcut table list the new keys.
+- Lint engine (`src/common/lint.cpp`): new `LocalUnused` check (variables and local functions that are never used; names starting with `_` stay quiet; typed locals, attributes and member access are handled), new `UnreachableCode` check (a statement right after a `return` with a value or a `break`; closers, bare returns and wrapped expressions stay quiet), `LintFinding::kind` marks which check reported a row so the view knows what gets a fix, `LintResult` gains `unused` and `unreachable` totals, and findings are sorted by line. The old deprecated-call and long-line checks keep their messages.
+- Render fix: the toast, click-to-copy, dismiss and word-count captures no longer inherit the open Problems modal from the previous capture (`preview_toasts` and `preview_wc_popover` close it), so those four renders show the workspace again.
+- Tests: `test-common` 60/60 with `lint_flags_unused_locals_and_functions`, `lint_handles_typed_and_attributed_locals`, `lint_flags_code_after_return_or_break` and `lint_finding_kind_marks_the_check` (existing lint fixtures use `_` names or use their locals so the old checks still assert the same lines). `test-ui` 171/171 with `problem_ref_reads_file_and_line`, `problems_merge_editor_and_output_rows`, `problems_filter_search_and_counts` and `problems_step_index_wraps_and_matches_tabs`. `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 414 hidden renders at six sizes including the new `-problems` and `-problems-errors`, 0 failures.
+
 ## 0.111.0 - Decompiler fixes: conditions, loops, boolean values and tables
 
 - Decompiler conditions: `and`/`or` chains of comparisons with constant operands loaded between the jumps, OR groups closed by a positive comparison (`JUMPIFNOTEQ` to the end), negated terms (`if not player or not player.Character then`), `(a or b) and c` with the OR group parenthesised, and `(a and b) or c` (jump-if-not-a to the `c` check, jump-if-b to the body, then the `c` test). Before, `if a == 1 or b == 2` inverted the first term and `a and b or c` became nested ifs.
@@ -203,7 +214,7 @@ number is unknown it says unknown. The honest limits of the attach path live in
 | Multi-instance | one target picker; one session | yes | yes | unknown | unknown | unknown |
 | Editor | tabs, Lua highlight, autocomplete popup, lint, formatter, bookmarks, outline, palette | Monaco: autocomplete, diagnostics, folding, minimap, sticky scroll, bracket colours | unknown | tabbed editor, script search, themes | unknown | unknown |
 | Script Hub | RoScripts + ScriptBlox, keyless | yes | yes | built-in search | unknown | unknown |
-| Extras | offsets feed, update feed, sUNC probe, Environment panel, export/import | Problems tab, AI, MCP | Wave AI, Drawing overlays, multi-client attach | themes | mobile | unknown |
+| Extras | offsets feed, update feed, sUNC probe, Environment panel, export/import, problems view with quick fix | AI, MCP | Wave AI, Drawing overlays, multi-client attach | themes | mobile | unknown |
 
 Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
 <https://potassium-executor.com/changelog.html>,
@@ -252,8 +263,15 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    tree (3 levels, 400 rows) with the modern instance layout and the panel
    lists class, name and Lua path with filter, refresh and insert. Still
    open: property and value reads, and a live-client check of the layout.
-5. **Problems tab.** The console already counts and colours errors; a
-   Problems view listing lint + run errors with jump-to-line is a small UI add.
+5. **Problems view.** Done in 0.112.0: two sources in one list (live lint on
+   every open tab plus the errors and warnings from the output), severity
+   chips, search, copy and clear, click a row to jump to the right tab and
+   line, a one-click fix for deprecated calls, `F8` / `Shift+F8` stepping, a
+   `Ctrl+Shift+M` toggle, palette and Ctrl+K entries, and a count badge on the
+   sidebar tile. The linter adds unused locals, unused local functions and
+   unreachable code to the deprecated-call and long-line checks. Still open:
+   quick fixes for the other checks and lints that need full parsing (types,
+   unknown globals, shadowing).
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.
