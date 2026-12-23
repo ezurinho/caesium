@@ -710,6 +710,22 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_symbol_rename();
             draw(3);
             if (!capture(L"-rename-symbol")) ++failures;
+            // Replace in all tabs (0.117.0): the find-in-all-tabs modal with
+            // the replace row filled and matches across two tabs.
+            app.preview_replace_tabs();
+            draw(3);
+            if (!capture(L"-replace-tabs")) ++failures;
+            // Replace preview (0.117.0): per-tab counts and before -> after
+            // rows before apply all rewrites every open tab.
+            app.preview_replace_tabs_preview();
+            draw(3);
+            if (!capture(L"-replace-tabs-preview")) ++failures;
+            // Fix all (0.117.0): the Problems view with fix all and every safe
+            // fix kind: unused name, unused import, wait, not and chained
+            // comparison, plus a placeholder read that has no fix.
+            app.preview_fixall();
+            draw(3);
+            if (!capture(L"-fixall")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

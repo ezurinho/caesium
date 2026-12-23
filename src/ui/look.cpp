@@ -2558,6 +2558,7 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+P", "command palette: files, recent, symbols, commands"},
         {"Ctrl+K", "command palette: commands, themes, tabs"},
         {"Ctrl+Shift+F", "find in all tabs"},
+        {"Ctrl+Shift+H", "replace in all tabs"},
     };
     static const KeyRow kEdit[] = {
         {"Ctrl+Space", "autocomplete at the cursor"},

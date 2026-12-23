@@ -1,3 +1,13 @@
+## 0.117.0 - 2026-12-23
+
+- **Replace in all tabs.** The Find in all tabs modal (`Ctrl+Shift+F`) gets a replace row and a `replace all` button; `Ctrl+Shift+H` opens it with the replace field focused. Replace all opens a preview modal with the total matches, how many tabs change and up to 6 `tab:line "before" -> "after"` rows; `apply all` rewrites every open tab, keeps each cursor near its place, marks the tabs dirty, rebuilds the Problems view, toasts `replaced N matches in M tabs` and records the change in the edit history.
+- **Fix all.** The Problems view gets a `fix all` button (full width on narrow windows) that applies every safe fix in open tabs in one go: deprecated calls, unused locals and imports, `not X == Y` and chained comparisons; line-based fixes run bottom-up so earlier line numbers stay valid.
+- **Chained comparison fix.** `fix_chained_comparison` wraps the left comparison in parentheses (`a == b == c` -> `(a == b) == c`) from the Problems view `fix` button; a left side that is already one parenthesized group is left alone.
+- **More lints.** `ImportUnused` flags a local initialized with `require(...)` that is never used (`import 'M' is never used; remove it or prefix with '_'`) and gets the `_` fix; `PlaceholderRead` flags reading `_` as a value (`reading '_' uses the placeholder value; use a real name`), while declarations, parameters, for names, assignment targets and table keys stay quiet.
+- **Renders.** New `-replace-tabs`, `-replace-tabs-preview` and `-fixall` captures at six sizes.
+- **Tests:** `test-common` 79/79, `test-ui` 176/176, `test-portable` 55/55, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 468 hidden renders at six sizes including `-replace-tabs`, `-replace-tabs-preview` and `-fixall`, 0 failures.
+- **Docs:** README, `docs/limitations.md`, `docs/FEATURES.md`, `docs/RELEASE_NOTES.md`, new `docs/research/round-0.117.0.md`.
+
 ## 0.116.0 - 2026-12-23
 
 - **Hover info and doc comments.** `symbols::hover_text` shows kind, name, line, declaration preview and the doc comment above a local, function, method, parameter or for loop variable; doc comments are consecutive `---` lines or a `--[[ ... ]]` / `--[=[ ... ]=]` block ending on the line above, plain `--` comments stay out.

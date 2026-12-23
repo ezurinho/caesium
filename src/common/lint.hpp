@@ -12,7 +12,7 @@ namespace cae {
 enum class LintKind {
     Deprecated, LongLine, UnusedLocal, Unreachable, BuiltinWrite,
     LocalShadow, DuplicateLocal, DuplicateCondition, MisleadingAndOr,
-    ForRange, Unbalanced, ComparisonPrecedence
+    ForRange, Unbalanced, ComparisonPrecedence, ImportUnused, PlaceholderRead
 };
 
 // Small static checks over a Luau script, run before F5 sends it. They are
@@ -46,6 +46,8 @@ struct LintResult {
     int for_range = 0;
     int unbalanced = 0;
     int comparison_precedence = 0;
+    int import_unused = 0;
+    int placeholder_read = 0;
 };
 
 constexpr int kLintMaxLineLength = 120;
@@ -94,5 +96,11 @@ FixResult fix_unused_name(std::string_view source, int line, std::string_view na
 // is the 0-based byte column of the `not` token. Nothing happens when the
 // token is not there or the comparison is already wrapped.
 FixResult fix_comparison_precedence(std::string_view source, int line, int column);
+
+// Quick fix for a chained comparison like `a == b == c`: wraps the left
+// comparison in parentheses so it reads `(a == b) == c`. `line` is 1-based
+// and `column` is the 0-based byte column of the second comparison operator.
+// Nothing happens when the token is not there or the left side is empty.
+FixResult fix_chained_comparison(std::string_view source, int line, int column);
 
 } // namespace cae

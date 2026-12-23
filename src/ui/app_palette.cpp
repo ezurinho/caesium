@@ -102,6 +102,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"disconnect", "", {}, "disconnect"});
     palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
     palette_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", {}, "find_tabs"});
+    palette_entries_.push_back({"replace in all tabs", "Ctrl+Shift+H", {}, "replace_tabs"});
     palette_entries_.push_back({"replace in file", "Ctrl+H", {}, "replace"});
     palette_entries_.push_back({"go to line", "Ctrl+G", {}, "goto"});
     palette_entries_.push_back({"toggle bookmark", "Ctrl+F2", {}, "toggle_bookmark"});
@@ -311,6 +312,8 @@ void App::palette_activate(int match_index) {
         find_status_.clear();
     } else if (chosen.command == "find_tabs") {
         open_tab_search();
+    } else if (chosen.command == "replace_tabs") {
+        open_tab_replace();
     } else if (chosen.command == "replace") {
         find_open_ = true;
         replace_focus_ = true;
@@ -1153,6 +1156,7 @@ void App::preview_presets() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     presets_.clear();
     cae::presets::Preset night;
     night.name = "night editing";

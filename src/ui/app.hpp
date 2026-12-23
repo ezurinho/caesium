@@ -222,6 +222,7 @@ public:
         return updates_open_ || env_open_ || diag_open_ || log_open_ || hub_open_ ||
                explorer_open_ || problems_open_ || rename_open_ || palette_is_open_ ||
                command_open_ || complete_open_ || goto_open_ || tab_search_open_ ||
+               tab_replace_preview_open_ ||
                presets_open_ || history_open_ || stats_open_ || colors_open_ ||
                references_open_ || symbol_rename_open_ || encoding_open_ ||
                format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
@@ -570,6 +571,12 @@ public:
     void preview_references();
     // --render: the rename symbol box with the new name typed (0.114.0).
     void preview_symbol_rename();
+    // --render: find in all tabs with the replace row filled (0.117.0).
+    void preview_replace_tabs();
+    // --render: the replace-in-all-tabs preview before apply (0.117.0).
+    void preview_replace_tabs_preview();
+    // --render: the problems view with fix all and every safe fix kind (0.117.0).
+    void preview_fixall();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -609,6 +616,8 @@ private:
     void fix_deprecated_tab(int index);
     void fix_unused_name_tab(int index, int line, const std::string& name);
     void fix_comparison_tab(int index, int line, int column);
+    void fix_chained_comparison_tab(int index, int line, int column);
+    void fix_all_problems();
     // Symbol navigation (0.114.0): go to declaration (F12 / Ctrl+Click), find
     // references (Shift+F12) and rename symbol (Ctrl+F12).
     void goto_declaration();
@@ -1043,9 +1052,14 @@ private:
     void replace_all_matches();
     void draw_goto();
     void open_goto();
-    // Search across every open tab (Ctrl+Shift+F).
+    // Search across every open tab (Ctrl+Shift+F) and replace across every
+    // open tab (Ctrl+Shift+H, 0.117.0).
     void draw_tab_search();
     void open_tab_search();
+    void open_tab_replace();
+    void open_tab_replace_preview();
+    void apply_tab_replace();
+    void draw_tab_replace_preview_modal();
     void refresh_tab_search();
     void jump_to_tab_match(int match_index);
     std::vector<cae::search::Source> tab_search_sources();
@@ -1094,6 +1108,11 @@ private:
     cae::search::Result tab_search_result_;
     std::vector<std::string> tab_search_names_;
     int tab_search_selected_ = 0;
+    std::string tab_search_replace_;
+    bool tab_search_replace_focus_ = false;
+    bool tab_replace_preview_open_ = false;
+    cae::search::ReplacePreview tab_replace_preview_;
+    std::string tab_replace_query_;
 
     // Quick open palette (Ctrl+P).
     void draw_palette();

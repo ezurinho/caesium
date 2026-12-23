@@ -39,4 +39,24 @@ Result find_all(const std::vector<Source>& sources, const std::string& query, bo
 // "3 matches in 2 tabs", "1 match in 1 tab", "no matches" — for the status line.
 std::string summarize(const Result& result);
 
+// Dry-run summary of replacing `query` with `replacement` across every
+// source: total matches, how many sources change, and up to `max_rows`
+// examples (source index, 1-based line, matched text and replacement).
+struct ReplaceRow {
+    size_t source = 0;
+    size_t line = 0;
+    std::string before;
+    std::string after;
+};
+
+struct ReplacePreview {
+    size_t count = 0;
+    size_t sources = 0;
+    std::vector<ReplaceRow> rows;
+};
+
+ReplacePreview preview_replace(const std::vector<Source>& sources, const std::string& query,
+                               const std::string& replacement, bool match_case,
+                               size_t max_rows = 6);
+
 } // namespace cae::search

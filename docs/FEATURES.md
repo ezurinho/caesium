@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.117.0 - Replace in all tabs, fix all and more lints
+
+- Replace in all tabs (`search::preview_replace` in `src/common/search.cpp`, `App::open_tab_replace` and `App::apply_tab_replace` in `src/ui/app_editor.cpp`): the Find in all tabs modal (`Ctrl+Shift+F`) now has a replace row and a `replace all` button; `Ctrl+Shift+H` opens it with the replace field focused. Pressing `replace all` or Enter opens a preview modal (`draw_tab_replace_preview_modal` in `src/ui/app.cpp`) with the total matches, how many tabs change and up to 6 `tab:line "before" -> "after"` rows; `apply all` rewrites every open tab, keeps each cursor near its place, marks the tabs dirty, rebuilds the Problems view, toasts `replaced N matches in M tabs` and records the change in the edit history. The palette, the Ctrl+K command list, the shortcuts sheet and the settings shortcut table list the new key.
+- Fix all (`App::fix_all_problems` in `src/ui/app_editor.cpp`): the Problems view has a `fix all` button (and a full-width one on narrow windows) that applies every safe fix in open tabs in one go: deprecated calls, unused locals and imports, `not X == Y` and chained comparisons. Line-based fixes run bottom-up so earlier line numbers stay valid; the toast reads `fixed N problems in M tabs` and the change is recorded in the edit history.
+- Chained comparison fix (`fix_chained_comparison` in `src/common/lint.cpp`, `ProblemFix::Chain` in `src/ui/problems_model.hpp`): a `a == b == c` or `a ~= b ~= c` row gets a `fix` button that wraps the left comparison in parentheses (`(a == b) == c`). A left side that is already one parenthesized group is left alone.
+- Unused import lint (`LintKind::ImportUnused`): a local initialized with `require(...)` that is never used reports `import 'M' is never used; remove it or prefix with '_'` and gets the `_` quick fix.
+- Placeholder read lint (`LintKind::PlaceholderRead`): reading `_` as a value (`print(_)`, `local x = _`, `return _`) reports `reading '_' uses the placeholder value; use a real name`. Declarations, parameters, for loop names, assignment targets and table keys stay quiet.
+- Renders: new `-replace-tabs`, `-replace-tabs-preview` and `-fixall` captures at six sizes. `-replace-tabs` shows the modal with `warn` -> `log` across two tabs; `-replace-tabs-preview` shows the preview rows; `-fixall` shows the Problems view with 6 warnings, 5 fix buttons and the `fix all` button.
+- Tests: `test-common` 79/79 with `fix_chained_comparison_wraps_the_left_comparison`, `lint_flags_unused_import_and_placeholder_read` and `fix_all_sequence_cleans_the_fixable_lints`. `test-ui` 176/176 with `problems_chained_comparison_row_gets_chain_fix`. `test-portable` 55/55 with `search_preview_replace_counts_tabs_and_rows`. `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 468 hidden renders at six sizes, 0 failures.
+
 ## 0.116.0 - Hover info, full sticky scroll and comparison fix
 
 - Hover info (`symbols::hover_text` in `src/common/symbols.cpp`): hovering a local, a local function, a function, a method, a parameter or a for loop variable shows a tooltip with its kind and name, the line number, a preview of the declaration line and the doc comment above it. Doc comments are consecutive `---` lines or a `--[[ ... ]]` / `--[=[ ... ]=]` block that ends on the line above the declaration; plain `--` comments stay out. The tooltip wraps at 30 font sizes and stays hidden while a modal is open.
@@ -303,8 +313,9 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    adds live lint underlines, a hover message and the status bar problems
    chip; 0.114.0 adds go to declaration, find references and rename symbol;
    0.116.0 adds hover info with doc comments and full sticky scroll (the
-   enclosing block headers stack in a band above the editor). Folding is
-   still not in the bundled editor and would need a custom layer.
+   enclosing block headers stack in a band above the editor). 0.117.0 adds
+   replace in all tabs with a preview and apply all. Folding is still not in
+   the bundled editor and would need a custom layer.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -324,9 +335,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    0.115.0 adds seven more lints (local shadowing, duplicate names, duplicate
    conditions, misleading `and`/`or`, numeric `for` ranges, unbalanced
    assignments and comparison precedence) with exact spans. 0.116.0 adds a
-   quick fix for `not X == Y` (wraps the comparison in parentheses); quick
-   fixes for the other new checks and lints that need full parsing (types,
-   unknown globals) are still open.
+   quick fix for `not X == Y` (wraps the comparison in parentheses). 0.117.0
+   adds replace in all tabs with a preview, a `fix all` button, a quick fix
+   for chained comparisons, the unused import lint and the placeholder read
+   lint; quick fixes for `and false or` and duplicate conditions, and lints
+   that need full parsing (types, unknown globals) are still open.
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.
