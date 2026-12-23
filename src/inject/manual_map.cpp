@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -50,6 +51,29 @@ struct Handle {
 
 std::string step_error(const char* step) {
     return std::string(step) + " failed (GetLastError=" + std::to_string(GetLastError()) + ")";
+}
+
+// 0.109.0: executable regions of the mapped image(s) in the target. Hyperion
+// turns non-whitelisted executable pages NO_ACCESS asynchronously, so every
+// guarded call re-arms them before it runs.
+struct MappedRegion {
+    uint64_t base = 0;
+    uint64_t size = 0;
+    DWORD protect = 0;
+};
+std::vector<MappedRegion> g_mapped_regions;
+
+void remember_mapped_region(uint64_t base, uint64_t size, DWORD protect) {
+    if (base == 0 || size == 0) return;
+    g_mapped_regions.push_back({base, size, protect});
+}
+
+void rearm_mapped_regions(HANDLE process) {
+    for (const MappedRegion& region : g_mapped_regions) {
+        DWORD previous = 0;
+        VirtualProtectEx(process, reinterpret_cast<void*>(static_cast<uintptr_t>(region.base)),
+                         static_cast<SIZE_T>(region.size), region.protect, &previous);
+    }
 }
 
 std::string read_file(const std::wstring& path, std::vector<uint8_t>& out) {
@@ -215,6 +239,86 @@ HijackStub hijack_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
     rel32(off_orig_rel, s.data_orig);
     rel32(off_rsp_save_rel, s.data_rsp);
     rel32(off_rsp_load_rel, s.data_rsp);
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+// 0.109.0: thread pool callback path (PoolParty variant 7, remote TP_DIRECT).
+//
+// Hyperion kills every new thread that starts in private memory with
+// 0xC000071C, and the hijack path has to catch a game thread parked in the
+// main executable (15 s poll, fails in menus and loading screens). A thread
+// pool worker is already running inside the game and its start address is in
+// ntdll, so the guard has nothing to kill: post a TP_DIRECT packet to the
+// pool's completion port and the worker calls our stub with the packet as
+// its argument. Sources: SafeBreach PoolParty variant 7 (TP_DIRECT
+// insertion), Maldev TpDirectCallbackHijack, zypherion.tech/blogs/isaeva
+// (uses the same variant on Roblox).
+//
+// TP_DIRECT (x64, 0x48 bytes): Task 0x00..0x1f, Lock 0x20, list 0x28..0x37,
+// Callback 0x38, NumaNode 0x40, IdealProcessor 0x44. Everything is zero
+// except Callback.
+// WORKER_FACTORY_BASIC_INFORMATION (x64, 120 bytes): TotalWorkerCount 0x34,
+// StartRoutine 0x48, StartParameter 0x50. StartParameter is FULL_TP_POOL and
+// its CompletionPort handle is at 0x40.
+
+constexpr size_t kPoolStubOffset = 0x1000;
+constexpr size_t kPoolDirectOffset = 0x2000;
+constexpr size_t kTpDirectSize = 0x48;
+constexpr size_t kTpDirectCallbackOffset = 0x38;
+constexpr size_t kFullTpPoolCompletionPortOffset = 0x40;
+constexpr size_t kWorkerFactoryBasicInformationSize = 120;
+constexpr size_t kWorkerFactoryTotalWorkerCountOffset = 0x34;
+constexpr size_t kWorkerFactoryStartParameterOffset = 0x50;
+constexpr ULONG kProcessHandleInformation = 51;
+constexpr ULONG kObjectTypeInformation = 2;
+constexpr ULONG kWorkerFactoryBasicInformation = 7;
+constexpr DWORD kIoCompletionAllAccess = 0x1F0003;
+
+struct PoolStub {
+    std::vector<uint8_t> code;
+    size_t data_result = 0;
+    size_t data_done = 0;
+};
+
+// The worker calls Callback(TP_DIRECT*) like a normal function: RSP is 8 mod
+// 16 at entry, so sub rsp, 0x28 gives the callee its shadow space and keeps
+// the call aligned. The stub stores the 64-bit result and a done flag, then
+// returns to the worker loop (no registers to save: the ABI already lets the
+// caller clobber rax, rcx, rdx, r8-r11).
+PoolStub pool_stub(uint64_t fn, uint64_t a, uint64_t b, uint64_t c) {
+    PoolStub s;
+    std::vector<uint8_t>& code = s.code;
+    auto push8 = [&code](uint64_t v) {
+        for (int i = 0; i < 8; ++i) code.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xff));
+    };
+    auto emit = [&code](std::initializer_list<uint8_t> bytes) {
+        code.insert(code.end(), bytes.begin(), bytes.end());
+    };
+    emit({0x48, 0x83, 0xEC, 0x28});  // sub rsp, 0x28
+    emit({0x48, 0xB9}); push8(a);    // mov rcx, a
+    emit({0x48, 0xBA}); push8(b);    // mov rdx, b
+    emit({0x49, 0xB8}); push8(c);    // mov r8, c
+    emit({0x48, 0xB8}); push8(fn);   // mov rax, fn
+    emit({0xFF, 0xD0});              // call rax
+    const size_t off_result_rel = code.size() + 3;
+    emit({0x48, 0x89, 0x05}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0); // mov [rip+rel], rax
+    const size_t off_done_rel = code.size() + 2;
+    emit({0xC7, 0x05}); code.push_back(0); code.push_back(0); code.push_back(0); code.push_back(0);       // mov dword [rip+rel], 1
+    emit({0x01, 0x00, 0x00, 0x00});
+    emit({0x48, 0x83, 0xC4, 0x28});  // add rsp, 0x28
+    emit({0xC3});                    // ret
+    s.data_result = code.size();
+    for (int i = 0; i < 8; ++i) code.push_back(0);
+    s.data_done = code.size();
+    for (int i = 0; i < 4; ++i) code.push_back(0);
+    auto rel32 = [&](size_t at, size_t data_off, size_t extra = 0) {
+        const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(data_off) -
+                                                 static_cast<int64_t>(at + 4 + extra));
+        for (int i = 0; i < 4; ++i) code[at + i] = static_cast<uint8_t>((rel >> (8 * i)) & 0xff);
+    };
+    rel32(off_result_rel, s.data_result);
+    rel32(off_done_rel, s.data_done, 4);
     return s;
 }
 
@@ -416,6 +520,7 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     // with a precise reason instead of silently corrupting the target.
     DWORD stub_prev = 0;
     VirtualProtectEx(process, stub_memory, code.size(), PAGE_EXECUTE_READWRITE, &stub_prev);
+    rearm_mapped_regions(process);
 
     const uintptr_t stub_addr = reinterpret_cast<uintptr_t>(stub_memory);
     const uintptr_t data_orig = stub_addr + stub.data_orig;
@@ -577,6 +682,11 @@ bool hijacked_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a,
     return true;
 }
 
+bool pool_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uint64_t b, uint64_t c,
+               uint64_t* result, std::string& error, bool* call_in_flight);
+bool pool_path_disabled();
+bool pool_path_only();
+
 bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uint64_t b,
                  uint64_t c, uint64_t* result, DWORD* exit_code, std::string& error,
                  bool* call_in_flight = nullptr) {
@@ -597,9 +707,11 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
     }
     FlushInstructionCache(process, stub_memory, code.size());
     const bool protected_target = is_protected_target(process);
+    const bool pool_only = pool_path_only();
+    const bool pool_off = pool_path_disabled();
     bool killed_by_guard = false;
     std::string create_error;
-    if (!protected_target) {
+    if (!protected_target && !pool_only) {
         Handle thread(CreateRemoteThread(process, nullptr, 0,
                                          reinterpret_cast<LPTHREAD_START_ROUTINE>(stub_memory),
                                          nullptr, 0, nullptr));
@@ -638,23 +750,43 @@ bool remote_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uin
             killed_by_guard = true;
         }
     }
+    // 0.109.0: thread pool callback path. No new thread and no hijack: a
+    // TP_DIRECT packet on the target's pool completion port runs the call on
+    // an existing pool worker. Tried before the hijack because it does not
+    // need a game thread parked in the main executable and never suspends a
+    // game thread. CAESIUM_POOL_OFF=1 skips it, CAESIUM_POOL_ONLY=1 uses only
+    // this path (both for tests).
+    std::string pool_error;
+    if (!pool_off) {
+        if (pool_call(process, stub_memory, fn, a, b, c, result, pool_error, call_in_flight)) {
+            if (exit_code) *exit_code = 1;
+            error.clear();
+            return true;
+        }
+    } else {
+        pool_error = "pool: off";
+    }
     // A hijacked game thread (0.88.0: polls up to 5 s for a RIP parked in a
     // Roblox/Hyperion module instead of sampling once).
     std::string hijack_error;
-    if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error, call_in_flight)) {
-        if (exit_code) *exit_code = 1;
-        error.clear();
-        return true;
+    if (!pool_only) {
+        if (hijacked_call(process, stub_memory, fn, a, b, c, result, hijack_error, call_in_flight)) {
+            if (exit_code) *exit_code = 1;
+            error.clear();
+            return true;
+        }
+    } else {
+        hijack_error = "hijack: off";
     }
     if (protected_target) {
-        error = hijack_error +
-                " [Hyperion rejects threads started in private memory with 0xc000071c "
-                "STATUS_INVALID_THREAD, so mapped code can only start on a hijacked game thread]";
+        error = hijack_error + " [pool: " + pool_error +
+                "] [Hyperion rejects threads started in private memory with 0xc000071c "
+                "STATUS_INVALID_THREAD, so mapped code can only run on an existing game thread]";
     } else if (killed_by_guard) {
-        error = "remote thread was killed by the game (exit 0xc000071c, STATUS_INVALID_THREAD); " +
-                hijack_error;
+        error = "remote thread was killed by the game (exit 0xc000071c, STATUS_INVALID_THREAD); pool: " +
+                pool_error + "; " + hijack_error;
     } else {
-        error = create_error + "; " + hijack_error;
+        error = create_error + "; pool: " + pool_error + "; " + hijack_error;
     }
     return false;
 }
@@ -712,6 +844,282 @@ std::string hex64(uint64_t value) {
     char text[32] = {};
     std::snprintf(text, sizeof(text), "%llx", static_cast<unsigned long long>(value));
     return std::string(text);
+}
+
+// ---------------------------------------------------------------------------
+// 0.109.0: find the target's thread pool completion port and queue a
+// TP_DIRECT packet on it (PoolParty variant 7). The target's handles are
+// listed with NtQueryInformationProcess(ProcessHandleInformation), each
+// TpWorkerFactory handle is duplicated locally, NtQueryInformationWorkerFactory
+// gives the pool pointer (StartParameter) and FULL_TP_POOL.CompletionPort is
+// duplicated into a local IoCompletion handle the injector can post to.
+
+struct NtdllPoolApi {
+    LONG (NTAPI* query_process)(HANDLE, ULONG, PVOID, ULONG, PULONG) = nullptr;
+    LONG (NTAPI* query_object)(HANDLE, ULONG, PVOID, ULONG, PULONG) = nullptr;
+    LONG (NTAPI* query_worker_factory)(HANDLE, ULONG, PVOID, ULONG, PULONG) = nullptr;
+    LONG (NTAPI* set_io_completion)(HANDLE, PVOID, PVOID, LONG, ULONG_PTR) = nullptr;
+};
+
+NtdllPoolApi pool_api() {
+    static const NtdllPoolApi api = [] {
+        NtdllPoolApi out;
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll) return out;
+        out.query_process = reinterpret_cast<decltype(out.query_process)>(
+            GetProcAddress(ntdll, "NtQueryInformationProcess"));
+        out.query_object =
+            reinterpret_cast<decltype(out.query_object)>(GetProcAddress(ntdll, "NtQueryObject"));
+        out.query_worker_factory = reinterpret_cast<decltype(out.query_worker_factory)>(
+            GetProcAddress(ntdll, "NtQueryInformationWorkerFactory"));
+        out.set_io_completion = reinterpret_cast<decltype(out.set_io_completion)>(
+            GetProcAddress(ntdll, "NtSetIoCompletion"));
+        return out;
+    }();
+    return api;
+}
+
+struct ProcessHandleEntry {
+    uint64_t handle_value = 0;
+    uint64_t handle_count = 0;
+    uint64_t pointer_count = 0;
+    uint32_t granted_access = 0;
+    uint32_t object_type_index = 0;
+    uint32_t handle_attributes = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(ProcessHandleEntry) == 0x28, "PROCESS_HANDLE_TABLE_ENTRY_INFO is 0x28 bytes on x64");
+
+struct PublicObjectTypeInformation {
+    uint16_t length = 0;
+    uint16_t maximum_length = 0;
+    uint32_t padding = 0;
+    uint64_t buffer = 0;
+};
+
+bool query_pool_iocp(HANDLE process, const NtdllPoolApi& api, HANDLE* iocp_out,
+                     uint32_t* workers_out, std::string& error) {
+    *iocp_out = nullptr;
+    if (workers_out) *workers_out = 0;
+    std::vector<uint8_t> buffer(0x10000);
+    ULONG needed = 0;
+    LONG status = 0;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        status = api.query_process(process, kProcessHandleInformation, buffer.data(),
+                                   static_cast<ULONG>(buffer.size()), &needed);
+        if (status == 0) break;
+        if (needed <= buffer.size()) break;
+        if (needed > 16u * 1024u * 1024u) {
+            error = "pool: the target's handle list is too big";
+            return false;
+        }
+        buffer.resize(needed + 0x1000);
+    }
+    if (status != 0) {
+        error = "pool: cannot list the target's handles (status 0x" +
+                hex64(static_cast<uint32_t>(status)) + ")";
+        return false;
+    }
+    uint64_t count = 0;
+    std::memcpy(&count, buffer.data(), sizeof(count));
+    const size_t max_entries = (buffer.size() - 16) / sizeof(ProcessHandleEntry);
+    const uint64_t entries = std::min<uint64_t>(count, max_entries);
+    HANDLE best = nullptr;
+    uint32_t best_workers = 0;
+    int factories = 0;
+    for (uint64_t i = 0; i < entries; ++i) {
+        ProcessHandleEntry entry{};
+        std::memcpy(&entry, buffer.data() + 16 + i * sizeof(ProcessHandleEntry), sizeof(entry));
+        if (entry.handle_value == 0) continue;
+        HANDLE raw = nullptr;
+        if (!DuplicateHandle(process,
+                             reinterpret_cast<HANDLE>(static_cast<uintptr_t>(entry.handle_value)),
+                             GetCurrentProcess(), &raw, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            continue;
+        Handle dup(raw);
+        uint8_t type_buffer[1024] = {};
+        ULONG type_needed = 0;
+        if (api.query_object(dup.get(), kObjectTypeInformation, type_buffer, sizeof(type_buffer),
+                             &type_needed) != 0)
+            continue;
+        PublicObjectTypeInformation type{};
+        std::memcpy(&type, type_buffer, sizeof(type));
+        if (type.buffer == 0 || type.length != 15u * 2u) continue;
+        const auto* type_name = reinterpret_cast<const wchar_t*>(static_cast<uintptr_t>(type.buffer));
+        if (std::wmemcmp(type_name, L"TpWorkerFactory", 15) != 0) continue;
+        ++factories;
+        uint8_t info[kWorkerFactoryBasicInformationSize] = {};
+        if (api.query_worker_factory(dup.get(), kWorkerFactoryBasicInformation, info, sizeof(info),
+                                     nullptr) != 0)
+            continue;
+        uint32_t total_workers = 0;
+        uint64_t start_parameter = 0;
+        std::memcpy(&total_workers, info + kWorkerFactoryTotalWorkerCountOffset, sizeof(total_workers));
+        std::memcpy(&start_parameter, info + kWorkerFactoryStartParameterOffset,
+                    sizeof(start_parameter));
+        if (start_parameter == 0) continue;
+        uint64_t completion_port = 0;
+        SIZE_T port_got = 0;
+        if (!ReadProcessMemory(process,
+                               reinterpret_cast<const void*>(static_cast<uintptr_t>(
+                                   start_parameter + kFullTpPoolCompletionPortOffset)),
+                               &completion_port, sizeof(completion_port), &port_got) ||
+            port_got != sizeof(completion_port) || completion_port == 0)
+            continue;
+        HANDLE raw_iocp = nullptr;
+        if (!DuplicateHandle(process,
+                             reinterpret_cast<HANDLE>(static_cast<uintptr_t>(completion_port)),
+                             GetCurrentProcess(), &raw_iocp, kIoCompletionAllAccess, FALSE, 0) &&
+            !DuplicateHandle(process,
+                             reinterpret_cast<HANDLE>(static_cast<uintptr_t>(completion_port)),
+                             GetCurrentProcess(), &raw_iocp, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            continue;
+        if (best == nullptr || (best_workers == 0 && total_workers > 0)) {
+            if (best) CloseHandle(best);
+            best = raw_iocp;
+            best_workers = total_workers;
+            if (best_workers > 0) break;
+        } else {
+            CloseHandle(raw_iocp);
+        }
+    }
+    if (best == nullptr) {
+        error = factories == 0 ? "pool: the target has no TpWorkerFactory handle"
+                               : "pool: no thread pool completion port could be duplicated";
+        return false;
+    }
+    if (best_workers == 0) {
+        CloseHandle(best);
+        error = "pool: the target's thread pool has no workers";
+        return false;
+    }
+    *iocp_out = best;
+    if (workers_out) *workers_out = best_workers;
+    return true;
+}
+
+bool pool_path_disabled() {
+    char value[8] = {};
+    const DWORD n = GetEnvironmentVariableA("CAESIUM_POOL_OFF", value, sizeof(value));
+    return n > 0 && value[0] == '1';
+}
+
+bool pool_path_only() {
+    char value[8] = {};
+    const DWORD n = GetEnvironmentVariableA("CAESIUM_POOL_ONLY", value, sizeof(value));
+    return n > 0 && value[0] == '1';
+}
+
+// The pool call is still inside DllMain after the wait window: keep the
+// watcher threads paused until the stub's done flag is set, then resume them.
+void watch_pool_call(HANDLE process, SuspendedThreads watchers, uintptr_t data_done) {
+    HANDLE process_copy = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), process, GetCurrentProcess(), &process_copy, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS)) {
+        resume_watcher_threads(watchers);
+        return;
+    }
+    std::thread([process_copy, watchers = std::move(watchers), data_done]() mutable {
+        const uint64_t deadline = GetTickCount64() + 120000;
+        while (GetTickCount64() < deadline) {
+            DWORD done = 0;
+            SIZE_T got = 0;
+            if (ReadProcessMemory(process_copy, reinterpret_cast<void*>(data_done), &done,
+                                  sizeof(done), &got) &&
+                got == sizeof(done) && done == 1) {
+                break;
+            }
+            Sleep(20);
+        }
+        resume_watcher_threads(watchers);
+        CloseHandle(process_copy);
+    }).detach();
+}
+
+bool pool_call(HANDLE process, void* stub_memory, uint64_t fn, uint64_t a, uint64_t b,
+               uint64_t c, uint64_t* result, std::string& error,
+               bool* call_in_flight = nullptr) {
+    if (call_in_flight) *call_in_flight = false;
+    const NtdllPoolApi api = pool_api();
+    if (!api.query_process || !api.query_object || !api.query_worker_factory ||
+        !api.set_io_completion) {
+        error = "pool: ntdll thread pool functions are not available";
+        return false;
+    }
+    HANDLE raw_iocp = nullptr;
+    uint32_t workers = 0;
+    if (!query_pool_iocp(process, api, &raw_iocp, &workers, error)) return false;
+    Handle iocp(raw_iocp);
+
+    const PoolStub stub = pool_stub(fn, a, b, c);
+    auto* stub_base = static_cast<uint8_t*>(stub_memory);
+    void* stub_at = stub_base + kPoolStubOffset;
+    void* direct_at = stub_base + kPoolDirectOffset;
+    SIZE_T written = 0;
+    if (!WriteProcessMemory(process, stub_at, stub.code.data(), stub.code.size(), &written) ||
+        written != stub.code.size()) {
+        error = step_error("pool: WriteProcessMemory(stub)");
+        return false;
+    }
+    uint8_t direct[kTpDirectSize] = {};
+    const uint64_t callback = reinterpret_cast<uint64_t>(stub_at);
+    std::memcpy(direct + kTpDirectCallbackOffset, &callback, sizeof(callback));
+    if (!WriteProcessMemory(process, direct_at, direct, sizeof(direct), &written) ||
+        written != sizeof(direct)) {
+        error = step_error("pool: WriteProcessMemory(TP_DIRECT)");
+        return false;
+    }
+    FlushInstructionCache(process, stub_at, stub.code.size());
+
+    DWORD previous = 0;
+    VirtualProtectEx(process, stub_at, stub.code.size(), PAGE_EXECUTE_READWRITE, &previous);
+    rearm_mapped_regions(process);
+
+    const DWORD pid = GetProcessId(process);
+    SuspendedThreads watchers;
+    if (pid != GetCurrentProcessId()) watchers = suspend_watcher_threads(pid);
+
+    const LONG posted = api.set_io_completion(iocp.get(), direct_at, nullptr, 0, 0);
+    if (posted != 0) {
+        resume_watcher_threads(watchers);
+        error = "pool: NtSetIoCompletion failed (status 0x" +
+                hex64(static_cast<uint32_t>(posted)) + ")";
+        return false;
+    }
+
+    const uintptr_t stub_addr = reinterpret_cast<uintptr_t>(stub_at);
+    const uintptr_t data_done = stub_addr + stub.data_done;
+    const uintptr_t data_result = stub_addr + stub.data_result;
+    DWORD done = 0;
+    SIZE_T got = 0;
+    for (int spins = 0; spins < 600; ++spins) {
+        if (ReadProcessMemory(process, reinterpret_cast<void*>(data_done), &done, sizeof(done),
+                              &got) &&
+            got == sizeof(done) && done == 1)
+            break;
+        Sleep(10);
+    }
+    if (done != 1) {
+        if (!(ReadProcessMemory(process, reinterpret_cast<void*>(data_done), &done, sizeof(done),
+                                &got) &&
+              got == sizeof(done) && done == 1)) {
+            if (call_in_flight) *call_in_flight = true;
+            error = "pool: the call is still running on a thread pool worker after 6 s";
+            watch_pool_call(process, std::move(watchers), data_done);
+            return false;
+        }
+    }
+    uint64_t value = 0;
+    if (!ReadProcessMemory(process, reinterpret_cast<void*>(data_result), &value, sizeof(value),
+                           &got) ||
+        got != sizeof(value)) {
+        resume_watcher_threads(watchers);
+        error = step_error("pool: ReadProcessMemory(result)");
+        return false;
+    }
+    if (result) *result = value;
+    resume_watcher_threads(watchers);
+    return true;
 }
 
 std::string narrow_lower(const wchar_t* text) {
@@ -1363,11 +1771,18 @@ uint64_t map_missing_module(ImportContext& ctx, const std::string& module, int d
     for (const auto& sec : info.sections) {
         const uint32_t extent = sec.virtual_size > 0 ? sec.virtual_size : sec.raw_size;
         if (extent == 0) continue;
+        const DWORD protect = section_protection(sec.characteristics);
         DWORD previous = 0;
         if (!VirtualProtectEx(ctx.process, static_cast<uint8_t*>(base) + sec.virtual_address,
-                              extent, section_protection(sec.characteristics), &previous)) {
+                              extent, protect, &previous)) {
             return fail("VirtualProtectEx(section) failed (GetLastError=" +
                         std::to_string(GetLastError()) + ")");
+        }
+        if (protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
+            protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY) {
+            remember_mapped_region(reinterpret_cast<uint64_t>(static_cast<uint8_t*>(base) +
+                                                              sec.virtual_address),
+                                   extent, protect);
         }
     }
     // Run DllMain(base, DLL_PROCESS_ATTACH, nullptr) the same way the main
@@ -1915,6 +2330,7 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
                    bool* call_in_flight) {
     error.clear();
     g_hijack_budget.store(64);  // one budget per inject, not per process
+    g_mapped_regions.clear();
     if (mapped_base_out) *mapped_base_out = 0;
     if (mapped_size_out) *mapped_size_out = 0;
     if (call_in_flight) *call_in_flight = false;
@@ -1942,7 +2358,8 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
     }
 
     Handle process(OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
-                                   PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
+                                   PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ |
+                                   PROCESS_DUP_HANDLE,
                                FALSE, pid));
     if (!process.valid()) {
         error = last_error_hint("OpenProcess", GetLastError());
@@ -2035,14 +2452,19 @@ bool manual_inject(uint32_t pid, const std::wstring& dll_path, std::string& erro
     for (const auto& sec : info.sections) {
         const uint32_t extent = sec.virtual_size > 0 ? sec.virtual_size : sec.raw_size;
         if (extent == 0) continue;
+        const DWORD protect = section_protection(sec.characteristics);
         DWORD prev = 0;
         if (!VirtualProtectEx(process.get(),
                               static_cast<uint8_t*>(base) + sec.virtual_address, extent,
-                              section_protection(sec.characteristics), &prev)) {
+                              protect, &prev)) {
             error = step_error("VirtualProtectEx(section)");
             release_stub();
             release();
             return false;
+        }
+        if (protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
+            protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY) {
+            remember_mapped_region(mapped_base + sec.virtual_address, extent, protect);
         }
     }
 
