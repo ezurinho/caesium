@@ -6,6 +6,14 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.111.0 - Decompiler fixes: conditions, loops, boolean values and tables
+
+- Decompiler conditions: `and`/`or` chains of comparisons with constant operands loaded between the jumps, OR groups closed by a positive comparison (`JUMPIFNOTEQ` to the end), negated terms (`if not player or not player.Character then`), `(a or b) and c` with the OR group parenthesised, and `(a and b) or c` (jump-if-not-a to the `c` check, jump-if-b to the body, then the `c` test). Before, `if a == 1 or b == 2` inverted the first term and `a and b or c` became nested ifs.
+- Decompiler loops: a conditional jump to the loop exit prints `if cond then break end`; one to the back edge prints `if cond then continue end`; a plain JUMP to the loop exit or back edge prints `break` / `continue` (before, `if i == 3 then found = k break end` lost the break). Generic for blocks now end after `FORGLOOP`, so jumps to the loop instruction no longer print `break`. `repeat ... until` chains with constants loaded between the jumps print `until a and b` / `until (n <= i) and (i < 0)`, and a while loop whose header jumps to the exit is no longer read as a repeat.
+- Decompiler values: `RETURN` with B = 1 prints a bare `return` (before, `return <first register>`); `local x = if a then b else c` prints `(if a then b else c)` and nested if-expressions recurse; comparison results (`local x = a > 1`, `return a == b`, `local ok = a > 1 and b < 5`, `a > 1 or b < 5`, `a > 1 and b < 5 and c == 3`, `t.ok = a > 1 and b < 5`) print real expressions instead of an empty broken `if`; short-circuit values (`local x = a and f()`, `a or f()`, `print(a and b or "none")`) print `(a and f())` / `(a and b or "none")`.
+- Decompiler calls and tables: `NAMECALL` records which register holds a method call so `obj:FindFirstChild("A"):GetChildren()` does not pass `obj` twice; a string base is parenthesised (`("value: %*"):format(x)`), which makes the output valid Luau; table constructors with computed fields keep collecting (`local cfg = { enabled = true, name = (a or "default"), count = ((0 < b) and b or 0) }`); every function ends with `end`, so `loadstring(decompile(fn))` compiles.
+- Tests: `test-core-e2e` has a new `decomp3` block with 25 checks (conditions, break, continue, repeat chains, method chain, if-expressions, and/or values, comparison values, assignment in an if, table with computed fields, generic for with break, guard with bare return, nested loops with break, string method call) plus a `loadstring` check that all 25 decompiled functions compile. `test-common` 56/56, `test-core-e2e` 2/2, `test-portable` 53/53, `test-ui` 167/167, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 408 hidden renders at six sizes, 0 failures.
+
 ## 0.110.0 - Live instance explorer and modern instance layout
 
 - Live instance explorer: the core walks the game's DataModel tree and the panel lists it. `Explorer` (message type 13) asks the core; in player mode the bridge reads the DataModel through the live offsets table and returns the rows (`depth`, `class`, `name`, `path`, `service`), the service count and the scanned count; in the sandbox it answers `the explorer needs a live Roblox session`. The tree covers 3 levels and up to 400 rows (64 children per node), collected breadth-first so every service shows up even when the cap hits inside Workspace, then emitted depth-first so each node is followed by its children. Paths read `game:GetService("Workspace")` for services, `parent.Name` for plain identifiers and `parent["Name"]` (quotes escaped) for anything else.
@@ -249,9 +257,13 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.
-7. **Decompiler completeness.** Assignments inside branches and table
-   constructors still print register expressions; covered inputs exist in
-   `tests/test_core_e2e.cpp`.
+7. **Decompiler completeness.** 0.111.0 fixes conditions (`and`/`or` chains,
+   comparisons, `not a or not b`, `(a and b) or c`), `break`/`continue`, bare
+   `return`, method call chains, if-expressions, `and`/`or` values, comparison
+   results, repeat-until chains, tables with computed fields and the missing
+   function `end`; the covered inputs live in `tests/test_core_e2e.cpp` (the
+   `decomp3` block). Still approximate: mixed `(a and b) or (c and d)` with
+   calls, `goto`, and unusual generic-for iterators.
 8. **Drawing / overlay API.** `Drawing` names exist in the sUNC probe; the
    real overlay window is not implemented.
 - Toast history (0.68.0): the last 50 faded toasts stay queryable in a

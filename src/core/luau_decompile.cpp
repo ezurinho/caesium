@@ -521,6 +521,7 @@ public:
         claimed_.assign(size_t(slots), false);
         claimed_start_.assign(size_t(slots), -1);
         loop_var_.assign(size_t(slots), false);
+        method_call_.assign(size_t(slots), false);
         // Debug locals: every scope (register, start, end, name) is kept so a
         // register can be named, declared and reassigned at the right pc.
         for (size_t i = 0; i < p_.localNames.size(); ++i) {
@@ -558,8 +559,9 @@ public:
         out << header << "\n";
 
         // Linear walk with a block stack for loops/conditionals.
-        // Block kinds: "while" (header already printed), "if" (condition on stack), "fornum"/"forgen".
-        struct Block { int kind; int start; int end; };
+        // Block kinds: 3 while, 4 if, 5 for, 6 repeat. `header` is the loop
+        // header pc (used to find the back-edge instruction for continue).
+        struct Block { int kind; int start; int end; int header = -1; };
         std::vector<Block> stack;
         int n = int(p_.code.size());
         int pc = 0;
@@ -607,6 +609,7 @@ public:
             if (r < 0 || r >= int(regs_.names.size())) return;
             if (r > topReg) topReg = r;
             if (table_open_[size_t(r)]) flush_table(r);
+            if (r < int(method_call_.size())) method_call_[size_t(r)] = false;
             const LocalInfo* loc = active_local(r, pc);
             if (!loc) {
                 // A local becomes active right after its initializer, so the
@@ -661,37 +664,258 @@ public:
             return true;
         };
         std::vector<std::string> local_start_expr(table_open_.size());
-        // Repeat loops: a backward jump whose exit test is the comparison
-        // jump right before it. Mark the loop start and the until test.
+        // Repeat loops: a JUMPBACK at p whose exit is p + len and whose
+        // condition is a chain of jumps right before p that either loop back
+        // (target p) or exit (target p + len). A while loop whose header jump
+        // also exits at p + len is not a repeat: its JUMPBACK target is the
+        // header, and the header itself jumps to the exit.
         std::vector<int> repeat_start(size_t(n) + 1, -1);
         std::vector<int> repeat_end(size_t(n) + 1, -1);
-        std::vector<int> repeat_until(size_t(n) + 1, -1);
-        int prevStart = -1;
-        for (int p = 0; p < n; ) {
-            uint32_t ins = p_.code[size_t(p)];
-            uint8_t o = opOf(ins);
-            int len = Luau::getOpLength(LuauOpcode(o));
-            if (len <= 0) len = 1;
-            if (o == LOP_JUMPBACK && dOf(ins) < 0) {
-                int target = p + 1 + dOf(ins);
-                int testPc = prevStart;
-                if (testPc >= 0) {
-                    uint32_t tins = p_.code[size_t(testPc)];
-                    uint8_t to = opOf(tins);
-                    int ttarget = testPc + 1 + dOf(tins);
-                    bool isTest = (to == LOP_JUMPIF || to == LOP_JUMPIFNOT || to == LOP_JUMPIFEQ || to == LOP_JUMPIFLE ||
-                                   to == LOP_JUMPIFLT || to == LOP_JUMPIFNOTEQ || to == LOP_JUMPIFNOTLE || to == LOP_JUMPIFNOTLT ||
-                                   to == LOP_JUMPXEQKNIL || to == LOP_JUMPXEQKB || to == LOP_JUMPXEQKN || to == LOP_JUMPXEQKS);
-                    if (isTest && ttarget == p + 1 && target >= 0 && target <= testPc) {
-                        repeat_start[size_t(target)] = testPc;
-                        repeat_end[size_t(target)] = ttarget;
-                        repeat_until[size_t(testPc)] = target;
+        std::vector<int> until_start(size_t(n) + 1, -1);
+        std::vector<int> until_exit(size_t(n) + 1, -1);
+        {
+            std::vector<int> starts;
+            for (int p = 0; p < n; ) {
+                uint32_t ins = p_.code[size_t(p)];
+                uint8_t o = opOf(ins);
+                int len = Luau::getOpLength(LuauOpcode(o));
+                if (len <= 0) len = 1;
+                if (o == LOP_JUMPBACK && dOf(ins) < 0) {
+                    const int backEdge = p;
+                    const int exit = p + len;
+                    const int start = p + 1 + dOf(ins);
+                    if (start >= 0 && start <= p && exit <= n && start < n) {
+                        // A while loop's condition sits at the loop start: a
+                        // jump to the exit before any statement-like op. In a
+                        // repeat loop the body comes first.
+                        bool whileHeader = false;
+                        for (int c = start; c < p; ) {
+                            DecStep headerStep;
+                            if (readStep(c, regs_.names, headerStep)) {
+                                if (headerStep.target == exit) {
+                                    whileHeader = true;
+                                    break;
+                                }
+                            } else {
+                                const uint8_t cop = opOf(p_.code[size_t(c)]);
+                                const bool prefix = cop == LOP_LOADNIL || cop == LOP_LOADB || cop == LOP_LOADN ||
+                                                    cop == LOP_LOADK || cop == LOP_LOADKX || cop == LOP_MOVE ||
+                                                    cop == LOP_GETGLOBAL || cop == LOP_GETUPVAL || cop == LOP_GETIMPORT ||
+                                                    cop == LOP_GETTABLE || cop == LOP_GETTABLEKS || cop == LOP_GETTABLEN;
+                                if (!prefix) break;
+                            }
+                            const int plen = opLenAt(c);
+                            if (plen <= 0) break;
+                            c += plen;
+                        }
+                        if (!whileHeader) {
+                            auto setupBetween = [&](int from, int to) {
+                                for (int c = from; c < to; ) {
+                                    const uint8_t co = opOf(p_.code[size_t(c)]);
+                                    const bool ok = co == LOP_LOADK || co == LOP_LOADN || co == LOP_LOADNIL ||
+                                                    co == LOP_LOADKX || co == LOP_MOVE || co == LOP_GETGLOBAL ||
+                                                    co == LOP_GETUPVAL || co == LOP_GETIMPORT ||
+                                                    (co == LOP_LOADB && int(cOf(p_.code[size_t(c)])) == 0);
+                                    if (!ok) return false;
+                                    const int cl = opLenAt(c);
+                                    if (cl <= 0) return false;
+                                    c += cl;
+                                }
+                                return true;
+                            };
+                            int chainStart = -1;
+                            int expect = p;
+                            bool sawExit = false;
+                            for (int k = int(starts.size()) - 1; k >= 0; --k) {
+                                const int s = starts[size_t(k)];
+                                if (s >= p) continue;
+                                DecStep st;
+                                if (!readStep(s, regs_.names, st)) {
+                                    // Pure loads between the chain jumps are part of the condition.
+                                    if (s + opLenAt(s) <= expect && setupBetween(s + opLenAt(s), expect)) continue;
+                                    break;
+                                }
+                                if (s + st.len > expect) break;
+                                if (!setupBetween(s + st.len, expect)) break;
+                                const bool loopsBack = st.target == p;
+                                const bool exits = st.target == exit;
+                                const bool internal = st.target > s + st.len && st.target < exit;
+                                if (!loopsBack && !exits && !internal) break;
+                                if (exits) sawExit = true;
+                                chainStart = s;
+                                expect = s;
+                            }
+                            if (chainStart >= 0 && sawExit) {
+                                repeat_start[size_t(start)] = chainStart;
+                                repeat_end[size_t(start)] = exit;
+                                until_start[size_t(chainStart)] = backEdge;
+                                until_exit[size_t(chainStart)] = exit;
+                            }
+                        }
+                    }
+                }
+                starts.push_back(p);
+                p += len;
+            }
+        }
+        // Conditional jumps: value patterns (ternary / and-or), break and
+        // continue inside loops, and if/while condition chains. Returns the
+        // pc to continue from.
+        auto handle_cond = [&](int jumpPc, int& outPc) -> bool {
+            outPc = jumpPc + opLenAt(jumpPc);
+            DecStep step;
+            if (!readStep(jumpPc, regs_.names, step)) return true;
+            // repeat ... until: the condition chain right before the JUMPBACK.
+            if (jumpPc < int(until_start.size()) && until_start[size_t(jumpPc)] >= 0) {
+                const int backEdge = until_start[size_t(jumpPc)];
+                const int exit = until_exit[size_t(jumpPc)];
+                EvalState untilState;
+                untilState.names = regs_.names;
+                untilState.method = method_call_;
+                const std::string cond = untilExpr(jumpPc, backEdge, exit, untilState, 0);
+                if (!stack.empty() && stack.back().kind == 6) stack.pop_back();
+                flush_all_tables();
+                if (cond.empty() || cond == "false") emit("until false");
+                else emit("until " + cond);
+                outPc = exit;
+                return true;
+            }
+            {
+                // Boolean result: `local ok = a > 1 and b < 5`, `return a == b`.
+                int dst = -1;
+                std::string value;
+                int endPc = -1;
+                if (evalBoolResult(jumpPc, regs_.names, dst, value, endPc) && endPc > jumpPc && endPc <= n) {
+                    assign(dst, value);
+                    outPc = endPc;
+                    return true;
+                }
+            }
+            const uint32_t ins = p_.code[size_t(jumpPc)];
+            const uint8_t op = opOf(ins);
+            const int T = step.target;
+            const int thenPc = jumpPc + step.len;
+            // Ternary / and-or value: cond jump -> T; then block; JUMP or
+            // JUMPIF rD -> E; else block at T; E right after it. The then
+            // block runs when the jump is not taken (step.skipCond).
+            if (T > thenPc && T < n) {
+                int j = -1;
+                for (int a = thenPc; a < T; ) {
+                    const uint32_t ains = p_.code[size_t(a)];
+                    const uint8_t aop = opOf(ains);
+                    if (aop == LOP_JUMP || aop == LOP_JUMPIF) {
+                        const int at = a + 1 + dOf(ains);
+                        if (at > T && at <= n) { j = a; break; }
+                    }
+                    const int len = opLenAt(a);
+                    if (len <= 0) break;
+                    a += len;
+                }
+                if (j >= 0) {
+                    const uint32_t jins = p_.code[size_t(j)];
+                    const uint8_t jop = opOf(jins);
+                    const int E = j + 1 + dOf(jins);
+                    if (E > T && E <= n) {
+                        EvalState thenState;
+                        thenState.names = regs_.names;
+                        thenState.method = method_call_;
+                        EvalState elseState = thenState;
+                        std::string thenText;
+                        std::string elseText;
+                        int thenDst = -1;
+                        int elseDst = -1;
+                        if (evalValueBlock(thenState, thenPc, j, -1, 0, thenText, thenDst) &&
+                            thenDst >= 0 &&
+                            evalValueBlock(elseState, T, E, -1, 0, elseText, elseDst) &&
+                            elseDst == thenDst) {
+                            std::string value;
+                            if (jop == LOP_JUMP) {
+                                value = "(if " + step.skipCond + " then " + thenText + " else " + elseText + ")";
+                            } else if (jop == LOP_JUMPIF && int(aOf(jins)) == thenDst) {
+                                value = "(" + step.skipCond + " and " + parenthesizeOr(thenText) +
+                                        " or " + parenthesizeAnd(elseText) + ")";
+                            }
+                            if (!value.empty()) {
+                                assign(thenDst, value);
+                                outPc = E;
+                                return true;
+                            }
+                        }
                     }
                 }
             }
-            prevStart = p;
-            p += len;
-        }
+            if (op == LOP_JUMPIF || op == LOP_JUMPIFNOT) {
+                // Short-circuit value: JUMPIF(NOT) rX -> E with the then block
+                // writing rX: rX = cond and/or value.
+                if (step.target > thenPc && step.target <= n) {
+                    const int rX = int(aOf(ins));
+                    if (rX >= 0 && rX < int(regs_.names.size()) && !regs_.names[size_t(rX)].empty()) {
+                        EvalState st;
+                        st.names = regs_.names;
+                        st.method = method_call_;
+                        std::string inner;
+                        int innerDst = -1;
+                        if (evalValueBlock(st, thenPc, step.target, rX, 0, inner, innerDst) &&
+                            innerDst == rX && !inner.empty()) {
+                            const std::string cond = regs_.names[size_t(rX)];
+                            const std::string value = op == LOP_JUMPIFNOT
+                                ? "(" + cond + " and " + parenthesizeOr(inner) + ")"
+                                : "(" + cond + " or " + parenthesizeAnd(inner) + ")";
+                            assign(rX, value);
+                            outPc = step.target;
+                            return true;
+                        }
+                    }
+                }
+            }
+            // break / continue: conditional jump to the loop exit or back edge.
+            for (int k = int(stack.size()) - 1; k >= 0; --k) {
+                const Block& b = stack[size_t(k)];
+                if (b.kind != 3 && b.kind != 5 && b.kind != 6) continue;
+                if (step.target == b.end) {
+                    flush_all_tables();
+                    emit("if " + step.jumpCond + " then break end");
+                    return true;
+                }
+                int backEdge = -1;
+                if (b.header >= 0 && b.header < b.end) {
+                    for (int a = b.header; a < b.end; ) {
+                        backEdge = a;
+                        const int len = opLenAt(a);
+                        if (len <= 0) break;
+                        a += len;
+                    }
+                }
+                if (backEdge >= 0 && step.target == backEdge) {
+                    flush_all_tables();
+                    emit("if " + step.jumpCond + " then continue end");
+                    return true;
+                }
+                break;
+            }
+            // if / while condition chain (a and b, a or b, comparisons).
+            std::string cond;
+            int bodyStart = -1;
+            int endTarget = -1;
+            EvalState chainState;
+            chainState.names = regs_.names;
+            chainState.method = method_call_;
+            if (parseChain(jumpPc, chainState, n, cond, bodyStart, endTarget) &&
+                endTarget > bodyStart && endTarget <= n) {
+                regs_.names = chainState.names;
+                method_call_ = chainState.method;
+                flush_all_tables();
+                if (looksLikeLoop(bodyStart, endTarget, jumpPc)) {
+                    emit("while " + cond + " do");
+                    stack.push_back({3, jumpPc, endTarget, jumpPc});
+                } else {
+                    emit("if " + cond + " then");
+                    stack.push_back({4, jumpPc, endTarget, jumpPc});
+                }
+                outPc = bodyStart;
+            }
+            return true;
+        };
         while (pc < n) {
             // Close blocks that end here. Every structured block (if, while,
             // for) needs its own `end`; before this only kinds 0..2 printed one.
@@ -706,7 +930,7 @@ public:
             }
             if (pc <= n && repeat_start[size_t(pc)] >= 0) {
                 emit("repeat");
-                stack.push_back({6, pc, repeat_end[size_t(pc)]});
+                stack.push_back({6, pc, repeat_end[size_t(pc)], pc});
             }
             // New locals starting at this pc: a fresh scope, so the register
             // points at its name and the declaration has not been printed yet.
@@ -751,10 +975,6 @@ public:
             // far is declared before the branch instead of leaking into it.
             switch (op) {
             case LOP_JUMP: case LOP_JUMPBACK: case LOP_JUMPX:
-            case LOP_JUMPIF: case LOP_JUMPIFNOT:
-            case LOP_JUMPIFEQ: case LOP_JUMPIFLE: case LOP_JUMPIFLT:
-            case LOP_JUMPIFNOTEQ: case LOP_JUMPIFNOTLE: case LOP_JUMPIFNOTLT:
-            case LOP_JUMPXEQKNIL: case LOP_JUMPXEQKB: case LOP_JUMPXEQKN: case LOP_JUMPXEQKS:
             case LOP_FORNPREP: case LOP_FORNLOOP: case LOP_FORGPREP: case LOP_FORGPREP_INEXT:
             case LOP_FORGPREP_NEXT: case LOP_FORGLOOP:
             case LOP_RETURN:
@@ -762,11 +982,22 @@ public:
                 break;
             default: break;
             }
+            if (isCondJumpOp(op)) {
+                int outPc = pc;
+                handle_cond(pc, outPc);
+                pc = outPc;
+                continue;
+            }
             switch (op) {
             case LOP_NOP: case LOP_BREAK: case LOP_COVERAGE: break;
             case LOP_PREPVARARGS: break;
             case LOP_LOADNIL: assign(A, "nil"); break;
-            case LOP_LOADB: assign(A, (D & 1) ? "true" : "false"); break;
+            case LOP_LOADB: {
+                assign(A, (B & 1) ? "true" : "false");
+                // LOADB sets a register to a boolean and jumps by C.
+                pc += int(C);
+                break;
+            }
             case LOP_LOADN: assign(A, numberText(double(int16_t(D)))); break;
             case LOP_LOADK: assign(A, constK(uint32_t(D))); break;
             case LOP_LOADKX: { uint32_t k = p_.code[size_t(pc + 1)]; assign(A, constK(k)); break; }
@@ -833,6 +1064,7 @@ public:
                     std::string src = sub.run();
                     const size_t nl = src.find('\n');
                     if (nl != std::string::npos) src = src.substr(nl + 1);
+                    if (src.size() >= 4 && src.compare(src.size() - 4, 4, "end\n") == 0) src.resize(src.size() - 4);
                     const size_t baseIndent = size_t(depth_ + 1 + int(stack.size())) * 2;
                     const std::string pad(size_t(stack.size()) * 2, ' ');
                     std::string body;
@@ -852,16 +1084,23 @@ public:
                 const uint32_t k = auxConstant(p_, pc);
                 const std::string raw = constRaw(k);
                 if (table_open_[size_t(A)]) flush_table(A);
-                const std::string base = expr(B);
+                const std::string baseRaw = expr(B);
+                const bool plainBase = !baseRaw.empty() &&
+                                       ((std::isalpha(static_cast<unsigned char>(baseRaw[0])) || baseRaw[0] == '_') &&
+                                        baseRaw != "true" && baseRaw != "false" && baseRaw != "nil");
+                const std::string base = (plainBase || (!baseRaw.empty() && baseRaw[0] == '(')) ? baseRaw
+                                                                                                  : "(" + baseRaw + ")";
                 regs_.names[size_t(A)] = isIdentifier(raw) ? base + ":" + raw : base + "[" + constK(k) + "]";
-                regs_.names[size_t(A) + 1] = base;
+                regs_.names[size_t(A) + 1] = baseRaw;
+                if (A < int(method_call_.size())) method_call_[size_t(A)] = true;
                 break;
             }
             case LOP_CALL: case LOP_CALLFB: {
                 // CALL/CALLFB A B C: A function, B args+1 (0 = varargs to top), C results+1 (0 = all)
                 int args = B == 0 ? topReg - int(A) : int(B) - 1;
                 std::string fn = regs_.names[size_t(A)];
-                bool method = !fn.empty() && fn.find(':') != std::string::npos && fn.find('(') == std::string::npos;
+                const bool method = A < int(method_call_.size()) && method_call_[size_t(A)];
+                if (A < int(method_call_.size())) method_call_[size_t(A)] = false;
                 int argStart = A + 1;
                 if (method) { argStart = A + 2; args -= 1; }
                 if (args < 0) args = 0;
@@ -929,14 +1168,40 @@ public:
             case LOP_RETURN: {
                 std::string line = "return";
                 int count = B == 0 ? topReg - int(A) + 1 : int(B) - 1;
-                if (count < 1) count = 1;
                 for (int i = 0; i < count; ++i) line += (i ? ", " : " ") + expr(A + i);
                 emit(line);
                 break;
             }
             case LOP_JUMP: case LOP_JUMPBACK: {
                 int target = pc + 1 + D;
-                if (op == LOP_JUMP && D > 0 && !stack.empty() && stack.back().kind == 4 &&
+                bool loopJump = false;
+                if (op == LOP_JUMP && D > 0) {
+                    for (int k = int(stack.size()) - 1; k >= 0; --k) {
+                        const Block& b = stack[size_t(k)];
+                        if (b.kind == 4) continue;
+                        if (b.kind != 3 && b.kind != 5 && b.kind != 6) break;
+                        if (target == b.end) {
+                            flush_all_tables();
+                            emit("break");
+                            loopJump = true;
+                        } else if (b.header >= 0 && b.header < b.end) {
+                            int backEdge = -1;
+                            for (int a = b.header; a < b.end; ) {
+                                backEdge = a;
+                                const int len = opLenAt(a);
+                                if (len <= 0) break;
+                                a += len;
+                            }
+                            if (backEdge >= 0 && target == backEdge) {
+                                flush_all_tables();
+                                emit("continue");
+                                loopJump = true;
+                            }
+                        }
+                        break;
+                    }
+                }
+                if (!loopJump && op == LOP_JUMP && D > 0 && !stack.empty() && stack.back().kind == 4 &&
                     target > stack.back().end && target <= n) {
                     // The then-body ends with a jump past its own end: what sits
                     // between the end and the jump target is the else branch.
@@ -950,99 +1215,6 @@ public:
                     if (!found) {
                         // end of a while loop body; close the loop block started at a JUMPIFNOT
                         while (!stack.empty() && stack.back().kind != 3 && stack.back().kind != 4) { stack.pop_back(); }
-                    }
-                }
-                break;
-            }
-            case LOP_JUMPIF: case LOP_JUMPIFNOT: {
-                int target = pc + 1 + D;
-                std::string cond = expr(A);
-                // JUMPIF jumps when the register is truthy, JUMPIFNOT when it
-                // is falsy; the body runs when the jump is not taken.
-                bool negate = op == LOP_JUMPIF;
-                // Pattern: JUMPIFNOT r cond-target <body...> JUMP back to header -> while
-                if (D < 0) {
-                    // JUMPIFNOT back to an earlier pc: repeat ... until (cond)
-                    if (!stack.empty() && stack.back().kind == 6) stack.pop_back();
-                    emit(std::string("until ") + (negate ? "not " : "") + cond);
-                } else if (target > pc && target <= n) {
-                    // Could be "if cond then ... end" or "while cond do ... end".
-                    // Look at the instruction at the target-1: if it is a JUMPBACK to here it is a while loop.
-                    int tpc = target - 1;
-                    bool isLoop = false;
-                    if (tpc >= 0 && tpc < n) {
-                        uint32_t last = p_.code[size_t(tpc)];
-                        uint8_t lop = opOf(last);
-                        if ((lop == LOP_JUMPBACK || lop == LOP_JUMP) && tpc + 1 + dOf(last) <= pc) isLoop = true;
-                    }
-                    // Scan forward for the jump-back from the body end to here.
-                    if (!isLoop) {
-                        int scan = pc + 1;
-                        while (scan < n) {
-                            uint32_t s = p_.code[size_t(scan)];
-                            uint8_t sop = opOf(s);
-                            if ((sop == LOP_JUMPBACK || sop == LOP_JUMP) && scan + 1 + dOf(s) <= pc + 0) { isLoop = true; break; }
-                            if (scan + 1 >= target) break;
-                            int stride = Luau::getOpLength(LuauOpcode(sop));
-                            scan += stride > 0 ? stride : 1;
-                        }
-                    }
-                    if (isLoop) {
-                        emit(std::string("while ") + (negate ? "not " : "") + cond + " do");
-                        stack.push_back({3, pc, target});
-                    } else {
-                        emit(std::string("if ") + (negate ? "not " : "") + cond + " then");
-                        stack.push_back({4, pc, target});
-                    }
-                }
-                break;
-            }
-            case LOP_JUMPIFEQ: case LOP_JUMPIFLE: case LOP_JUMPIFLT: case LOP_JUMPIFNOTEQ: case LOP_JUMPIFNOTLE: case LOP_JUMPIFNOTLT: {
-                // Two-word instruction: A is the left register and the AUX
-                // word holds the right register (not the B field of word one).
-                const int rhs_reg = int(p_.code[size_t(pc + 1)] & 0xFF);
-                std::string lhs = expr(A), rhs = expr(rhs_reg);
-                const char* cmp = "==";
-                bool negate = false;  // body runs when the comparison is negated
-                switch (op) {
-                case LOP_JUMPIFEQ: cmp = "=="; negate = true; break;
-                case LOP_JUMPIFNOTEQ: cmp = "=="; negate = false; break;
-                case LOP_JUMPIFLE: cmp = "<="; negate = true; break;
-                case LOP_JUMPIFNOTLE: cmp = "<="; negate = false; break;
-                case LOP_JUMPIFLT: cmp = "<"; negate = true; break;
-                case LOP_JUMPIFNOTLT: cmp = "<"; negate = false; break;
-                default: break;
-                }
-                std::string cond = lhs + " " + cmp + " " + rhs;
-                int target = pc + 1 + D;
-                if (pc <= n && repeat_until[size_t(pc)] >= 0) {
-                    // repeat ... until: the test exits forward and the jump
-                    // back to the body start sits right after it.
-                    if (!stack.empty() && stack.back().kind == 6) stack.pop_back();
-                    emit("until " + std::string(negate ? "(" : "not (") + cond + ")");
-                } else if (target <= n && target > pc) {
-                    bool useNot = negate;
-                    if (cmp[0] == '=' && cmp[1] == '=' && negate) {
-                        cond = lhs + " ~= " + rhs;
-                        useNot = false;
-                    }
-                    // A backward jump from inside the body to this pc closes a
-                    // while loop; the body ends with that jump instead of `if`.
-                    bool loop = false;
-                    int scan = pc + 2;
-                    while (scan < target) {
-                        uint32_t si = p_.code[size_t(scan)];
-                        uint8_t sop = opOf(si);
-                        if ((sop == LOP_JUMPBACK || sop == LOP_JUMP) && scan + 1 + dOf(si) <= pc) { loop = true; break; }
-                        int stride = Luau::getOpLength(LuauOpcode(sop));
-                        scan += stride > 0 ? stride : 1;
-                    }
-                    if (loop) {
-                        emit("while " + std::string(useNot ? "not " : "") + "(" + cond + ") do");
-                        stack.push_back({3, pc, target});
-                    } else {
-                        emit("if " + std::string(useNot ? "not " : "") + "(" + cond + ") then");
-                        stack.push_back({4, pc, target});
                     }
                 }
                 break;
@@ -1075,7 +1247,7 @@ public:
                 std::string loopHeader = "for " + var + " = " + start + ", " + expr(A);
                 if (expr(A + 1) != "1") loopHeader += ", " + expr(A + 1);
                 emit(loopHeader + " do");
-                stack.push_back({5, target, target});
+                stack.push_back({5, target, target, pc});
                 break;
             }
             case LOP_FORNLOOP: break;
@@ -1115,7 +1287,12 @@ public:
                     loopHeader = "for " + vars + " in " + gen + (state != "nil" ? ", " + state : "") + " do";
                 }
                 emit(loopHeader);
-                stack.push_back({5, target, target});
+                // FORGPREP lands on the FORGLOOP at the end of the loop; the
+                // loop really ends after it.
+                const int loopEnd = (target >= 0 && target < n && opOf(p_.code[size_t(target)]) == LOP_FORGLOOP)
+                                        ? target + opLenAt(target)
+                                        : target;
+                stack.push_back({5, target, loopEnd, pc});
                 break;
             }
             case LOP_FORGLOOP: break;
@@ -1268,30 +1445,6 @@ public:
                 break;
             }
             case LOP_FASTCALL: case LOP_FASTCALL1: case LOP_FASTCALL2: case LOP_FASTCALL2K: case LOP_FASTCALL3: case LOP_FASTPCALL: break;
-            case LOP_JUMPXEQKNIL: case LOP_JUMPXEQKB: case LOP_JUMPXEQKN: case LOP_JUMPXEQKS: {
-                const uint32_t aux = p_.code[size_t(pc + 1)];
-                const bool not_flag = (aux >> 31) != 0;
-                std::string rhs;
-                switch (op) {
-                case LOP_JUMPXEQKNIL: rhs = "nil"; break;
-                case LOP_JUMPXEQKB: rhs = (aux & 1) ? "true" : "false"; break;
-                case LOP_JUMPXEQKN: case LOP_JUMPXEQKS: {
-                    uint32_t k = aux & 0xFFFFFF;
-                    if (k >= p_.constants.size()) k = aux >> 8;
-                    rhs = constK(k);
-                    break;
-                }
-                default: rhs = "?"; break;
-                }
-                int target = pc + 1 + D;
-                if (target > pc && target <= n) {
-                    // The jump is taken when (A == rhs) != not_flag, so the
-                    // body runs when the comparison matches the flag.
-                    emit("if " + expr(A) + (not_flag ? " == " : " ~= ") + rhs + " then");
-                    stack.push_back({4, pc, target});
-                }
-                break;
-            }
             case LOP_CAPTURE: break;
             default: break;
             }
@@ -1311,6 +1464,7 @@ public:
         }
         flush_all_tables();
         while (!stack.empty()) { stack.pop_back(); indent(); out << "end\n"; }
+        out << "end\n";
         return out.str();
     }
 
@@ -1324,7 +1478,732 @@ public:
     }
 
 private:
-    std::string upval(int index) {
+    // A conditional jump decoded into the condition under which it is taken
+    // (jumpCond) and the condition under which the next instruction runs
+    // (skipCond). orCapable marks jumps taken when a positive condition holds,
+    // which can act as OR terms that jump into the body.
+    struct DecStep {
+        bool isJump = false;
+        bool orCapable = false;
+        std::string jumpCond;
+        std::string skipCond;
+        int target = 0;
+        int len = 1;
+    };
+    struct EvalState {
+        std::vector<std::string> names;
+        std::vector<bool> method;
+    };
+
+    static std::string regText(const std::vector<std::string>& names, int r) {
+        if (r >= 0 && r < int(names.size()) && !names[size_t(r)].empty()) return names[size_t(r)];
+        return "r" + std::to_string(r);
+    }
+    static std::string parenthesizeOr(const std::string& text) {
+        return text.find(" or ") != std::string::npos ? "(" + text + ")" : text;
+    }
+    static std::string parenthesizeAnd(const std::string& text) {
+        return text.find(" and ") != std::string::npos ? "(" + text + ")" : text;
+    }
+    std::string constKText(uint32_t idx) const {
+        return idx < p_.constants.size() ? constantText(p_.constants[idx]) : std::string("?");
+    }
+    int opLenAt(int pc) const {
+        if (pc < 0 || pc >= int(p_.code.size())) return 0;
+        const int len = Luau::getOpLength(LuauOpcode(opOf(p_.code[size_t(pc)])));
+        return len > 0 ? len : 1;
+    }
+    static bool isCondJumpOp(uint8_t op) {
+        switch (op) {
+        case LOP_JUMPIF: case LOP_JUMPIFNOT:
+        case LOP_JUMPIFEQ: case LOP_JUMPIFLE: case LOP_JUMPIFLT:
+        case LOP_JUMPIFNOTEQ: case LOP_JUMPIFNOTLE: case LOP_JUMPIFNOTLT:
+        case LOP_JUMPXEQKNIL: case LOP_JUMPXEQKB: case LOP_JUMPXEQKN: case LOP_JUMPXEQKS:
+            return true;
+        default:
+            return false;
+        }
+    }
+    bool readStep(int pc, const std::vector<std::string>& names, DecStep& out) const {
+        out = {};
+        if (pc < 0 || pc >= int(p_.code.size())) return false;
+        const uint32_t ins = p_.code[size_t(pc)];
+        const uint8_t op = opOf(ins);
+        if (!isCondJumpOp(op)) return false;
+        out.isJump = true;
+        out.len = opLenAt(pc);
+        const uint8_t A = aOf(ins);
+        out.target = pc + 1 + dOf(ins);
+        if (op == LOP_JUMPIF) {
+            out.jumpCond = regText(names, int(A));
+            out.skipCond = "not " + out.jumpCond;
+            out.orCapable = true;
+        } else if (op == LOP_JUMPIFNOT) {
+            const std::string r = regText(names, int(A));
+            out.jumpCond = "not " + r;
+            out.skipCond = r;
+            out.orCapable = false;
+        } else if (op == LOP_JUMPXEQKNIL || op == LOP_JUMPXEQKB || op == LOP_JUMPXEQKN || op == LOP_JUMPXEQKS) {
+            const uint32_t aux = pc + 1 < int(p_.code.size()) ? p_.code[size_t(pc + 1)] : 0;
+            const bool notFlag = (aux >> 31) != 0;
+            std::string rhs;
+            switch (op) {
+            case LOP_JUMPXEQKNIL: rhs = "nil"; break;
+            case LOP_JUMPXEQKB: rhs = (aux & 1) ? "true" : "false"; break;
+            default: {
+                uint32_t k = aux & 0xFFFFFF;
+                if (k >= p_.constants.size()) k = aux >> 8;
+                rhs = constKText(k);
+                break;
+            }
+            }
+            const std::string lhs = regText(names, int(A));
+            const std::string eq = "(" + lhs + " == " + rhs + ")";
+            const std::string ne = "(" + lhs + " ~= " + rhs + ")";
+            out.jumpCond = notFlag ? ne : eq;
+            out.skipCond = notFlag ? eq : ne;
+            out.orCapable = false;
+        } else {
+            const int rhsReg = pc + 1 < int(p_.code.size()) ? int(p_.code[size_t(pc + 1)] & 0xFF) : -1;
+            const std::string lhs = regText(names, int(A));
+            const std::string rhs = regText(names, rhsReg);
+            const char* cmp = "==";
+            bool positive = true;
+            switch (op) {
+            case LOP_JUMPIFEQ: cmp = "=="; positive = true; break;
+            case LOP_JUMPIFNOTEQ: cmp = "~="; positive = true; break;
+            case LOP_JUMPIFLE: cmp = "<="; positive = true; break;
+            case LOP_JUMPIFNOTLE: cmp = "<="; positive = false; break;
+            case LOP_JUMPIFLT: cmp = "<"; positive = true; break;
+            case LOP_JUMPIFNOTLT: cmp = "<"; positive = false; break;
+            default: break;
+            }
+            const std::string cmpText = "(" + lhs + " " + cmp + " " + rhs + ")";
+            std::string negText;
+            if (cmp[0] == '=' && cmp[1] == '=') negText = "(" + lhs + " ~= " + rhs + ")";
+            else if (cmp[0] == '~') negText = "(" + lhs + " == " + rhs + ")";
+            else negText = "not " + cmpText;
+            out.jumpCond = positive ? cmpText : negText;
+            out.skipCond = positive ? negText : cmpText;
+            out.orCapable = positive;
+        }
+        return true;
+    }
+
+    // Evaluates one pure instruction against a register-name state without
+    // emitting anything. Returns false for statements and complex ops.
+    bool evalSimple(EvalState& st, int pc, int& dst, std::string& text, bool& isMethod) const {
+        dst = -1;
+        text.clear();
+        isMethod = false;
+        if (pc < 0 || pc >= int(p_.code.size())) return false;
+        const uint32_t ins = p_.code[size_t(pc)];
+        const uint8_t op = opOf(ins);
+        const uint8_t A = aOf(ins), B = bOf(ins), C = cOf(ins);
+        const int32_t D = dOf(ins);
+        auto name = [&](int r) { return regText(st.names, r); };
+        auto member = [](const std::string& base, const std::string& key) -> std::string {
+            return (!key.empty() && key[0] != '[') ? base + "." + key : base + key;
+        };
+        auto keyText = [&](uint32_t idx) -> std::string {
+            const std::string raw = idx < p_.constants.size() && p_.constants[idx].kind == Constant::String
+                                        ? p_.constants[idx].str
+                                        : std::string();
+            return isIdentifier(raw) ? raw : "[" + constKText(idx) + "]";
+        };
+        auto bin = [&](const char* o) { dst = int(A); text = "(" + name(B) + " " + o + " " + name(C) + ")"; };
+        auto binK = [&](const char* o) { dst = int(A); text = "(" + name(B) + " " + o + " " + constKText(C) + ")"; };
+        switch (op) {
+        case LOP_MOVE: dst = int(A); text = name(B); break;
+        case LOP_LOADNIL: dst = int(A); text = "nil"; break;
+        case LOP_LOADB: dst = int(A); text = (D & 1) ? "true" : "false"; break;
+        case LOP_LOADN: dst = int(A); text = numberText(double(int16_t(D))); break;
+        case LOP_LOADK: dst = int(A); text = constKText(uint32_t(D)); break;
+        case LOP_LOADKX:
+            dst = int(A);
+            text = pc + 1 < int(p_.code.size()) ? constKText(p_.code[size_t(pc + 1)]) : "?";
+            break;
+        case LOP_GETGLOBAL: {
+            const uint32_t k = auxConstant(p_, pc);
+            const std::string raw = k < p_.constants.size() && p_.constants[k].kind == Constant::String
+                                        ? p_.constants[k].str
+                                        : std::string();
+            dst = int(A);
+            text = raw.empty() ? constKText(k) : raw;
+            break;
+        }
+        case LOP_GETUPVAL: dst = int(A); text = upval(B); break;
+        case LOP_GETIMPORT: {
+            const uint32_t k = auxConstant(p_, pc);
+            dst = int(A);
+            text = k < p_.constants.size() && p_.constants[k].kind == Constant::String
+                       ? p_.constants[k].str
+                       : constKText(k);
+            break;
+        }
+        case LOP_GETTABLE: dst = int(A); text = name(B) + "[" + name(C) + "]"; break;
+        case LOP_GETTABLEKS: dst = int(A); text = member(name(B), keyText(auxConstant(p_, pc))); break;
+        case LOP_GETTABLEN: dst = int(A); text = name(B) + "[" + std::to_string(C + 1) + "]"; break;
+        case LOP_ADD: bin("+"); break;
+        case LOP_SUB: bin("-"); break;
+        case LOP_MUL: bin("*"); break;
+        case LOP_DIV: bin("/"); break;
+        case LOP_MOD: bin("%"); break;
+        case LOP_POW: bin("^"); break;
+        case LOP_IDIV: bin("//"); break;
+        case LOP_ADDK: binK("+"); break;
+        case LOP_SUBK: binK("-"); break;
+        case LOP_MULK: binK("*"); break;
+        case LOP_DIVK: binK("/"); break;
+        case LOP_MODK: binK("%"); break;
+        case LOP_POWK: binK("^"); break;
+        case LOP_IDIVK: binK("//"); break;
+        case LOP_SUBRK: dst = int(A); text = "(" + constKText(C) + " - " + name(B) + ")"; break;
+        case LOP_DIVRK: dst = int(A); text = "(" + constKText(C) + " / " + name(B) + ")"; break;
+        case LOP_AND: bin("and"); break;
+        case LOP_OR: bin("or"); break;
+        case LOP_ANDK: dst = int(A); text = "(" + name(B) + " and " + constKText(C) + ")"; break;
+        case LOP_ORK: dst = int(A); text = "(" + name(B) + " or " + constKText(C) + ")"; break;
+        case LOP_CONCAT: {
+            dst = int(A);
+            std::string e = name(B);
+            for (int r = B + 1; r <= C; ++r) e += " .. " + name(r);
+            text = e;
+            break;
+        }
+        case LOP_NOT: dst = int(A); text = "(not " + name(B) + ")"; break;
+        case LOP_MINUS: dst = int(A); text = "(-" + name(B) + ")"; break;
+        case LOP_LENGTH: dst = int(A); text = "#" + name(B); break;
+        case LOP_NAMECALL: {
+            const uint32_t k = auxConstant(p_, pc);
+            const std::string raw = k < p_.constants.size() && p_.constants[k].kind == Constant::String
+                                        ? p_.constants[k].str
+                                        : std::string();
+            if (int(A) + 1 >= int(st.names.size())) return false;
+            const std::string base = name(B);
+            st.names[size_t(A)] = isIdentifier(raw) ? base + ":" + raw : base + "[" + constKText(k) + "]";
+            st.names[size_t(A) + 1] = base;
+            st.method[size_t(A)] = true;
+            st.method[size_t(A) + 1] = false;
+            dst = -1;
+            break;
+        }
+        case LOP_CALL: case LOP_CALLFB: {
+            if (B == 0 || C == 0 || C == 1) return false;
+            if (int(A) >= int(st.names.size()) || int(A) + int(B) > int(st.names.size())) return false;
+            const bool method = st.method[size_t(A)];
+            int argStart = int(A) + 1;
+            int nargs = int(B) - 1;
+            if (method) { argStart = int(A) + 2; nargs -= 1; }
+            if (nargs < 0) nargs = 0;
+            std::string call = name(A) + "(";
+            for (int i = 0; i < nargs; ++i) {
+                if (i) call += ", ";
+                call += name(argStart + i);
+            }
+            call += ")";
+            dst = int(A);
+            text = call;
+            isMethod = false;
+            break;
+        }
+        default: return false;
+        }
+        return true;
+    }
+
+    // Evaluates a straight-line value block [start, end) into the text of the
+    // value written to expectReg (or the last written register when -1).
+    // Nested and/or jumps and nested if-expressions are folded in.
+    bool evalValueBlock(EvalState& st, int start, int end, int expectReg, int depth,
+                        std::string& outText, int& outDst) const {
+        if (depth > 8 || start < 0 || end > int(p_.code.size()) || start >= end) return false;
+        int lastDst = -1;
+        bool wroteExpect = false;
+        int pc = start;
+        while (pc < end) {
+            const uint32_t ins = p_.code[size_t(pc)];
+            const uint8_t op = opOf(ins);
+            if (op == LOP_JUMPIF || op == LOP_JUMPIFNOT) {
+                DecStep step;
+                if (!readStep(pc, st.names, step)) return false;
+                if (step.target == end) {
+                    const int r = int(aOf(ins));
+                    if (r < 0 || r >= int(st.names.size()) || st.names[size_t(r)].empty()) return false;
+                    const std::string cond = st.names[size_t(r)];
+                    std::string inner;
+                    int innerDst = -1;
+                    if (!evalValueBlock(st, pc + step.len, end, r, depth + 1, inner, innerDst) ||
+                        innerDst != r) {
+                        return false;
+                    }
+                    const std::string combined = op == LOP_JUMPIFNOT
+                        ? "(" + cond + " and " + parenthesizeOr(inner) + ")"
+                        : "(" + cond + " or " + parenthesizeAnd(inner) + ")";
+                    st.names[size_t(r)] = combined;
+                    st.method[size_t(r)] = false;
+                    lastDst = r;
+                    if (r == expectReg) wroteExpect = true;
+                    pc = end;
+                    break;
+                }
+                const int T = step.target;
+                if (T <= pc + step.len || T >= end) return false;
+                int j = -1;
+                int E2 = -1;
+                for (int a = pc + step.len; a < T; ) {
+                    const uint32_t ains = p_.code[size_t(a)];
+                    const uint8_t aop = opOf(ains);
+                    if (aop == LOP_JUMP || aop == LOP_JUMPIF) {
+                        const int at = a + 1 + dOf(ains);
+                        if (at > T && at <= end) { j = a; E2 = at; break; }
+                    }
+                    const int len = opLenAt(a);
+                    if (len <= 0) break;
+                    a += len;
+                }
+                if (j < 0) return false;
+                EvalState thenState = st;
+                EvalState elseState = st;
+                std::string thenText;
+                std::string elseText;
+                int thenDst = -1;
+                int elseDst = -1;
+                if (!evalValueBlock(thenState, pc + step.len, j, -1, depth + 1, thenText, thenDst)) return false;
+                if (!evalValueBlock(elseState, T, E2, -1, depth + 1, elseText, elseDst)) return false;
+                if (thenDst < 0 || thenDst != elseDst) return false;
+                const uint32_t jins = p_.code[size_t(j)];
+                std::string combined;
+                if (opOf(jins) == LOP_JUMPIF) {
+                    if (int(aOf(jins)) != thenDst) return false;
+                    combined = "(" + step.skipCond + " and " + parenthesizeOr(thenText) + " or " +
+                               parenthesizeAnd(elseText) + ")";
+                } else {
+                    combined = "(if " + step.skipCond + " then " + thenText + " else " + elseText + ")";
+                }
+                st.names[size_t(thenDst)] = combined;
+                st.method[size_t(thenDst)] = false;
+                lastDst = thenDst;
+                if (thenDst == expectReg) wroteExpect = true;
+                pc = E2;
+                continue;
+            }
+            int dst = -1;
+            std::string text;
+            bool isMethod = false;
+            if (!evalSimple(st, pc, dst, text, isMethod)) return false;
+            if (dst >= 0) {
+                if (dst >= int(st.names.size())) return false;
+                st.names[size_t(dst)] = text;
+                st.method[size_t(dst)] = isMethod;
+                lastDst = dst;
+                if (dst == expectReg) wroteExpect = true;
+            }
+            pc += opLenAt(pc);
+        }
+        if (expectReg >= 0) {
+            if (!wroteExpect) return false;
+            if (expectReg >= int(st.names.size()) || st.names[size_t(expectReg)].empty()) return false;
+            outText = st.names[size_t(expectReg)];
+            outDst = expectReg;
+        } else {
+            if (lastDst < 0) return false;
+            outText = st.names[size_t(lastDst)];
+            outDst = lastDst;
+        }
+        return true;
+    }
+
+    // Boolean results: comparisons and and/or chains of them compile into
+    // conditional jumps that set a register with LOADB true/false pairs.
+    bool evalBoolResult(int pc, const std::vector<std::string>& names, int& outDst, std::string& outText,
+                        int& outPc) const {
+        const int n = int(p_.code.size());
+        struct Tail {
+            int dst = -1;
+            std::string condTrue;
+            int endPc = -1;
+        };
+        auto tailAt = [&](int jpc, const EvalState& s, Tail& t) {
+            DecStep js;
+            if (!readStep(jpc, s.names, js)) return false;
+            const int F = jpc + js.len;
+            if (F >= n) return false;
+            const uint32_t fi = p_.code[size_t(F)];
+            if (opOf(fi) != LOP_LOADB) return false;
+            const int rD = int(aOf(fi));
+            const bool v0 = (bOf(fi) & 1) != 0;
+            const int skip = int(cOf(fi));
+            if (skip == 1) {
+                if (F + 1 >= n) return false;
+                const uint32_t ti = p_.code[size_t(F + 1)];
+                if (opOf(ti) != LOP_LOADB || int(aOf(ti)) != rD || int(cOf(ti)) != 0) return false;
+                if (js.target != F + 1) return false;
+                const bool v1 = (bOf(ti) & 1) != 0;
+                if (v0 == v1) return false;
+                t.dst = rD;
+                t.condTrue = v1 ? js.jumpCond : js.skipCond;
+                t.endPc = F + 2;
+                return true;
+            }
+            if (skip == 0 && js.target == F + 1) {
+                const std::string cur = regText(s.names, rD);
+                if (cur == "false" && v0) {
+                    t.dst = rD;
+                    t.condTrue = js.skipCond;
+                    t.endPc = F + 1;
+                    return true;
+                }
+                if (cur == "true" && !v0) {
+                    t.dst = rD;
+                    t.condTrue = js.jumpCond;
+                    t.endPc = F + 1;
+                    return true;
+                }
+            }
+            return false;
+        };
+        EvalState st;
+        st.names = names;
+        st.method.assign(names.size(), false);
+        Tail tail;
+        if (tailAt(pc, st, tail)) {
+            outDst = tail.dst;
+            outText = tail.condTrue;
+            outPc = tail.endPc;
+            return true;
+        }
+        struct Clause {
+            std::string jumpCond;
+            std::string skipCond;
+            bool regJump = false;
+            bool truthJump = false;
+            int reg = -1;
+        };
+        std::vector<Clause> clauses;
+        int end = -1;
+        int at = pc;
+        bool foundTail = false;
+        while (at < n && clauses.size() < 12) {
+            DecStep js;
+            if (!readStep(at, st.names, js)) return false;
+            if (tailAt(at, st, tail)) {
+                if (end == -1) end = tail.endPc;
+                else if (tail.endPc != end) return false;
+                foundTail = true;
+                break;
+            }
+            if (js.target <= at + js.len) return false;
+            if (end == -1) end = js.target;
+            else if (js.target != end) return false;
+            const uint32_t ins = p_.code[size_t(at)];
+            const uint8_t op = opOf(ins);
+            Clause c;
+            c.jumpCond = js.jumpCond;
+            c.skipCond = js.skipCond;
+            c.regJump = (op == LOP_JUMPIF || op == LOP_JUMPIFNOT);
+            c.truthJump = (op == LOP_JUMPIF);
+            c.reg = int(aOf(ins));
+            clauses.push_back(c);
+            at += js.len;
+            while (at < n) {
+                const uint8_t o = opOf(p_.code[size_t(at)]);
+                const bool setup = o == LOP_LOADK || o == LOP_LOADN || o == LOP_LOADNIL || o == LOP_LOADKX ||
+                                   o == LOP_MOVE || o == LOP_GETGLOBAL || o == LOP_GETUPVAL || o == LOP_GETIMPORT ||
+                                   (o == LOP_LOADB && int(cOf(p_.code[size_t(at)])) == 0);
+                if (!setup) break;
+                int d = -1;
+                std::string txt;
+                bool m = false;
+                if (!evalSimple(st, at, d, txt, m)) return false;
+                if (d < 0 || d >= int(st.names.size())) return false;
+                st.names[size_t(d)] = txt;
+                st.method[size_t(d)] = m;
+                at += opLenAt(at);
+            }
+        }
+        if (!foundTail || clauses.empty()) return false;
+        const int rD = tail.dst;
+        const std::string prev = regText(names, rD);
+        std::string expr;
+        if (prev == "false") {
+            expr = tail.condTrue;
+            for (size_t i = clauses.size(); i-- > 0; ) {
+                expr = clauses[i].skipCond + " and " + parenthesizeOr(expr);
+            }
+        } else if (prev == "true") {
+            expr = tail.condTrue;
+            for (size_t i = clauses.size(); i-- > 0; ) {
+                expr = clauses[i].jumpCond + " or " + parenthesizeAnd(expr);
+            }
+        } else {
+            bool allReg = true;
+            for (const auto& c : clauses) {
+                if (!c.regJump || c.reg != rD) allReg = false;
+            }
+            if (!allReg) return false;
+            expr = tail.condTrue;
+            for (size_t i = clauses.size(); i-- > 0; ) {
+                expr = clauses[i].truthJump ? clauses[i].jumpCond + " or " + parenthesizeAnd(expr)
+                                            : clauses[i].skipCond + " and " + parenthesizeOr(expr);
+            }
+        }
+        if (expr.empty() || expr == "true" || expr == "false") return false;
+        outDst = rD;
+        outText = expr;
+        outPc = end;
+        return true;
+    }
+
+    // Parses a condition chain at pc: AND of clauses, where each clause is a
+    // single skip jump or an OR group (jumps into the body + one jump to the
+    // end). Pure loads between jumps (constant operands for the next compare)
+    // are consumed into the condition state.
+    bool parseChain(int pc, EvalState& st, int n, std::string& outCond, int& outBody, int& outEnd) const {
+        EvalState cur = st;
+        auto isSetupOp = [&](int c) {
+            const uint8_t o = opOf(p_.code[size_t(c)]);
+            return o == LOP_LOADK || o == LOP_LOADN || o == LOP_LOADB || o == LOP_LOADNIL || o == LOP_LOADKX ||
+                   o == LOP_MOVE || o == LOP_GETGLOBAL || o == LOP_GETUPVAL || o == LOP_GETIMPORT ||
+                   o == LOP_GETTABLE || o == LOP_GETTABLEKS || o == LOP_GETTABLEN;
+        };
+        auto consumeSetup = [&](EvalState& s, int& c, std::vector<int>& written) {
+            EvalState tmp = s;
+            int at = c;
+            written.clear();
+            while (at < n && isSetupOp(at)) {
+                int d = -1;
+                std::string txt;
+                bool m = false;
+                if (!evalSimple(tmp, at, d, txt, m)) break;
+                if (d < 0 || d >= int(tmp.names.size())) break;
+                tmp.names[size_t(d)] = txt;
+                tmp.method[size_t(d)] = m;
+                written.push_back(d);
+                const int l = opLenAt(at);
+                if (l <= 0) break;
+                at += l;
+            }
+            if (written.empty()) return false;
+            s = tmp;
+            c = at;
+            return true;
+        };
+        auto stepUses = [&](int c, const std::vector<int>& regs) {
+            if (c < 0 || c >= n) return false;
+            const uint32_t ins = p_.code[size_t(c)];
+            const uint8_t o = opOf(ins);
+            if (!isCondJumpOp(o) || o == LOP_JUMPXEQKNIL || o == LOP_JUMPXEQKB || o == LOP_JUMPXEQKN ||
+                o == LOP_JUMPXEQKS) {
+                return false;
+            }
+            const int r1 = int(aOf(ins));
+            const int r2 = (o != LOP_JUMPIF && o != LOP_JUMPIFNOT && c + 1 < n)
+                               ? int(p_.code[size_t(c + 1)] & 0xFF)
+                               : -1;
+            for (int r : regs) {
+                if (r == r1 || r == r2) return true;
+            }
+            return false;
+        };
+        // (a and b) or c: jump-if-not-a to the c check, jump-if-b to the body.
+        {
+            DecStep first;
+            if (readStep(pc, cur.names, first) && !first.orCapable) {
+                const int j2pc = pc + first.len;
+                DecStep j2;
+                if (j2pc < n && readStep(j2pc, cur.names, j2) && j2.orCapable && j2.target != first.target &&
+                    first.target == j2pc + j2.len && first.target < n) {
+                    EvalState qs = cur;
+                    int qat = first.target;
+                    while (qat < n) {
+                        const uint8_t o = opOf(p_.code[size_t(qat)]);
+                        const bool setup = o == LOP_LOADK || o == LOP_LOADN || o == LOP_LOADNIL ||
+                                           o == LOP_LOADKX || o == LOP_MOVE || o == LOP_GETGLOBAL ||
+                                           o == LOP_GETUPVAL || o == LOP_GETIMPORT ||
+                                           (o == LOP_LOADB && int(cOf(p_.code[size_t(qat)])) == 0);
+                        if (!setup) break;
+                        int d = -1;
+                        std::string txt;
+                        bool m = false;
+                        if (!evalSimple(qs, qat, d, txt, m)) break;
+                        if (d >= 0 && d < int(qs.names.size())) {
+                            qs.names[size_t(d)] = txt;
+                            qs.method[size_t(d)] = m;
+                        }
+                        qat += opLenAt(qat);
+                    }
+                    DecStep j3;
+                    if (qat < n && readStep(qat, qs.names, j3) &&
+                        j2.target == qat + j3.len && j3.target > j2.target) {
+                        outCond = "(" + first.skipCond + " and " + j2.jumpCond + ") or " + j3.skipCond;
+                        outBody = j2.target;
+                        outEnd = j3.target;
+                        st = qs;
+                        return true;
+                    }
+                }
+            }
+        }
+        int end = -1;
+        std::vector<std::string> parts;
+        int cursor = pc;
+        int bodyStart = -1;
+        bool any = false;
+        while (cursor < n) {
+            EvalState here = cur;
+            int at = cursor;
+            std::vector<int> written;
+            const bool hadSetup = any && consumeSetup(here, at, written) && stepUses(at, written);
+            if (!hadSetup) {
+                here = cur;
+                at = cursor;
+            }
+            DecStep first;
+            if (!readStep(at, here.names, first)) break;
+            std::string group;
+            int nextCursor = -1;
+            bool orGroup = false;
+            if (first.target > at + first.len && first.target < n) {
+                const int B = first.target;
+                std::vector<std::string> terms;
+                EvalState gs = here;
+                int p = at;
+                while (p < n) {
+                    DecStep t;
+                    if (!readStep(p, gs.names, t) || t.target != B) break;
+                    terms.push_back(t.jumpCond);
+                    p += (t.len > 0 ? t.len : 1);
+                    EvalState g2 = gs;
+                    int p2 = p;
+                    std::vector<int> w2;
+                    if (consumeSetup(g2, p2, w2) && stepUses(p2, w2)) {
+                        gs = g2;
+                        p = p2;
+                    }
+                }
+                if (!terms.empty() && p < n && p > at) {
+                    DecStep last;
+                    if (readStep(p, gs.names, last) && B == p + last.len && last.target > B &&
+                        (end == -1 || last.target == end)) {
+                        end = last.target;
+                        std::string g;
+                        for (size_t i = 0; i < terms.size(); ++i) {
+                            if (i) g += " or ";
+                            g += terms[i];
+                        }
+                        g += " or " + last.skipCond;
+                        group = g;
+                        nextCursor = B;
+                        here = gs;
+                        orGroup = true;
+                    }
+                }
+            }
+            if (!orGroup) {
+                if (first.target <= at + first.len) break;
+                if (end == -1) end = first.target;
+                else if (first.target != end) break;
+                group = first.skipCond;
+                nextCursor = at + first.len;
+            }
+            if (nextCursor <= at || nextCursor >= n) break;
+            if (end <= nextCursor) break;
+            parts.push_back(group);
+            any = true;
+            bodyStart = nextCursor;
+            cur = here;
+            cursor = nextCursor;
+        }
+        if (!any || bodyStart < 0 || end <= bodyStart) return false;
+        std::string combined;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (i) combined += " and ";
+            combined += parts.size() == 1 ? parts[i] : parenthesizeOr(parts[i]);
+        }
+        outCond = combined;
+        outBody = bodyStart;
+        outEnd = end;
+        st = cur;
+        return true;
+    }
+
+    // A block is a loop when its body ends with (or contains) a jump back to
+    // the condition jump.
+    bool looksLikeLoop(int bodyStart, int end, int jumpPc) const {
+        if (end <= bodyStart || end > int(p_.code.size())) return false;
+        int lastStart = -1;
+        for (int scan = bodyStart; scan < end; ) {
+            const uint32_t s = p_.code[size_t(scan)];
+            const uint8_t sop = opOf(s);
+            if ((sop == LOP_JUMPBACK || sop == LOP_JUMP) && scan + 1 + dOf(s) <= jumpPc) return true;
+            lastStart = scan;
+            const int len = opLenAt(scan);
+            if (len <= 0) break;
+            scan += len;
+        }
+        if (lastStart >= 0) {
+            const uint32_t li = p_.code[size_t(lastStart)];
+            const uint8_t lop = opOf(li);
+            if ((lop == LOP_JUMPBACK || lop == LOP_JUMP) && lastStart + 1 + dOf(li) <= jumpPc) return true;
+        }
+        return false;
+    }
+
+    // repeat ... until: the condition under which evaluation from pc reaches
+    // the loop exit (backEdge loops again, exit leaves the loop).
+    std::string untilExpr(int pc, int backEdge, int exit, EvalState st, int depth) const {
+        if (depth > 24) return {};
+        if (pc == exit) return "true";
+        if (pc == backEdge) return "false";
+        if (pc < 0 || pc >= backEdge) return {};
+        DecStep step;
+        if (!readStep(pc, st.names, step)) {
+            const uint8_t o = opOf(p_.code[size_t(pc)]);
+            const bool setup = o == LOP_LOADK || o == LOP_LOADN || o == LOP_LOADNIL || o == LOP_LOADKX ||
+                               o == LOP_MOVE || o == LOP_GETGLOBAL || o == LOP_GETUPVAL || o == LOP_GETIMPORT ||
+                               (o == LOP_LOADB && int(cOf(p_.code[size_t(pc)])) == 0);
+            if (!setup) return {};
+            int d = -1;
+            std::string txt;
+            bool m = false;
+            if (!evalSimple(st, pc, d, txt, m)) return {};
+            if (d >= 0 && d < int(st.names.size())) {
+                st.names[size_t(d)] = txt;
+                st.method[size_t(d)] = m;
+            }
+            return untilExpr(pc + opLenAt(pc), backEdge, exit, st, depth + 1);
+        }
+        const std::string taken = untilExpr(step.target, backEdge, exit, st, depth + 1);
+        if (taken.empty()) return {};
+        const std::string fall = untilExpr(pc + step.len, backEdge, exit, st, depth + 1);
+        if (fall.empty()) return {};
+        const bool tTrue = taken == "true", tFalse = taken == "false";
+        const bool fTrue = fall == "true", fFalse = fall == "false";
+        if (tFalse && fFalse) return "false";
+        if (tTrue && fTrue) return "true";
+        if (tTrue && fFalse) return step.jumpCond;
+        if (tFalse && fTrue) return step.skipCond;
+        std::string result;
+        if (tTrue) {
+            result = step.jumpCond + " or " + parenthesizeAnd(fall);
+        } else if (tFalse) {
+            result = step.skipCond + " and " + parenthesizeOr(fall);
+        } else if (fTrue) {
+            result = step.jumpCond + " or " + step.skipCond;
+        } else if (fFalse) {
+            result = step.jumpCond + " and " + parenthesizeOr(taken);
+        } else {
+            result = "(" + step.jumpCond + " and " + parenthesizeOr(taken) + ") or (" + step.skipCond + " and " +
+                     parenthesizeOr(fall) + ")";
+        }
+        if (result.find(" or ") != std::string::npos && result.find(" and ") != std::string::npos) {
+            result = "(" + result + ")";
+        }
+        return result;
+    }
+
+    std::string upval(int index) const {
         if (index >= 0 && index < int(p_.upvalueNames.size())) {
             std::string n = sanitizeIdent(p_.upvalueNames[size_t(index)]);
             if (!n.empty()) return n;
@@ -1354,6 +2233,7 @@ private:
     std::vector<bool> claimed_;
     std::vector<int> claimed_start_;
     std::vector<bool> loop_var_;
+    std::vector<bool> method_call_;
 };
 
 } // namespace

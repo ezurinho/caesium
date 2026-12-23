@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.110.0](https://img.shields.io/badge/Download-Caesium%200.110.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.110.0-setup.exe)
+[![Download Caesium 0.111.0](https://img.shields.io/badge/Download-Caesium%200.111.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.111.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.110.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.111.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.110.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.111.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -55,6 +55,12 @@ same release.
   `cancel`), Roblox datatypes (`Vector3`, `CFrame`, `Color3`, `UDim2`, `Enum`,
   `BrickColor` and more), `Instance` defaults, and file, console and clipboard
   APIs.
+- Decompiler for live functions and bytecode strings (`decompile(fn)` and
+  `disassemble(fn)`): clean `if`/`while`/`repeat`/`for` blocks, `and`/`or`
+  conditions with comparisons, `break`/`continue`, method chains, if-expressions,
+  `and`/`or` values, comparison results (`local ok = a > 1 and b < 5`), table
+  literals with computed fields, and every function ends with `end` so the
+  output compiles with `loadstring`.
 - Attach flow with preflight (loader, in-game signal, pid, next step), manual
   map fallback, SEH unwind tables and a thread-hijack path for protected
   clients (0.100.0: main-executable threads only, 15 s polling window,
@@ -106,6 +112,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the inject thread pool callback round.
 - [docs/research/round-0.110.0.md](docs/research/round-0.110.0.md) - sources and
   changes for the live instance explorer and modern instance layout round.
+- [docs/research/round-0.111.0.md](docs/research/round-0.111.0.md) - sources and
+  changes for the decompiler fixes round.
 
 ## License
 
