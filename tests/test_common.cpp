@@ -28,6 +28,7 @@
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
 #include "common/symbols.hpp"
+#include "common/sighelp.hpp"
 #include "common/version.hpp"
 
 #include <atomic>
@@ -834,17 +835,23 @@ TEST(lint_flags_unbalanced_assignment) {
         "local g, h = \"x\"\n"
         "print(a, b, c, d, e, f, g, h)\n");
     CHECK(result.unbalanced == 4);
-    CHECK(result.findings.size() == 4);
-    CHECK(result.findings[0].kind == LintKind::Unbalanced);
-    CHECK(result.findings[0].line == 1 && result.findings[0].column == 6 && result.findings[0].length == 14);
-    CHECK(result.findings[0].token.empty());
-    CHECK(lint_message(result.findings[0]) == "line 1: 3 names but 2 values; extra names get nil");
-    CHECK(result.findings[1].line == 2 && result.findings[1].column == 6 && result.findings[1].length == 8);
-    CHECK(lint_message(result.findings[1]) == "line 2: 1 name but 2 values; extra values are dropped");
-    CHECK(result.findings[2].line == 3 && result.findings[2].column == 6 && result.findings[2].length == 8);
-    CHECK(lint_message(result.findings[2]) == "line 3: 2 names but 1 value; extra names get nil");
-    CHECK(result.findings[3].line == 4 && result.findings[3].column == 6 && result.findings[3].length == 8);
-    CHECK(lint_message(result.findings[3]) == "line 4: 2 names but 1 value; extra names get nil");
+    // The fixture also reads the nil names (c, f, h), so the new
+    // UninitializedLocal check reports them too; keep the Unbalanced rows.
+    std::vector<LintFinding> unbalanced;
+    for (const LintFinding& f : result.findings) {
+        if (f.kind == LintKind::Unbalanced) unbalanced.push_back(f);
+    }
+    CHECK(unbalanced.size() == 4);
+    CHECK(unbalanced[0].kind == LintKind::Unbalanced);
+    CHECK(unbalanced[0].line == 1 && unbalanced[0].column == 6 && unbalanced[0].length == 14);
+    CHECK(unbalanced[0].token.empty());
+    CHECK(lint_message(unbalanced[0]) == "line 1: 3 names but 2 values; extra names get nil");
+    CHECK(unbalanced[1].line == 2 && unbalanced[1].column == 6 && unbalanced[1].length == 8);
+    CHECK(lint_message(unbalanced[1]) == "line 2: 1 name but 2 values; extra values are dropped");
+    CHECK(unbalanced[2].line == 3 && unbalanced[2].column == 6 && unbalanced[2].length == 8);
+    CHECK(lint_message(unbalanced[2]) == "line 3: 2 names but 1 value; extra names get nil");
+    CHECK(unbalanced[3].line == 4 && unbalanced[3].column == 6 && unbalanced[3].length == 8);
+    CHECK(lint_message(unbalanced[3]) == "line 4: 2 names but 1 value; extra names get nil");
     const auto clean = lint_luau(
         "local function pair()\n"
         "    return 1, 2\n"
@@ -2101,6 +2108,322 @@ TEST(script_hub_favorites_history_and_filters) {
     const std::string lean = meta_to_json(favorites, recent, runs);
     CHECK(lean.find("zero") == std::string::npos);
     CHECK(lean.find("\"runs\"") != std::string::npos);
+}
+
+
+TEST(lint_flags_deprecated_globals_and_unknown_types) {
+    const std::string script =
+        "local ok = ypcall(function() return 1 end)\n"
+        "local t = elapsedTime()\n"
+        "local part = Instance.new(\"Partt\")\n"
+        "local good = Instance.new(\"Part\")\n"
+        "local bad = Instance.new(\"Workspace\")\n"
+        "if type(good) == \"numberr\" then print(t) end\n"
+        "if typeof(good) == \"Vector3\" then print(ok) end\n"
+        "if typeof(good) == \"Nope\" then print(bad) end\n"
+        "local svc = game:GetService(\"Players\")\n"
+        "local notsvc = game:GetService(\"Part\")\n"
+        "local miss = game:GetService(\"Playres\")\n"
+        "print(svc, notsvc, miss, part)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.deprecated_global == 2);
+    CHECK(result.unknown_type == 6);
+    auto has = [&](LintKind kind, const std::string& text) {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind && f.text.find(text) != std::string::npos) return true;
+        }
+        return false;
+    };
+    CHECK(has(LintKind::DeprecatedGlobal, "global 'ypcall' is deprecated; use 'pcall' instead"));
+    CHECK(has(LintKind::DeprecatedGlobal, "global 'elapsedTime' is deprecated; use 'os.clock' instead"));
+    CHECK(has(LintKind::UnknownType, "unknown class 'Partt'"));
+    CHECK(has(LintKind::UnknownType, "class 'Workspace' cannot be created with Instance.new"));
+    CHECK(has(LintKind::UnknownType, "unknown type 'numberr' (expected a primitive type)"));
+    CHECK(has(LintKind::UnknownType, "unknown type 'Nope'"));
+    CHECK(has(LintKind::UnknownType, "unknown service 'Playres'"));
+    CHECK(has(LintKind::UnknownType, "'Part' is not a service"));
+    // A local named like a deprecated global stays quiet.
+    const LintResult quiet = lint_luau("local stats = { hits = 0 }\nprint(stats.hits)\n");
+    CHECK(quiet.deprecated_global == 0);
+    // wait() calls are the Deprecated check, not DeprecatedGlobal.
+    const LintResult wait = lint_luau("wait(1)\nlocal f = wait\nprint(f)\n");
+    CHECK(wait.deprecated == 1);
+    CHECK(wait.deprecated_global == 1);
+}
+
+TEST(lint_flags_table_literals_and_uninitialized_locals) {
+    const std::string script =
+        "local cfg = { a = 1, a = 2, [\"a\"] = 3 }\n"
+        "local list = { \"x\", \"y\", [2] = \"z\" }\n"
+        "local idx = { [1] = \"a\", [1] = \"b\" }\n"
+        "local ok = { a = 1, b = 2, [3] = \"c\" }\n"
+        "local spare\n"
+        "print(cfg, list, idx, ok, spare)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.table_literal == 4);
+    CHECK(result.uninitialized == 1);
+    auto has = [&](LintKind kind, const std::string& text) {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind && f.text.find(text) != std::string::npos) return true;
+        }
+        return false;
+    };
+    CHECK(has(LintKind::TableLiteral, "table field 'a' is a duplicate; previously defined at line 1"));
+    CHECK(has(LintKind::TableLiteral, "table index 2 is a duplicate; previously defined as a list entry"));
+    CHECK(has(LintKind::TableLiteral, "table index 1 is a duplicate; previously defined at line 3"));
+    CHECK(has(LintKind::UninitializedLocal,
+              "variable 'spare' defined at line 5 is never initialized or assigned"));
+    // Assigned locals, calls on the right and `_` names stay quiet.
+    const LintResult quiet = lint_luau(
+        "local a, b = 1, 2\n"
+        "local c, d = f()\n"
+        "local e\n"
+        "e = 2\n"
+        "local _\n"
+        "print(a, b, c, d, e, _)\n");
+    CHECK(quiet.uninitialized == 0);
+    CHECK(quiet.table_literal == 0);
+    // `local a, b = 1` leaves b nil: reading it is reported.
+    const LintResult partial = lint_luau("local a, b = 1\nprint(a, b)\n");
+    CHECK(partial.uninitialized == 1);
+}
+
+TEST(lint_flags_global_used_as_local) {
+    const std::string script =
+        "local function testFunc(a)\n"
+        "    if a < 5 then\n"
+        "        b = 1\n"
+        "    else\n"
+        "        b = 2\n"
+        "    end\n"
+        "    print(b)\n"
+        "end\n"
+        "testFunc(3)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.global_local == 1);
+    bool found = false;
+    for (const LintFinding& f : result.findings) {
+        if (f.kind == LintKind::GlobalUsedAsLocal) {
+            found = f.text ==
+                    "global 'b' is only used in the enclosing function 'testFunc'; consider changing it to local";
+        }
+    }
+    CHECK(found);
+    // Module scope globals stay quiet.
+    const LintResult quiet = lint_luau(
+        "total = 0\n"
+        "local function add(n)\n"
+        "    total = total + n\n"
+        "end\n"
+        "add(1)\n"
+        "print(total)\n");
+    CHECK(quiet.global_local == 0);
+    // Written inside a function and read at module scope: never read before written.
+    const LintResult late = lint_luau(
+        "local function init()\n"
+        "    cache = {}\n"
+        "end\n"
+        "init()\n"
+        "print(cache)\n");
+    CHECK(late.global_local == 1);
+}
+
+TEST(fix_misleading_and_or_removes_the_dead_part) {
+    const std::string script =
+        "local a = 1\n"
+        "local b = 2\n"
+        "local pick = a and false or b\n"
+        "local other = a and nil or b\n"
+        "print(pick, other)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.misleading_and_or == 2);
+    int fixed_count = 0;
+    std::string text = script;
+    for (const LintFinding& f : result.findings) {
+        if (f.kind != LintKind::MisleadingAndOr) continue;
+        CHECK(misleading_and_or_fixable(text, f.line, f.column));
+        const FixResult fix = fix_misleading_and_or(text, f.line, f.column);
+        CHECK(fix.changed && fix.count == 1);
+        text = fix.text;
+        ++fixed_count;
+    }
+    CHECK(fixed_count == 2);
+    CHECK(text == "local a = 1\nlocal b = 2\nlocal pick = b\nlocal other = b\nprint(pick, other)\n");
+    CHECK(lint_luau(text).misleading_and_or == 0);
+    // A call on the left side is not safe to drop: no fix is offered.
+    const std::string call = "local x = getFlag() and false or 5\nprint(x)\n";
+    const LintResult call_lint = lint_luau(call);
+    CHECK(call_lint.misleading_and_or == 1);
+    if (!call_lint.findings.empty()) {
+        const LintFinding& f = call_lint.findings[0];
+        CHECK(!misleading_and_or_fixable(call, f.line, f.column));
+        CHECK(!fix_misleading_and_or(call, f.line, f.column).changed);
+    }
+    // `not` and parenthesized operands are fine to drop.
+    const std::string neg = "local a = true\nlocal x = not a and false or 7\nprint(x)\n";
+    const LintResult neg_lint = lint_luau(neg);
+    CHECK(neg_lint.misleading_and_or == 1);
+    if (!neg_lint.findings.empty()) {
+        const LintFinding& f = neg_lint.findings[0];
+        const FixResult fix = fix_misleading_and_or(neg, f.line, f.column);
+        CHECK(fix.changed);
+        CHECK(fix.text == "local a = true\nlocal x = 7\nprint(x)\n");
+    }
+}
+
+TEST(fix_duplicate_condition_removes_the_branch) {
+    const std::string script =
+        "local score = 1\n"
+        "if score == 1 then\n"
+        "    print(\"one\")\n"
+        "elseif score == 1 then\n"
+        "    print(\"again\")\n"
+        "else\n"
+        "    print(\"other\")\n"
+        "end\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.duplicate_condition == 1);
+    const LintFinding* dup = nullptr;
+    for (const LintFinding& f : result.findings) {
+        if (f.kind == LintKind::DuplicateCondition) dup = &f;
+    }
+    CHECK(dup != nullptr);
+    if (dup) {
+        const FixResult fix = fix_duplicate_condition(script, dup->line, dup->column);
+        CHECK(fix.changed && fix.count == 1);
+        CHECK(fix.text ==
+              "local score = 1\nif score == 1 then\n    print(\"one\")\nelse\n    print(\"other\")\nend\n");
+        CHECK(lint_luau(fix.text).duplicate_condition == 0);
+    }
+    // One-line chain: the branch goes and the rest of the line stays.
+    const std::string one_line = "local a = 1\nif a == 1 then print(1) elseif a == 1 then print(2) end\n";
+    const LintResult one_lint = lint_luau(one_line);
+    CHECK(one_lint.duplicate_condition == 1);
+    if (!one_lint.findings.empty()) {
+        const LintFinding& f = one_lint.findings[0];
+        const FixResult fix = fix_duplicate_condition(one_line, f.line, f.column);
+        CHECK(fix.changed);
+        CHECK(fix.text == "local a = 1\nif a == 1 then print(1) end\n");
+    }
+}
+
+TEST(fix_all_sequence_cleans_and_or_and_duplicate_branch) {
+    std::string text =
+        "local score = 1\n"
+        "local pick = score and false or 5\n"
+        "if score == 1 then\n"
+        "    print(\"one\")\n"
+        "elseif score == 1 then\n"
+        "    print(\"again\")\n"
+        "end\n"
+        "print(pick)\n";
+    for (int pass = 0; pass < 4; ++pass) {
+        const LintResult lint = lint_luau(text);
+        std::vector<LintFinding> findings = lint.findings;
+        std::stable_sort(findings.begin(), findings.end(), [](const LintFinding& a, const LintFinding& b) {
+            if (a.line != b.line) return a.line > b.line;
+            return a.column > b.column;
+        });
+        bool changed = false;
+        for (const LintFinding& f : findings) {
+            FixResult r;
+            if (f.kind == LintKind::MisleadingAndOr) {
+                r = fix_misleading_and_or(text, f.line, f.column);
+            } else if (f.kind == LintKind::DuplicateCondition) {
+                r = fix_duplicate_condition(text, f.line, f.column);
+            }
+            if (r.changed) {
+                text = r.text;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    CHECK(text ==
+          "local score = 1\nlocal pick = 5\nif score == 1 then\n    print(\"one\")\nend\nprint(pick)\n");
+    const LintResult after = lint_luau(text);
+    CHECK(after.misleading_and_or == 0);
+    CHECK(after.duplicate_condition == 0);
+}
+
+TEST(sighelp_finds_local_function_and_active_param) {
+    const std::string script =
+        "local function give_item(player, itemName, amount: number): boolean\n"
+        "    return amount > 0\n"
+        "end\n"
+        "give_item(player, \"coins\", 10)\n";
+    const size_t at = script.find("10)");
+    const sighelp::Result sig = sighelp::signature_at(script, at);
+    CHECK(sig.ok);
+    CHECK(sig.name == "give_item");
+    CHECK(sig.params.size() == 3);
+    CHECK(sig.params[0] == "player");
+    CHECK(sig.params[1] == "itemName");
+    CHECK(sig.params[2] == "amount: number");
+    CHECK(sig.returns == "boolean");
+    CHECK(sig.active == 2);
+    CHECK(sig.label() == "give_item(player, itemName, amount: number): boolean");
+    // After the first comma the second parameter is active.
+    const size_t first = script.find("\"coins\"");
+    const sighelp::Result one = sighelp::signature_at(script, first);
+    CHECK(one.ok && one.active == 1);
+    // Outside a call there is no signature.
+    CHECK(!sighelp::signature_at(script, 0).ok);
+    CHECK(!sighelp::signature_at(script, script.size()).ok);
+    // A method declared with a colon keeps its receiver.
+    const std::string method =
+        "local M = {}\n"
+        "function M:wave(times)\n"
+        "    print(times)\n"
+        "end\n"
+        "M:wave(2)\n";
+    const sighelp::Result m = sighelp::signature_at(method, method.find("2)"));
+    CHECK(m.ok);
+    CHECK(m.name == "M:wave");
+    CHECK(m.params.size() == 1 && m.params[0] == "times");
+    CHECK(m.active == 0);
+}
+
+TEST(sighelp_reads_roblox_api_and_builtins) {
+    const std::string script =
+        "local Players = game:GetService(\"Players\")\n"
+        "local list = Players:GetPlayers()\n"
+        "local first = Players:GetPlayerByUserId(1)\n"
+        "print(list, first)\n";
+    const sighelp::Result svc = sighelp::signature_at(script, script.find("\"Players\""));
+    CHECK(svc.ok);
+    CHECK(svc.name == "game:GetService");
+    CHECK(svc.params.size() == 1 && svc.params[0] == "className");
+    CHECK(svc.returns == "Instance");
+    CHECK(svc.active == 0);
+    const sighelp::Result uid = sighelp::signature_at(script, script.find("1)"));
+    CHECK(uid.ok);
+    CHECK(uid.name == "Players:GetPlayerByUserId");
+    CHECK(uid.params.size() == 1 && uid.params[0] == "userId");
+    CHECK(uid.returns == "Player");
+    const sighelp::Result players = sighelp::signature_at(script, script.find("()") + 1);
+    CHECK(players.ok);
+    CHECK(players.name == "Players:GetPlayers");
+    CHECK(players.params.empty());
+    CHECK(players.returns == "Instances");
+    // Builtins and constructors.
+    const std::string builtin =
+        "local s = string.format(\"%d\", 1)\n"
+        "local p = Instance.new(\"Part\")\n"
+        "print(s, p)\n";
+    const sighelp::Result fmt = sighelp::signature_at(builtin, builtin.find("\"%d\""));
+    CHECK(fmt.ok);
+    CHECK(fmt.name == "string.format");
+    CHECK(fmt.params.size() == 2 && fmt.params[0] == "format");
+    CHECK(fmt.returns == "string");
+    const sighelp::Result inst = sighelp::signature_at(builtin, builtin.find("\"Part\""));
+    CHECK(inst.ok);
+    CHECK(inst.name == "Instance.new");
+    CHECK(inst.params.size() == 2 && inst.params[0] == "className: string");
+    CHECK(inst.returns == "Instance");
+    CHECK(inst.active == 0);
+    // Unknown callees have no signature.
+    CHECK(!sighelp::signature_at("mystery(1)\n", 9).ok);
 }
 
 #ifdef _WIN32

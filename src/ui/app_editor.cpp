@@ -1398,6 +1398,60 @@ void App::fix_chained_comparison_tab(int index, int line, int column) {
     record_transform("fix_chain", "wrap chained comparison in parentheses", {}, before, now_ms() - t0);
 }
 
+void App::fix_misleading_and_or_tab(int index, int line, int column) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_misleading_and_or(text, line, column);
+    if (!result.changed) {
+        toast("could not remove the dead branch");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "removed the dead 'and false or' part";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_and_or", "remove the dead and false or part", {}, before, now_ms() - t0);
+}
+
+void App::fix_duplicate_condition_tab(int index, int line, int column) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_duplicate_condition(text, line, column);
+    if (!result.changed) {
+        toast("could not remove the duplicate branch");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "removed the duplicate elseif branch";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_branch", "remove the duplicate elseif branch", {}, before, now_ms() - t0);
+}
+
 void App::fix_all_problems() {
     const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
                                     static_cast<int>(editors_.size()));
@@ -1430,6 +1484,10 @@ void App::fix_all_problems() {
             } else if (f.kind == LintKind::ComparisonPrecedence &&
                        (f.token == "==" || f.token == "~=")) {
                 r = fix_chained_comparison(text, f.line, f.column);
+            } else if (f.kind == LintKind::MisleadingAndOr) {
+                r = fix_misleading_and_or(text, f.line, f.column);
+            } else if (f.kind == LintKind::DuplicateCondition) {
+                r = fix_duplicate_condition(text, f.line, f.column);
             }
             if (r.changed) {
                 text = r.text;
@@ -2571,6 +2629,271 @@ void App::preview_minimap() {
     editor.SetText(script);
     editor.SetCursorPosition(TextEditor::Coordinates(52, 0));
     sync_active_tab();
+    toasts_.clear();
+}
+
+// Signature help (0.118.0): while the cursor is inside a call, a small popup
+// under the line shows the callee signature with the active parameter in the
+// accent colour. Drawn on the parent window after the editor child so it sits
+// over the code without touching the editor widget.
+void App::draw_signature_help(TextEditor& editor, const std::string& text) {
+    if (!signature_help_ && sig_force_offset_ < 0) return;
+    if (any_modal_open() || complete_open_) return;
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx) return;
+    ImGuiWindow* parent = ImGui::GetCurrentWindow();
+    ImGuiWindow* child = nullptr;
+    for (ImGuiWindow* win : ctx->Windows) {
+        if (win && win->ParentWindow == parent && win->Name && std::strstr(win->Name, "/##text_")) {
+            child = win;
+            break;
+        }
+    }
+    if (!child) return;
+    size_t offset = 0;
+    if (sig_force_offset_ >= 0) {
+        offset = static_cast<size_t>(sig_force_offset_);
+    } else {
+        if (!editor_focused_ || render_mode_) return;
+        offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    }
+    size_t hash = static_cast<size_t>(1469598103934665603ull);
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= static_cast<size_t>(1099511628211ull);
+    }
+    if (hash != sig_hash_ || offset != sig_offset_) {
+        sig_hash_ = hash;
+        sig_offset_ = offset;
+        sig_cache_ = sighelp::signature_at(text, offset);
+    }
+    const sighelp::Result& sig = sig_cache_;
+    if (!sig.ok) return;
+    const Theme& theme = active_theme_;
+    ImFont* font = ImGui::GetFont();
+    const float font_size = ImGui::GetFontSize();
+    if (!font || font_size <= 0.0f) return;
+    const float row_h = ImGui::GetTextLineHeight();
+    const float ch_w = font->CalcTextSizeA(font_size, 1.0e9f, -1.0f, "#", nullptr, nullptr).x;
+    if (row_h <= 0.0f || ch_w <= 0.0f) return;
+    const std::string label = " " + std::to_string(std::max(1, editor.GetTotalLines())) + " ";
+    const float text_start =
+        font->CalcTextSizeA(font_size, 1.0e9f, -1.0f, label.c_str(), nullptr, nullptr).x + 10.0f;
+    const int tab_size = std::max(1, editor.GetTabSize());
+    const ImVec2 origin(child->Pos.x - child->Scroll.x + child->WindowPadding.x,
+                        child->Pos.y - child->Scroll.y + child->WindowPadding.y);
+    const float text_x = origin.x + text_start;
+    int line0 = 0;
+    size_t line_start = 0;
+    for (size_t k = 0; k < offset && k < text.size(); ++k) {
+        if (text[k] == '\n') {
+            ++line0;
+            line_start = k + 1;
+        }
+    }
+    const size_t line_end = text.find('\n', line_start);
+    const std::string line_text =
+        text.substr(line_start, (line_end == std::string::npos ? text.size() : line_end) - line_start);
+    const int visual =
+        fx::problem_visual_column(line_text, static_cast<int>(offset - line_start), tab_size);
+    struct Piece {
+        std::string text;
+        ImU32 ink;
+    };
+    std::vector<Piece> pieces;
+    pieces.push_back({sig.name + "(", theme.color(ThemeField::Text)});
+    for (size_t i = 0; i < sig.params.size(); ++i) {
+        if (i > 0) pieces.push_back({", ", theme.color(ThemeField::TextFaint)});
+        const bool active = static_cast<int>(i) == sig.active;
+        pieces.push_back({sig.params[i],
+                          active ? theme.color(ThemeField::Accent) : theme.color(ThemeField::TextDim)});
+    }
+    pieces.push_back({")", theme.color(ThemeField::Text)});
+    if (!sig.returns.empty()) {
+        pieces.push_back({": " + sig.returns, theme.color(ThemeField::TextFaint)});
+    }
+    float content_w = 0.0f;
+    for (const Piece& piece : pieces) content_w += ImGui::CalcTextSize(piece.text.c_str()).x;
+    const float pad_x = 10.0f;
+    const float box_w =
+        std::min(content_w + pad_x * 2.0f + 4.0f, std::max(80.0f, child->Size.x - 16.0f));
+    const float box_h = row_h + 8.0f;
+    float x = text_x + static_cast<float>(visual) * ch_w;
+    x = std::max(child->Pos.x + 6.0f, std::min(x, child->Pos.x + child->Size.x - box_w - 6.0f));
+    float y = origin.y + static_cast<float>(line0 + 1) * row_h + 4.0f;
+    if (y + box_h > child->Pos.y + child->Size.y - 4.0f) {
+        y = origin.y + static_cast<float>(line0) * row_h - box_h - 4.0f;
+    }
+    y = std::max(child->Pos.y + 4.0f, y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
+    const ImVec2 p0(x, y);
+    const ImVec2 p1(x + box_w, y + box_h);
+    dl->AddRectFilled(p0, p1, with_alpha(theme.color(ThemeField::Surface), 0.98f), 6.0f);
+    dl->AddRect(p0, p1, with_alpha(theme.color(ThemeField::BorderStrong), 0.9f), 6.0f, 0, 1.0f);
+    dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + 4.0f), ImVec2(p0.x + 5.5f, p1.y - 4.0f),
+                      theme.color(ThemeField::Accent), 1.2f);
+    float tx = p0.x + pad_x + 2.0f;
+    const float ty = p0.y + 4.0f;
+    dl->PushClipRect(ImVec2(p0.x + 4.0f, p0.y), ImVec2(p1.x - 4.0f, p1.y), true);
+    for (const Piece& piece : pieces) {
+        dl->AddText(ImVec2(tx, ty), piece.ink, piece.text.c_str());
+        tx += ImGui::CalcTextSize(piece.text.c_str()).x;
+    }
+    dl->PopClipRect();
+    dl->PopClipRect();
+}
+
+// --render: signature help over a local function call with the third
+// parameter active (0.118.0).
+void App::preview_signature() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        const std::string script =
+            "local function give_item(player, itemName, amount)\n"
+            "    print(player.Name, itemName, amount)\n"
+            "end\n"
+            "\n"
+            "local player = game:GetService(\"Players\").LocalPlayer\n"
+            "give_item(player, \"coins\", 10)\n";
+        editor.SetText(script);
+        tabs_.items()[static_cast<size_t>(index)].name = "shop.lua";
+        sync_active_tab();
+        const size_t at = script.find("10)");
+        if (at != std::string::npos) {
+            sig_force_offset_ = static_cast<int>(at);
+            int line = 0;
+            size_t ls = 0;
+            for (size_t k = 0; k < at; ++k) {
+                if (script[k] == '\n') {
+                    ++line;
+                    ls = k + 1;
+                }
+            }
+            editor.SetCursorPosition(
+                TextEditor::Coordinates(line, static_cast<int>(at - ls)));
+        }
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_hash_tab_ = -2;
+    rebuild_problems();
+    toasts_.clear();
+}
+
+// --render: signature help over a Roblox API call, with the return type
+// (0.118.0).
+void App::preview_signature_api() {
+    preview_signature();
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        const std::string script =
+            "local Players = game:GetService(\"Players\")\n"
+            "local list = Players:GetPlayers()\n"
+            "local first = Players:GetPlayerByUserId(1)\n"
+            "print(list, first)\n";
+        editor.SetText(script);
+        tabs_.items()[static_cast<size_t>(index)].name = "players.lua";
+        sync_active_tab();
+        const size_t at = script.find("1)");
+        if (at != std::string::npos) {
+            sig_force_offset_ = static_cast<int>(at);
+            int line = 0;
+            size_t ls = 0;
+            for (size_t k = 0; k < at; ++k) {
+                if (script[k] == '\n') {
+                    ++line;
+                    ls = k + 1;
+                }
+            }
+            editor.SetCursorPosition(
+                TextEditor::Coordinates(line, static_cast<int>(at - ls)));
+        }
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+    }
+    toasts_.clear();
+}
+
+// --render: the problems view with the 0.118.0 lints and the two new quick
+// fixes (0.118.0).
+void App::preview_lints2() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    while (tabs_.count() > 1) {
+        const int active = tabs_.active_index();
+        close_tab(active == 0 ? 1 : 0);
+    }
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local score = 1\n"
+            "local bonus\n"
+            "local pick = score and false or bonus\n"
+            "if score == 1 then\n"
+            "    print(\"one\")\n"
+            "elseif score == 1 then\n"
+            "    print(\"again\")\n"
+            "end\n"
+            "local cfg = { a = 1, a = 2 }\n"
+            "local part = Instance.new(\"Partt\")\n"
+            "local ok = ypcall(function() return part end)\n"
+            "print(pick, cfg, ok, bonus)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(2, 4));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_open_ = true;
+    rebuild_problems();
     toasts_.clear();
 }
 

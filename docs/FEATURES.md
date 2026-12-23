@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.118.0 - Signature help, two more quick fixes and five lints
+
+- Signature help (`sighelp::signature_at` / `sighelp::lookup` in `src/common/sighelp.cpp`, `App::draw_signature_help` in `src/ui/app_editor.cpp`): while you type arguments inside a call, a small popup under the line (above it when there is no room) shows the function name, every parameter with the active one in the accent colour and the return type. It reads functions in the file (`local function f`, `function f`, `function M.f`, `function M:f`, with parameter text and `: return` type), the Roblox API dump through the receiver (`game` is `DataModel`, `workspace` is `Workspace`, `script` is `Instance`, `Instance.new`, `IsA`, and local type hints like `local Players = game:GetService(...)` or `Instance.new("Part")`) and the builtins (globals, constructors, `task`, `string`, `table`, `math`, `os`, `coroutine`, `utf8`, `debug`, `buffer`). The popup hides while a modal or the completion list is open, follows the cursor only when the editor has focus, and caches the lookup by text hash and offset. `signature_help` setting (on by default), a settings row, a palette entry and a Ctrl+K command.
+- Quick fix for `and false or` (`fix_misleading_and_or` in `src/common/lint.cpp`, `ProblemFix::DeadAndOr`): removes the dead `X and false or` / `X and nil or` prefix when the left side has no call; the Problems view only shows the button when the fix is safe (`misleading_and_or_fixable`).
+- Quick fix for duplicate conditions (`fix_duplicate_condition`, `ProblemFix::DropBranch`): removes the whole duplicate `elseif` branch (whole lines when the branch sits on its own lines, just the branch when the chain is on one line). Both fixes run in `fix all` and record the change in the edit history.
+- Five new lints (`LintKind::DeprecatedGlobal`, `GlobalUsedAsLocal`, `UnknownType`, `TableLiteral`, `UninitializedLocal`): deprecated globals (`wait`, `spawn`, `delay` used as values, `ypcall`, `elapsedTime`, `printidentity`, `DebuggerManager`, `stats`, `version`, `Game`; locals with the same name stay quiet); a global that is only used in one function (`global 'b' is only used in the enclosing function 'testFunc'; consider changing it to local`); unknown types and classes (`type(x) == "..."`, `typeof(x) == "..."`, `Instance.new("...")`, `obj:IsA("...")`, `game:GetService("...")` against the primitive names, Roblox datatypes and the API dump); duplicate table fields and keys (`table field 'a' is a duplicate; previously defined at line N`, `table index N is a duplicate`); and locals that are read without ever being initialized or assigned (`variable 'x' defined at line N is never initialized or assigned; initialize with 'nil' to silence`).
+- Always on top (`always_on_top` setting, `apply_always_on_top` in `src/ui/app.cpp`): a settings row, a palette entry and a Ctrl+K command keep the window above other windows.
+- Renders: new `-sighelp`, `-sighelp-api` and `-lints2` captures at six sizes. `-sighelp` shows `give_item(player, itemName, amount)` with `amount` highlighted; `-sighelp-api` shows `Players:GetPlayerByUserId(userId): Player`; `-lints2` shows the Problems view with 6 warnings and 2 fix buttons.
+- Tests: `test-common` 87/87 with `lint_flags_deprecated_globals_and_unknown_types`, `lint_flags_table_literals_and_uninitialized_locals`, `lint_flags_global_used_as_local`, `fix_misleading_and_or_removes_the_dead_part`, `fix_duplicate_condition_removes_the_branch`, `fix_all_sequence_cleans_and_or_and_duplicate_branch`, `sighelp_finds_local_function_and_active_param` and `sighelp_reads_roblox_api_and_builtins`. `test-ui` 177/177 with `problems_new_lints_and_fixes`. `test-portable` 55/55, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 486 hidden renders at six sizes, 0 failures.
+
 ## 0.117.0 - Replace in all tabs, fix all and more lints
 
 - Replace in all tabs (`search::preview_replace` in `src/common/search.cpp`, `App::open_tab_replace` and `App::apply_tab_replace` in `src/ui/app_editor.cpp`): the Find in all tabs modal (`Ctrl+Shift+F`) now has a replace row and a `replace all` button; `Ctrl+Shift+H` opens it with the replace field focused. Pressing `replace all` or Enter opens a preview modal (`draw_tab_replace_preview_modal` in `src/ui/app.cpp`) with the total matches, how many tabs change and up to 6 `tab:line "before" -> "after"` rows; `apply all` rewrites every open tab, keeps each cursor near its place, marks the tabs dirty, rebuilds the Problems view, toasts `replaced N matches in M tabs` and records the change in the edit history. The palette, the Ctrl+K command list, the shortcuts sheet and the settings shortcut table list the new key.
@@ -314,8 +324,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    chip; 0.114.0 adds go to declaration, find references and rename symbol;
    0.116.0 adds hover info with doc comments and full sticky scroll (the
    enclosing block headers stack in a band above the editor). 0.117.0 adds
-   replace in all tabs with a preview and apply all. Folding is still not in
-   the bundled editor and would need a custom layer.
+   replace in all tabs with a preview and apply all. 0.118.0 adds signature
+   help while typing arguments. Folding is still not in the bundled editor
+   and would need a custom layer; inlay hints, call hierarchy and workspace
+   symbols from the Luau LSP list are still open.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -338,8 +350,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    quick fix for `not X == Y` (wraps the comparison in parentheses). 0.117.0
    adds replace in all tabs with a preview, a `fix all` button, a quick fix
    for chained comparisons, the unused import lint and the placeholder read
-   lint; quick fixes for `and false or` and duplicate conditions, and lints
-   that need full parsing (types, unknown globals) are still open.
+   lint. 0.118.0 adds quick fixes for `and false or` and duplicate conditions
+   and five more lints (deprecated globals, a global used as a local, unknown
+   types and classes, duplicate table fields and keys, uninitialized locals).
+   Still open from the Luau list: `UnknownGlobal`, `SameLineStatement`,
+   `MultiLineStatement`, `ImplicitReturn` and `FormatString`.
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.

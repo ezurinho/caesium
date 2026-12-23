@@ -17,7 +17,7 @@ namespace cae::ui::fx {
 enum class ProblemSource { Editor, Output };
 enum class ProblemSeverity { Error, Warn };
 // What the fix button on a row does. None hides the button.
-enum class ProblemFix { None, Deprecated, Underscore, Parens, Chain };
+enum class ProblemFix { None, Deprecated, Underscore, Parens, Chain, DeadAndOr, DropBranch };
 
 struct ProblemRow {
     ProblemSource source = ProblemSource::Editor;
@@ -139,7 +139,11 @@ inline std::vector<ProblemRow> editor_problems(const std::vector<ProblemTab>& ta
                       : (finding.kind == LintKind::ComparisonPrecedence &&
                          (finding.token == "==" || finding.token == "~="))
                           ? ProblemFix::Chain
-                          : ProblemFix::None;
+                      : (finding.kind == LintKind::MisleadingAndOr &&
+                         misleading_and_or_fixable(tab.text, finding.line, finding.column))
+                          ? ProblemFix::DeadAndOr
+                      : finding.kind == LintKind::DuplicateCondition ? ProblemFix::DropBranch
+                                                                     : ProblemFix::None;
             row.column = finding.column;
             row.length = finding.length;
             row.token = finding.token;

@@ -1,6 +1,7 @@
 #include "common/lint.hpp"
 
 #include "common/symbols.hpp"
+#include "common/roblox_api.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -453,25 +454,55 @@ std::string count_label(int count, const char* one, const char* many) {
     return std::to_string(count) + " " + (count == 1 ? one : many);
 }
 
-struct TokenInfo {
-    std::vector<int> fn_level;
-    std::vector<bool> expr_else;
+struct FnScope {
+    int id = 0;
+    std::string name;
+    int line = 0;
+    int parent = -1;
 };
 
-// Function nesting level per token and which `else` tokens close an if
-// expression instead of an if statement. The block stack follows the same
-// depth rules as symbols::tokenize.
+struct TokenInfo {
+    std::vector<int> fn_level;
+    std::vector<int> fn_id;
+    std::vector<bool> expr_else;
+    std::vector<FnScope> fns;
+};
+
+// Function nesting level per token, which function owns each token and which
+// `else` tokens close an if expression instead of an if statement. The block
+// stack follows the same depth rules as symbols::tokenize.
 TokenInfo analyze_tokens(const std::vector<symbols::Token>& tokens) {
     TokenInfo info;
     info.fn_level.assign(tokens.size(), 0);
+    info.fn_id.assign(tokens.size(), -1);
     info.expr_else.assign(tokens.size(), false);
     std::vector<char> blocks;
+    std::vector<int> fn_stack;
     int fn = 0;
     for (size_t i = 0; i < tokens.size(); ++i) {
         const symbols::Token& t = tokens[i];
         info.fn_level[i] = fn;
+        info.fn_id[i] = fn_stack.empty() ? -1 : fn_stack.back();
         const int next_depth = i + 1 < tokens.size() ? tokens[i + 1].depth : t.depth;
         if (t.text == "function") {
+            FnScope scope;
+            scope.id = static_cast<int>(info.fns.size());
+            scope.line = t.line;
+            scope.parent = fn_stack.empty() ? -1 : fn_stack.back();
+            size_t k = i + 1;
+            if (i > 0 && tokens[i - 1].text == "local") {
+                if (k < tokens.size() && tokens[k].ident) scope.name = tokens[k].text;
+            } else if (k < tokens.size() && tokens[k].ident) {
+                scope.name = tokens[k].text;
+                while (k + 2 < tokens.size() &&
+                       (tokens[k + 1].text == "." || tokens[k + 1].text == ":") &&
+                       tokens[k + 2].ident) {
+                    scope.name = tokens[k + 2].text;
+                    k += 2;
+                }
+            }
+            info.fns.push_back(scope);
+            fn_stack.push_back(scope.id);
             blocks.push_back('f');
             ++fn;
         } else if (t.text == "if") {
@@ -489,7 +520,10 @@ TokenInfo analyze_tokens(const std::vector<symbols::Token>& tokens) {
             }
         } else if (t.text == "end") {
             if (!blocks.empty()) {
-                if (blocks.back() == 'f') --fn;
+                if (blocks.back() == 'f') {
+                    --fn;
+                    if (!fn_stack.empty()) fn_stack.pop_back();
+                }
                 blocks.pop_back();
             }
         } else if (t.text == "until") {
@@ -1176,6 +1210,591 @@ void add_placeholder_reads(const std::vector<symbols::Token>& tokens, LintResult
     }
 }
 
+struct DeprecatedGlobal {
+    const char* name;
+    const char* replacement;
+};
+
+constexpr DeprecatedGlobal kDeprecatedGlobals[] = {
+    {"ypcall", "pcall"},
+    {"elapsedTime", "os.clock"},
+    {"printidentity", ""},
+    {"DebuggerManager", ""},
+    {"stats", ""},
+    {"version", ""},
+    {"Game", "game"},
+    {"wait", "task.wait"},
+    {"spawn", "task.spawn"},
+    {"delay", "task.delay"},
+};
+
+// Deprecated Roblox globals: ypcall, elapsedTime, printidentity,
+// DebuggerManager, stats, version, Game, and wait/spawn/delay when the name is
+// used as a value instead of called (calls are the Deprecated check). Names
+// declared as locals anywhere in the script stay quiet.
+void add_deprecated_globals(const std::vector<symbols::Token>& tokens, const TokenInfo& info,
+                            LintResult& result) {
+    std::unordered_map<std::string, bool> locals;
+    for (const Decl& d : collect_declarations(tokens, info.fn_level)) locals[d.name] = true;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.ident || t.member) continue;
+        const DeprecatedGlobal* hit = nullptr;
+        for (const DeprecatedGlobal& item : kDeprecatedGlobals) {
+            if (t.text == item.name) {
+                hit = &item;
+                break;
+            }
+        }
+        if (!hit) continue;
+        if (locals.count(t.text)) continue;
+        if (underscore_is_write(tokens, static_cast<int>(i))) continue;
+        const bool is_task = t.text == "wait" || t.text == "spawn" || t.text == "delay";
+        if (is_task && i + 1 < tokens.size() && tokens[i + 1].text == "(") continue;
+        result.deprecated_global += 1;
+        std::string message = "global '" + t.text + "' is deprecated";
+        if (hit->replacement[0] != '\0') {
+            message += "; use '" + std::string(hit->replacement) + "' instead";
+        }
+        add_finding(result, t.line, message, LintKind::DeprecatedGlobal, t.column,
+                    static_cast<int>(t.text.size()), t.text);
+    }
+}
+
+bool is_builtin_global(const std::string& name) {
+    static const char* const kList[] = {
+        "math", "string", "table", "task", "os", "debug", "utf8", "coroutine", "bit32", "buffer",
+        "print", "warn", "error", "assert", "pcall", "xpcall", "type", "typeof", "tostring",
+        "tonumber", "pairs", "ipairs", "next", "select", "require", "rawget", "rawset", "rawequal",
+        "rawlen", "setmetatable", "getmetatable", "unpack", "newproxy", "loadstring", "getfenv",
+        "setfenv", "tick", "time", "wait", "spawn", "delay", "elapsedTime", "settings", "stats",
+        "version", "ypcall", "printidentity", "DebuggerManager", "Game", "game", "workspace",
+        "script", "plugin", "Instance", "Vector3", "Vector2", "Vector3int16", "Vector2int16",
+        "Color3", "CFrame", "UDim", "UDim2", "Enum", "BrickColor", "TweenInfo", "NumberRange",
+        "NumberSequence", "ColorSequence", "ColorSequenceKeypoint", "NumberSequenceKeypoint", "Ray",
+        "Region3", "Region3int16", "Rect", "Random", "PhysicalProperties", "Font", "Axes", "Faces",
+        "DateTime", "OverlapParams", "RaycastParams", "RaycastResult", "PathWaypoint",
+        "DockWidgetPluginGuiInfo", "SharedTable", "Secret", "Content", "CatalogSearchParams",
+        "FloatCurve", "RotationCurve", "Path2DControlPoint", "shared", "_G", "_VERSION",
+        "getgenv", "getrenv", "getsenv", "getreg", "getgc", "getloadedmodules", "getscripts",
+        "getinstances", "getnilinstances", "getconnections", "getcallingscript", "getrawmetatable",
+        "setrawmetatable", "setreadonly", "isreadonly", "hookfunction", "hookmetamethod",
+        "newcclosure", "checkcaller", "iscclosure", "islclosure", "clonefunction", "getupvalues",
+        "getconstants", "getproto", "setupvalue", "setconstant", "getnamecallmethod",
+        "setnamecallmethod", "fireclickdetector", "firetouchinterest", "fireproximityprompt",
+        "setclipboard", "toclipboard", "identifyexecutor", "getexecutorname", "request",
+        "http_request", "syn", "readfile", "writefile", "appendfile", "isfile", "isfolder",
+        "listfiles", "makefolder", "delfile", "delfolder", "loadfile", "dofile", "getcustomasset",
+        "setfpscap", "queue_on_teleport", "queueonteleport", "decompile", "getscriptbytecode",
+        "getscripthash", "gethui", "protectgui", "protect_gui", "unprotectgui", "iswindowvisible",
+        "setwindowvisible", "getthreadidentity", "getidentity", "setidentity", "setthreadidentity",
+        "getthreadcontext", "setthreadcontext", "getsecurity", "setsecurity", "getfpscap",
+        "getping", "getserverip", "getplaceid", "getgameid", "getjobid", "getuserid", "getname",
+        "getdisplayname", "getavatar", "isnetworkowner", "getnetworkowner", "getnetworkping",
+        "getmemoryusage", "getcpuusage", "getgpuusage", "getallthreads", "getthreads",
+    };
+    for (const char* item : kList) {
+        if (name == item) return true;
+    }
+    return false;
+}
+
+// A global that is assigned but only used inside one function, or never read
+// before it is written inside a function: both can be a local instead.
+void add_global_used_as_local(const std::vector<symbols::Token>& tokens, const TokenInfo& info,
+                              LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    std::unordered_map<std::string, bool> locals;
+    for (const Decl& d : collect_declarations(tokens, info.fn_level)) locals[d.name] = true;
+    std::unordered_map<std::string, bool> candidates;
+    std::vector<std::string> order;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.ident || t.member) continue;
+        if (t.text.empty() || t.text[0] == '_') continue;
+        if (locals.count(t.text) || is_builtin_global(t.text)) continue;
+        bool write = false;
+        if (i + 1 < n) {
+            const std::string& next = tokens[i + 1].text;
+            if ((next == "=" || next == "+=" || next == "-=" || next == "*=" || next == "/=" ||
+                 next == "%=" || next == "^=" || next == "..=" || next == "//=") &&
+                at_statement_start(tokens, i)) {
+                write = true;
+            }
+        }
+        if (!write && i > 0 && tokens[i - 1].text == "function" && !tokens[i - 1].member &&
+            at_statement_start(tokens, i - 1) && i + 1 < n && tokens[i + 1].text == "(") {
+            write = true;
+        }
+        if (!write) continue;
+        if (!candidates.count(t.text)) {
+            candidates[t.text] = true;
+            order.push_back(t.text);
+        }
+    }
+    for (const std::string& name : order) {
+        struct Ref {
+            int idx;
+            bool write;
+        };
+        std::vector<Ref> refs;
+        for (int i = 0; i < n; ++i) {
+            const symbols::Token& t = tokens[i];
+            if (t.text != name || t.member) continue;
+            if (underscore_is_write(tokens, i)) {
+                if (i > 0 && (tokens[i - 1].text == "local" || tokens[i - 1].text == "for")) continue;
+                refs.push_back({i, true});
+            } else {
+                refs.push_back({i, false});
+            }
+        }
+        if (refs.empty()) continue;
+        // The name in `function name()` belongs to the enclosing scope, not to
+        // the function body.
+        auto ref_fn = [&](int idx) {
+            int id = info.fn_id[static_cast<size_t>(idx)];
+            if (id >= 0 && idx > 0 && tokens[idx - 1].text == "function" &&
+                !tokens[idx - 1].member) {
+                id = info.fns[static_cast<size_t>(id)].parent;
+            }
+            return id;
+        };
+        bool all_in_one_fn = true;
+        int fn = -1;
+        for (const Ref& r : refs) {
+            const int id = ref_fn(r.idx);
+            if (id < 0) {
+                all_in_one_fn = false;
+                break;
+            }
+            if (fn < 0) {
+                fn = id;
+            } else if (fn != id) {
+                all_in_one_fn = false;
+                break;
+            }
+        }
+        const symbols::Token& first = tokens[static_cast<size_t>(refs.front().idx)];
+        if (all_in_one_fn && fn >= 0 && fn < static_cast<int>(info.fns.size())) {
+            const FnScope& scope = info.fns[static_cast<size_t>(fn)];
+            std::string message = "global '" + name + "' is only used in the enclosing function ";
+            if (!scope.name.empty()) {
+                message += "'" + scope.name + "'";
+            } else {
+                message += "defined at line " + std::to_string(scope.line);
+            }
+            message += "; consider changing it to local";
+            result.global_local += 1;
+            add_finding(result, first.line, message, LintKind::GlobalUsedAsLocal, first.column,
+                        static_cast<int>(first.text.size()), name);
+            continue;
+        }
+        if (refs.front().write && ref_fn(refs.front().idx) >= 0) {
+            result.global_local += 1;
+            add_finding(result, first.line,
+                        "global '" + name +
+                            "' is never read before being written; consider changing it to local",
+                        LintKind::GlobalUsedAsLocal, first.column,
+                        static_cast<int>(first.text.size()), name);
+        }
+    }
+}
+
+std::string unquote_string(const std::string& raw) {
+    if (raw.size() < 2) return {};
+    const char quote = raw.front();
+    if (quote != '"' && quote != '\'') return {};
+    std::string out;
+    for (size_t i = 1; i + 1 < raw.size(); ++i) {
+        if (raw[i] == '\\' && i + 2 < raw.size()) {
+            ++i;
+            out += raw[i];
+        } else {
+            out += raw[i];
+        }
+    }
+    return out;
+}
+
+// Length of the string literal that starts at `start` in the original source.
+size_t string_literal_length(std::string_view source, size_t start) {
+    if (start >= source.size()) return 0;
+    const char quote = source[start];
+    if (quote != '"' && quote != '\'') return 0;
+    size_t end = start + 1;
+    while (end < source.size() && source[end] != '\n') {
+        if (source[end] == '\\' && end + 1 < source.size()) {
+            end += 2;
+            continue;
+        }
+        if (source[end] == quote) return end + 1 - start;
+        ++end;
+    }
+    return 0;
+}
+
+bool is_primitive_type_name(const std::string& name) {
+    static const char* const kList[] = {"nil", "boolean", "userdata", "number", "string", "table",
+                                        "function", "thread", "buffer", "vector"};
+    for (const char* item : kList) {
+        if (name == item) return true;
+    }
+    return false;
+}
+
+bool is_roblox_type_name(const std::string& name) {
+    static const char* const kList[] = {
+        "Vector3", "Vector2", "Vector3int16", "Vector2int16", "CFrame", "Color3", "BrickColor",
+        "UDim", "UDim2", "Enum", "EnumItem", "TweenInfo", "NumberRange", "NumberSequence",
+        "ColorSequence", "ColorSequenceKeypoint", "NumberSequenceKeypoint", "Ray", "Region3",
+        "Region3int16", "Rect", "Random", "PhysicalProperties", "Font", "Axes", "Faces", "Instance",
+        "RBXScriptSignal", "RBXScriptConnection", "DateTime", "OverlapParams", "RaycastParams",
+        "RaycastResult", "PathWaypoint", "DockWidgetPluginGuiInfo", "SharedTable", "Secret",
+        "Content", "CatalogSearchParams", "FloatCurve", "RotationCurve", "Path2DControlPoint",
+        "SecurityCapabilities", "OpenCloudModel", "AudioPlayer", "AudioEmitter", "AudioListener",
+        "AudioDeviceOutput", "AudioDeviceInput", "AudioFader", "AudioEqualizer", "AudioReverb",
+        "AudioPitchShifter", "AudioChorus", "AudioFlanger", "AudioEcho", "AudioDistortion",
+        "AudioLimiter", "AudioCompressor", "AudioFilter", "AudioAnalyzer", "AudioSearchParams",
+        "AudioMetadata", "AudioTextToSpeech", "AudioSpeechToText",
+    };
+    for (const char* item : kList) {
+        if (name == item) return true;
+    }
+    return roblox_api::is_class(name) || roblox_api::is_enum(name);
+}
+
+// String literals that name a type or a class: type(x) == "number",
+// typeof(x) == "Vector3", Instance.new("Part"), obj:IsA("BasePart") and
+// game:GetService("Players"). A typo in any of them is reported.
+void add_unknown_types(const std::vector<symbols::Token>& tokens, std::string_view source,
+                       LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    auto string_value = [&](int idx) -> std::string {
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        if (!is_string_token(t)) return {};
+        const size_t len = string_literal_length(source, t.start);
+        if (len == 0) return {};
+        return unquote_string(std::string(source.substr(t.start, len)));
+    };
+    auto flag = [&](int idx, const std::string& message, const std::string& token) {
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        const size_t len = string_literal_length(source, t.start);
+        result.unknown_type += 1;
+        add_finding(result, t.line, message, LintKind::UnknownType, t.column,
+                    static_cast<int>(len == 0 ? 1 : len), token);
+    };
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[static_cast<size_t>(i)];
+        if (!is_string_token(t)) continue;
+        const std::string value = string_value(i);
+        if (value.empty()) continue;
+        int call_name = -1;
+        if (i >= 2 && (tokens[i - 1].text == "==" || tokens[i - 1].text == "~=") &&
+            tokens[i - 2].text == ")") {
+            int depth = 0;
+            for (int j = i - 2; j >= 0; --j) {
+                if (tokens[j].text == ")") {
+                    ++depth;
+                } else if (tokens[j].text == "(") {
+                    --depth;
+                    if (depth == 0) {
+                        if (j > 0 &&
+                            (tokens[j - 1].text == "type" || tokens[j - 1].text == "typeof") &&
+                            !tokens[j - 1].member) {
+                            call_name = j - 1;
+                        }
+                        break;
+                    }
+                }
+            }
+        } else if (i + 3 < n && (tokens[i + 1].text == "==" || tokens[i + 1].text == "~=") &&
+                   (tokens[i + 2].text == "type" || tokens[i + 2].text == "typeof") &&
+                   !tokens[i + 2].member && tokens[i + 3].text == "(") {
+            call_name = i + 2;
+        }
+        if (call_name >= 0) {
+            const bool is_typeof = tokens[call_name].text == "typeof";
+            if (is_typeof) {
+                if (!is_primitive_type_name(value) && !is_roblox_type_name(value)) {
+                    flag(i, "unknown type '" + value + "'", value);
+                }
+            } else if (!is_primitive_type_name(value)) {
+                flag(i, "unknown type '" + value + "' (expected a primitive type)", value);
+            }
+            continue;
+        }
+        if (i >= 2 && tokens[i - 1].text == "(" && tokens[i - 2].ident) {
+            const std::string& fn = tokens[i - 2].text;
+            const bool member_call =
+                i >= 3 && (tokens[i - 3].text == "." || tokens[i - 3].text == ":");
+            if (fn == "new" && member_call && i >= 4 && tokens[i - 4].text == "Instance") {
+                if (!roblox_api::is_class(value)) {
+                    flag(i, "unknown class '" + value + "'", value);
+                } else if (!roblox_api::is_creatable(value)) {
+                    flag(i, "class '" + value + "' cannot be created with Instance.new", value);
+                }
+            } else if (fn == "IsA" && member_call) {
+                if (!roblox_api::is_class(value)) flag(i, "unknown class '" + value + "'", value);
+            } else if (fn == "GetService" && member_call) {
+                if (!roblox_api::is_class(value)) {
+                    flag(i, "unknown service '" + value + "'", value);
+                } else if (!roblox_api::is_service(value)) {
+                    flag(i, "'" + value + "' is not a service", value);
+                }
+            }
+        }
+    }
+}
+
+// Table literals with a duplicate field or an index that a list entry already
+// fills: the later entry is ignored at runtime.
+void add_table_literals(const std::vector<symbols::Token>& tokens, std::string_view source,
+                        LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    auto string_value = [&](int idx) -> std::string {
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        if (!is_string_token(t)) return {};
+        const size_t len = string_literal_length(source, t.start);
+        if (len == 0) return {};
+        return unquote_string(std::string(source.substr(t.start, len)));
+    };
+    for (int i = 0; i < n; ++i) {
+        if (tokens[i].text != "{") continue;
+        int depth = 0;
+        int close = -1;
+        for (int j = i; j < n; ++j) {
+            const std::string& s = tokens[j].text;
+            if (s == "{" || s == "(" || s == "[") {
+                ++depth;
+            } else if (s == "}" || s == ")" || s == "]") {
+                --depth;
+                if (depth == 0) {
+                    close = j;
+                    break;
+                }
+            }
+        }
+        if (close < 0) continue;
+        struct Item {
+            int first;
+            int last;
+        };
+        std::vector<Item> items;
+        int item_start = i + 1;
+        depth = 0;
+        for (int j = i + 1; j <= close; ++j) {
+            const std::string& s = tokens[j].text;
+            if (j == close || (depth == 0 && (s == "," || s == ";"))) {
+                if (j > item_start) items.push_back({item_start, j});
+                item_start = j + 1;
+                continue;
+            }
+            if (s == "{" || s == "(" || s == "[") ++depth;
+            else if (s == "}" || s == ")" || s == "]") --depth;
+        }
+        if (items.empty()) continue;
+        int list_count = 0;
+        for (const Item& item : items) {
+            const int a = item.first;
+            const bool named = tokens[a].ident && a + 1 < item.last && tokens[a + 1].text == "=";
+            const bool indexed = tokens[a].text == "[" && a + 3 < item.last &&
+                                 tokens[a + 2].text == "]" && tokens[a + 3].text == "=";
+            if (!named && !indexed) ++list_count;
+        }
+        std::unordered_map<std::string, int> names;
+        std::unordered_map<long long, int> indices;
+        for (const Item& item : items) {
+            const int a = item.first;
+            if (tokens[a].ident && a + 1 < item.last && tokens[a + 1].text == "=") {
+                const std::string& key = tokens[a].text;
+                auto it = names.find(key);
+                if (it != names.end()) {
+                    result.table_literal += 1;
+                    add_finding(result, tokens[a].line,
+                                "table field '" + key + "' is a duplicate; previously defined at line " +
+                                    std::to_string(it->second),
+                                LintKind::TableLiteral, tokens[a].column,
+                                static_cast<int>(tokens[a].text.size()), key);
+                } else {
+                    names[key] = tokens[a].line;
+                }
+                continue;
+            }
+            if (tokens[a].text == "[" && a + 3 < item.last && tokens[a + 2].text == "]" &&
+                tokens[a + 3].text == "=") {
+                const int key_idx = a + 1;
+                if (is_string_token(tokens[key_idx])) {
+                    const std::string key = string_value(key_idx);
+                    if (key.empty()) continue;
+                    auto it = names.find(key);
+                    if (it != names.end()) {
+                        result.table_literal += 1;
+                        add_finding(result, tokens[key_idx].line,
+                                    "table field '" + key +
+                                        "' is a duplicate; previously defined at line " +
+                                        std::to_string(it->second),
+                                    LintKind::TableLiteral, tokens[key_idx].column,
+                                    static_cast<int>(tokens[key_idx].text.size()), key);
+                    } else {
+                        names[key] = tokens[key_idx].line;
+                    }
+                } else if (!tokens[key_idx].ident && tokens[key_idx].text != "-" &&
+                           tokens[key_idx].text != "(" && tokens[key_idx].text != "{") {
+                    long long value = 0;
+                    bool ok = true;
+                    for (char c : tokens[key_idx].text) {
+                        if (c < '0' || c > '9') {
+                            ok = false;
+                            break;
+                        }
+                        value = value * 10 + (c - '0');
+                        if (value > 1000000000LL) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) continue;
+                    if (value >= 1 && value <= list_count) {
+                        result.table_literal += 1;
+                        add_finding(result, tokens[key_idx].line,
+                                    "table index " + std::to_string(value) +
+                                        " is a duplicate; previously defined as a list entry",
+                                    LintKind::TableLiteral, tokens[key_idx].column,
+                                    static_cast<int>(tokens[key_idx].text.size()),
+                                    tokens[key_idx].text);
+                    } else if (value >= 0) {
+                        auto it = indices.find(value);
+                        if (it != indices.end()) {
+                            result.table_literal += 1;
+                            add_finding(result, tokens[key_idx].line,
+                                        "table index " + std::to_string(value) +
+                                            " is a duplicate; previously defined at line " +
+                                            std::to_string(it->second),
+                                        LintKind::TableLiteral, tokens[key_idx].column,
+                                        static_cast<int>(tokens[key_idx].text.size()),
+                                        tokens[key_idx].text);
+                        } else {
+                            indices[value] = tokens[key_idx].line;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A local declared without a value and then read without ever being assigned:
+// the read sees nil. A call, `...`, table or string call on the right can
+// return several values, so those declarations stay quiet.
+void add_uninitialized_locals(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    std::unordered_map<std::string, bool> assigned;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (!t.ident || t.member) continue;
+        if (i + 1 >= n) continue;
+        const std::string& next = tokens[i + 1].text;
+        const bool assign = next == "=" || next == "+=" || next == "-=" || next == "*=" ||
+                            next == "/=" || next == "%=" || next == "^=" || next == "..=" ||
+                            next == "//=";
+        if (assign && at_statement_start(tokens, i)) assigned[t.text] = true;
+    }
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.text != "local" || t.member) continue;
+        if (i + 1 >= n || tokens[i + 1].text == "function") continue;
+        struct LocalName {
+            std::string name;
+            int idx;
+        };
+        std::vector<LocalName> names;
+        int j = i + 1;
+        while (j < n) {
+            if (!tokens[j].ident) break;
+            names.push_back({tokens[j].text, j});
+            ++j;
+            if (j < n && tokens[j].text == "<") {
+                while (j < n && tokens[j].text != ">") ++j;
+                if (j < n) ++j;
+            }
+            if (j < n && tokens[j].text == ":") {
+                ++j;
+                skip_type_annotation(tokens, j);
+            }
+            if (j < n && tokens[j].text == ",") {
+                ++j;
+                continue;
+            }
+            break;
+        }
+        if (names.empty()) continue;
+        int eq = -1;
+        if (j < n && tokens[j].text == "=") eq = j;
+        int value_count = 0;
+        bool open_ended = false;
+        if (eq >= 0) {
+            int depth = 0;
+            bool value_start = true;
+            int prev = eq;
+            int last = -1;
+            for (int k = eq + 1; k < n; ++k) {
+                const symbols::Token& c = tokens[k];
+                if (c.depth < t.depth) break;
+                if (c.depth == t.depth && depth == 0) {
+                    if (c.text == ";") break;
+                    if (!value_start && is_value_stop_keyword(c.text)) break;
+                    if (!value_start && c.line > tokens[prev].line &&
+                        !continues_after(tokens[prev].text) && !continues_before(c.text)) {
+                        break;
+                    }
+                }
+                if (value_start) {
+                    ++value_count;
+                    value_start = false;
+                }
+                if (c.depth == t.depth && depth == 0 && c.text == ",") value_start = true;
+                if (c.text == "(" || c.text == "[" || c.text == "{") ++depth;
+                else if (c.text == ")" || c.text == "]" || c.text == "}") {
+                    if (depth > 0) --depth;
+                }
+                last = k;
+                prev = k;
+            }
+            if (last >= 0) {
+                const std::string& lt = tokens[last].text;
+                if (lt == ")" || lt == "..." || lt == "}") {
+                    open_ended = true;
+                } else if (is_string_token(tokens[last]) && last > eq + 1 &&
+                           (tokens[last - 1].ident || tokens[last - 1].text == ")" ||
+                            tokens[last - 1].text == "]")) {
+                    open_ended = true;
+                }
+            }
+        }
+        for (size_t k = 0; k < names.size(); ++k) {
+            const LocalName& ln = names[k];
+            if (ln.name.empty() || ln.name[0] == '_') continue;
+            if (open_ended) continue;
+            if (static_cast<int>(k) < value_count) continue;
+            if (assigned.count(ln.name)) continue;
+            for (int r = 0; r < n; ++r) {
+                const symbols::Token& u = tokens[r];
+                if (u.text != ln.name || u.member) continue;
+                if (r == ln.idx) continue;
+                if (underscore_is_write(tokens, r)) continue;
+                result.uninitialized += 1;
+                add_finding(result, u.line,
+                            "variable '" + ln.name + "' defined at line " +
+                                std::to_string(t.line) +
+                                " is never initialized or assigned; initialize with 'nil' to silence",
+                            LintKind::UninitializedLocal, u.column,
+                            static_cast<int>(u.text.size()), ln.name);
+                break;
+            }
+        }
+    }
+}
+
 } // namespace
 
 std::string lint_message(const LintFinding& finding) {
@@ -1234,6 +1853,11 @@ LintResult lint_luau(std::string_view source) {
     add_unbalanced_assignments(rich, result);
     add_comparison_precedence(rich, result);
     add_placeholder_reads(rich, result);
+    add_deprecated_globals(rich, info, result);
+    add_global_used_as_local(rich, info, result);
+    add_unknown_types(rich, source, result);
+    add_table_literals(rich, source, result);
+    add_uninitialized_locals(rich, result);
 
     std::stable_sort(result.findings.begin(), result.findings.end(),
                      [](const LintFinding& a, const LintFinding& b) { return a.line < b.line; });
@@ -1436,6 +2060,164 @@ FixResult fix_chained_comparison(std::string_view source, int line, int column) 
     out.insert(close_at, ")");
     out.insert(open_at, "(");
     result.text = std::move(out);
+    result.count = 1;
+    result.changed = true;
+    return result;
+}
+
+namespace {
+
+bool find_misleading_and_or(const std::vector<symbols::Token>& tokens, int line, int column,
+                            int& and_idx, int& mid_idx, int& or_idx) {
+    const int n = static_cast<int>(tokens.size());
+    mid_idx = -1;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if ((t.text == "false" || t.text == "nil") && !t.member && t.line == line &&
+            t.column == column) {
+            mid_idx = i;
+            break;
+        }
+    }
+    if (mid_idx <= 0 || mid_idx + 1 >= n) return false;
+    if (tokens[mid_idx - 1].text != "and" || tokens[mid_idx - 1].member) return false;
+    if (tokens[mid_idx + 1].text != "or" || tokens[mid_idx + 1].member) return false;
+    and_idx = mid_idx - 1;
+    or_idx = mid_idx + 1;
+    return true;
+}
+
+// Start of the left operand of the `and` at `and_idx`: walks left over the
+// whole `and` chain and its operands until an `or` or a statement boundary.
+int and_operand_start(const std::vector<symbols::Token>& tokens, int and_idx) {
+    int nest = 0;
+    int start = and_idx;
+    for (int j = and_idx - 1; j >= 0; --j) {
+        const symbols::Token& t = tokens[j];
+        if (t.text == ")" || t.text == "]" || t.text == "}") {
+            ++nest;
+            start = j;
+            continue;
+        }
+        if (t.text == "(" || t.text == "[" || t.text == "{") {
+            if (nest > 0) {
+                --nest;
+                start = j;
+                continue;
+            }
+            break;
+        }
+        if (nest > 0) {
+            start = j;
+            continue;
+        }
+        if (t.text == "or" || t.text == "," || t.text == ";" || t.text == "=" || t.text == "then" ||
+            t.text == "do" || t.text == "else" || t.text == "elseif" || t.text == "until" ||
+            t.text == "return" || t.text == "if" || t.text == "while" || t.text == "local" ||
+            t.text == "for" || t.text == "function" || t.text == "repeat" || t.text == "in" ||
+            t.text == "goto" || t.text == "break" || t.text == "end") {
+            break;
+        }
+        if (t.line < tokens[j + 1].line && !continues_after(t.text) &&
+            !continues_before(tokens[j + 1].text)) {
+            break;
+        }
+        start = j;
+    }
+    return start;
+}
+
+bool operand_has_call(const std::vector<symbols::Token>& tokens, int start, int end) {
+    for (int k = start; k < end; ++k) {
+        if (k == start) continue;
+        const symbols::Token& t = tokens[k];
+        const symbols::Token& prev = tokens[k - 1];
+        const bool callable = prev.ident || prev.text == ")" || prev.text == "]" || prev.text == "}";
+        if (!callable) continue;
+        if (t.text == "(" || t.text == "{" || is_string_token(t)) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+FixResult fix_misleading_and_or(std::string_view source, int line, int column) {
+    FixResult result;
+    result.text = std::string(source);
+    if (line <= 0 || column < 0) return result;
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    int and_idx = -1, mid_idx = -1, or_idx = -1;
+    if (!find_misleading_and_or(tokens, line, column, and_idx, mid_idx, or_idx)) return result;
+    const int start = and_operand_start(tokens, and_idx);
+    if (start >= and_idx) return result;
+    if (operand_has_call(tokens, start, and_idx)) return result;
+    if (or_idx + 1 >= static_cast<int>(tokens.size())) return result;
+    const symbols::Token& right = tokens[static_cast<size_t>(or_idx + 1)];
+    if (is_value_stop_keyword(right.text) && right.text != "if" && right.text != "function") {
+        return result;
+    }
+    const size_t del_start = tokens[static_cast<size_t>(start)].start;
+    const size_t del_end = right.start;
+    if (del_end <= del_start || del_end > source.size()) return result;
+    result.text.erase(del_start, del_end - del_start);
+    result.count = 1;
+    result.changed = true;
+    return result;
+}
+
+bool misleading_and_or_fixable(std::string_view source, int line, int column) {
+    return fix_misleading_and_or(source, line, column).changed;
+}
+
+FixResult fix_duplicate_condition(std::string_view source, int line, int column) {
+    FixResult result;
+    result.text = std::string(source);
+    if (line <= 0 || column < 0) return result;
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    const int n = static_cast<int>(tokens.size());
+    int cond_idx = -1;
+    for (int i = 0; i < n; ++i) {
+        if (tokens[i].line == line && tokens[i].column == column) {
+            cond_idx = i;
+            break;
+        }
+    }
+    if (cond_idx <= 0) return result;
+    if (tokens[cond_idx - 1].text != "elseif" || tokens[cond_idx - 1].member) return result;
+    const int elseif_idx = cond_idx - 1;
+    const int depth = tokens[elseif_idx].depth;
+    int next_idx = -1;
+    for (int j = elseif_idx + 1; j < n; ++j) {
+        const symbols::Token& t = tokens[j];
+        if (t.depth < depth) break;
+        if (t.depth == depth && (t.text == "elseif" || t.text == "else" || t.text == "end")) {
+            next_idx = j;
+            break;
+        }
+    }
+    if (next_idx < 0) return result;
+    auto line_start_of = [&](size_t offset) {
+        size_t p = offset;
+        while (p > 0 && source[p - 1] != '\n') --p;
+        return p;
+    };
+    auto only_space_before = [&](size_t offset) {
+        const size_t ls = line_start_of(offset);
+        for (size_t p = ls; p < offset; ++p) {
+            if (source[p] != ' ' && source[p] != '\t' && source[p] != '\r') return false;
+        }
+        return true;
+    };
+    const size_t elseif_at = tokens[elseif_idx].start;
+    const size_t next_at = tokens[next_idx].start;
+    size_t del_start = elseif_at;
+    size_t del_end = next_at;
+    if (only_space_before(elseif_at)) del_start = line_start_of(elseif_at);
+    if (only_space_before(next_at)) del_end = line_start_of(next_at);
+    if (del_end <= del_start || del_end > source.size()) return result;
+    result.text.erase(del_start, del_end - del_start);
     result.count = 1;
     result.changed = true;
     return result;

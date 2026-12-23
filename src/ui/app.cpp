@@ -125,6 +125,7 @@ bool App::initialize(HWND window, std::string& error) {
         editors_.push_back(std::move(editor));
     }
     apply_current_theme();
+    apply_always_on_top();
     refresh_workspace_scripts();
 
     push("app", "workspace ready; F5 runs, Ctrl+N opens a tab");
@@ -217,6 +218,12 @@ void App::load_state() {
             }
             if (const auto* autoattach = settings->find("auto_attach"); autoattach && autoattach->is_bool()) {
                 auto_attach_enabled_ = autoattach->as_bool();
+            }
+            if (const auto* sig = settings->find("signature_help"); sig && sig->is_bool()) {
+                signature_help_ = sig->as_bool();
+            }
+            if (const auto* top = settings->find("always_on_top"); top && top->is_bool()) {
+                always_on_top_ = top->as_bool();
             }
             if (const auto* autosave = settings->find("autosave"); autosave && autosave->is_bool()) {
                 autosave_enabled_ = autosave->as_bool();
@@ -335,6 +342,8 @@ void App::save_state() {
     settings.set("font_size", json::Value(static_cast<double>(font_size_)));
     settings.set("autoexec", json::Value(autoexec_enabled_));
     settings.set("auto_attach", json::Value(auto_attach_enabled_));
+    settings.set("signature_help", json::Value(signature_help_));
+    settings.set("always_on_top", json::Value(always_on_top_));
     settings.set("autosave", json::Value(autosave_enabled_));
     settings.set("auto_save", json::Value(auto_save_enabled_));
     settings.set("format_on_save", json::Value(format_on_save_));
@@ -1422,6 +1431,29 @@ void App::toggle_minimap() {
     toast(minimap_ ? "minimap on" : "minimap off", fx::ToastKind::Success);
 }
 
+// Signature help: the call signature popup while typing arguments.
+void App::toggle_signature_help() {
+    signature_help_ = !signature_help_;
+    touch_state();
+    log_action("app", signature_help_ ? "signature help on" : "signature help off");
+    toast(signature_help_ ? "signature help on" : "signature help off", fx::ToastKind::Success);
+}
+
+// Always on top: keep the window above other windows.
+void App::toggle_always_on_top() {
+    always_on_top_ = !always_on_top_;
+    apply_always_on_top();
+    touch_state();
+    log_action("app", always_on_top_ ? "always on top on" : "always on top off");
+    toast(always_on_top_ ? "always on top on" : "always on top off", fx::ToastKind::Success);
+}
+
+void App::apply_always_on_top() {
+    if (!window_ || render_mode_) return;
+    SetWindowPos(window_, always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 // Tab rename in place: the context menu swaps the label for an inline edit;
 // committing trims the trailing spaces and an all-whitespace candidate keeps
 // the old name. Session-only, nothing on disk.
@@ -2123,6 +2155,21 @@ void App::draw_settings_modal() {
             saved();
         }
     }
+    if (shown({"signature help", "signature", "arguments", "editor"})) {
+        if (ui_toggle_row(theme, "##set-signature-help", "signature help",
+                          "show the call signature while you type arguments", &signature_help_,
+                          reduce_motion_)) {
+            saved();
+        }
+    }
+    if (shown({"always on top", "top", "window"})) {
+        if (ui_toggle_row(theme, "##set-always-on-top", "always on top",
+                          "keep the window above other windows", &always_on_top_,
+                          reduce_motion_)) {
+            apply_always_on_top();
+            saved();
+        }
+    }
     ImGui::Dummy(ImVec2(row_w, 6.0f));
 
     // ---- output -----------------------------------------------------------
@@ -2562,6 +2609,7 @@ void App::draw_editor() {
             }
         }
         if (!show_welcome) draw_editor_diags(editor, before_text);
+        if (!show_welcome) draw_signature_help(editor, before_text);
         if (mono) ImGui::PopFont();
         if (show_welcome) ImGui::PopStyleColor();
         // Focus mode reads this: the editor child owning keyboard focus is the
@@ -5967,6 +6015,10 @@ void App::draw_problems_modal() {
                         fix_comparison_tab(tab_index, row.line, row.column);
                     } else if (row.fix == fx::ProblemFix::Chain) {
                         fix_chained_comparison_tab(tab_index, row.line, row.column);
+                    } else if (row.fix == fx::ProblemFix::DeadAndOr) {
+                        fix_misleading_and_or_tab(tab_index, row.line, row.column);
+                    } else if (row.fix == fx::ProblemFix::DropBranch) {
+                        fix_duplicate_condition_tab(tab_index, row.line, row.column);
                     } else {
                         fix_deprecated_tab(tab_index);
                     }
@@ -5980,6 +6032,10 @@ void App::draw_problems_modal() {
                     ImGui::SetTooltip("wrap the comparison in parentheses in %s", row.file.c_str());
                 } else if (row.fix == fx::ProblemFix::Chain) {
                     ImGui::SetTooltip("wrap the left comparison in parentheses in %s", row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::DeadAndOr) {
+                    ImGui::SetTooltip("remove the dead 'and false or' part in %s", row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::DropBranch) {
+                    ImGui::SetTooltip("remove the duplicate elseif branch in %s", row.file.c_str());
                 } else {
                     ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
                 }
@@ -6007,7 +6063,7 @@ void App::draw_problems_modal() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names and comparisons \xc2\xb7 fix all does every safe fix");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names, comparisons and dead branches \xc2\xb7 fix all does every safe fix");
     end_modal();
 }
 

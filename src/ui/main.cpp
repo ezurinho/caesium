@@ -726,6 +726,21 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_fixall();
             draw(3);
             if (!capture(L"-fixall")) ++failures;
+            // Signature help (0.118.0): the call signature popup while the
+            // cursor is inside a call, with the active parameter highlighted.
+            app.preview_signature();
+            draw(3);
+            if (!capture(L"-sighelp")) ++failures;
+            // Signature help on a Roblox API call: the API dump signature with
+            // its return type.
+            app.preview_signature_api();
+            draw(3);
+            if (!capture(L"-sighelp-api")) ++failures;
+            // New lints (0.118.0): deprecated globals, unknown types, table
+            // literals, uninitialized locals and the two new quick fixes.
+            app.preview_lints2();
+            draw(3);
+            if (!capture(L"-lints2")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }
