@@ -16,6 +16,8 @@ namespace cae::ui::fx {
 
 enum class ProblemSource { Editor, Output };
 enum class ProblemSeverity { Error, Warn };
+// What the fix button on a row does. None hides the button.
+enum class ProblemFix { None, Deprecated, Underscore };
 
 struct ProblemRow {
     ProblemSource source = ProblemSource::Editor;
@@ -24,7 +26,13 @@ struct ProblemRow {
     int line = 0;      // 1-based; 0 when the message names no line
     std::string text;  // message, without the "line N: " prefix
     std::string time;  // output rows only
-    bool fixable = false;
+    ProblemFix fix = ProblemFix::None;
+    // Underline span on the line, for the editor: byte column (0-based) and
+    // byte length. Length 0 means the whole trimmed line.
+    int column = 0;
+    int length = 0;
+    // Name the check points at (wait, spare, math); empty when there is none.
+    std::string token;
 };
 
 struct ProblemTab {
@@ -110,8 +118,8 @@ inline ProblemRef parse_problem_ref(const std::string& text) {
     return {};
 }
 
-// Live lint over every open tab. Warnings only; the deprecated call rows are
-// the ones with a quick fix.
+// Live lint over every open tab. Warnings only; deprecated call rows rewrite
+// wait/spawn/delay and unused local rows get the `_` prefix fix.
 inline std::vector<ProblemRow> editor_problems(const std::vector<ProblemTab>& tabs) {
     std::vector<ProblemRow> rows;
     for (const ProblemTab& tab : tabs) {
@@ -123,7 +131,12 @@ inline std::vector<ProblemRow> editor_problems(const std::vector<ProblemTab>& ta
             row.file = tab.title;
             row.line = finding.line;
             row.text = finding.text;
-            row.fixable = finding.kind == LintKind::Deprecated;
+            row.fix = finding.kind == LintKind::Deprecated ? ProblemFix::Deprecated
+                      : finding.kind == LintKind::UnusedLocal ? ProblemFix::Underscore
+                                                             : ProblemFix::None;
+            row.column = finding.column;
+            row.length = finding.length;
+            row.token = finding.token;
             rows.push_back(std::move(row));
         }
     }
@@ -218,6 +231,7 @@ inline bool problem_matches(const ProblemRow& row, ProblemFilter filter, const s
     const std::string q = problem_lower(problem_trim(query));
     if (q.empty()) return true;
     std::string hay = problem_lower(row.file + " " + problem_location(row) + " " + row.text + " " +
+                                    row.token + " " +
                                     (row.severity == ProblemSeverity::Error ? "error" : "warning"));
     if (row.line > 0) hay += " line " + std::to_string(row.line);
     if (row.source == ProblemSource::Output) hay += " output " + row.time;
@@ -247,9 +261,44 @@ inline ProblemCounts count_problems(const std::vector<ProblemRow>& rows) {
         } else {
             ++counts.warnings;
         }
-        if (row.fixable) ++counts.fixable;
+        if (row.fix != ProblemFix::None) ++counts.fixable;
     }
     return counts;
+}
+
+// Byte span of the trimmed content of one line: the whole-line underline for
+// findings without a token span (code after return, unreachable code).
+struct TextSpan {
+    int start = 0;
+    int length = 0;
+};
+
+// Visual column of a byte index inside one line: tabs jump to the next tab
+// stop and UTF-8 continuation bytes do not count. Matches the editor's own
+// column math so underlines land on the right glyphs.
+inline int problem_visual_column(const std::string& line, int byte_index, int tab_size) {
+    if (tab_size <= 0) tab_size = 4;
+    const int limit = std::min<int>(byte_index < 0 ? 0 : byte_index, static_cast<int>(line.size()));
+    int col = 0;
+    int i = 0;
+    while (i < limit) {
+        const unsigned char c = static_cast<unsigned char>(line[i]);
+        if (c == '\t') {
+            col = (col / tab_size) * tab_size + tab_size;
+        } else if ((c & 0xC0) != 0x80) {
+            ++col;
+        }
+        ++i;
+    }
+    return col;
+}
+
+inline TextSpan problem_line_span(const std::string& line) {
+    size_t a = 0;
+    size_t b = line.size();
+    while (a < b && (line[a] == ' ' || line[a] == '\t' || line[a] == '\r')) ++a;
+    while (b > a && (line[b - 1] == ' ' || line[b - 1] == '\t' || line[b - 1] == '\r')) --b;
+    return {static_cast<int>(a), static_cast<int>(b - a)};
 }
 
 // Clipboard body: one line per visible row, location first so it reads well

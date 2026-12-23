@@ -541,6 +541,9 @@ public:
     void preview_problems();
     // --render: the same Problems view on the errors-only chip (0.112.0).
     void preview_problems_errors();
+    // --render: the editor with live lint squiggles under the code and the
+    // problems count in the status bar (0.113.0).
+    void preview_underlines();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -560,6 +563,8 @@ private:
     void draw_close_confirm();
     void draw_editor();
     void draw_minimap(TextEditor& editor, const std::string& text, float width, float line_height);
+    // Live lint underlines, gutter bars and hover text over the active editor.
+    void draw_editor_diags(TextEditor& editor, const std::string& text);
     void draw_console();
     void draw_status_bar();
     void draw_updates_modal();
@@ -576,6 +581,7 @@ private:
     void rebuild_problems();
     void problem_step(bool forward);
     void fix_deprecated_tab(int index);
+    void fix_unused_name_tab(int index, int line, const std::string& name);
     bool update_blocks_attach(std::string& reason);
     void draw_rename_modal();
     void open_hub();
@@ -842,6 +848,12 @@ private:
     size_t problems_sig_ = 0;
     std::vector<fx::ProblemRow> problems_rows_;
     int problems_cursor_ = -1;
+    // 0.113.0: the active tab text hash marks the problem cache stale while
+    // typing, and live_diag_rows_ holds the active tab findings the editor
+    // draws under the code.
+    size_t problems_active_hash_ = 0;
+    int problems_hash_tab_ = -2;
+    std::vector<fx::ProblemRow> live_diag_rows_;
 
     // Environment modal: list of executor globals the attached core reports
     // from its live global table (Diagnose -> runtime.api / runtime.missing).

@@ -2331,6 +2331,59 @@ void App::draw_status_bar() {
                 ImGui::PopID();
             }
         }
+        // Problems count (0.113.0): live lint on the open tabs plus the output
+        // errors and warnings, the same list the Problems view shows. A click
+        // opens the view.
+        {
+            const fx::ProblemCounts counts = fx::count_problems(problems_rows_);
+            if (counts.errors + counts.warnings > 0) {
+                const std::string err_text =
+                    counts.errors > 0
+                        ? std::to_string(counts.errors) + (counts.errors == 1 ? " error" : " errors")
+                        : std::string();
+                const std::string warn_text =
+                    counts.warnings > 0
+                        ? std::to_string(counts.warnings) + (counts.warnings == 1 ? " warning" : " warnings")
+                        : std::string();
+                const float dot_w = 12.0f;
+                const float ew = err_text.empty() ? 0.0f : text_w(err_text);
+                const float ww = warn_text.empty() ? 0.0f : text_w(warn_text);
+                const float gap = (!err_text.empty() && !warn_text.empty()) ? 6.0f : 0.0f;
+                const float chip_w = dot_w + ew + gap + ww + 8.0f;
+                if (x + 10.0f + chip_w <= bar_width - 230.0f) {
+                    x += 10.0f;
+                    const float seg_x = x;
+                    ImGui::PushID("##status-problems");
+                    ImGui::SetCursorScreenPos(ImVec2(org.x + seg_x, org.y + 3.0f));
+                    if (ImGui::InvisibleButton("##problems-status", ImVec2(chip_w, kStatusHeight - 6.0f))) {
+                        open_problems();
+                    }
+                    const bool hover = ImGui::IsItemHovered();
+                    if (hover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    if (hover) {
+                        draw->AddRectFilled(ImVec2(org.x + seg_x, org.y + 4.0f),
+                                            ImVec2(org.x + seg_x + chip_w, org.y + kStatusHeight - 4.0f),
+                                            fade(theme.color(ThemeField::SurfaceRaised), 0.85f), 7.0f);
+                    }
+                    const ImU32 dot_ink = counts.errors > 0 ? theme.color(ThemeField::Danger)
+                                                            : theme.color(ThemeField::Warning);
+                    draw->AddCircleFilled(ImVec2(org.x + seg_x + 5.0f, cy), 3.2f, dot_ink, 12);
+                    float tx = org.x + seg_x + dot_w;
+                    const float ty = org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f;
+                    if (!err_text.empty()) {
+                        draw->AddText(ImVec2(tx, ty), theme.color(ThemeField::Danger), err_text.c_str());
+                        tx += ew;
+                    }
+                    if (!warn_text.empty()) {
+                        tx += gap;
+                        draw->AddText(ImVec2(tx, ty), theme.color(ThemeField::Warning), warn_text.c_str());
+                    }
+                    if (hover) ImGui::SetTooltip("open problems (Ctrl+Shift+M) \xc2\xb7 F8 steps through the list");
+                    ImGui::PopID();
+                    x += chip_w;
+                }
+            }
+        }
         const std::string queue_text = cae::runqueue::progress_text(run_queue_);
         if (!queue_text.empty()) {
             sep();

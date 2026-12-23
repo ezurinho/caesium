@@ -534,6 +534,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_problems_errors();
             draw(3);
             if (!capture(L"-problems-errors")) ++failures;
+            // Editor underlines (0.113.0): live lint marks under the code and
+            // the problems count in the status bar.
+            app.preview_underlines();
+            draw(3);
+            if (!capture(L"-underlines")) ++failures;
             // Toast corner: a success, an info and an error stacked bottom-right.
             app.preview_toasts();
             draw(1);
