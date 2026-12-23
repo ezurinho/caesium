@@ -2697,6 +2697,41 @@ TEST(problems_unused_row_gets_underscore_fix) {
     CHECK(after.size() == 1 && after[0].token == "helper");
 }
 
+TEST(problems_new_lints_have_no_fix) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua",
+         "local score = 1\n"
+         "local score = 2\n"
+         "if score == 1 then\n"
+         "elseif score == 1 then\n"
+         "end\n"
+         "local pick = score and false or 1\n"
+         "for i = 10, 1 do\n"
+         "end\n"
+         "local a, b = 1\n"
+         "print(score, pick, i, a, b)\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    CHECK(rows.size() == 5);
+    for (const auto& row : rows) {
+        CHECK(row.severity == ProblemSeverity::Warn);
+        CHECK(row.fix == ProblemFix::None);
+        CHECK(row.source == ProblemSource::Editor);
+    }
+    CHECK(rows[0].line == 2 && rows[0].text == "variable 'score' shadows a previous declaration at line 1");
+    CHECK(rows[0].column == 6 && rows[0].length == 5 && rows[0].token == "score");
+    CHECK(rows[1].line == 4 && rows[1].text == "condition 'score == 1' was already checked at line 3");
+    CHECK(rows[1].column == 7 && rows[1].length == 10 && rows[1].token.empty());
+    CHECK(rows[2].line == 6 &&
+          rows[2].text == "'and' followed by false or nil always picks the value after 'or'; use an if expression");
+    CHECK(rows[2].column == 23 && rows[2].length == 5 && rows[2].token == "false");
+    CHECK(rows[3].line == 7 && rows[3].text == "this for loop never runs: start is greater than stop with step 1");
+    CHECK(rows[3].column == 0 && rows[3].length == 3 && rows[3].token == "for");
+    CHECK(rows[4].line == 9 && rows[4].text == "2 names but 1 value; extra names get nil");
+    CHECK(rows[4].column == 6 && rows[4].length == 8 && rows[4].token.empty());
+}
+
 TEST(problem_line_span_trims_the_line) {
     using namespace cae::ui::fx;
     const TextSpan plain = problem_line_span("    print(\"x\")   ");

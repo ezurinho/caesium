@@ -539,6 +539,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_underlines();
             draw(3);
             if (!capture(L"-underlines")) ++failures;
+            // More Luau lints (0.115.0): shadow, duplicate condition, and/or,
+            // for range, unbalanced assignment and comparison precedence rows.
+            app.preview_lints();
+            draw(3);
+            if (!capture(L"-lints")) ++failures;
             // Toast corner: a success, an info and an error stacked bottom-right.
             app.preview_toasts();
             draw(1);
