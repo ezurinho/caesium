@@ -1261,6 +1261,331 @@ void App::fix_unused_name_tab(int index, int line, const std::string& name) {
     record_transform("fix_unused", "prefix unused name with _", name, before, now_ms() - t0);
 }
 
+// ---------------------------------------------------------------------------
+// Symbol navigation (0.114.0): go to declaration, find references, rename.
+
+bool App::editor_offset_at_mouse(TextEditor& editor, const std::string& text, size_t& offset) {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx) return false;
+    ImGuiWindow* parent = ImGui::GetCurrentWindow();
+    ImGuiWindow* child = nullptr;
+    for (ImGuiWindow* win : ctx->Windows) {
+        if (win && win->ParentWindow == parent && win->Name && std::strstr(win->Name, "/##text_")) {
+            child = win;
+            break;
+        }
+    }
+    if (!child) return false;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (mouse.x < child->Pos.x || mouse.x > child->Pos.x + child->Size.x ||
+        mouse.y < child->Pos.y || mouse.y > child->Pos.y + child->Size.y) {
+        return false;
+    }
+    ImFont* font = ImGui::GetFont();
+    const float font_size = ImGui::GetFontSize();
+    if (!font || font_size <= 0.0f) return false;
+    const float row_h = ImGui::GetTextLineHeight();
+    const float ch_w = font->CalcTextSizeA(font_size, 1.0e9f, -1.0f, "#", nullptr, nullptr).x;
+    if (row_h <= 0.0f || ch_w <= 0.0f) return false;
+    const std::string label = " " + std::to_string(std::max(1, editor.GetTotalLines())) + " ";
+    const float text_start =
+        font->CalcTextSizeA(font_size, 1.0e9f, -1.0f, label.c_str(), nullptr, nullptr).x + 10.0f;
+    const float origin_x = child->Pos.x - child->Scroll.x + child->WindowPadding.x;
+    const float origin_y = child->Pos.y - child->Scroll.y + child->WindowPadding.y;
+    const float text_x = origin_x + text_start;
+    const int line0 = static_cast<int>((mouse.y - origin_y) / row_h);
+    if (line0 < 0 || line0 >= std::max(1, editor.GetTotalLines())) return false;
+    size_t line_start = 0;
+    for (int l = 0; l < line0; ++l) {
+        const size_t nl = text.find('\n', line_start);
+        if (nl == std::string::npos) {
+            line_start = text.size();
+            break;
+        }
+        line_start = nl + 1;
+    }
+    size_t line_end = text.find('\n', line_start);
+    if (line_end == std::string::npos) line_end = text.size();
+    std::string line = text.substr(line_start, line_end - line_start);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const int visual = static_cast<int>((mouse.x - text_x) / ch_w);
+    const int byte = fx::problem_byte_at_column(line, std::max(0, visual),
+                                                std::max(1, editor.GetTabSize()));
+    offset = line_start + static_cast<size_t>(byte);
+    return true;
+}
+
+void App::goto_declaration_at(size_t offset) {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const symbols::Declaration decl = symbols::declaration_at(text, offset);
+    if (!decl.valid()) {
+        toast("no declaration found");
+        return;
+    }
+    const int line = std::clamp(decl.line - 1, 0, std::max(0, editor.GetTotalLines() - 1));
+    editor.SetCursorPosition(TextEditor::Coordinates(line, decl.column));
+    ImGui::SetWindowFocus("##text");
+    toast("declaration · line " + std::to_string(decl.line), fx::ToastKind::Info, 1600);
+}
+
+void App::goto_declaration() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    goto_declaration_at(offset_for_coordinates(text, editor.GetCursorPosition()));
+}
+
+void App::find_references() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    const symbols::Declaration decl = symbols::declaration_at(text, offset);
+    if (!decl.valid()) {
+        toast("no symbol under the cursor");
+        return;
+    }
+    references_rows_ = symbols::references_of(text, decl);
+    if (references_rows_.empty()) {
+        toast("no references for '" + decl.name + "'");
+        return;
+    }
+    references_status_ = decl.name + " · " + std::to_string(references_rows_.size()) +
+                         (references_rows_.size() == 1 ? " reference" : " references");
+    problems_open_ = false;
+    explorer_open_ = false;
+    diag_open_ = false;
+    env_open_ = false;
+    hub_open_ = false;
+    log_open_ = false;
+    settings_open_ = false;
+    shortcuts_open_ = false;
+    palette_is_open_ = false;
+    command_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    goto_open_ = false;
+    tab_search_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    format_preview_open_ = false;
+    replace_preview_open_ = false;
+    symbol_rename_open_ = false;
+    references_open_ = true;
+}
+
+void App::open_symbol_rename() {
+    const int index = tabs_.active_index();
+    if (index < 0 || index >= static_cast<int>(editors_.size())) {
+        toast("no active tab", fx::ToastKind::Error);
+        return;
+    }
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const size_t offset = offset_for_coordinates(text, editor.GetCursorPosition());
+    const symbols::Declaration decl = symbols::declaration_at(text, offset);
+    if (!decl.valid()) {
+        toast("no symbol under the cursor");
+        return;
+    }
+    symbol_rename_target_ = decl;
+    symbol_rename_tab_ = index;
+    symbol_rename_buffer_ = decl.name;
+    symbol_rename_status_.clear();
+    symbol_rename_focus_ = true;
+    problems_open_ = false;
+    explorer_open_ = false;
+    diag_open_ = false;
+    env_open_ = false;
+    hub_open_ = false;
+    log_open_ = false;
+    settings_open_ = false;
+    shortcuts_open_ = false;
+    palette_is_open_ = false;
+    command_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    goto_open_ = false;
+    tab_search_open_ = false;
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    format_preview_open_ = false;
+    replace_preview_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = true;
+}
+
+void App::draw_references_modal() {
+    if (!references_open_) return;
+    const Theme& theme = active_theme_;
+    const ModalSpec spec{"##references", "References", references_status_.c_str(), 620.0f, 460.0f,
+                         &references_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 42.0f);
+    int jump_line = -1;
+    int jump_column = 0;
+    ImGui::BeginChild("##references-list", ImVec2(avail, list_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    if (references_rows_.empty()) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 90.0f), row_w, "no references",
+                 "put the cursor on a local, a function or a parameter");
+    }
+    for (size_t i = 0; i < references_rows_.size(); ++i) {
+        const symbols::Reference& ref = references_rows_[i];
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+        const float row_h = 38.0f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                          with_alpha(theme.color(ThemeField::SurfaceRaised), 0.55f), 10.0f);
+        dl->AddRect(row_pos, ImVec2(row_pos.x + row_w, row_pos.y + row_h),
+                    with_alpha(theme.color(ThemeField::Border), 0.8f), 10.0f);
+        const ImU32 dot = ref.declaration ? theme.color(ThemeField::Accent)
+                                          : theme.color(ThemeField::TextFaint);
+        dl->AddCircleFilled(ImVec2(row_pos.x + 14.0f, row_pos.y + 19.0f), 3.4f, dot, 12);
+        std::string where = "line " + std::to_string(ref.line) + " · col " +
+                            std::to_string(ref.column + 1);
+        if (ref.declaration) where += " · declaration";
+        const float loc_w = 168.0f;
+        const std::string shown_where = ellipsize_text(where, loc_w - 6.0f, false);
+        dl->AddText(ImVec2(row_pos.x + 26.0f, row_pos.y + 10.0f), theme.color(ThemeField::TextDim),
+                    shown_where.c_str());
+        const float text_x = row_pos.x + 26.0f + loc_w;
+        const float text_max = row_pos.x + row_w - 12.0f - text_x;
+        if (text_max > 40.0f) {
+            const std::string shown = ellipsize_text(ref.preview, text_max, false);
+            dl->AddText(ImVec2(text_x, row_pos.y + 10.0f), theme.color(ThemeField::Text),
+                        shown.c_str());
+        }
+        ImGui::SetCursorScreenPos(row_pos);
+        ImGui::InvisibleButton("##reference-row", ImVec2(row_w, row_h));
+        if (ImGui::IsItemClicked()) {
+            jump_line = ref.line;
+            jump_column = ref.column;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("jump to line %d", ref.line);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(row_pos.x, row_pos.y + row_h + 6.0f));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    modal_footer_hint(theme, "Esc closes · click a row to jump to that line · Shift+F12 opens this list");
+    end_modal();
+    if (jump_line > 0) {
+        references_open_ = false;
+        const int active = tabs_.active_index();
+        if (active >= 0 && active < static_cast<int>(editors_.size())) {
+            TextEditor& editor = editor_at(active);
+            const int target = std::clamp(jump_line - 1, 0, std::max(0, editor.GetTotalLines() - 1));
+            editor.SetCursorPosition(TextEditor::Coordinates(target, jump_column));
+            ImGui::SetWindowFocus("##text");
+        }
+    }
+}
+
+void App::draw_symbol_rename_modal() {
+    if (!symbol_rename_open_) return;
+    const Theme& theme = active_theme_;
+    const std::string subtitle =
+        "renames every use of '" + symbol_rename_target_.name + "' in this tab";
+    const ModalSpec spec{"##symbol-rename", "Rename symbol", subtitle.c_str(), 460.0f, 0.0f,
+                         &symbol_rename_open_, false, true};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(avail);
+    if (symbol_rename_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        symbol_rename_focus_ = false;
+    }
+    const bool submitted = ImGui::InputTextWithHint("##symbol-rename-input", "new name",
+                                                    &symbol_rename_buffer_,
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+    draw_focus_ring(theme, ImGui::IsItemActive());
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) symbol_rename_open_ = false;
+    bool apply = submitted && symbol_rename_open_;
+    if (!symbol_rename_status_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+        ImGui::TextWrapped("%s", symbol_rename_status_.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(avail, 4.0f));
+    if (ui_button(theme, "##symbol-rename-apply", "rename", 96.0f, 32.0f, 1, false, reduce_motion_)) {
+        apply = true;
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##symbol-rename-cancel", "cancel", 96.0f, 32.0f, 2, false, reduce_motion_)) {
+        symbol_rename_open_ = false;
+    }
+    ImGui::Dummy(ImVec2(avail, 14.0f));
+    end_modal();
+    if (!apply || !symbol_rename_open_) return;
+    const int index = symbol_rename_tab_;
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        symbol_rename_status_ = "that tab is gone";
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const symbols::Declaration decl = symbols::declaration_at(text, symbol_rename_target_.offset);
+    if (!decl.valid() || decl.name != symbol_rename_target_.name) {
+        symbol_rename_status_ = "the code changed, put the cursor on the name again";
+        return;
+    }
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const symbols::RenameResult result = symbols::rename_symbol(text, decl, symbol_rename_buffer_);
+    if (!result.ok()) {
+        symbol_rename_status_ = result.error;
+        return;
+    }
+    if (result.count == 0) {
+        symbol_rename_status_ = "that is already the name";
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "renamed '" + decl.name + "' to '" + symbol_rename_buffer_ +
+                                "' in " + std::to_string(result.count) +
+                                (result.count == 1 ? " place" : " places");
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("rename_symbol", "rename symbol", decl.name + " -> " + symbol_rename_buffer_,
+                     before, now_ms() - t0);
+    symbol_rename_open_ = false;
+    symbol_rename_status_.clear();
+}
+
 void App::open_colors() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
@@ -1949,7 +2274,8 @@ void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
         !hub_open_ && !log_open_ && !settings_open_ && !shortcuts_open_ && !palette_is_open_ &&
         !command_open_ && !find_open_ && !goto_open_ && !tab_search_open_ && !complete_open_ &&
         !rename_open_ && !format_preview_open_ && !replace_preview_open_ && !encoding_open_ &&
-        !presets_open_ && !history_open_ && !stats_open_ && !colors_open_) {
+        !presets_open_ && !history_open_ && !stats_open_ && !colors_open_ && !references_open_ &&
+        !symbol_rename_open_) {
         ImGui::SetTooltip("%s", hover_text.c_str());
     }
 }

@@ -686,6 +686,15 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_welcome();
             draw(3);
             if (!capture(L"-welcome")) ++failures;
+            // References (0.114.0): every use of the local under the cursor,
+            // with line, column and a preview of each line.
+            app.preview_references();
+            draw(3);
+            if (!capture(L"-references")) ++failures;
+            // Rename symbol (0.114.0): the rename box with the new name typed.
+            app.preview_symbol_rename();
+            draw(3);
+            if (!capture(L"-rename-symbol")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

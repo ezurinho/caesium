@@ -2273,6 +2273,7 @@ void App::draw_settings_modal() {
             {"Ctrl+Alt+F", "toggle focus mode"}, {"Ctrl+Alt+W", "toggle word wrap"},
             {"Ctrl+=", "zoom in"}, {"Ctrl+-", "zoom out"},
             {"F1", "all keyboard shortcuts"}, {"Ctrl+H", "replace"}, {"F8", "next problem (Shift+F8 previous)"}, {"Ctrl+Shift+M", "problems view"},
+            {"F12", "go to declaration (Ctrl+Click works too)"}, {"Shift+F12", "find references"}, {"Ctrl+F12", "rename symbol"},
             {"Ctrl+D", "duplicate line"}, {"Ctrl+/", "toggle comment"},
         };
         for (const auto& row : kShortcuts) {
@@ -2511,6 +2512,13 @@ void App::draw_editor() {
         if (show_map) {
             ImGui::SameLine(0.0f, 6.0f);
             draw_minimap(editor, before_text, map_w, line_h);
+        }
+        if (!show_welcome && ImGui::GetIO().KeyCtrl &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            size_t click_offset = 0;
+            if (editor_offset_at_mouse(editor, before_text, click_offset)) {
+                goto_declaration_at(click_offset);
+            }
         }
         if (!show_welcome) draw_editor_diags(editor, before_text);
         if (mono) ImGui::PopFont();
@@ -4476,7 +4484,8 @@ void App::frame() {
                            explorer_open_ || problems_open_ || rename_open_ || palette_is_open_ ||
                            command_open_ || complete_open_ || goto_open_ || tab_search_open_ ||
                            presets_open_ || history_open_ || stats_open_ || colors_open_ ||
-                           encoding_open_ || format_preview_open_ || replace_preview_open_ ||
+                           references_open_ || symbol_rename_open_ || encoding_open_ ||
+                           format_preview_open_ || replace_preview_open_ ||
                            queue_history_open_ || shortcuts_open_ || tips_open_;
     if (any_modal) {
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -4513,6 +4522,8 @@ void App::frame() {
     draw_history_modal();
     draw_stats_modal();
     draw_colors_modal();
+    draw_references_modal();
+    draw_symbol_rename_modal();
     draw_encoding_modal();
     draw_format_modal();
     draw_replace_preview_modal();
@@ -4551,6 +4562,16 @@ void App::frame() {
     }
     if (goto_open_) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) goto_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (references_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) references_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (symbol_rename_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) symbol_rename_open_ = false;
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
@@ -4623,6 +4644,15 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0)) reset_font();
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
     if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) problem_step(!ImGui::GetIO().KeyShift);
+    if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) {
+        if (ImGui::GetIO().KeyShift) {
+            find_references();
+        } else if (ImGui::GetIO().KeyCtrl) {
+            open_symbol_rename();
+        } else {
+            goto_declaration();
+        }
+    }
     if (find_open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) find_open_ = false;
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
 }
@@ -5094,6 +5124,74 @@ void App::preview_underlines() {
     problems_sig_ = 0;
     problems_hash_tab_ = -2;
     rebuild_problems();
+    toasts_.clear();
+}
+
+void App::preview_references() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    colors_open_ = false;
+    goto_open_ = false;
+    symbol_rename_open_ = false;
+    references_open_ = false;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local function greet(name)\n"
+            "    local text = \"hello \" .. name\n"
+            "    print(text)\n"
+            "    return text\n"
+            "end\n"
+            "greet(\"world\")\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(1, 10));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "greet.lua";
+        sync_active_tab();
+    }
+    toasts_.clear();
+    find_references();
+    toasts_.clear();
+}
+
+void App::preview_symbol_rename() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    colors_open_ = false;
+    goto_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local function greet(name)\n"
+            "    local text = \"hello \" .. name\n"
+            "    print(text)\n"
+            "    return text\n"
+            "end\n"
+            "greet(\"world\")\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(1, 10));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "greet.lua";
+        sync_active_tab();
+    }
+    toasts_.clear();
+    open_symbol_rename();
+    symbol_rename_focus_ = false;
+    symbol_rename_buffer_ = "label";
     toasts_.clear();
 }
 
