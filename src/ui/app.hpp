@@ -30,6 +30,7 @@
 #include "ui/toast_dismiss.hpp"
 #include "ui/wc_popover.hpp"
 #include "ui/log_filter.hpp"
+#include "ui/problems_model.hpp"
 #include "ui/diagnostics.hpp"
 #include "ui/first_run.hpp"
 #include "ui/session_stats.hpp"
@@ -412,6 +413,7 @@ public:
     void preview_action_log();
     // --render: a stacked success/info/error toast corner for the capture.
     void preview_toasts() {
+        problems_open_ = false;
         toasts_.clear();
         const ULONGLONG now = GetTickCount64();
         toasts_.push_back(Toast{"settings saved", now, now + 8000, fx::ToastKind::Success});
@@ -537,6 +539,8 @@ public:
     // subtitle and only the matching rows in the list.
     void preview_explorer_filter();
     void preview_problems();
+    // --render: the same Problems view on the errors-only chip (0.112.0).
+    void preview_problems_errors();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -565,6 +569,13 @@ private:
     void draw_hub_modal();
     void draw_explorer_modal();
     void draw_problems_modal();
+    // Problems view (0.112.0): open, rebuild from open tabs plus output, step
+    // with F8 / Shift+F8, toggle with Ctrl+Shift+M.
+    void open_problems();
+    void toggle_problems();
+    void rebuild_problems();
+    void problem_step(bool forward);
+    void fix_deprecated_tab(int index);
     bool update_blocks_attach(std::string& reason);
     void draw_rename_modal();
     void open_hub();
@@ -822,8 +833,15 @@ private:
     std::vector<InstanceNode> explorer_nodes_;
     std::string explorer_status_;
     ULONGLONG explorer_requested_at_ = 0;
-    // Problems tab: warnings and errors pulled from the output log.
+    // Problems view (0.112.0): live lint on every open tab plus the warnings
+    // and errors of the output log. problems_sig_ changes when a tab text or
+    // the log changed, so the rows rebuild only when they really need to.
     bool problems_open_ = false;
+    int problems_filter_ = 0;  // 0 all, 1 errors, 2 warnings
+    char problems_query_[64] = "";
+    size_t problems_sig_ = 0;
+    std::vector<fx::ProblemRow> problems_rows_;
+    int problems_cursor_ = -1;
 
     // Environment modal: list of executor globals the attached core reports
     // from its live global table (Diagnose -> runtime.api / runtime.missing).

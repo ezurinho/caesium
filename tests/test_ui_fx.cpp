@@ -24,6 +24,7 @@
 #include "ui/hub_transfer.hpp"
 #include "ui/backup_now.hpp"
 #include "ui/log_filter.hpp"
+#include "ui/problems_model.hpp"
 #include "ui/modal_layout.hpp"
 #include "ui/session_export.hpp"
 #include "ui/tab_reopen.hpp"
@@ -2525,4 +2526,148 @@ TEST(welcome_visible_only_on_a_fresh_scratch_tab) {
     CHECK(!welcome_visible(true, true, false, false));
     CHECK(!welcome_visible(true, false, true, false));
     CHECK(!welcome_visible(true, false, false, true));
+}
+
+TEST(problem_ref_reads_file_and_line) {
+    using namespace cae::ui::fx;
+    const auto file = parse_problem_ref("script.lua:9: attempt to index nil with 'Character'");
+    CHECK(file.file == "script.lua" && file.line == 9);
+    const auto path = parse_problem_ref("C:\\scripts\\farm.lua:21: boom");
+    CHECK(path.file == "C:\\scripts\\farm.lua" && path.line == 21);
+    const auto lint = parse_problem_ref("line 3: wait() is deprecated; use task.wait()");
+    CHECK(lint.file.empty() && lint.line == 3);
+    const auto bare = parse_problem_ref("script:7: bad");
+    CHECK(bare.file.empty() && bare.line == 7);
+    const auto none = parse_problem_ref("attempt to call a nil value");
+    CHECK(none.file.empty() && none.line == 0);
+    const auto online = parse_problem_ref("model line 12: missing");
+    CHECK(online.file.empty() && online.line == 12);
+    const auto weird = parse_problem_ref("online 4: not a ref");
+    CHECK(weird.file.empty() && weird.line == 0);
+}
+
+TEST(problems_merge_editor_and_output_rows) {
+    using namespace cae::ui::fx;
+    std::vector<ProblemTab> tabs = {
+        {"script.lua", "local spare = 1\nwait(0.5)\nprint(spare)\nreturn spare\nprint(spare)\n"},
+    };
+    auto live = editor_problems(tabs);
+    CHECK(live.size() == 2);
+    CHECK(live[0].source == ProblemSource::Editor);
+    CHECK(live[0].severity == ProblemSeverity::Warn);
+    CHECK(live[0].file == "script.lua" && live[0].line == 2);
+    CHECK(live[0].text == "wait() is deprecated; use task.wait()");
+    CHECK(live[0].fixable);
+    CHECK(live[1].line == 5 && !live[1].fixable);
+    CHECK(live[1].text == "code after return never runs");
+
+    std::vector<ProblemLogLine> log = {
+        {"print", "hello", "12:04:10"},
+        {"warn", "lint: line 2: wait() is deprecated; use task.wait()", "12:04:11"},
+        {"error", "script.lua:9: attempt to index nil with 'Character'", "12:04:12"},
+        {"warn", "lint: line 7: variable 'old' is never used; prefix with '_' to silence", "12:04:12"},
+        {"error", "HttpPost is not available in this core", "12:04:13"},
+    };
+    auto output = output_problems(log);
+    CHECK(output.size() == 4);
+    CHECK(output[0].severity == ProblemSeverity::Warn);
+    CHECK(output[0].line == 2 && output[0].file.empty());
+    CHECK(output[0].text == "wait() is deprecated; use task.wait()");
+    CHECK(output[1].severity == ProblemSeverity::Error);
+    CHECK(output[1].file == "script.lua" && output[1].line == 9);
+    CHECK(output[1].text == "attempt to index nil with 'Character'");
+    CHECK(output[1].time == "12:04:12");
+    CHECK(output[2].line == 7 && output[2].text == "variable 'old' is never used; prefix with '_' to silence");
+    CHECK(output[3].line == 0 && output[3].file.empty());
+    CHECK(output[3].text == "HttpPost is not available in this core");
+
+    auto merged = merge_problems(live, output);
+    CHECK(merged.size() == 5);
+    for (const auto& row : merged) {
+        CHECK(!(row.source == ProblemSource::Output && row.text == "wait() is deprecated; use task.wait()"));
+    }
+    sort_problems(merged);
+    CHECK(merged[0].severity == ProblemSeverity::Error);
+    CHECK(merged[0].file == "script.lua" && merged[0].line == 9);
+    CHECK(merged[1].severity == ProblemSeverity::Error && merged[1].file.empty());
+    CHECK(merged[2].source == ProblemSource::Editor && merged[2].line == 2);
+    CHECK(merged[3].source == ProblemSource::Editor && merged[3].line == 5);
+    CHECK(merged[4].source == ProblemSource::Output && merged[4].line == 7);
+}
+
+TEST(problems_filter_search_and_counts) {
+    using namespace cae::ui::fx;
+    std::vector<ProblemRow> rows;
+    ProblemRow warn;
+    warn.source = ProblemSource::Editor;
+    warn.severity = ProblemSeverity::Warn;
+    warn.file = "script.lua";
+    warn.line = 4;
+    warn.text = "wait() is deprecated; use task.wait()";
+    warn.fixable = true;
+    rows.push_back(warn);
+    ProblemRow err;
+    err.source = ProblemSource::Output;
+    err.severity = ProblemSeverity::Error;
+    err.file = "script.lua";
+    err.line = 9;
+    err.text = "attempt to index nil with 'Character'";
+    err.time = "12:04:12";
+    rows.push_back(err);
+    ProblemRow out_warn;
+    out_warn.source = ProblemSource::Output;
+    out_warn.severity = ProblemSeverity::Warn;
+    out_warn.line = 12;
+    out_warn.text = "side task is slow";
+    out_warn.time = "12:04:13";
+    rows.push_back(out_warn);
+
+    const ProblemCounts counts = count_problems(rows);
+    CHECK(counts.errors == 1 && counts.warnings == 2 && counts.fixable == 1);
+
+    CHECK(filter_problems(rows, ProblemFilter::All, "").size() == 3);
+    CHECK(filter_problems(rows, ProblemFilter::Errors, "").size() == 1);
+    CHECK(filter_problems(rows, ProblemFilter::Warnings, "").size() == 2);
+    CHECK(filter_problems(rows, ProblemFilter::All, "  DEPRECATED ").size() == 1);
+    CHECK(filter_problems(rows, ProblemFilter::All, "script.lua:9").size() == 1);
+    CHECK(filter_problems(rows, ProblemFilter::All, "line 12").size() == 1);
+    CHECK(filter_problems(rows, ProblemFilter::All, "warning").size() == 2);
+    CHECK(filter_problems(rows, ProblemFilter::Errors, "deprecated").empty());
+    CHECK(filter_problems(rows, ProblemFilter::All, "zzz").empty());
+
+    const std::string copied = problem_copy_text(rows);
+    CHECK(copied ==
+          "script.lua:4: warning: wait() is deprecated; use task.wait()\n"
+          "[12:04:12] error: script.lua:9: attempt to index nil with 'Character'\n"
+          "[12:04:13] warning: line 12: side task is slow\n");
+}
+
+TEST(problems_step_index_wraps_and_matches_tabs) {
+    using namespace cae::ui::fx;
+    CHECK(step_problem_index(0, -1, true) == -1);
+    CHECK(step_problem_index(0, 0, false) == -1);
+    CHECK(step_problem_index(3, -1, true) == 0);
+    CHECK(step_problem_index(3, -1, false) == 2);
+    CHECK(step_problem_index(3, 0, true) == 1);
+    CHECK(step_problem_index(3, 2, true) == 0);
+    CHECK(step_problem_index(3, 0, false) == 2);
+    CHECK(step_problem_index(1, 0, true) == 0);
+    CHECK(step_problem_index(4, 9, true) == 0);
+
+    const std::vector<std::string> titles = {"outline-demo.lua", "script.lua", "farm"};
+    CHECK(tab_index_for_file("script.lua", titles, 0) == 1);
+    CHECK(tab_index_for_file("C:\\scripts\\farm.lua", titles, 0) == 2);
+    CHECK(tab_index_for_file("Script.LUAU", titles, 0) == 1);
+    CHECK(tab_index_for_file("gone.lua", titles, 2) == 2);
+    CHECK(tab_index_for_file("", titles, 0) == 0);
+    ProblemRow row;
+    row.source = ProblemSource::Output;
+    row.file = "gone.lua";
+    row.line = 3;
+    CHECK(problem_location(row) == "gone.lua:3");
+    row.line = 0;
+    row.file.clear();
+    CHECK(problem_location(row) == "output");
+    row.source = ProblemSource::Editor;
+    CHECK(problem_location(row).empty());
 }
