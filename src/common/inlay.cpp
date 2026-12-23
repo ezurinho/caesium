@@ -4,6 +4,7 @@
 
 #include <cctype>
 #include <map>
+#include <utility>
 
 namespace cae::inlay {
 namespace {
