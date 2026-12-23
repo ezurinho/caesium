@@ -6,6 +6,13 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.109.0 - Inject fix: thread pool callback path
+
+- Thread pool callback path (PoolParty variant 7): the injector posts a `TP_DIRECT` packet to the target's thread pool completion port, so an existing pool worker calls the mapped code. No new thread is created (Hyperion kills new threads that start in private memory with `0xC000071C`) and no game thread is suspended or redirected. The pool is found through the target's `TpWorkerFactory` handles: `NtQueryInformationProcess(ProcessHandleInformation)` lists the handles, `DuplicateHandle` + `NtQueryObject` finds the `TpWorkerFactory` type, `NtQueryInformationWorkerFactory` gives `StartParameter` (`FULL_TP_POOL`), and `FULL_TP_POOL.CompletionPort` at `+0x40` is duplicated into a local `IoCompletion` handle. The stub and the zeroed `TP_DIRECT` (Callback at `+0x38`) live in the stub page at `+0x1000` / `+0x2000`; `NtSetIoCompletion` queues the packet and the injector polls the stub's done flag. The hijack path stays as the fallback when the target has no pool worker. `CAESIUM_POOL_OFF=1` skips the pool path, `CAESIUM_POOL_ONLY=1` uses only the pool path.
+- Mapped pages re-armed before every call: the injector remembers the executable sections of the mapped image and of every mapped helper DLL and re-protects them before each pool or hijack call, because Hyperion turns non-whitelisted executable pages `NO_ACCESS` asynchronously.
+- `manual_inject` opens the target with `PROCESS_DUP_HANDLE` so the pool handles can be duplicated.
+- Tests: new `inject-target-pool.exe` target (owns a real thread pool, no thread runs in the main module) and `manual_map_pool_callback_path_runs_on_a_thread_pool_worker` (`CAESIUM_HIJACK_ONLY=1` + `CAESIUM_POOL_ONLY=1`, maps the core and serves the pipe through the pool path). The two hijack tests set `CAESIUM_POOL_OFF=1` so they still exercise the hijack poll. `test-inject` 35/35, `test-common` 55/55, `test-portable` 53/53, `test-ui` 167/167, `test-core-e2e` 2/2, `test-update` 3/3, ctest 6/6; 402 hidden renders at six sizes, 0 failures.
+
 ## 0.108.0 - Editor minimap and bracket pair colors
 
 - Minimap: a thin code preview on the right of the editor. Each line is one small bar, placed by its indentation and sized by its length, colored by line kind (plain, comment, string, keyword). A rounded accent box shows the lines visible in the editor. A click or drag on the map jumps to that line and focuses the editor. Short files keep compact rows; long files sample lines so the whole script always fits. The map hides on narrow windows (under about 460 px of editor width) and on the welcome panel. Toggle it with `Ctrl+Alt+M`, the `minimap` settings row, or the palette commands `toggle minimap` / `toggle minimap on|off`. Saved in `settings.json` as `"minimap"`; default is on.
@@ -213,8 +220,12 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
 1. **Player execution past Hyperion.** `LoadLibraryW` is unloaded
    (`the DLL was accepted then unloaded immediately`). Public sources point to
    manual mapping without an LDR entry plus persistence, or an external
-   read-only path. Until that works, RUN in a real game cannot start on
-   protected builds. See `docs/ATTACH_RESEARCH.md`.
+   read-only path. 0.109.0 adds a thread pool callback path (`TP_DIRECT`
+   packet on the target's pool completion port) that runs the mapped code on
+   an existing pool worker without a new thread or a hijacked game thread; the
+   hijack path stays as the fallback. Still unproven on a live client: the
+   guard's page watcher can mark mapped pages `NO_ACCESS` after DllMain. See
+   `docs/ATTACH_RESEARCH.md`.
 2. **sUNC official in game.** The Environment probe counts names. The official
    test script (`r.sunc.io`) must run in a real session; the three sandbox
    stubs named in `docs/VERSUS-POTASSIUM.md` are still open.

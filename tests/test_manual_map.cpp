@@ -982,16 +982,19 @@ TEST(manual_map_hijack_waits_past_a_delayed_main_module_window) {
     // burst: longer than the old 5 s window. With the 0.100.0 15 s budget
     // (or CAESIUM_HIJACK_WAIT_MS) the hijack still finds it and maps the
     // core; the bot-like target is not RobloxPlayerBeta.exe, so the test
-    // forces the hijack-only path with CAESIUM_HIJACK_ONLY=1.
+    // forces the hijack-only path with CAESIUM_HIJACK_ONLY=1. The pool path
+    // is turned off so this test really exercises the hijack poll.
     SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", "6000");
     SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "11000");
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", "1");
+    SetEnvironmentVariableA("CAESIUM_POOL_OFF", "1");
     ManualProcess target = launch_target_named(L"inject-target-game.exe");
     CHECK(target.pid != 0);
     if (target.pid == 0) {
         SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
         SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
         SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", nullptr);
+        SetEnvironmentVariableA("CAESIUM_POOL_OFF", nullptr);
         return;
     }
     SessionToken token = make_session_token(target.pid);
@@ -1001,6 +1004,7 @@ TEST(manual_map_hijack_waits_past_a_delayed_main_module_window) {
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
     SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
     SetEnvironmentVariableA("CAESIUM_TARGET_DELAY_MS", nullptr);
+    SetEnvironmentVariableA("CAESIUM_POOL_OFF", nullptr);
     CHECK(mapped);
     CHECK(error.empty());
     if (!mapped) return;
@@ -1013,18 +1017,62 @@ TEST(manual_map_hijack_path_polls_for_a_game_thread_without_remote_thread) {
     // waits with bursts of code in the main module. With CAESIUM_HIJACK_ONLY=1
     // the injector takes the Hyperion path: it must skip CreateRemoteThread
     // (Hyperion kills those with 0xC000071C), poll until the worker runs inside
-    // a game module and start the mapped entry there.
+    // a game module and start the mapped entry there. The pool path is off so
+    // the hijack poll is the one that runs.
     ManualProcess target = launch_target_named(L"inject-target-game.exe");
     CHECK(target.pid != 0);
     if (target.pid == 0) return;
     SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", "1");
+    SetEnvironmentVariableA("CAESIUM_POOL_OFF", "1");
     SessionToken token = make_session_token(target.pid);
     CHECK(!token.token.empty());
     std::string error;
     const bool mapped = inject::manual_inject(target.pid, core_file(), error);
     SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
+    SetEnvironmentVariableA("CAESIUM_POOL_OFF", nullptr);
     if (!mapped) std::fprintf(stderr, "hijack-only manual map error: %s\n", error.c_str());
+    CHECK(mapped);
+    CHECK(error.empty());
+    if (!mapped) return;
+    DWORD exit_code = 0;
+    CHECK(GetExitCodeProcess(target.handle, &exit_code) && exit_code == STILL_ACTIVE);
+    const std::wstring name = pipe::name_for(L"workspace", target.pid);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 120 && !pipe::valid(pipe); ++attempt) {
+        DWORD connect_error = 0;
+        pipe = pipe::connect(name, 250, &connect_error);
+        if (!pipe::valid(pipe)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(pipe::valid(pipe));
+    if (pipe::valid(pipe)) {
+        CHECK(pipe::write_all(pipe, proto::encode(proto::MessageType::Auth, token.token)));
+    }
+    pipe::close(pipe);
+}
+
+TEST(manual_map_pool_callback_path_runs_on_a_thread_pool_worker) {
+    // inject-target-pool.exe owns a real Windows thread pool and never runs
+    // code in its main module: the main thread sleeps in ntdll and the pool
+    // worker waits in ntdll between work items. With CAESIUM_HIJACK_ONLY=1 the
+    // injector takes the protected path and CAESIUM_POOL_ONLY=1 turns off the
+    // hijack fallback, so a successful map proves the TP_DIRECT packet ran
+    // every call on a pool worker (no new thread, no hijacked game thread).
+    ManualProcess target = launch_target_named(L"inject-target-pool.exe");
+    CHECK(target.pid != 0);
+    if (target.pid == 0) return;
+    SetEnvironmentVariableA("CAESIUM_MAP_TRACE", "1");
+    SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", "1");
+    SetEnvironmentVariableA("CAESIUM_POOL_ONLY", "1");
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", "1000");
+    SessionToken token = make_session_token(target.pid);
+    CHECK(!token.token.empty());
+    std::string error;
+    const bool mapped = inject::manual_inject(target.pid, core_file(), error);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_ONLY", nullptr);
+    SetEnvironmentVariableA("CAESIUM_POOL_ONLY", nullptr);
+    SetEnvironmentVariableA("CAESIUM_HIJACK_WAIT_MS", nullptr);
+    if (!mapped) std::fprintf(stderr, "pool-only manual map error: %s\n", error.c_str());
     CHECK(mapped);
     CHECK(error.empty());
     if (!mapped) return;

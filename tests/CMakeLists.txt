@@ -27,6 +27,10 @@ if(TARGET caesium-inject)
     # module; the test sets CAESIUM_HIJACK_ONLY=1 so the injector takes the
     # Hyperion path (no CreateRemoteThread, polling hijack only).
     add_executable(inject-target-game inject_target_game.cpp)
+    # Pool-path stand-in: owns a real thread pool and never runs code in the
+    # main module. The test sets CAESIUM_POOL_ONLY=1 so only the TP_DIRECT
+    # callback path can map the core.
+    add_executable(inject-target-pool inject_target_pool.cpp)
     # Payload whose DllMain throws and catches a C++ exception: proves the
     # mapper registers the mapped image's .pdata with RtlAddFunctionTable.
     add_library(inject-seh-payload SHARED inject_seh_payload.cpp)
@@ -50,7 +54,7 @@ if(TARGET caesium-inject)
     target_link_libraries(inject-prng-payload PRIVATE ${PRNG_LIB})
     set_property(TARGET inject-prng-payload PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set_target_properties(inject-prng-payload PROPERTIES PREFIX "" OUTPUT_NAME "inject-prng-payload")
-    add_dependencies(test-inject caesium-core inject-target-game inject-seh-payload inject-prng-payload)
+    add_dependencies(test-inject caesium-core inject-target-game inject-target-pool inject-seh-payload inject-prng-payload)
     add_custom_command(TARGET test-inject POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:caesium-core>
@@ -63,6 +67,9 @@ if(TARGET caesium-inject)
             $<TARGET_FILE_DIR:test-inject>
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:inject-target-game>
+            $<TARGET_FILE_DIR:test-inject>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:inject-target-pool>
             $<TARGET_FILE_DIR:test-inject>
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:inject-seh-payload>
