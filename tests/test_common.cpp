@@ -27,6 +27,7 @@
 #include "common/search.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
+#include "common/symbols.hpp"
 #include "common/version.hpp"
 
 #include <atomic>
@@ -678,6 +679,154 @@ TEST(fix_unused_name_prefixes_the_declaration) {
     CHECK(!fix_unused_name(source, 3, "spare").changed);
     CHECK(!fix_unused_name(source, 1, "other").changed);
     CHECK(!fix_unused_name("local _x = 1\n", 1, "_x").changed);
+}
+
+TEST(symbols_finds_local_declaration_and_references) {
+    const std::string source =
+        "local radius = 8\n"
+        "local spare = 3\n"
+        "local function scan(part)\n"
+        "    local hits = 0\n"
+        "    print(radius, part)\n"
+        "    return hits\n"
+        "end\n"
+        "print(scan(nil), radius)\n";
+    const size_t offset = source.find("print(radius") + 6;
+    const symbols::Declaration decl = symbols::declaration_at(source, offset);
+    CHECK(decl.valid());
+    CHECK(decl.name == "radius");
+    CHECK(decl.line == 1 && decl.column == 6 && decl.length == 6 && decl.kind == "local");
+    const auto refs = symbols::references_of(source, decl);
+    CHECK(refs.size() == 3);
+    if (refs.size() == 3) {
+        CHECK(refs[0].declaration && refs[0].line == 1 && refs[0].column == 6);
+        CHECK(!refs[1].declaration && refs[1].line == 5 && refs[1].column == 10);
+        CHECK(!refs[2].declaration && refs[2].line == 8 && refs[2].column == 17);
+        CHECK(refs[1].preview == "print(radius, part)");
+    }
+    // Cursor right after the name still finds the symbol.
+    const symbols::Declaration spare = symbols::declaration_at(source, source.find("spare") + 5);
+    CHECK(spare.valid() && spare.name == "spare");
+    CHECK(symbols::references_of(source, spare).size() == 1);
+    // A name inside a comment or a string is not a use.
+    const std::string noisy = "local x = 1\n-- x is here\nprint(\"x\")\nprint(x)\n";
+    const auto noisy_decl = symbols::declaration_at(noisy, noisy.find("print(x)") + 6);
+    CHECK(noisy_decl.valid() && noisy_decl.name == "x");
+    CHECK(symbols::references_of(noisy, noisy_decl).size() == 2);
+}
+
+TEST(symbols_handles_parameters_and_for_vars) {
+    const std::string source =
+        "local function scan(part, count)\n"
+        "    for i = 1, count do\n"
+        "        print(i, part)\n"
+        "    end\n"
+        "    return part\n"
+        "end\n"
+        "scan(1, 2)\n";
+    const auto part = symbols::declaration_at(source, source.find("print(i, part)") + 9);
+    CHECK(part.valid() && part.name == "part" && part.kind == "parameter");
+    CHECK(part.line == 1 && part.column == 20);
+    const auto part_refs = symbols::references_of(source, part);
+    CHECK(part_refs.size() == 3);
+    if (part_refs.size() == 3) {
+        CHECK(part_refs[0].declaration && part_refs[0].line == 1);
+        CHECK(part_refs[1].line == 3 && part_refs[1].column == 17);
+        CHECK(part_refs[2].line == 5 && part_refs[2].column == 11);
+    }
+    const auto i_decl = symbols::declaration_at(source, source.find("print(i, part)") + 6);
+    CHECK(i_decl.valid() && i_decl.name == "i" && i_decl.kind == "for");
+    CHECK(i_decl.line == 2 && i_decl.column == 8);
+    CHECK(symbols::references_of(source, i_decl).size() == 2);
+    // A local inside a block is not visible after the block closes.
+    const std::string block = "if true then\n    local inner = 1\n    print(inner)\nend\nprint(inner)\n";
+    const auto inner = symbols::declaration_at(block, block.find("print(inner)") + 6);
+    CHECK(inner.valid() && inner.name == "inner");
+    CHECK(symbols::references_of(block, inner).size() == 2);
+    const auto after = symbols::declaration_at(block, block.rfind("print(inner)") + 6);
+    CHECK(!after.valid());
+}
+
+TEST(symbols_rename_replaces_every_use_and_rejects_bad_names) {
+    const std::string source =
+        "local spare = 3\n"
+        "local function scan(part)\n"
+        "    print(part, spare)\n"
+        "    return spare\n"
+        "end\n"
+        "print(scan(1))\n";
+    const auto decl = symbols::declaration_at(source, source.find("spare"));
+    CHECK(decl.valid() && decl.name == "spare");
+    const auto renamed = symbols::rename_symbol(source, decl, "total");
+    CHECK(renamed.ok() && renamed.count == 3);
+    CHECK(renamed.text ==
+          "local total = 3\n"
+          "local function scan(part)\n"
+          "    print(part, total)\n"
+          "    return total\n"
+          "end\n"
+          "print(scan(1))\n");
+    CHECK(symbols::rename_symbol(source, decl, "").error == "enter a name");
+    CHECK(symbols::rename_symbol(source, decl, "local").error == "that name is a keyword");
+    CHECK(symbols::rename_symbol(source, decl, "1x").error == "not a valid name");
+    CHECK(symbols::rename_symbol(source, decl, "a b").error == "not a valid name");
+    CHECK(symbols::rename_symbol(source, decl, "spare").count == 0);
+    // A shadowing local stops the outer symbol.
+    const std::string shadow =
+        "local x = 1\n"
+        "print(x)\n"
+        "do\n"
+        "    local x = 2\n"
+        "    print(x)\n"
+        "end\n"
+        "print(x)\n";
+    const auto outer = symbols::declaration_at(shadow, shadow.find("print(x)") + 6);
+    CHECK(outer.valid() && outer.line == 1);
+    const auto refs = symbols::references_of(shadow, outer);
+    CHECK(refs.size() == 2);
+    if (refs.size() == 2) {
+        CHECK(refs[0].line == 1);
+        CHECK(refs[1].line == 2);
+    }
+}
+
+TEST(symbols_finds_member_function_declaration) {
+    const std::string source =
+        "local M = {}\n"
+        "function M.greet(name)\n"
+        "    print(\"hi \" .. name)\n"
+        "end\n"
+        "function M:wave()\n"
+        "    return self\n"
+        "end\n"
+        "M.greet(\"bob\")\n"
+        "M:wave()\n";
+    const auto greet = symbols::declaration_at(source, source.find("M.greet(\"bob\")") + 2);
+    CHECK(greet.valid() && greet.name == "greet" && greet.kind == "function");
+    CHECK(greet.line == 2 && greet.column == 11);
+    const auto greet_refs = symbols::references_of(source, greet);
+    CHECK(greet_refs.size() == 2);
+    if (greet_refs.size() == 2) {
+        CHECK(greet_refs[0].declaration && greet_refs[0].line == 2);
+        CHECK(!greet_refs[1].declaration && greet_refs[1].line == 8);
+    }
+    const auto wave = symbols::declaration_at(source, source.find("M:wave()") + 2);
+    CHECK(wave.valid() && wave.name == "wave" && wave.kind == "method");
+    CHECK(wave.line == 5 && wave.column == 11);
+    // A global function called before its definition still resolves.
+    const std::string forward = "run()\nlocal function helper()\nend\nfunction run()\nend\n";
+    const auto run = symbols::declaration_at(forward, 0);
+    CHECK(run.valid() && run.name == "run" && run.line == 4 && run.kind == "function");
+    // Table field keys are not variable uses.
+    const std::string table = "local x = 1\nlocal t = { x = 2 }\nprint(t.x, x)\n";
+    const auto x_decl = symbols::declaration_at(table, table.find("local x") + 6);
+    CHECK(x_decl.valid());
+    const auto x_refs = symbols::references_of(table, x_decl);
+    CHECK(x_refs.size() == 2);
+    if (x_refs.size() == 2) {
+        CHECK(x_refs[0].line == 1);
+        CHECK(x_refs[1].line == 3 && x_refs[1].column == 11);
+    }
 }
 
 TEST(profile_slug_normalizes_and_refuses_escape) {

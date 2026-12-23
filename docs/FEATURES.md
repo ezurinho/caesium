@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.114.0 - Symbol navigation: go to declaration, find references and rename
+
+- Go to declaration: `F12` or Ctrl+Click on a local, a local function, a function, a method, a parameter or a for loop variable jumps to its declaration (`symbols::declaration_at` in `src/common/symbols.cpp`). The scanner tracks block depth so a local inside an `if` or a loop is not visible after the block closes, and a shadowing local stops the outer symbol. Member calls like `M.greet()` find `function M.greet(` and `M:wave()` finds `function M:wave(`; a global function called before its definition still resolves.
+- Find references: `Shift+F12` opens a References modal with every use of the symbol under the cursor, declaration first, each row showing line, column and a preview of the line. Click a row to jump to that line and column. Comments, strings, member access (`obj.x`), table field keys (`{ x = 1 }`) and shadowed names are not counted.
+- Rename symbol: `Ctrl+F12` opens a small rename box with the current name typed. Enter or the rename button replaces the declaration and every use in that tab, keeps the cursor near its place, toasts `renamed 'x' to 'y' in N places` and records the change in the edit history. Empty names, keywords and names with spaces or digits first get a clear message instead of a bad edit.
+- Entry points: palette entries `go to declaration`, `find references` and `rename symbol...`, the Ctrl+K command list, the shortcuts sheet and the settings shortcut table.
+- Ctrl+Click mapping: the mouse position inside the editor child turns into a line and byte offset with the same geometry as the lint underlines (`problem_byte_at_column` in `src/ui/problems_model.hpp`, the inverse of `problem_visual_column`).
+- Renders: new `-references` and `-rename-symbol` captures at six sizes; both previews clear the close-confirm strip and the session banner so the shots stay clean.
+- Tests: `test-common` 68/68 with `symbols_finds_local_declaration_and_references`, `symbols_handles_parameters_and_for_vars`, `symbols_rename_replaces_every_use_and_rejects_bad_names` and `symbols_finds_member_function_declaration`. `test-ui` 173/173 with the new `problem_byte_at_column` checks. `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 432 hidden renders at six sizes, 0 failures.
+
 ## 0.113.0 - Editor diagnostics: underlines, status bar chip, unused-name fix and built-in write lint
 
 - Live underlines in the editor: the active tab is linted as you type, and every finding draws on the code itself: a small gutter bar, a soft wash and a zigzag under the token (or the whole trimmed line for code after a return), and the message on hover (`draw_editor_diags` in `src/ui/app_editor.cpp`). Columns follow tabs and UTF-8 so the marks sit on the right glyphs (`problem_visual_column`, `problem_line_span` in `src/ui/problems_model.hpp`).
@@ -268,8 +278,9 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
 3. **Editor: minimap, folding, sticky scroll, bracket colours.** Potassium's
    Monaco set. 0.108.0 adds the minimap and bracket pair colours; 0.113.0
    adds live lint underlines, a hover message and the status bar problems
-   chip. Folding and full sticky scroll are still not in the bundled editor
-   and would need a custom layer.
+   chip; 0.114.0 adds go to declaration, find references and rename symbol.
+   Folding and full sticky scroll are still not in the bundled editor and
+   would need a custom layer.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel

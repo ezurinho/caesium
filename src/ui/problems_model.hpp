@@ -293,6 +293,27 @@ inline int problem_visual_column(const std::string& line, int byte_index, int ta
     return col;
 }
 
+// Byte index of a visual column inside one line: the inverse of
+// problem_visual_column. A column past the end of the line returns the line
+// length; a column inside a tab returns the tab's byte index.
+inline int problem_byte_at_column(const std::string& line, int visual_col, int tab_size) {
+    if (tab_size <= 0) tab_size = 4;
+    if (visual_col <= 0) return 0;
+    int col = 0;
+    int i = 0;
+    const int n = static_cast<int>(line.size());
+    while (i < n) {
+        const unsigned char c = static_cast<unsigned char>(line[i]);
+        int next = col + 1;
+        if (c == '\t') next = (col / tab_size) * tab_size + tab_size;
+        if (visual_col < next) return i;
+        col = next;
+        ++i;
+        while (i < n && (static_cast<unsigned char>(line[i]) & 0xC0) == 0x80) ++i;
+    }
+    return n;
+}
+
 inline TextSpan problem_line_span(const std::string& line) {
     size_t a = 0;
     size_t b = line.size();

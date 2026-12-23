@@ -2708,4 +2708,9 @@ TEST(problem_line_span_trims_the_line) {
     CHECK(problem_visual_column("ab\tcd", 3, 4) == 4);
     CHECK(problem_visual_column("local", 5, 4) == 5);
     CHECK(problem_visual_column("local", 99, 4) == 5);
+    CHECK(problem_byte_at_column("\tlocal x", 4, 4) == 1);
+    CHECK(problem_byte_at_column("\tlocal x", 6, 4) == 3);
+    CHECK(problem_byte_at_column("local", 99, 4) == 5);
+    CHECK(problem_byte_at_column("local", 0, 4) == 0);
+    CHECK(problem_byte_at_column("ab\tcd", 3, 4) == 2);
 }

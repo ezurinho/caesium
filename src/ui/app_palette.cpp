@@ -112,6 +112,9 @@ void App::palette_refresh() {
     palette_entries_.push_back({"duplicate line", "Ctrl+D", {}, "duplicate_line"});
     palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
     palette_entries_.push_back({"go to matching bracket", "Ctrl+B · skips strings and comments", {}, "match_bracket"});
+    palette_entries_.push_back({"go to declaration", "F12 · Ctrl+Click · local, function or parameter", {}, "goto_declaration"});
+    palette_entries_.push_back({"find references", "Shift+F12 · every use of the symbol under the cursor", {}, "find_references"});
+    palette_entries_.push_back({"rename symbol...", "Ctrl+F12 · renames every use in this tab", {}, "rename_symbol"});
     palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
     palette_entries_.push_back({"sort lines z-a", "selection or whole file", {}, "sort_lines_desc"});
     palette_entries_.push_back({"sort lines by length", "selection or whole file", {}, "sort_lines_len"});
@@ -315,6 +318,12 @@ void App::palette_activate(int match_index) {
         find_status_.clear();
     } else if (chosen.command == "goto") {
         open_goto();
+    } else if (chosen.command == "goto_declaration") {
+        goto_declaration();
+    } else if (chosen.command == "find_references") {
+        find_references();
+    } else if (chosen.command == "rename_symbol") {
+        open_symbol_rename();
     } else if (chosen.command == "toggle_bookmark") {
         toggle_bookmark();
     } else if (chosen.command == "next_bookmark") {
@@ -331,6 +340,12 @@ void App::palette_activate(int match_index) {
         toggle_comment_current();
     } else if (chosen.command == "match_bracket") {
         goto_matching_bracket();
+    } else if (chosen.command == "goto_declaration") {
+        goto_declaration();
+    } else if (chosen.command == "find_references") {
+        find_references();
+    } else if (chosen.command == "rename_symbol") {
+        open_symbol_rename();
     } else if (chosen.command == "sort_lines_asc") {
         sort_lines_current(false);
     } else if (chosen.command == "sort_lines_desc") {
@@ -570,6 +585,9 @@ void App::command_refresh() {
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
+    command_entries_.push_back({"go to declaration", "F12 · Ctrl+Click", "goto_declaration"});
+    command_entries_.push_back({"find references", "Shift+F12", "find_references"});
+    command_entries_.push_back({"rename symbol...", "Ctrl+F12", "rename_symbol"});
     command_entries_.push_back(
         {"fix deprecated calls", "wait/spawn/delay -> task.wait/task.spawn/task.delay", "fix_deprecated"});
     command_entries_.push_back({"colors in file...", "Color3 swatches with hex and line", "colors"});

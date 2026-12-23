@@ -24,6 +24,7 @@
 #include "ui/action_log.hpp"
 #include "common/linediff.hpp"
 #include "common/sticky.hpp"
+#include "common/symbols.hpp"
 #include "ui/command_palette.hpp"
 #include "ui/palette_recents.hpp"
 #include "ui/toast_copy.hpp"
@@ -544,6 +545,10 @@ public:
     // --render: the editor with live lint squiggles under the code and the
     // problems count in the status bar (0.113.0).
     void preview_underlines();
+    // --render: the references list of the local under the cursor (0.114.0).
+    void preview_references();
+    // --render: the rename symbol box with the new name typed (0.114.0).
+    void preview_symbol_rename();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -582,6 +587,15 @@ private:
     void problem_step(bool forward);
     void fix_deprecated_tab(int index);
     void fix_unused_name_tab(int index, int line, const std::string& name);
+    // Symbol navigation (0.114.0): go to declaration (F12 / Ctrl+Click), find
+    // references (Shift+F12) and rename symbol (Ctrl+F12).
+    void goto_declaration();
+    void goto_declaration_at(size_t offset);
+    bool editor_offset_at_mouse(TextEditor& editor, const std::string& text, size_t& offset);
+    void find_references();
+    void open_symbol_rename();
+    void draw_references_modal();
+    void draw_symbol_rename_modal();
     bool update_blocks_attach(std::string& reason);
     void draw_rename_modal();
     void open_hub();
@@ -1213,6 +1227,17 @@ private:
     bool colors_open_ = false;
     std::vector<colors::Hit> colors_hits_;
     std::string colors_status_;
+
+    // Symbol references and rename (0.114.0).
+    bool references_open_ = false;
+    std::vector<symbols::Reference> references_rows_;
+    std::string references_status_;
+    bool symbol_rename_open_ = false;
+    bool symbol_rename_focus_ = false;
+    std::string symbol_rename_buffer_;
+    std::string symbol_rename_status_;
+    symbols::Declaration symbol_rename_target_;
+    int symbol_rename_tab_ = -1;
 
     // Block headers above the cursor, drawn as a clickable bar over the editor.
     std::vector<breadcrumb::Crumb> breadcrumbs_;
