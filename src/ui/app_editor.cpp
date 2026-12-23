@@ -797,7 +797,71 @@ void App::refresh_tab_search() {
 void App::open_tab_search() {
     tab_search_open_ = true;
     tab_search_focus_ = true;
+    tab_search_replace_focus_ = false;
     refresh_tab_search();
+}
+
+void App::open_tab_replace() {
+    tab_search_open_ = true;
+    tab_search_focus_ = false;
+    tab_search_replace_focus_ = true;
+    refresh_tab_search();
+}
+
+void App::open_tab_replace_preview() {
+    if (tab_search_query_.empty()) {
+        toast("enter text to find", fx::ToastKind::Error);
+        return;
+    }
+    tab_replace_preview_ = search::preview_replace(tab_search_sources(), tab_search_query_,
+                                                   tab_search_replace_, tab_search_match_case_, 6);
+    tab_replace_query_ = "\"" + tab_search_query_ + "\" -> \"" + tab_search_replace_ + "\" \xc2\xb7 " +
+                         (tab_search_match_case_ ? "case on" : "case off");
+    tab_replace_preview_open_ = true;
+}
+
+void App::apply_tab_replace() {
+    if (tab_search_query_.empty()) return;
+    const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
+                                    static_cast<int>(editors_.size()));
+    const double t0 = now_ms();
+    size_t before_total = 0;
+    size_t total = 0;
+    int changed_tabs = 0;
+    for (int i = 0; i < count; ++i) {
+        TextEditor& editor = editor_at(i);
+        const std::string text = editor.GetText();
+        before_total += text.size();
+        const replace::Result result =
+            replace::replace_all(text, tab_search_query_, tab_search_replace_, tab_search_match_case_);
+        if (!result.ok || result.count == 0) continue;
+        const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+        editor.SetText(result.text);
+        editor.SetCursorPosition(coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+        EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        tab.text = normalize_text(result.text);
+        tab.dirty = true;
+        if (tab.dirty_since_ms == 0) tab.dirty_since_ms = GetTickCount64();
+        total += result.count;
+        ++changed_tabs;
+    }
+    if (total == 0) {
+        toast("no matches");
+        return;
+    }
+    touch_state();
+    problems_sig_ = 0;
+    rebuild_problems();
+    const std::string message = "replaced " + std::to_string(total) +
+                                (total == 1 ? " match" : " matches") + " in " +
+                                std::to_string(changed_tabs) + (changed_tabs == 1 ? " tab" : " tabs");
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    const std::string param = tab_search_query_ + '\x1f' + tab_search_replace_ + '\x1f' +
+                              (tab_search_match_case_ ? "1" : "0");
+    record_transform("replace_all_tabs", "replace in all tabs", param, before_total, now_ms() - t0);
+    tab_replace_preview_open_ = false;
+    tab_search_open_ = false;
 }
 
 void App::jump_to_tab_match(int match_index) {
@@ -816,11 +880,11 @@ void App::jump_to_tab_match(int match_index) {
 }
 
 void App::draw_tab_search() {
-    if (!tab_search_open_) return;
+    if (!tab_search_open_ || tab_replace_preview_open_) return;
     const Theme& theme = active_theme_;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(660.0f, viewport->WorkSize.x - 24.0f);
-    const float height = std::min(440.0f, viewport->WorkSize.y - 140.0f);
+    const float height = std::min(480.0f, viewport->WorkSize.y - 140.0f);
     const ModalSpec spec{"##tab-search", "Find in all tabs", "Enter jumps · Esc closes", width, height,
                          &tab_search_open_, false, false, 96.0f};
     if (!begin_modal(theme, spec)) return;
@@ -840,6 +904,23 @@ void App::draw_tab_search() {
         refresh_tab_search();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
+    // 0.117.0: replace row. Replace all previews every open tab first.
+    ImGui::SetNextItemWidth(avail - 116.0f);
+    if (tab_search_replace_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        tab_search_replace_focus_ = false;
+    }
+    const bool replace_submitted =
+        ImGui::InputTextWithHint("##tab-search-replace", "replace with (replace all rewrites every open tab)",
+                                 &tab_search_replace_, ImGuiInputTextFlags_EnterReturnsTrue);
+    draw_focus_ring(theme, ImGui::IsItemActive());
+    if (replace_submitted) open_tab_replace_preview();
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##tab-search-replace-all", "replace all", 110.0f, 28.0f, 1,
+                  tab_search_result_.matches.empty(), reduce_motion_)) {
+        open_tab_replace_preview();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("preview and replace every match in every open tab");
     ImGui::Dummy(ImVec2(avail, 2.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     ImGui::TextUnformatted(tab_search_status_.c_str());
@@ -906,7 +987,7 @@ void App::draw_tab_search() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "↑↓ move · Enter jump · Esc close");
+    modal_footer_hint(theme, "↑↓ move · Enter jump · replace all previews every open tab · Esc close");
     end_modal();
 }
 
@@ -915,6 +996,7 @@ void App::preview_search() {
     complete_open_ = false;
     find_open_ = false;
     goto_open_ = false;
+    tab_replace_preview_open_ = false;
     tab_search_open_ = true;
     tab_search_focus_ = false;
     tab_search_match_case_ = false;
@@ -1287,6 +1369,96 @@ void App::fix_comparison_tab(int index, int line, int column) {
     push("app", message);
     toast(message, fx::ToastKind::Success);
     record_transform("fix_comparison", "wrap comparison in parentheses", {}, before, now_ms() - t0);
+}
+
+void App::fix_chained_comparison_tab(int index, int line, int column) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_chained_comparison(text, line, column);
+    if (!result.changed) {
+        toast("could not wrap the comparison");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "wrapped the left comparison in parentheses";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_chain", "wrap chained comparison in parentheses", {}, before, now_ms() - t0);
+}
+
+void App::fix_all_problems() {
+    const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
+                                    static_cast<int>(editors_.size()));
+    const double t0 = now_ms();
+    size_t before_total = 0;
+    int fixed = 0;
+    int changed_tabs = 0;
+    for (int i = 0; i < count; ++i) {
+        TextEditor& editor = editor_at(i);
+        std::string text = editor.GetText();
+        before_total += text.size();
+        int tab_fixed = 0;
+        const FixResult dep = fix_deprecated(text);
+        if (dep.changed) {
+            text = dep.text;
+            tab_fixed += dep.count;
+        }
+        const LintResult lint = lint_luau(text);
+        std::vector<LintFinding> findings = lint.findings;
+        std::stable_sort(findings.begin(), findings.end(), [](const LintFinding& a, const LintFinding& b) {
+            if (a.line != b.line) return a.line > b.line;
+            return a.column > b.column;
+        });
+        for (const LintFinding& f : findings) {
+            FixResult r;
+            if (f.kind == LintKind::UnusedLocal || f.kind == LintKind::ImportUnused) {
+                r = fix_unused_name(text, f.line, f.token);
+            } else if (f.kind == LintKind::ComparisonPrecedence && f.token == "not") {
+                r = fix_comparison_precedence(text, f.line, f.column);
+            } else if (f.kind == LintKind::ComparisonPrecedence &&
+                       (f.token == "==" || f.token == "~=")) {
+                r = fix_chained_comparison(text, f.line, f.column);
+            }
+            if (r.changed) {
+                text = r.text;
+                tab_fixed += r.count;
+            }
+        }
+        if (tab_fixed == 0) continue;
+        const size_t cursor = offset_for_coordinates(editor.GetText(), editor.GetCursorPosition());
+        editor.SetText(text);
+        editor.SetCursorPosition(coordinates_for_offset(text, std::min(cursor, text.size())));
+        EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
+        tab.text = normalize_text(text);
+        tab.dirty = true;
+        if (tab.dirty_since_ms == 0) tab.dirty_since_ms = GetTickCount64();
+        fixed += tab_fixed;
+        ++changed_tabs;
+    }
+    if (fixed == 0) {
+        toast("nothing to fix");
+        return;
+    }
+    touch_state();
+    problems_sig_ = 0;
+    rebuild_problems();
+    const std::string message = "fixed " + std::to_string(fixed) + (fixed == 1 ? " problem" : " problems") +
+                                " in " + std::to_string(changed_tabs) + (changed_tabs == 1 ? " tab" : " tabs");
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_all", "fix all problems", {}, before_total, now_ms() - t0);
 }
 
 // ---------------------------------------------------------------------------

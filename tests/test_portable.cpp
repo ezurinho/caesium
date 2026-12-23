@@ -329,6 +329,30 @@ TEST(update_schedule_periodic_and_focus_checks) {
     CHECK(!keep_staged_ready(true, true, "", "0.102.0", true));
 }
 
+TEST(search_preview_replace_counts_tabs_and_rows) {
+    const std::vector<search::Source> sources = {
+        {"a.lua", "print(1)\nprint(2)\n"},
+        {"b.lua", "local x = 1\n"},
+        {"c.lua", "Print(3)\n"},
+    };
+    const auto preview = search::preview_replace(sources, "print", "warn", false, 4);
+    CHECK(preview.count == 3);
+    CHECK(preview.sources == 2);
+    CHECK(preview.rows.size() == 3);
+    if (preview.rows.size() == 3) {
+        CHECK(preview.rows[0].source == 0 && preview.rows[0].line == 1);
+        CHECK(preview.rows[0].before == "print" && preview.rows[0].after == "warn");
+        CHECK(preview.rows[1].source == 0 && preview.rows[1].line == 2);
+        CHECK(preview.rows[2].source == 2 && preview.rows[2].line == 1);
+    }
+    const auto capped = search::preview_replace(sources, "print", "warn", false, 2);
+    CHECK(capped.count == 3 && capped.sources == 2 && capped.rows.size() == 2);
+    const auto none = search::preview_replace(sources, "zzz", "x", true, 4);
+    CHECK(none.count == 0 && none.sources == 0 && none.rows.empty());
+    const auto empty = search::preview_replace(sources, "", "x", true, 4);
+    CHECK(empty.count == 0 && empty.sources == 0);
+}
+
 TEST(search_finds_every_match_across_tabs) {
     using namespace cae::search;
     const std::vector<Source> sources = {

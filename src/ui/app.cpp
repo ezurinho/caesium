@@ -2267,7 +2267,7 @@ void App::draw_settings_modal() {
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
             {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+Alt+O", "reopen closed file"}, {"Ctrl+Shift+D", "duplicate tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
-            {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"},
+            {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"}, {"Ctrl+Shift+H", "replace in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
             {"Ctrl+Alt+F", "toggle focus mode"}, {"Ctrl+Alt+W", "toggle word wrap"},
@@ -3385,6 +3385,7 @@ void App::open_history() {
     complete_open_ = false;
     find_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     history_status_ = history_.empty()
                           ? "no conversions yet · run a line tool, line endings or replace all"
                           : std::to_string(history_.size()) + " conversions · repeat applies to the active tab";
@@ -3519,6 +3520,7 @@ void App::open_stats() {
     complete_open_ = false;
     find_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     goto_open_ = false;
     const EditorTab* tab = tabs_.active();
     stats_status_ = (tab ? tab->name : std::string("untitled")) + " · " + docstats::summary(stats_);
@@ -3558,6 +3560,7 @@ void App::preview_colors() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
@@ -3584,6 +3587,7 @@ void App::preview_crumbs() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
@@ -3608,6 +3612,7 @@ void App::preview_stats() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     open_stats();
     toasts_.clear();
 }
@@ -3778,6 +3783,7 @@ void App::open_replace_preview() {
     complete_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
 }
 
 void App::draw_replace_preview_modal() {
@@ -3844,6 +3850,70 @@ void App::draw_replace_preview_modal() {
     }
 }
 
+void App::draw_tab_replace_preview_modal() {
+    if (!tab_replace_preview_open_) return;
+    const Theme& theme = active_theme_;
+    const std::string subtitle = tab_replace_query_.empty() ? "replace in all open tabs" : tab_replace_query_;
+    const ModalSpec spec{"##tab-replace-preview", "Replace in all tabs", subtitle.c_str(), 620.0f, 460.0f,
+                         &tab_replace_preview_open_};
+    if (!begin_modal(theme, spec)) return;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const std::string summary =
+        tab_replace_preview_.count == 0
+            ? "no matches \xc2\xb7 nothing would change"
+            : std::to_string(tab_replace_preview_.count) +
+                  (tab_replace_preview_.count == 1 ? " match in " : " matches in ") +
+                  std::to_string(tab_replace_preview_.sources) +
+                  (tab_replace_preview_.sources == 1 ? " tab" : " tabs") +
+                  " \xc2\xb7 apply all rewrites every open tab";
+    ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, tab_replace_preview_.count == 0 ? ThemeField::TextFaint
+                                                                                         : ThemeField::TextDim));
+    ImGui::TextUnformatted(summary.c_str());
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(avail, 4.0f));
+    const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 82.0f);
+    ImGui::BeginChild("##tab-replace-preview-rows", ImVec2(avail, list_h), false);
+    const float row_w = ImGui::GetContentRegionAvail().x;
+    if (tab_replace_preview_.rows.empty()) {
+        const ImVec2 c = ImGui::GetCursorScreenPos();
+        ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 90.0f), row_w, "no rows to show",
+                 "nothing would change");
+    }
+    for (const auto& row : tab_replace_preview_.rows) {
+        const std::string name = row.source < tab_search_names_.size()
+                                     ? tab_search_names_[row.source]
+                                     : std::string("tab");
+        const std::string where = name + ":" + std::to_string(row.line);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextUnformatted(where.c_str());
+        ImGui::PopStyleColor();
+        ImGui::SameLine(150.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextWrapped("\"%s\" -> \"%s\"", row.before.c_str(), row.after.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::Separator();
+    }
+    if (tab_replace_preview_.count > tab_replace_preview_.rows.size()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextWrapped("showing first %zu of %zu", tab_replace_preview_.rows.size(),
+                           tab_replace_preview_.count);
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(avail, 2.0f));
+    bool apply = false;
+    if (ui_button(theme, "##tab-replace-apply", "apply all", 100.0f, 32.0f, 1,
+                  tab_replace_preview_.count == 0, reduce_motion_)) {
+        apply = true;
+    }
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 apply all rewrites every open tab");
+    end_modal();
+    if (apply) apply_tab_replace();
+}
+
 void App::save_queue_history_file() {
     const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
     std::string error;
@@ -3882,6 +3952,7 @@ void App::open_queue_history() {
     complete_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     queue_history_status_ = queue_history_.empty()
                                 ? "no finished jobs yet · run a script from the workspace queue"
                                 : std::to_string(queue_history_.size()) +
@@ -3976,6 +4047,7 @@ void App::preview_replace_preview() {
     complete_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
@@ -4003,6 +4075,7 @@ void App::preview_queue_history() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     queue_history_.clear();
     cae::qh::Entry a;
     a.name = "hello.lua";
@@ -4244,6 +4317,7 @@ void App::preview_wc_popover() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
@@ -4263,6 +4337,7 @@ void App::preview_encoding() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) return;
     TextEditor& editor = editor_at(index);
@@ -4280,6 +4355,7 @@ bool App::preview_history() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     history_.clear();
     cae::txn::Entry a;
     a.op = "trim";
@@ -4341,6 +4417,7 @@ void App::preview_queue() {
     find_open_ = false;
     palette_is_open_ = false;
     tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
     run_queue_ = cae::runqueue::Queue{};
     cae::runqueue::enqueue(run_queue_, "hello.lua", "hello.lua");
     cae::runqueue::enqueue(run_queue_, "tasks.lua", "tasks.lua");
@@ -4552,6 +4629,7 @@ void App::frame() {
     const bool any_modal = updates_open_ || env_open_ || diag_open_ || log_open_ || hub_open_ ||
                            explorer_open_ || problems_open_ || rename_open_ || palette_is_open_ ||
                            command_open_ || complete_open_ || goto_open_ || tab_search_open_ ||
+                           tab_replace_preview_open_ ||
                            presets_open_ || history_open_ || stats_open_ || colors_open_ ||
                            references_open_ || symbol_rename_open_ || encoding_open_ ||
                            format_preview_open_ || replace_preview_open_ ||
@@ -4587,6 +4665,7 @@ void App::frame() {
     draw_complete();
     draw_goto();
     draw_tab_search();
+    draw_tab_replace_preview_modal();
     draw_presets_modal();
     draw_history_modal();
     draw_stats_modal();
@@ -4674,6 +4753,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_S)) save_script(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F)) open_tab_search();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_H)) open_tab_replace();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
         find_open_ = true;
         find_focus_ = true;
@@ -5414,6 +5494,111 @@ void App::preview_symbol_rename() {
     toasts_.clear();
 }
 
+void App::preview_replace_tabs() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    tab_replace_preview_open_ = false;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local function warn_player(name)\n"
+            "    warn(\"slow down, \" .. name)\n"
+            "end\n"
+            "warn_player(\"ana\")\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(1, 4));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "warn.lua";
+        sync_active_tab();
+    }
+    if (tabs_.count() > 1 && editors_.size() > 1) {
+        const int other = index == 0 ? 1 : 0;
+        TextEditor& editor = editor_at(other);
+        editor.SetText(
+            "local ok, err = pcall(function()\n"
+            "    warn(\"retry\")\n"
+            "end)\n"
+            "print(ok, err)\n");
+        tabs_.items()[static_cast<size_t>(other)].name = "retry.lua";
+        tabs_.items()[static_cast<size_t>(other)].text = normalize_text(editor.GetText());
+        tabs_.items()[static_cast<size_t>(other)].dirty = true;
+    }
+    tab_search_open_ = true;
+    tab_search_focus_ = false;
+    tab_search_match_case_ = false;
+    tab_search_query_ = "warn";
+    tab_search_replace_ = "log";
+    tab_search_selected_ = 0;
+    refresh_tab_search();
+    toasts_.clear();
+}
+
+void App::preview_replace_tabs_preview() {
+    preview_replace_tabs();
+    open_tab_replace_preview();
+    toasts_.clear();
+}
+
+void App::preview_fixall() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    tab_replace_preview_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    // Keep only the active tab so the Problems view lists just this script.
+    while (tabs_.count() > 1) {
+        const int active = tabs_.active_index();
+        close_tab(active == 0 ? 1 : 0);
+    }
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local spare = 1\n"
+            "local M = require(script.Parent.M)\n"
+            "local _ = 1\n"
+            "wait(0.5)\n"
+            "local ok = not a == b\n"
+            "local same = a == b == c\n"
+            "print(ok, same, _)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(4, 4));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_open_ = true;
+    rebuild_problems();
+    toasts_.clear();
+}
+
 void App::open_problems() {
     env_open_ = false;
     diag_open_ = false;
@@ -5695,7 +5880,14 @@ void App::draw_problems_modal() {
     ImGui::SameLine(0.0f, 6.0f);
     chip("warnings", warn_label, 2, ThemeField::Warning);
     if (!narrow) {
-        ImGui::SameLine(avail - 134.0f);
+        ImGui::SameLine(avail - 210.0f);
+        if (ui_button(theme, "##problems-fixall", "fix all", 70.0f, 28.0f, 1, totals.fixable == 0, reduce_motion_)) {
+            fix_all_problems();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("apply every safe fix in open tabs (%d)", totals.fixable);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##problems-copy", "copy", 64.0f, 28.0f, 0, rows.empty(), reduce_motion_)) do_copy();
         ImGui::SameLine(0.0f, 6.0f);
         if (ui_button(theme, "##problems-clear", "clear", 64.0f, 28.0f, 3, !has_output, reduce_motion_)) do_clear();
@@ -5707,6 +5899,12 @@ void App::draw_problems_modal() {
     draw_focus_ring(theme, ImGui::IsItemActive());
     if (narrow) {
         ImGui::Dummy(ImVec2(avail, 2.0f));
+        if (totals.fixable > 0) {
+            if (ui_button(theme, "##problems-fixall", "fix all", avail, 28.0f, 1, false, reduce_motion_)) {
+                fix_all_problems();
+            }
+            ImGui::Dummy(ImVec2(avail, 2.0f));
+        }
         if (ui_button(theme, "##problems-copy", "copy", (avail - 6.0f) * 0.5f, 28.0f, 0, rows.empty(), reduce_motion_)) {
             do_copy();
         }
@@ -5767,6 +5965,8 @@ void App::draw_problems_modal() {
                         fix_unused_name_tab(tab_index, row.line, row.token);
                     } else if (row.fix == fx::ProblemFix::Parens) {
                         fix_comparison_tab(tab_index, row.line, row.column);
+                    } else if (row.fix == fx::ProblemFix::Chain) {
+                        fix_chained_comparison_tab(tab_index, row.line, row.column);
                     } else {
                         fix_deprecated_tab(tab_index);
                     }
@@ -5778,6 +5978,8 @@ void App::draw_problems_modal() {
                     ImGui::SetTooltip("prefix '%s' with _ in %s", row.token.c_str(), row.file.c_str());
                 } else if (row.fix == fx::ProblemFix::Parens) {
                     ImGui::SetTooltip("wrap the comparison in parentheses in %s", row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::Chain) {
+                    ImGui::SetTooltip("wrap the left comparison in parentheses in %s", row.file.c_str());
                 } else {
                     ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
                 }
@@ -5805,7 +6007,7 @@ void App::draw_problems_modal() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names and not comparisons");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names and comparisons \xc2\xb7 fix all does every safe fix");
     end_modal();
 }
 

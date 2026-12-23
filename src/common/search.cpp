@@ -1,5 +1,7 @@
 #include "common/search.hpp"
 
+#include "common/replace.hpp"
+
 #include <algorithm>
 
 namespace cae::search {
@@ -106,6 +108,30 @@ std::string summarize(const Result& result) {
     std::string out = std::to_string(matches) + (matches == 1 ? " match" : " matches") + " in " +
                       std::to_string(tabs) + (tabs == 1 ? " tab" : " tabs");
     if (result.truncated) out += " (first " + std::to_string(matches) + " shown)";
+    return out;
+}
+
+ReplacePreview preview_replace(const std::vector<Source>& sources, const std::string& query,
+                               const std::string& replacement, bool match_case,
+                               size_t max_rows) {
+    ReplacePreview out;
+    if (query.empty()) return out;
+    for (size_t s = 0; s < sources.size(); ++s) {
+        const replace::Preview one =
+            replace::preview(sources[s].text, query, replacement, match_case, max_rows);
+        if (one.count == 0) continue;
+        out.count += one.count;
+        ++out.sources;
+        for (const replace::PreviewRow& row : one.rows) {
+            if (out.rows.size() >= max_rows) break;
+            ReplaceRow item;
+            item.source = s;
+            item.line = row.line;
+            item.before = row.before;
+            item.after = row.after;
+            out.rows.push_back(std::move(item));
+        }
+    }
     return out;
 }
 

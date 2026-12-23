@@ -969,6 +969,111 @@ TEST(fix_comparison_precedence_wraps_the_comparison) {
     CHECK(!fix_comparison_precedence("local x = 1\n", 1, 0).changed);
 }
 
+TEST(fix_chained_comparison_wraps_the_left_comparison) {
+    const std::string source = "local same = a == b == c\n";
+    const auto fixed = fix_chained_comparison(source, 1, 20);
+    CHECK(fixed.changed && fixed.count == 1);
+    CHECK(fixed.text == "local same = (a == b) == c\n");
+    CHECK(lint_luau(fixed.text).comparison_precedence == 0);
+    const auto not_chain = fix_chained_comparison("if a ~= b ~= c then end\n", 1, 10);
+    CHECK(not_chain.changed && not_chain.text == "if (a ~= b) ~= c then end\n");
+    const auto call = fix_chained_comparison("print(a == b == c)\n", 1, 13);
+    CHECK(call.changed && call.text == "print((a == b) == c)\n");
+    const auto and_chain = fix_chained_comparison("local ok = x and a == b == c\n", 1, 24);
+    CHECK(and_chain.changed && and_chain.text == "local ok = x and (a == b) == c\n");
+    const auto wrapped = fix_chained_comparison("local ok = (a == b) == c\n", 1, 20);
+    CHECK(!wrapped.changed);
+    CHECK(!fix_chained_comparison("local x = 1\n", 1, 0).changed);
+}
+
+TEST(lint_flags_unused_import_and_placeholder_read) {
+    const std::string source =
+        "local M = require(script.Parent.M)\n"
+        "local _ = 1\n"
+        "print(_)\n";
+    const LintResult result = lint_luau(source);
+    CHECK(result.import_unused == 1);
+    CHECK(result.placeholder_read == 1);
+    bool import_row = false;
+    bool placeholder_row = false;
+    for (const LintFinding& f : result.findings) {
+        if (f.kind == LintKind::ImportUnused) {
+            import_row = true;
+            CHECK(f.line == 1 && f.token == "M");
+            CHECK(f.text == "import 'M' is never used; remove it or prefix with '_'");
+        }
+        if (f.kind == LintKind::PlaceholderRead) {
+            placeholder_row = true;
+            CHECK(f.line == 3 && f.token == "_");
+            CHECK(f.text == "reading '_' uses the placeholder value; use a real name");
+        }
+    }
+    CHECK(import_row && placeholder_row);
+    const std::string clean =
+        "local function f(_, x)\n"
+        "    for _, v in ipairs(x) do\n"
+        "        print(v)\n"
+        "    end\n"
+        "    local a, _ = 1, 2\n"
+        "    _ = a\n"
+        "    return a\n"
+        "end\n"
+        "f(1, {})\n";
+    const LintResult ok = lint_luau(clean);
+    CHECK(ok.placeholder_read == 0);
+    CHECK(ok.import_unused == 0);
+    CHECK(lint_luau("local M = require(script.Parent.M)\nprint(M)\n").import_unused == 0);
+}
+
+TEST(fix_all_sequence_cleans_the_fixable_lints) {
+    std::string text =
+        "local spare = 1\n"
+        "local M = require(script.Parent.M)\n"
+        "local _ = 1\n"
+        "wait(0.5)\n"
+        "local ok = not a == b\n"
+        "local same = a == b == c\n"
+        "print(ok, same, _)\n";
+    const auto dep = fix_deprecated(text);
+    CHECK(dep.changed && dep.count == 1);
+    text = dep.text;
+    const LintResult lint = lint_luau(text);
+    std::vector<LintFinding> findings = lint.findings;
+    std::stable_sort(findings.begin(), findings.end(), [](const LintFinding& a, const LintFinding& b) {
+        if (a.line != b.line) return a.line > b.line;
+        return a.column > b.column;
+    });
+    int fixed = dep.count;
+    for (const LintFinding& f : findings) {
+        FixResult r;
+        if (f.kind == LintKind::UnusedLocal || f.kind == LintKind::ImportUnused) {
+            r = fix_unused_name(text, f.line, f.token);
+        } else if (f.kind == LintKind::ComparisonPrecedence && f.token == "not") {
+            r = fix_comparison_precedence(text, f.line, f.column);
+        } else if (f.kind == LintKind::ComparisonPrecedence && (f.token == "==" || f.token == "~=")) {
+            r = fix_chained_comparison(text, f.line, f.column);
+        }
+        if (r.changed) {
+            text = r.text;
+            fixed += r.count;
+        }
+    }
+    CHECK(fixed == 5);
+    CHECK(text ==
+          "local _spare = 1\n"
+          "local _M = require(script.Parent.M)\n"
+          "local _ = 1\n"
+          "task.wait(0.5)\n"
+          "local ok = not (a == b)\n"
+          "local same = (a == b) == c\n"
+          "print(ok, same, _)\n");
+    const LintResult after = lint_luau(text);
+    CHECK(after.findings.size() == 1);
+    CHECK(after.findings[0].kind == LintKind::PlaceholderRead);
+    CHECK(after.unused == 0 && after.import_unused == 0 && after.deprecated == 0 &&
+          after.comparison_precedence == 0);
+}
+
 TEST(symbols_finds_local_declaration_and_references) {
     const std::string source =
         "local radius = 8\n"

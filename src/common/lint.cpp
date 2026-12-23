@@ -247,6 +247,38 @@ std::vector<Declared> local_decl_names(const std::string& code, size_t from) {
     return names;
 }
 
+// True when the local declared at `name_offset` is initialized with a
+// `require(...)` call, so an unused one is an unused import.
+bool require_initializer(const std::string& code, size_t name_offset) {
+    size_t i = name_offset;
+    while (i < code.size() && (std::isalnum(static_cast<unsigned char>(code[i])) || code[i] == '_')) ++i;
+    int depth = 0;
+    bool found = false;
+    for (; i < code.size(); ++i) {
+        const char ch = code[i];
+        if (ch == '(' || ch == '{' || ch == '[') {
+            ++depth;
+        } else if (ch == ')' || ch == '}' || ch == ']') {
+            if (depth > 0) --depth;
+        } else if (depth == 0 && ch == '=') {
+            if (i + 1 < code.size() && code[i + 1] == '=') return false;
+            ++i;
+            found = true;
+            break;
+        } else if (depth == 0 && (ch == '\n' || ch == ';')) {
+            return false;
+        }
+    }
+    if (!found) return false;
+    while (i < code.size() && (code[i] == ' ' || code[i] == '\t')) ++i;
+    if (code.compare(i, 7, "require") != 0) return false;
+    if (i + 7 < code.size()) {
+        const unsigned char after = static_cast<unsigned char>(code[i + 7]);
+        if (std::isalnum(after) || after == '_') return false;
+    }
+    return true;
+}
+
 void add_unused_locals(const std::string& code, const std::vector<Token>& tokens, LintResult& result) {
     std::unordered_map<std::string, int> uses;
     for (const Token& token : tokens) {
@@ -273,12 +305,16 @@ void add_unused_locals(const std::string& code, const std::vector<Token>& tokens
         for (const Declared& decl : local_decl_names(code, next.start)) {
             if (decl.name.empty() || decl.name[0] == '_') continue;
             if (uses[decl.name] > 1) continue;
+            const bool is_import = require_initializer(code, decl.offset);
             result.unused += 1;
+            if (is_import) result.import_unused += 1;
             if (result.findings.size() < kLintMaxFindings) {
-                result.findings.push_back({line_of(code, decl.offset),
-                    "variable '" + decl.name + "' is never used; prefix with '_' to silence",
-                    LintKind::UnusedLocal, column_of(code, decl.offset),
-                    static_cast<int>(decl.name.size()), decl.name});
+                const std::string message =
+                    is_import ? "import '" + decl.name + "' is never used; remove it or prefix with '_'"
+                              : "variable '" + decl.name + "' is never used; prefix with '_' to silence";
+                result.findings.push_back({line_of(code, decl.offset), message,
+                    is_import ? LintKind::ImportUnused : LintKind::UnusedLocal,
+                    column_of(code, decl.offset), static_cast<int>(decl.name.size()), decl.name});
             }
         }
     }
@@ -1071,6 +1107,75 @@ void add_comparison_precedence(const std::vector<symbols::Token>& tokens, LintRe
     }
 }
 
+// True when the `_` token at `idx` is a declaration name, a parameter, a for
+// loop name or an assignment target, so it writes a value instead of reading
+// the placeholder.
+bool underscore_is_write(const std::vector<symbols::Token>& tokens, int idx) {
+    const int n = static_cast<int>(tokens.size());
+    const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+    if (t.member) return true;
+    if (idx + 1 < n) {
+        const std::string& next = tokens[static_cast<size_t>(idx + 1)].text;
+        if (next == "=" || next == "+=" || next == "-=" || next == "*=" || next == "/=" ||
+            next == "%=" || next == "^=" || next == "..=" || next == "//=") {
+            return true;
+        }
+    }
+    int nest = 0;
+    for (int j = idx - 1; j >= 0; --j) {
+        const symbols::Token& p = tokens[static_cast<size_t>(j)];
+        if (p.text == ")" || p.text == "]" || p.text == "}") {
+            ++nest;
+            continue;
+        }
+        if (p.text == "(" || p.text == "[" || p.text == "{") {
+            if (nest > 0) {
+                --nest;
+                continue;
+            }
+            if (p.text == "(") {
+                int k = j - 1;
+                if (k >= 0 && (tokens[static_cast<size_t>(k)].text == "function" ||
+                               tokens[static_cast<size_t>(k)].ident)) {
+                    while (k >= 0 && (tokens[static_cast<size_t>(k)].ident ||
+                                      tokens[static_cast<size_t>(k)].text == "." ||
+                                      tokens[static_cast<size_t>(k)].text == ":")) {
+                        --k;
+                    }
+                    if (k >= 0 && tokens[static_cast<size_t>(k)].text == "function") return true;
+                }
+            }
+            return false;
+        }
+        if (nest > 0) continue;
+        if (p.text == ",") continue;
+        if (p.text == "local" || p.text == "for" || p.text == "function") return true;
+        if (p.text == "=" || p.text == "in" || p.text == "do" || p.text == "then" ||
+            p.text == "return" || p.text == ";" || p.text == "and" || p.text == "or" ||
+            p.text == "not" || p.text == ".." || p.text == "+" || p.text == "-" ||
+            p.text == "*" || p.text == "/" || p.text == "%" || p.text == "^" ||
+            p.text == "#" || p.text == "if" || p.text == "elseif" || p.text == "while" ||
+            p.text == "until" || p.text == "repeat" || p.text == "else" || p.text == "end" ||
+            p.text == "break" || p.text == "goto" || is_comparison_op(p.text)) {
+            return false;
+        }
+        if (p.line < t.line && !continues_after(p.text)) return false;
+    }
+    return false;
+}
+
+void add_placeholder_reads(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[static_cast<size_t>(i)];
+        if (t.text != "_" || t.member) continue;
+        if (underscore_is_write(tokens, i)) continue;
+        result.placeholder_read += 1;
+        add_finding(result, t.line, "reading '_' uses the placeholder value; use a real name",
+                    LintKind::PlaceholderRead, t.column, 1, "_");
+    }
+}
+
 } // namespace
 
 std::string lint_message(const LintFinding& finding) {
@@ -1128,6 +1233,7 @@ LintResult lint_luau(std::string_view source) {
     add_for_ranges(rich, result);
     add_unbalanced_assignments(rich, result);
     add_comparison_precedence(rich, result);
+    add_placeholder_reads(rich, result);
 
     std::stable_sort(result.findings.begin(), result.findings.end(),
                      [](const LintFinding& a, const LintFinding& b) { return a.line < b.line; });
@@ -1250,6 +1356,82 @@ FixResult fix_comparison_precedence(std::string_view source, int line, int colum
     const size_t open_at = tokens[not_idx + 1].start;
     const size_t close_at = tokens[end_idx].end;
     if (close_at > source.size() || open_at > close_at) return result;
+    std::string out(source);
+    out.insert(close_at, ")");
+    out.insert(open_at, "(");
+    result.text = std::move(out);
+    result.count = 1;
+    result.changed = true;
+    return result;
+}
+
+FixResult fix_chained_comparison(std::string_view source, int line, int column) {
+    FixResult result;
+    result.text = std::string(source);
+    if (line <= 0 || column < 0) return result;
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    const int n = static_cast<int>(tokens.size());
+    int op_idx = -1;
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if ((t.text == "==" || t.text == "~=") && !t.member && t.line == line && t.column == column) {
+            op_idx = i;
+            break;
+        }
+    }
+    if (op_idx <= 0) return result;
+    // Walk left over the left operand, including an earlier comparison and
+    // its operands, until a statement boundary or an opening bracket.
+    int nest = 0;
+    int start_idx = op_idx;
+    for (int j = op_idx - 1; j >= 0; --j) {
+        const symbols::Token& t = tokens[j];
+        if (t.text == ")" || t.text == "]" || t.text == "}") {
+            ++nest;
+            start_idx = j;
+            continue;
+        }
+        if (t.text == "(" || t.text == "[" || t.text == "{") {
+            if (nest > 0) {
+                --nest;
+                start_idx = j;
+                continue;
+            }
+            break;
+        }
+        if (nest > 0) {
+            start_idx = j;
+            continue;
+        }
+        if (t.text == "," || t.text == ";" || is_comparison_stop(t.text)) break;
+        if (t.line < tokens[j + 1].line && !continues_after(t.text) &&
+            !continues_before(tokens[j + 1].text)) {
+            break;
+        }
+        start_idx = j;
+    }
+    if (start_idx >= op_idx) return result;
+    // The left side is already one parenthesized group: nothing to wrap.
+    if (tokens[start_idx].text == "(") {
+        int depth = 0;
+        int close = -1;
+        for (int j = start_idx; j < op_idx; ++j) {
+            if (tokens[j].text == "(") {
+                ++depth;
+            } else if (tokens[j].text == ")") {
+                --depth;
+                if (depth == 0) {
+                    close = j;
+                    break;
+                }
+            }
+        }
+        if (close == op_idx - 1) return result;
+    }
+    const size_t open_at = tokens[start_idx].start;
+    const size_t close_at = tokens[op_idx - 1].end;
+    if (close_at > source.size() || open_at >= close_at) return result;
     std::string out(source);
     out.insert(close_at, ")");
     out.insert(open_at, "(");
