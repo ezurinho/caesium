@@ -2410,6 +2410,17 @@ void App::draw_close_confirm() {
     ImGui::Spacing();
 }
 
+namespace {
+size_t editor_text_hash(const std::string& text) {
+    size_t hash = static_cast<size_t>(1469598103934665603ull);
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= static_cast<size_t>(1099511628211ull);
+    }
+    return hash;
+}
+} // namespace
+
 void App::draw_editor() {
     const Theme& theme = active_theme_;
     sync_active_tab();
@@ -2431,6 +2442,15 @@ void App::draw_editor() {
         const std::string before_text = editor.GetText();
         const size_t before_offset =
             offset_for_coordinates(before_text, editor.GetCursorPosition());
+        // 0.113.0: lint the active tab when its text changes so the underlines,
+        // the status count and the problems view stay fresh while typing.
+        const size_t text_hash = editor_text_hash(before_text);
+        if (index != problems_hash_tab_ || text_hash != problems_active_hash_) {
+            problems_hash_tab_ = index;
+            problems_active_hash_ = text_hash;
+            problems_sig_ = 0;
+        }
+        if (problems_sig_ == 0) rebuild_problems();
         // 0.99.0: keep the sticky header current; drawn after the editor so
         // it overlaps the top line when the cursor is deep in a block.
         sticky_header_ = sticky::header_above(before_text, before_offset);
@@ -2492,6 +2512,7 @@ void App::draw_editor() {
             ImGui::SameLine(0.0f, 6.0f);
             draw_minimap(editor, before_text, map_w, line_h);
         }
+        if (!show_welcome) draw_editor_diags(editor, before_text);
         if (mono) ImGui::PopFont();
         if (show_welcome) ImGui::PopStyleColor();
         // Focus mode reads this: the editor child owning keyboard focus is the
@@ -4997,6 +5018,7 @@ void App::preview_problems() {
         TextEditor& editor = editor_at(index);
         editor.SetText(
             "local radius = 8\n"
+            "local spare = 3\n"
             "local function scan(part)\n"
             "    local hits = 0\n"
             "    wait(0.5)\n"
@@ -5004,7 +5026,8 @@ void App::preview_problems() {
             "    print(\"never runs\")\n"
             "end\n"
             "print(scan(nil), radius)\n");
-        editor.SetCursorPosition(TextEditor::Coordinates(3, 4));
+        editor.SetCursorPosition(TextEditor::Coordinates(4, 4));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
         tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
         sync_active_tab();
     }
@@ -5015,7 +5038,7 @@ void App::preview_problems() {
             if (line.level != "error" && line.level != "warn") kept.push_back(line);
         console_.swap(kept);
         console_.push_back({"error", "script.lua:9: attempt to index nil with 'Character'", "12:04:12"});
-        console_.push_back({"warn", "lint: line 4: wait() is deprecated; use task.wait()", "12:04:12"});
+        console_.push_back({"warn", "lint: line 5: wait() is deprecated; use task.wait()", "12:04:12"});
         console_.push_back({"error", "game.lua:12: HttpPost is not available in this core", "12:04:13"});
         warn_count_ = 1;
         error_count_ = 2;
@@ -5029,6 +5052,49 @@ void App::preview_problems() {
 void App::preview_problems_errors() {
     preview_problems();
     problems_filter_ = 1;
+}
+
+void App::preview_underlines() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local radius = 8\n"
+            "local spare = 3\n"
+            "local function scan(part)\n"
+            "    local hits = 0\n"
+            "    wait(0.5)\n"
+            "    return hits\n"
+            "    print(\"never runs\")\n"
+            "end\n"
+            "print(scan(nil), radius)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(4, 4));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_hash_tab_ = -2;
+    rebuild_problems();
+    toasts_.clear();
 }
 
 void App::open_problems() {
@@ -5056,9 +5122,17 @@ void App::rebuild_problems() {
     std::vector<fx::ProblemTab> tab_rows;
     tab_rows.reserve(tabs_.count());
     size_t sig = tabs_.count() * 131 + 7;
+    const int active = tabs_.active_index();
     for (const EditorTab& tab : tabs_.items()) {
         tab_rows.push_back({tab.name, tab.text});
         sig = sig * 131 + tab.text.size() + tab.name.size();
+    }
+    std::vector<fx::ProblemRow> editor_rows;
+    live_diag_rows_.clear();
+    for (size_t i = 0; i < tab_rows.size(); ++i) {
+        std::vector<fx::ProblemRow> rows = fx::editor_problems({tab_rows[i]});
+        if (static_cast<int>(i) == active) live_diag_rows_ = rows;
+        editor_rows.insert(editor_rows.end(), rows.begin(), rows.end());
     }
     std::vector<fx::ProblemLogLine> log_rows;
     {
@@ -5067,8 +5141,9 @@ void App::rebuild_problems() {
         log_rows.reserve(console_.size());
         for (const auto& line : console_) log_rows.push_back({line.level, line.text, line.time});
     }
+    sig = sig * 131 + problems_active_hash_ + static_cast<size_t>(active + 1);
     problems_sig_ = sig;
-    problems_rows_ = fx::merge_problems(fx::editor_problems(tab_rows), fx::output_problems(log_rows));
+    problems_rows_ = fx::merge_problems(std::move(editor_rows), fx::output_problems(log_rows));
     fx::sort_problems(problems_rows_);
     if (problems_cursor_ >= static_cast<int>(problems_rows_.size())) problems_cursor_ = -1;
 }
@@ -5228,6 +5303,7 @@ void App::draw_problems_modal() {
             std::lock_guard lock(console_mutex_);
             live_sig = live_sig * 131 + console_.size();
         }
+        live_sig = live_sig * 131 + problems_active_hash_ + static_cast<size_t>(tabs_.active_index() + 1);
         if (live_sig != problems_sig_) rebuild_problems();
     }
     const fx::ProblemCounts totals = fx::count_problems(problems_rows_);
@@ -5343,7 +5419,7 @@ void App::draw_problems_modal() {
         ImGui::PushID(9600 + static_cast<int>(i));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const float row_h = 34.0f;
-        const float btn_area = row.fixable ? 58.0f : 0.0f;
+        const float btn_area = row.fix != fx::ProblemFix::None ? 58.0f : 0.0f;
         ImGui::InvisibleButton("##prow", ImVec2(std::max(40.0f, row_w - btn_area), row_h));
         const bool hovered = ImGui::IsItemHovered();
         const bool clicked = ImGui::IsItemClicked();
@@ -5364,18 +5440,26 @@ void App::draw_problems_modal() {
         const float msg_w = std::max(40.0f, row_w - (msg_x - pos.x) - btn_area - 8.0f);
         const std::string shown = ellipsize_text(row.text, msg_w, false);
         dl->AddText(ImVec2(msg_x, pos.y + 9.0f), theme.color(ThemeField::Text), shown.c_str());
-        if (row.fixable) {
+        if (row.fix != fx::ProblemFix::None) {
             ImGui::SetCursorScreenPos(ImVec2(pos.x + row_w - 54.0f, pos.y + 5.0f));
             if (ui_button(theme, "##pfix", "fix", 48.0f, 24.0f, 4, false, reduce_motion_)) {
                 const std::vector<std::string> titles = tab_titles();
                 const int tab_index = fx::tab_index_for_file(row.file, titles, tabs_.active_index());
                 if (tab_index >= 0 && tab_index < static_cast<int>(tabs_.count())) {
-                    fix_deprecated_tab(tab_index);
+                    if (row.fix == fx::ProblemFix::Underscore) {
+                        fix_unused_name_tab(tab_index, row.line, row.token);
+                    } else {
+                        fix_deprecated_tab(tab_index);
+                    }
                     rebuild_problems();
                 }
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
+                if (row.fix == fx::ProblemFix::Underscore) {
+                    ImGui::SetTooltip("prefix '%s' with _ in %s", row.token.c_str(), row.file.c_str());
+                } else {
+                    ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
+                }
             }
         }
         if (hovered) {
@@ -5400,7 +5484,7 @@ void App::draw_problems_modal() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn and delay");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay and unused names");
     end_modal();
 }
 

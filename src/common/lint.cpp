@@ -142,6 +142,13 @@ int line_of(std::string_view code, size_t offset) {
     return line;
 }
 
+// Byte column (0-based) of an offset inside its line.
+int column_of(std::string_view code, size_t offset) {
+    size_t start = offset;
+    while (start > 0 && code[start - 1] != '\n') --start;
+    return static_cast<int>(offset - start);
+}
+
 struct Token {
     size_t start = 0;
     std::string text;
@@ -243,7 +250,8 @@ void add_unused_locals(const std::string& code, const std::vector<Token>& tokens
             if (result.findings.size() < kLintMaxFindings) {
                 result.findings.push_back({line_of(code, name.start),
                     "function '" + name.text + "' is never used; prefix with '_' to silence",
-                    LintKind::UnusedLocal});
+                    LintKind::UnusedLocal, column_of(code, name.start),
+                    static_cast<int>(name.text.size()), name.text});
             }
             continue;
         }
@@ -254,7 +262,8 @@ void add_unused_locals(const std::string& code, const std::vector<Token>& tokens
             if (result.findings.size() < kLintMaxFindings) {
                 result.findings.push_back({line_of(code, decl.offset),
                     "variable '" + decl.name + "' is never used; prefix with '_' to silence",
-                    LintKind::UnusedLocal});
+                    LintKind::UnusedLocal, column_of(code, decl.offset),
+                    static_cast<int>(decl.name.size()), decl.name});
             }
         }
     }
@@ -296,11 +305,13 @@ bool continues_next_line(const std::string& rest) {
 
 void add_unreachable(const std::string& code, LintResult& result) {
     std::vector<std::string> lines;
+    std::vector<size_t> starts;
     size_t start = 0;
     while (start <= code.size()) {
         const size_t newline = code.find('\n', start);
         const size_t end = newline == std::string::npos ? code.size() : newline;
         lines.push_back(trimmed_line(code, start, end));
+        starts.push_back(start);
         if (newline == std::string::npos) break;
         start = newline + 1;
     }
@@ -328,9 +339,50 @@ void add_unreachable(const std::string& code, LintResult& result) {
         if (next[0] == ')' || next[0] == '}' || next[0] == ']') continue;
         result.unreachable += 1;
         if (result.findings.size() < kLintMaxFindings) {
+            int col = 0;
+            size_t p = starts[j];
+            while (p < code.size() && (code[p] == ' ' || code[p] == '\t' || code[p] == '\r')) {
+                ++p;
+                ++col;
+            }
             result.findings.push_back({static_cast<int>(j) + 1,
                 std::string("code after ") + (is_return ? "return" : "break") + " never runs",
-                LintKind::Unreachable});
+                LintKind::Unreachable, col, static_cast<int>(next.size()), std::string()});
+        }
+    }
+}
+
+// A plain assignment to a built-in global (`math = {}`) overwrites the library
+// for the rest of the script. Members (`t.math = 1`), locals and function
+// definitions stay quiet.
+void add_builtin_writes(const std::string& code, const std::vector<Token>& tokens, LintResult& result) {
+    static const char* const kBuiltins[] = {"math", "string", "table", "task", "os",
+                                            "debug", "utf8", "coroutine", "bit32", "buffer"};
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const Token& token = tokens[i];
+        if (token.member) continue;
+        bool builtin = false;
+        for (const char* name : kBuiltins) {
+            if (token.text == name) {
+                builtin = true;
+                break;
+            }
+        }
+        if (!builtin) continue;
+        if (i > 0) {
+            const std::string& prev = tokens[i - 1].text;
+            if (prev == "local" || prev == "function") continue;
+        }
+        size_t p = token.start + token.text.size();
+        while (p < code.size() && (code[p] == ' ' || code[p] == '\t')) ++p;
+        if (p >= code.size() || code[p] != '=') continue;
+        if (p + 1 < code.size() && code[p + 1] == '=') continue;
+        result.builtin_write += 1;
+        if (result.findings.size() < kLintMaxFindings) {
+            result.findings.push_back({line_of(code, token.start),
+                "built-in global '" + token.text + "' is overwritten here; consider using a local or changing the name",
+                LintKind::BuiltinWrite, column_of(code, token.start),
+                static_cast<int>(token.text.size()), token.text});
         }
     }
 }
@@ -351,7 +403,8 @@ LintResult lint_luau(std::string_view source) {
         if (result.findings.size() >= kLintMaxFindings) break;
         result.findings.push_back({line_of(code, call.offset),
             std::string(call.item->name) + "() is deprecated; use " + call.item->replacement + "()",
-            LintKind::Deprecated});
+            LintKind::Deprecated, column_of(code, call.offset),
+            static_cast<int>(std::strlen(call.item->name)), call.item->name});
     }
 
     // Long lines, on the stripped code: a long comment is not a finding.
@@ -369,7 +422,7 @@ LintResult lint_luau(std::string_view source) {
             if (result.findings.size() < kLintMaxFindings) {
                 result.findings.push_back({line_number,
                     "line is longer than " + std::to_string(kLintMaxLineLength) + " characters",
-                    LintKind::LongLine});
+                    LintKind::LongLine, 0, 0, std::string()});
             }
         }
         if (newline == std::string::npos) break;
@@ -377,7 +430,9 @@ LintResult lint_luau(std::string_view source) {
         ++line_number;
     }
 
-    add_unused_locals(code, tokens_of(code), result);
+    const std::vector<Token> tokens = tokens_of(code);
+    add_unused_locals(code, tokens, result);
+    add_builtin_writes(code, tokens, result);
     add_unreachable(code, result);
 
     std::stable_sort(result.findings.begin(), result.findings.end(),
@@ -404,6 +459,39 @@ FixResult fix_deprecated(std::string_view source) {
     out.append(source, copied, source.size() - copied);
     result.text = std::move(out);
     result.changed = result.count > 0;
+    return result;
+}
+
+FixResult fix_unused_name(std::string_view source, int line, std::string_view name) {
+    FixResult result;
+    result.text = std::string(source);
+    if (name.empty() || name.front() == '_' || line <= 0) return result;
+    const std::string code = strip_comments_and_strings(source);
+    const std::vector<Token> tokens = tokens_of(code);
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+        const Token& keyword = tokens[i];
+        if (keyword.member || keyword.text != "local") continue;
+        if (line_of(code, keyword.start) != line) continue;
+        const Token& next = tokens[i + 1];
+        size_t at = std::string::npos;
+        if (next.text == "function") {
+            if (i + 2 >= tokens.size()) continue;
+            const Token& fn = tokens[i + 2];
+            if (!fn.member && fn.text == name) at = fn.start;
+        } else {
+            for (const Declared& decl : local_decl_names(code, next.start)) {
+                if (decl.name == name) {
+                    at = decl.offset;
+                    break;
+                }
+            }
+        }
+        if (at == std::string::npos) continue;
+        result.text.insert(at, "_");
+        result.count = 1;
+        result.changed = true;
+        return result;
+    }
     return result;
 }
 

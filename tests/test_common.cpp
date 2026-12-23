@@ -624,6 +624,62 @@ TEST(lint_finding_kind_marks_the_check) {
     CHECK(result.deprecated == 1 && result.unused == 1 && result.unreachable == 0 && result.long_line == 0);
 }
 
+TEST(lint_reports_columns_and_tokens) {
+    const auto result = lint_luau("local spare = 1\nprint(1)\nlocal run = 2\n    wait(0.5)\nprint(run)\n");
+    CHECK(result.findings.size() == 2);
+    const LintFinding& unused = result.findings[0];
+    CHECK(unused.kind == LintKind::UnusedLocal);
+    CHECK(unused.line == 1 && unused.column == 6 && unused.length == 5 && unused.token == "spare");
+    const LintFinding& dep = result.findings[1];
+    CHECK(dep.kind == LintKind::Deprecated);
+    CHECK(dep.line == 4 && dep.column == 4 && dep.length == 4 && dep.token == "wait");
+}
+
+TEST(lint_unreachable_reports_the_trimmed_span) {
+    const auto result = lint_luau("local function f()\n    return 1\n    print(\"dead\")\nend\nreturn f\n");
+    CHECK(result.unreachable == 1);
+    CHECK(result.findings.size() == 1);
+    const LintFinding& row = result.findings[0];
+    CHECK(row.kind == LintKind::Unreachable);
+    CHECK(row.line == 3 && row.column == 4 && row.length == 13);
+    CHECK(row.token.empty());
+}
+
+TEST(lint_flags_builtin_global_writes) {
+    const auto result = lint_luau(
+        "math = {}\n"
+        "local string = 1\n"
+        "print(string)\n"
+        "table.insert = {}\n"
+        "local ok = math == nil\n"
+        "function os() end\n"
+        "return ok\n");
+    CHECK(result.builtin_write == 1);
+    CHECK(result.findings.size() == 1);
+    const LintFinding& row = result.findings[0];
+    CHECK(row.kind == LintKind::BuiltinWrite);
+    CHECK(row.line == 1 && row.column == 0 && row.length == 4 && row.token == "math");
+    CHECK(lint_message(row) ==
+          "line 1: built-in global 'math' is overwritten here; consider using a local or changing the name");
+}
+
+TEST(fix_unused_name_prefixes_the_declaration) {
+    const std::string source = "local spare = 1\nlocal function helper()\nend\nprint(2)\n";
+    const auto var = fix_unused_name(source, 1, "spare");
+    CHECK(var.changed && var.count == 1);
+    CHECK(var.text == "local _spare = 1\nlocal function helper()\nend\nprint(2)\n");
+    const auto fn = fix_unused_name(var.text, 2, "helper");
+    CHECK(fn.changed && fn.count == 1);
+    CHECK(fn.text == "local _spare = 1\nlocal function _helper()\nend\nprint(2)\n");
+    const auto linted = lint_luau(fn.text);
+    CHECK(linted.unused == 0);
+    CHECK(linted.findings.empty());
+    CHECK(!fix_unused_name(fn.text, 2, "helper").changed);
+    CHECK(!fix_unused_name(source, 3, "spare").changed);
+    CHECK(!fix_unused_name(source, 1, "other").changed);
+    CHECK(!fix_unused_name("local _x = 1\n", 1, "_x").changed);
+}
+
 TEST(profile_slug_normalizes_and_refuses_escape) {
     CHECK(paths::profile_slug(L"Alt-2") == L"alt-2");
     CHECK(paths::profile_slug(L"main_1") == L"main_1");

@@ -1234,6 +1234,33 @@ void App::fix_deprecated_tab(int index) {
     record_transform("fix_deprecated", "fix deprecated calls", {}, before, now_ms() - t0);
 }
 
+void App::fix_unused_name_tab(int index, int line, const std::string& name) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_unused_name(text, line, name);
+    if (!result.changed) {
+        toast("could not rename '" + name + "'");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "renamed '" + name + "' to '_" + name + "'";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_unused", "prefix unused name with _", name, before, now_ms() - t0);
+}
+
 void App::open_colors() {
     const int index = tabs_.active_index();
     if (index < 0 || index >= static_cast<int>(editors_.size())) {
@@ -1816,6 +1843,114 @@ void App::draw_minimap(TextEditor& editor, const std::string& text, float width,
     if (jump) {
         editor.SetCursorPosition(TextEditor::Coordinates(jump_line, 0));
         if (editor_window) ImGui::FocusWindow(editor_window);
+    }
+}
+
+// Live lint underlines over the active editor (0.113.0): a gutter bar, a soft
+// wash and a zigzag under the token, and the message on hover. Drawn on the
+// parent window after the editor child so it sits over the code without
+// touching the editor widget.
+void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
+    if (live_diag_rows_.empty()) return;
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx) return;
+    ImGuiWindow* parent = ImGui::GetCurrentWindow();
+    ImGuiWindow* child = nullptr;
+    for (ImGuiWindow* win : ctx->Windows) {
+        if (win && win->ParentWindow == parent && win->Name && std::strstr(win->Name, "/##text_")) {
+            child = win;
+            break;
+        }
+    }
+    if (!child) return;
+    const Theme& theme = active_theme_;
+    ImFont* font = ImGui::GetFont();
+    const float font_size = ImGui::GetFontSize();
+    if (!font || font_size <= 0.0f) return;
+    const float row_h = ImGui::GetTextLineHeight();
+    const float ch_w = font->CalcTextSizeA(font_size, 1.0e9f, -1.0f, "#", nullptr, nullptr).x;
+    if (row_h <= 0.0f || ch_w <= 0.0f) return;
+    // Same line-number column width as the editor: the widest " N " label plus
+    // its 10 px left margin.
+    const std::string label = " " + std::to_string(std::max(1, editor.GetTotalLines())) + " ";
+    const float text_start = font->CalcTextSizeA(font_size, 1.0e9f, -1.0f, label.c_str(), nullptr, nullptr).x + 10.0f;
+    std::vector<std::string> lines;
+    lines.reserve(static_cast<size_t>(std::max(1, editor.GetTotalLines())));
+    {
+        size_t at = 0;
+        while (at <= text.size()) {
+            const size_t nl = text.find('\n', at);
+            if (nl == std::string::npos) {
+                lines.push_back(text.substr(at));
+                break;
+            }
+            lines.push_back(text.substr(at, nl - at));
+            at = nl + 1;
+        }
+    }
+    const int tab_size = std::max(1, editor.GetTabSize());
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin(child->Pos.x - child->Scroll.x + child->WindowPadding.x,
+                        child->Pos.y - child->Scroll.y + child->WindowPadding.y);
+    const float text_x = origin.x + text_start;
+    const ImU32 ink = theme.color(ThemeField::Warning);
+    dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
+    std::string hover_text;
+    for (const fx::ProblemRow& row : live_diag_rows_) {
+        const int line0 = row.line - 1;
+        if (line0 < 0 || line0 >= static_cast<int>(lines.size())) continue;
+        const float y = origin.y + static_cast<float>(line0) * row_h;
+        if (y + row_h < child->ClipRect.Min.y || y > child->ClipRect.Max.y) continue;
+        const float gx = child->Pos.x + 2.0f;
+        dl->AddRectFilled(ImVec2(gx, y + 4.0f), ImVec2(gx + 2.5f, y + row_h - 5.0f), ink, 1.2f);
+        const std::string& line_text = lines[static_cast<size_t>(line0)];
+        int byte_start = row.column;
+        int byte_len = row.length;
+        if (byte_len <= 0) {
+            const fx::TextSpan span = fx::problem_line_span(line_text);
+            byte_start = span.start;
+            byte_len = span.length;
+        }
+        if (byte_len > 0 && byte_start >= 0) {
+            const int col_start = fx::problem_visual_column(line_text, byte_start, tab_size);
+            const int col_end = fx::problem_visual_column(line_text, byte_start + byte_len, tab_size);
+            float x0 = text_x + static_cast<float>(col_start) * ch_w;
+            float x1 = text_x + static_cast<float>(std::max(col_end, col_start + 1)) * ch_w;
+            x0 = std::max(x0, child->ClipRect.Min.x + 2.0f);
+            x1 = std::min(x1, child->ClipRect.Max.x - 4.0f);
+            if (x1 > x0) {
+                dl->AddRectFilled(ImVec2(x0, y + 2.0f), ImVec2(x1, y + row_h - 3.0f),
+                                  with_alpha(ink, 0.10f), 2.0f);
+                const float y_wave = y + row_h - 3.5f;
+                float prev_x = x0;
+                float prev_y = y_wave;
+                int step = 0;
+                for (float px = x0 + 2.0f; px <= x1 + 0.01f; px += 2.0f) {
+                    const float py = y_wave + ((step % 2 == 0) ? -1.4f : 1.2f);
+                    dl->AddLine(ImVec2(prev_x, prev_y), ImVec2(px, py), ink, 1.1f);
+                    prev_x = px;
+                    prev_y = py;
+                    ++step;
+                }
+                if (prev_x < x1) dl->AddLine(ImVec2(prev_x, prev_y), ImVec2(x1, y_wave), ink, 1.1f);
+            }
+        }
+        if (hover_text.empty()) {
+            const ImVec2 rmin(child->Pos.x, y);
+            const ImVec2 rmax(child->Pos.x + std::max(40.0f, child->Size.x - 16.0f), y + row_h);
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            if (mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y && mouse.y <= rmax.y) {
+                hover_text = "line " + std::to_string(row.line) + ": " + row.text;
+            }
+        }
+    }
+    dl->PopClipRect();
+    if (!hover_text.empty() && !problems_open_ && !explorer_open_ && !diag_open_ && !env_open_ &&
+        !hub_open_ && !log_open_ && !settings_open_ && !shortcuts_open_ && !palette_is_open_ &&
+        !command_open_ && !find_open_ && !goto_open_ && !tab_search_open_ && !complete_open_ &&
+        !rename_open_ && !format_preview_open_ && !replace_preview_open_ && !encoding_open_ &&
+        !presets_open_ && !history_open_ && !stats_open_ && !colors_open_) {
+        ImGui::SetTooltip("%s", hover_text.c_str());
     }
 }
 

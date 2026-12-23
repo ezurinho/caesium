@@ -2557,8 +2557,10 @@ TEST(problems_merge_editor_and_output_rows) {
     CHECK(live[0].severity == ProblemSeverity::Warn);
     CHECK(live[0].file == "script.lua" && live[0].line == 2);
     CHECK(live[0].text == "wait() is deprecated; use task.wait()");
-    CHECK(live[0].fixable);
-    CHECK(live[1].line == 5 && !live[1].fixable);
+    CHECK(live[0].fix == ProblemFix::Deprecated);
+    CHECK(live[0].token == "wait" && live[0].column == 0 && live[0].length == 4);
+    CHECK(live[1].line == 5 && live[1].fix == ProblemFix::None);
+    CHECK(live[1].token.empty() && live[1].column == 0 && live[1].length == 12);
     CHECK(live[1].text == "code after return never runs");
 
     std::vector<ProblemLogLine> log = {
@@ -2604,7 +2606,7 @@ TEST(problems_filter_search_and_counts) {
     warn.file = "script.lua";
     warn.line = 4;
     warn.text = "wait() is deprecated; use task.wait()";
-    warn.fixable = true;
+    warn.fix = ProblemFix::Deprecated;
     rows.push_back(warn);
     ProblemRow err;
     err.source = ProblemSource::Output;
@@ -2670,4 +2672,40 @@ TEST(problems_step_index_wraps_and_matches_tabs) {
     CHECK(problem_location(row) == "output");
     row.source = ProblemSource::Editor;
     CHECK(problem_location(row).empty());
+}
+
+TEST(problems_unused_row_gets_underscore_fix) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua", "local spare = 1\nprint(2)\nlocal function helper() end\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    CHECK(rows.size() == 2);
+    CHECK(rows[0].fix == ProblemFix::Underscore);
+    CHECK(rows[0].token == "spare");
+    CHECK(rows[0].line == 1 && rows[0].column == 6 && rows[0].length == 5);
+    CHECK(rows[1].fix == ProblemFix::Underscore);
+    CHECK(rows[1].token == "helper");
+    CHECK(rows[1].line == 3 && rows[1].column == 15 && rows[1].length == 6);
+    const ProblemCounts counts = count_problems(rows);
+    CHECK(counts.fixable == 2 && counts.warnings == 2 && counts.errors == 0);
+    CHECK(filter_problems(rows, ProblemFilter::All, "spare").size() == 1);
+    const cae::FixResult fixed = cae::fix_unused_name(tabs[0].text, 1, "spare");
+    CHECK(fixed.changed && fixed.count == 1);
+    CHECK(fixed.text == "local _spare = 1\nprint(2)\nlocal function helper() end\n");
+    const auto after = editor_problems({{"script.lua", fixed.text}});
+    CHECK(after.size() == 1 && after[0].token == "helper");
+}
+
+TEST(problem_line_span_trims_the_line) {
+    using namespace cae::ui::fx;
+    const TextSpan plain = problem_line_span("    print(\"x\")   ");
+    CHECK(plain.start == 4 && plain.length == 10);
+    const TextSpan blank = problem_line_span("   \t ");
+    CHECK(blank.length == 0);
+    CHECK(problem_visual_column("\tlocal x", 1, 4) == 4);
+    CHECK(problem_visual_column("\tlocal x", 3, 4) == 6);
+    CHECK(problem_visual_column("ab\tcd", 3, 4) == 4);
+    CHECK(problem_visual_column("local", 5, 4) == 5);
+    CHECK(problem_visual_column("local", 99, 4) == 5);
 }

@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.113.0 - Editor diagnostics: underlines, status bar chip, unused-name fix and built-in write lint
+
+- Live underlines in the editor: the active tab is linted as you type, and every finding draws on the code itself: a small gutter bar, a soft wash and a zigzag under the token (or the whole trimmed line for code after a return), and the message on hover (`draw_editor_diags` in `src/ui/app_editor.cpp`). Columns follow tabs and UTF-8 so the marks sit on the right glyphs (`problem_visual_column`, `problem_line_span` in `src/ui/problems_model.hpp`).
+- Status bar problems chip: `N errors M warnings` with a red or amber dot, right after the word count; a click opens the Problems view and the tooltip names `Ctrl+Shift+M` and `F8`. It hides on the compact bar and when there is no room next to the right-side pills.
+- Quick fix for unused locals: the `fix` button on an unused variable or local function row now prefixes the name with `_` in that tab (`fix_unused_name` in `src/common/lint.cpp`, `fix_unused_name_tab` in `src/ui/app_editor.cpp`) and says `renamed 'x' to '_x'`. Deprecated call rows keep the wait/spawn/delay rewrite.
+- New lint: writes to built-in globals (`math = {}`, `string = 1`; `table.insert = {}` is left alone, `math == nil` and `function os() end` stay quiet) report `built-in global 'X' is overwritten here; consider using a local or changing the name` (`BuiltinWrite`, `LintResult::builtin_write`).
+- Findings carry their span: `LintFinding` gains `column`, `length` and `token`, so the Problems view search also matches the token and the editor knows what to underline.
+- Renders: new `-underlines` capture at six sizes; the Problems preview script now shows an unused local, a deprecated call and unreachable code, and both previews clear a stale selection so the shots stay clean.
+- Tests: `test-common` 64/64 with `lint_reports_columns_and_tokens`, `lint_unreachable_reports_the_trimmed_span`, `lint_flags_builtin_global_writes` and `fix_unused_name_prefixes_the_declaration`. `test-ui` 173/173 with `problems_unused_row_gets_underscore_fix` and `problem_line_span_trims_the_line`. `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 420 hidden renders at six sizes, 0 failures.
+
 ## 0.112.0 - Problems view: live lint, filters, quick fix and F8
 
 - Problems view rebuilt: it now shows two sources in one list. Every open tab is checked live with the linter (`editor_problems`), so unused locals, deprecated calls, unreachable code and long lines show up before pressing F5. The output log adds its errors and warnings (`output_problems`); a lint line the run printed is dropped while the live row for the same tab line is visible. Rows are sorted errors first, then by file and line (`sort_problems`).
@@ -256,8 +266,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    test script (`r.sunc.io`) must run in a real session; the three sandbox
    stubs named in `docs/VERSUS-POTASSIUM.md` are still open.
 3. **Editor: minimap, folding, sticky scroll, bracket colours.** Potassium's
-   Monaco set. `TextEditor` has no minimap; folding and sticky scroll are not
-   in the bundled editor and would need a custom layer.
+   Monaco set. 0.108.0 adds the minimap and bracket pair colours; 0.113.0
+   adds live lint underlines, a hover message and the status bar problems
+   chip. Folding and full sticky scroll are still not in the bundled editor
+   and would need a custom layer.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -271,7 +283,9 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    sidebar tile. The linter adds unused locals, unused local functions and
    unreachable code to the deprecated-call and long-line checks. Still open:
    quick fixes for the other checks and lints that need full parsing (types,
-   unknown globals, shadowing).
+   unknown globals, shadowing). 0.113.0 adds live underlines and hover
+   messages in the editor, a problems count chip in the status bar, a
+   one-click `_` fix for unused locals and the built-in global write lint.
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.

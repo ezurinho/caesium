@@ -1,3 +1,14 @@
+## 0.113.0 - 2026-12-23
+
+- **Live lint underlines.** The active tab is linted when its text changes and every finding draws over the code: a gutter bar, a soft wash and a zigzag under the token (or the whole trimmed line when the finding has no token), and the message on hover (`draw_editor_diags` in `src/ui/app_editor.cpp`). Columns follow tabs and UTF-8 (`problem_visual_column`, `problem_line_span` in `src/ui/problems_model.hpp`).
+- **Status bar problems chip.** `N errors M warnings` with a red or amber dot sits after the word count; a click opens the Problems view, the tooltip names `Ctrl+Shift+M` and `F8`, and the chip hides on the compact bar or when the right-side pills need the room.
+- **Quick fix for unused locals.** Unused variable and local function rows get a `fix` button that prefixes the name with `_` in that tab (`fix_unused_name` in `src/common/lint.cpp`, `fix_unused_name_tab` in `src/ui/app_editor.cpp`) and toasts `renamed 'x' to '_x'`. Deprecated call rows keep the wait/spawn/delay rewrite.
+- **Built-in global write lint.** Assigning to `math`, `string`, `table`, `task`, `os`, `debug`, `utf8`, `coroutine`, `bit32` or `buffer` with `=` reports `built-in global 'X' is overwritten here; consider using a local or changing the name` (`BuiltinWrite`, `LintResult::builtin_write`); `==`, member writes and `local`/`function` declarations stay quiet.
+- **Finding spans.** `LintFinding` gains `column`, `length` and `token`; the Problems view search matches the token too.
+- **Renders.** New `-underlines` capture at six sizes; the Problems preview script shows an unused local, a deprecated call and unreachable code, and both previews clear a stale selection.
+- **Tests:** `test-common` 64/64, `test-ui` 173/173, `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 420 hidden renders at six sizes including `-underlines`, 0 failures.
+- **Docs:** README, `docs/limitations.md`, `docs/FEATURES.md`, `docs/RELEASE_NOTES.md`, new `docs/research/round-0.113.0.md`.
+
 ## 0.112.0 - 2026-12-23
 
 - **Problems view.** The Problems panel shows live lint on every open tab and the errors and warnings of the output in one list. A lint line the run printed is dropped while the live row for the same tab line shows (`src/ui/problems_model.hpp`: `parse_problem_ref`, `editor_problems`, `output_problems`, `merge_problems`, `sort_problems`). Rows are sorted errors first, then by file and line.
