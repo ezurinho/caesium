@@ -13,7 +13,9 @@ enum class LintKind {
     Deprecated, LongLine, UnusedLocal, Unreachable, BuiltinWrite,
     LocalShadow, DuplicateLocal, DuplicateCondition, MisleadingAndOr,
     ForRange, Unbalanced, ComparisonPrecedence, ImportUnused, PlaceholderRead,
-    DeprecatedGlobal, GlobalUsedAsLocal, UnknownType, TableLiteral, UninitializedLocal
+    DeprecatedGlobal, GlobalUsedAsLocal, UnknownType, TableLiteral, UninitializedLocal,
+    UnknownGlobal, SameLineStatement, MultiLineStatement, DuplicateFunction,
+    CommentDirective, IntegerParsing, ImplicitReturn, TableOperations, FormatString
 };
 
 // Small static checks over a Luau script, run before F5 sends it. They are
@@ -54,6 +56,15 @@ struct LintResult {
     int unknown_type = 0;
     int table_literal = 0;
     int uninitialized = 0;
+    int unknown_global = 0;
+    int same_line_statement = 0;
+    int multiline_statement = 0;
+    int duplicate_function = 0;
+    int comment_directive = 0;
+    int integer_parsing = 0;
+    int implicit_return = 0;
+    int table_operations = 0;
+    int format_string = 0;
 };
 
 constexpr int kLintMaxLineLength = 120;
@@ -122,5 +133,17 @@ bool misleading_and_or_fixable(std::string_view source, int line, int column);
 // can never run. `line` is 1-based and `column` is the 0-based byte column of
 // the first token of the duplicate condition.
 FixResult fix_duplicate_condition(std::string_view source, int line, int column);
+
+// Quick fix for a same-line statement: moves the second statement to its own
+// line with the indentation of the block it sits in. `line` is 1-based and
+// `column` is the 0-based byte column of the second statement.
+FixResult fix_same_line_statement(std::string_view source, int line, int column);
+
+// Quick fix for the TableOperations rows that have a safe rewrite:
+// `table.insert(t, #t + 1, v)` -> `table.insert(t, v)` and an index 0
+// argument becomes 1. `token` is the finding token (insert-append,
+// insert-zero, remove-zero, move-zero, move-zero-to).
+FixResult fix_table_operation(std::string_view source, int line, int column,
+                              std::string_view token);
 
 } // namespace cae

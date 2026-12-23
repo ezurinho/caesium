@@ -16,6 +16,7 @@
 #include "common/http.hpp"
 #include "common/json.hpp"
 #include "common/lint.hpp"
+#include "common/inlay.hpp"
 #include "common/paths.hpp"
 #include "common/nav.hpp"
 #include "common/offsets_feed.hpp"
@@ -411,7 +412,7 @@ TEST(lint_flags_deprecated_globals_with_lines) {
     const auto clean = lint_luau("task.wait(1)\nprint(\"x\")\n");
     CHECK(clean.findings.empty());
     CHECK(clean.deprecated == 0 && clean.long_line == 0);
-    const auto bad = lint_luau("print(1)\nwait(0.1)\nlocal _ok = task.spawn(f)\nx:wait(2)\nlocal _my_wait = 1\nspawn(f)\ndelay(1, f)\n");
+    const auto bad = lint_luau("print(1)\nwait(0.1)\nlocal _ok = task.spawn(print)\nx:wait(2)\nlocal _my_wait = 1\nspawn(print)\ndelay(1, print)\n");
     CHECK(bad.deprecated == 3);
     CHECK(bad.findings.size() == 3);
     CHECK(bad.findings[0].line == 2);
@@ -436,13 +437,14 @@ TEST(lint_skips_comments_and_strings) {
 }
 
 TEST(lint_flags_long_lines_and_caps_findings) {
-    const std::string long_line(121, 'x');
+    std::string long_line = "local _x = 1";
+    while (long_line.size() < 125) long_line += "+1";
     const auto one = lint_luau("print(1)\n" + long_line + "\n");
     CHECK(one.long_line == 1);
     CHECK(one.findings.size() == 1);
     CHECK(one.findings[0].line == 2);
     CHECK(lint_message(one.findings[0]) == "line 2: line is longer than 120 characters");
-    const std::string comment_line = "-- " + long_line;
+    const std::string comment_line = "-- " + std::string(121, 'x');
     const auto commented = lint_luau(comment_line + "\n");
     CHECK(commented.long_line == 0);
     std::string many;
@@ -454,12 +456,12 @@ TEST(lint_flags_long_lines_and_caps_findings) {
 
 TEST(lint_flags_deprecated_calls_inside_expressions) {
     const auto result = lint_luau(
-        "local x = wait(1) print(x)\n"
+        "local x = wait(1); print(x)\n"
         "function g() return wait(2) end\n"
         "print(wait(3))\n"
         "if wait(4) then end\n"
-        "local y = spawn(f) print(y)\n"
-        "delay(1, f)\n");
+        "local y = spawn(print); print(y)\n"
+        "delay(1, print)\n");
     CHECK(result.deprecated == 6);
     CHECK(result.findings.size() == 6);
     CHECK(result.findings[0].line == 1);
@@ -470,6 +472,8 @@ TEST(lint_flags_deprecated_calls_inside_expressions) {
     CHECK(result.findings[5].line == 6);
     // Definitions and members stay clean.
     const auto clean = lint_luau(
+        "local obj = {}\n"
+        "local my_wait = print\n"
         "local function _wait(x) return x end\n"
         "function obj:wait(x) return x end\n"
         "task.wait(1)\n"
@@ -1034,6 +1038,7 @@ TEST(lint_flags_unused_import_and_placeholder_read) {
 
 TEST(fix_all_sequence_cleans_the_fixable_lints) {
     std::string text =
+        "local a, b, c = 1, 2, 3\n"
         "local spare = 1\n"
         "local M = require(script.Parent.M)\n"
         "local _ = 1\n"
@@ -1067,6 +1072,7 @@ TEST(fix_all_sequence_cleans_the_fixable_lints) {
     }
     CHECK(fixed == 5);
     CHECK(text ==
+          "local a, b, c = 1, 2, 3\n"
           "local _spare = 1\n"
           "local _M = require(script.Parent.M)\n"
           "local _ = 1\n"
@@ -2424,6 +2430,296 @@ TEST(sighelp_reads_roblox_api_and_builtins) {
     CHECK(inst.active == 0);
     // Unknown callees have no signature.
     CHECK(!sighelp::signature_at("mystery(1)\n", 9).ok);
+}
+
+TEST(lint_flags_unknown_globals) {
+    const auto result = lint_luau(
+        "local known = 1\n"
+        "print(known, game, workspace, task, math)\n"
+        "print(mystery)\n"
+        "mystery = 5\n"
+        "print(mystery)\n"
+        "function helper() return 1 end\n"
+        "print(helper())\n"
+        "print(typo)\n"
+        "local x: Part = nil\n"
+        "local y = x :: Part\n"
+        "type Foo = { a: number }\n"
+        "print(x, y)\n");
+    CHECK(result.unknown_global == 1);
+    CHECK(result.findings.size() == 1);
+    const LintFinding* typo = nullptr;
+    for (const auto& f : result.findings) {
+        if (f.kind == LintKind::UnknownGlobal) typo = &f;
+    }
+    CHECK(typo != nullptr);
+    if (typo) {
+        CHECK(typo->line == 8);
+        CHECK(typo->token == "typo");
+        CHECK(lint_message(*typo) == "line 8: unknown global 'typo'; consider assigning to it first");
+    }
+    // setfenv scripts stay quiet; table keys and members are not globals.
+    const auto quiet = lint_luau(
+        "setfenv(1, {})\n"
+        "print(injected)\n"
+        "local t = { key = 1, [\"x\"] = 2 }\n"
+        "print(t.key, t:method())\n");
+    CHECK(quiet.unknown_global == 0);
+}
+
+TEST(lint_flags_same_line_and_multiline_statements) {
+    const auto same = lint_luau(
+        "print(1) print(2)\n"
+        "local a = 1 local b = 2\n"
+        "print(1); print(2)\n"
+        "if true then print(1) print(2) end\n"
+        "local function f() return 1 end\n"
+        "print(a, b, f())\n");
+    CHECK(same.same_line_statement == 3);
+    CHECK(same.findings.size() == 3);
+    CHECK(same.findings[0].line == 1 && same.findings[0].kind == LintKind::SameLineStatement);
+    CHECK(lint_message(same.findings[0]) ==
+          "line 1: a new statement is on the same line; add a semi-colon on the previous statement to silence");
+    CHECK(same.findings[1].line == 2);
+    CHECK(same.findings[2].line == 4);
+    const auto multi = lint_luau(
+        "local x = math.max(1,\n"
+        "2)\n"
+        "print(x)\n"
+        "local y = math.max(1,\n"
+        "    2)\n"
+        "print(y)\n"
+        "local t = {\n"
+        "1,\n"
+        "2,\n"
+        "}\n"
+        "print(t)\n");
+    CHECK(multi.multiline_statement == 1);
+    CHECK(multi.findings.size() == 1);
+    CHECK(multi.findings[0].kind == LintKind::MultiLineStatement);
+    CHECK(multi.findings[0].line == 2);
+    CHECK(lint_message(multi.findings[0]) == "line 2: statement spans multiple lines; use indentation to silence");
+}
+
+TEST(lint_flags_duplicate_functions_and_implicit_returns) {
+    const auto dup = lint_luau(
+        "local M = {}\n"
+        "function f() return 1 end\n"
+        "function f() return 2 end\n"
+        "function M.go() return 1 end\n"
+        "function M.go() return 2 end\n"
+        "if true then\n"
+        "    local function g() return 1 end\n"
+        "    print(g())\n"
+        "else\n"
+        "    local function g() return 2 end\n"
+        "    print(g())\n"
+        "end\n"
+        "print(f(), M.go())\n");
+    CHECK(dup.duplicate_function == 2);
+    CHECK(dup.findings.size() == 2);
+    CHECK(dup.findings[0].line == 3 && dup.findings[0].kind == LintKind::DuplicateFunction);
+    CHECK(lint_message(dup.findings[0]) ==
+          "line 3: duplicate function definition: 'f' also defined on line 2");
+    CHECK(dup.findings[1].line == 5);
+    CHECK(lint_message(dup.findings[1]) ==
+          "line 5: duplicate function definition: 'M.go' also defined on line 4");
+    const auto ret = lint_luau(
+        "local function f1(a)\n"
+        "    if not a then\n"
+        "        return 5\n"
+        "    end\n"
+        "end\n"
+        "local function f2(a)\n"
+        "    if not a then\n"
+        "        return\n"
+        "    end\n"
+        "end\n"
+        "local function f3(a)\n"
+        "    if not a then\n"
+        "        return 5\n"
+        "    else\n"
+        "        return\n"
+        "    end\n"
+        "end\n"
+        "local function f4(a)\n"
+        "    for i in pairs(a) do\n"
+        "        if i > 5 then\n"
+        "            return i\n"
+        "        end\n"
+        "    end\n"
+        "    print(\"not found\")\n"
+        "end\n"
+        "local function f5(a)\n"
+        "    for i in pairs(a) do\n"
+        "        if i > 5 then\n"
+        "            return i\n"
+        "        end\n"
+        "    end\n"
+        "    error(\"not found\")\n"
+        "end\n"
+        "local function f6(a)\n"
+        "    while true do\n"
+        "        if a then return 1 end\n"
+        "    end\n"
+        "end\n"
+        "return f1, f2, f3, f4, f5, f6\n");
+    CHECK(ret.implicit_return == 2);
+    CHECK(ret.findings.size() == 2);
+    CHECK(ret.findings[0].line == 4);
+    CHECK(lint_message(ret.findings[0]) ==
+          "line 4: function 'f1' can implicitly return no values even though there's an explicit return at line 3; add explicit return to silence");
+    CHECK(ret.findings[1].line == 24);
+    CHECK(lint_message(ret.findings[1]) ==
+          "line 24: function 'f4' can implicitly return no values even though there's an explicit return at line 21; add explicit return to silence");
+}
+
+TEST(lint_flags_comment_directives_and_integer_parsing) {
+    const auto dir = lint_luau(
+        "--!strict\n"
+        "--!strict\n"
+        "--!nolint UnknownGlobl\n"
+        "--!optimize 9\n"
+        "--!native extra\n"
+        "--!strictt\n"
+        "print(1)\n"
+        "--!nolint UnknownGlobal\n");
+    CHECK(dir.comment_directive == 6);
+    CHECK(dir.findings.size() == 6);
+    CHECK(lint_message(dir.findings[0]) ==
+          "line 2: comment directive with the type checking mode has already been used");
+    CHECK(lint_message(dir.findings[1]) ==
+          "line 3: nolint directive refers to unknown lint rule 'UnknownGlobl'; did you mean 'UnknownGlobal'?");
+    CHECK(lint_message(dir.findings[2]) ==
+          "line 4: optimize directive uses unknown optimization level '9', 0..2 expected");
+    CHECK(lint_message(dir.findings[3]) == "line 5: native directive has extra symbols at the end of the line");
+    CHECK(lint_message(dir.findings[4]) == "line 6: unknown comment directive 'strictt'; did you mean 'strict'?");
+    CHECK(lint_message(dir.findings[5]) ==
+          "line 8: comment directive is ignored because it is placed after the first non-comment token");
+    const auto nums = lint_luau(
+        "local _a = 0b10000000000000000000000000000000000000000000000000000000000000000\n"
+        "local _b = 0x10000000000000000\n"
+        "local _c = 10000000000000001\n"
+        "local _d = 10000000000000000\n"
+        "local _e = 9007199254740993\n"
+        "local _f = 9007199254740992\n"
+        "local _g = 0x20000000000001\n"
+        "local _h = 0x20000000000000\n"
+        "local _i = 1.5\n"
+        "print(_a, _b, _c, _d, _e, _f, _g, _h, _i)\n");
+    CHECK(nums.integer_parsing == 5);
+    CHECK(nums.findings.size() == 5);
+    CHECK(lint_message(nums.findings[0]) ==
+          "line 1: binary number literal exceeded available precision and was truncated to 2^64");
+    CHECK(lint_message(nums.findings[1]) ==
+          "line 2: hexadecimal number literal exceeded available precision and was truncated to 2^64");
+    CHECK(lint_message(nums.findings[2]) ==
+          "line 3: number literal exceeded available precision and was truncated to closest representable number");
+    CHECK(nums.findings[3].line == 5);
+    CHECK(nums.findings[4].line == 7);
+}
+
+TEST(lint_flags_table_operations_and_format_strings) {
+    const auto tab = lint_luau(
+        "local t = { 1, 2 }\n"
+        "table.insert(t, 0, 3)\n"
+        "table.insert(t, #t, 4)\n"
+        "table.insert(t, #t + 1, 5)\n"
+        "table.remove(t, 0)\n"
+        "table.remove(t, #t - 1)\n"
+        "table.move(t, 0, 1, 2)\n"
+        "table.move(t, 1, 2, 0)\n"
+        "table.create(3, {})\n"
+        "table.create(3, t)\n"
+        "print(t)\n");
+    CHECK(tab.table_operations == 8);
+    CHECK(tab.findings.size() == 8);
+    CHECK(lint_message(tab.findings[0]) ==
+          "line 2: table.insert uses index 0 but arrays are 1-based; did you mean 1 instead?");
+    CHECK(tab.findings[0].token == "insert-zero");
+    CHECK(tab.findings[1].token == "insert");
+    CHECK(tab.findings[2].token == "insert-append");
+    CHECK(tab.findings[3].token == "remove-zero");
+    CHECK(tab.findings[4].token == "remove");
+    CHECK(tab.findings[5].token == "move-zero");
+    CHECK(tab.findings[6].token == "move-zero-to");
+    CHECK(tab.findings[7].token == "create");
+    CHECK(lint_message(tab.findings[7]) ==
+          "line 9: table.create with a table literal will reuse the same object for all elements; consider using a for loop instead");
+    const auto fmt = lint_luau(
+        "local a = string.format(\"%d %s\", 1, \"x\")\n"
+        "local b = string.format(\"%z\", 1)\n"
+        "local c = string.pack(\"i4\", 1)\n"
+        "local d = string.pack(\"i99\", 1)\n"
+        "local e = string.match(\"abc\", \"(a\")\n"
+        "local f = string.gsub(\"abc\", \"(a)\", \"%2\")\n"
+        "local g = os.date(\"%Y-%m-%d\")\n"
+        "local h = os.date(\"%Q\")\n"
+        "local i = (\"%d\"):format(1)\n"
+        "local j = (\"%z\"):format(1)\n"
+        "print(a, b, c, d, e, f, g, h, i, j)\n");
+    CHECK(fmt.format_string == 6);
+    CHECK(fmt.findings.size() == 6);
+    CHECK(lint_message(fmt.findings[0]) ==
+          "line 2: invalid format string: invalid format specifier: must be a string format specifier or %");
+    CHECK(lint_message(fmt.findings[1]) == "line 4: invalid pack format: integer size must be in range [1,16]");
+    CHECK(lint_message(fmt.findings[2]) ==
+          "line 5: invalid match pattern: expected ) at the end of the string to close a capture");
+    CHECK(lint_message(fmt.findings[3]) ==
+          "line 6: invalid match replacement: invalid capture index, must refer to pattern capture");
+    CHECK(lint_message(fmt.findings[4]) ==
+          "line 8: invalid date format: unexpected replacement character; must be a date format specifier or %");
+    CHECK(lint_message(fmt.findings[5]) ==
+          "line 10: invalid format string: invalid format specifier: must be a string format specifier or %");
+}
+
+TEST(fix_same_line_statement_and_table_operations) {
+    const std::string same = "print(1) print(2)\n";
+    const FixResult moved = fix_same_line_statement(same, 1, 9);
+    CHECK(moved.changed && moved.count == 1);
+    CHECK(moved.text == "print(1)\nprint(2)\n");
+    const std::string nested = "if true then print(1) print(2) end\n";
+    const FixResult indented = fix_same_line_statement(nested, 1, 22);
+    CHECK(indented.changed);
+    CHECK(indented.text == "if true then print(1)\n    print(2) end\n");
+    const FixResult missing = fix_same_line_statement(same, 1, 0);
+    CHECK(!missing.changed);
+    const std::string insert = "table.insert(t, #t + 1, v)\n";
+    const FixResult append = fix_table_operation(insert, 1, 16, "insert-append");
+    CHECK(append.changed && append.count == 1);
+    CHECK(append.text == "table.insert(t, v)\n");
+    const std::string zero = "table.insert(t, 0, v)\n";
+    const FixResult one = fix_table_operation(zero, 1, 16, "insert-zero");
+    CHECK(one.changed);
+    CHECK(one.text == "table.insert(t, 1, v)\n");
+    const std::string remove = "table.remove(t, 0)\n";
+    const FixResult r1 = fix_table_operation(remove, 1, 16, "remove-zero");
+    CHECK(r1.changed && r1.text == "table.remove(t, 1)\n");
+}
+
+TEST(inlay_hints_show_inferred_types) {
+    const std::string script =
+        "local Players = game:GetService(\"Players\")\n"
+        "local player = Players.LocalPlayer\n"
+        "local part = Instance.new(\"Part\")\n"
+        "local camera = workspace.CurrentCamera\n"
+        "local count: number = 3\n"
+        "local plain = 5\n"
+        "local tagged = Instance.new(\"Part\") -- a part\n"
+        "print(Players, player, part, camera, count, plain, tagged)\n";
+    const std::vector<inlay::Hint> hints = inlay::hints_for(script);
+    CHECK(hints.size() == 5);
+    if (hints.size() == 5) {
+        CHECK(hints[0].line == 1 && hints[0].text == ": Players");
+        CHECK(hints[0].column == 42);
+        CHECK(hints[1].line == 2 && hints[1].text == ": Player");
+        CHECK(hints[2].line == 3 && hints[2].text == ": Part");
+        CHECK(hints[3].line == 4 && hints[3].text == ": Camera");
+        CHECK(hints[4].line == 7 && hints[4].text == ": Part");
+        CHECK(hints[4].column == 35);
+    }
+    CHECK(inlay::hints_for("print(1)\n").empty());
+    CHECK(inlay::hints_for("local x = 1\nprint(x)\n").empty());
 }
 
 #ifdef _WIN32

@@ -190,6 +190,8 @@ void App::palette_refresh() {
                                 "Ctrl+Alt+M · code preview on the right", {}, "toggle_minimap"});
     palette_entries_.push_back({"toggle signature help " + std::string(signature_help_ ? "on" : "off"),
                                 "call signature popup while typing arguments", {}, "toggle_signature_help"});
+    palette_entries_.push_back({"toggle inlay hints " + std::string(inlay_hints_ ? "on" : "off"),
+                                "inferred type after local declarations", {}, "toggle_inlay_hints"});
     palette_entries_.push_back({"toggle always on top " + std::string(always_on_top_ ? "on" : "off"),
                                 "keep the window above other windows", {}, "toggle_always_on_top"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
@@ -485,6 +487,8 @@ void App::palette_activate(int match_index) {
         toggle_minimap();
     } else if (chosen.command == "toggle_signature_help") {
         toggle_signature_help();
+    } else if (chosen.command == "toggle_inlay_hints") {
+        toggle_inlay_hints();
     } else if (chosen.command == "toggle_always_on_top") {
         toggle_always_on_top();
     } else if (chosen.command == "export_settings") {
@@ -594,6 +598,7 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle word wrap", "Ctrl+Alt+W", "toggle_word_wrap"});
     command_entries_.push_back({"toggle minimap", "Ctrl+Alt+M", "toggle_minimap"});
     command_entries_.push_back({"toggle signature help", "call signature while typing arguments", "toggle_signature_help"});
+    command_entries_.push_back({"toggle inlay hints", "inferred type after local declarations", "toggle_inlay_hints"});
     command_entries_.push_back({"toggle always on top", "keep the window above other windows", "toggle_always_on_top"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
@@ -668,6 +673,8 @@ void App::command_activate(int match_index) {
         toggle_minimap();
     } else if (chosen.command == "toggle_signature_help") {
         toggle_signature_help();
+    } else if (chosen.command == "toggle_inlay_hints") {
+        toggle_inlay_hints();
     } else if (chosen.command == "toggle_always_on_top") {
         toggle_always_on_top();
     } else if (chosen.command == "open_theme_panel") {

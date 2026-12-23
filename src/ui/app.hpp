@@ -7,6 +7,7 @@
 #include "common/caseops.hpp"
 #include "common/colors.hpp"
 #include "common/complete.hpp"
+#include "common/inlay.hpp"
 #include "common/docstats.hpp"
 #include "common/encoding.hpp"
 #include "common/luau_format.hpp"
@@ -219,6 +220,9 @@ public:
     size_t hover_hash_ = 0;
     size_t hover_offset_ = 0;
     std::string hover_cache_;
+    // Inlay hints cache: the text hash and the hints found for it.
+    size_t inlay_hash_ = 0;
+    std::vector<inlay::Hint> inlay_cache_;
     // 0.118.0: signature help. -1 follows the cursor; a byte offset forces the
     // popup for the render capture.
     int sig_force_offset_ = -1;
@@ -590,6 +594,10 @@ public:
     void preview_signature_api();
     // --render: the problems view with the 0.118.0 lints and fixes (0.118.0).
     void preview_lints2();
+    // --render: inlay hints after local declarations without a type (0.119.0).
+    void preview_inlay();
+    // --render: the problems view with the 0.119.0 lints and fixes (0.119.0).
+    void preview_lints3();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -634,6 +642,8 @@ private:
     void fix_chained_comparison_tab(int index, int line, int column);
     void fix_misleading_and_or_tab(int index, int line, int column);
     void fix_duplicate_condition_tab(int index, int line, int column);
+    void fix_same_line_tab(int index, int line, int column);
+    void fix_table_operation_tab(int index, int line, int column, const std::string& token);
     void fix_all_problems();
     // Symbol navigation (0.114.0): go to declaration (F12 / Ctrl+Click), find
     // references (Shift+F12) and rename symbol (Ctrl+F12).
@@ -848,6 +858,9 @@ private:
     // Signature help: the call signature popup while typing arguments. Saved
     // in settings.json as "signature_help".
     bool signature_help_ = true;
+    // Inlay hints: the inferred type after local declarations without a type.
+    // Saved in settings.json as "inlay_hints".
+    bool inlay_hints_ = true;
     // Always on top: keep the window above other windows. Saved in
     // settings.json as "always_on_top".
     bool always_on_top_ = false;
@@ -1205,6 +1218,7 @@ private:
     void toggle_word_wrap();
     void toggle_minimap();
     void toggle_signature_help();
+    void toggle_inlay_hints();
     void toggle_always_on_top();
     void apply_always_on_top();
     void refresh_workspace_scripts();

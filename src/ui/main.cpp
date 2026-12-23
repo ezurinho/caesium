@@ -741,6 +741,17 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_lints2();
             draw(3);
             if (!capture(L"-lints2")) ++failures;
+            // Inlay hints (0.119.0): inferred types after local declarations
+            // that have no type annotation.
+            app.preview_inlay();
+            draw(3);
+            if (!capture(L"-inlay")) ++failures;
+            // New lints (0.119.0): unknown globals, same line statements,
+            // duplicate functions, implicit returns, table operations, format
+            // strings and the two new quick fixes.
+            app.preview_lints3();
+            draw(3);
+            if (!capture(L"-lints3")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

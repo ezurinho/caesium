@@ -2828,8 +2828,8 @@ TEST(problems_new_lints_and_fixes) {
     const ProblemRow* uninit = row_with("never initialized or assigned");
     CHECK(uninit != nullptr && uninit->fix == ProblemFix::None);
     // A call on the left side of `and false or` gets no fix button.
-    const auto call_rows =
-        editor_problems({{"call.lua", "local x = getFlag() and false or 5\nprint(x)\n"}});
+    const auto call_rows = editor_problems(
+        {{"call.lua", "local function getFlag() return true end\nlocal x = getFlag() and false or 5\nprint(x)\n"}});
     CHECK(call_rows.size() == 1);
     if (!call_rows.empty()) CHECK(call_rows[0].fix == ProblemFix::None);
 }
@@ -2850,4 +2850,55 @@ TEST(problem_line_span_trims_the_line) {
     CHECK(problem_byte_at_column("local", 99, 4) == 5);
     CHECK(problem_byte_at_column("local", 0, 4) == 0);
     CHECK(problem_byte_at_column("ab\tcd", 3, 4) == 2);
+}
+
+TEST(problems_same_line_and_table_operation_fixes) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua",
+         "local t = { 1, 2 }\n"
+         "table.insert(t, #t + 1, 3)\n"
+         "table.insert(t, 0, 4)\n"
+         "table.insert(t, #t, 5)\n"
+         "print(1) print(2)\n"
+         "print(t)\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    auto row_with = [&](const std::string& text) -> const ProblemRow* {
+        for (const ProblemRow& row : rows) {
+            if (row.text.find(text) != std::string::npos) return &row;
+        }
+        return nullptr;
+    };
+    const ProblemRow* append = row_with("append the value to the table");
+    CHECK(append != nullptr);
+    if (append) {
+        CHECK(append->fix == ProblemFix::TableOp);
+        CHECK(append->line == 2);
+        const cae::FixResult fixed =
+            cae::fix_table_operation(tabs[0].text, append->line, append->column, append->token);
+        CHECK(fixed.changed);
+        CHECK(fixed.text.find("table.insert(t, 3)") != std::string::npos);
+    }
+    const ProblemRow* zero = row_with("table.insert uses index 0");
+    CHECK(zero != nullptr);
+    if (zero) {
+        CHECK(zero->fix == ProblemFix::TableOp);
+        CHECK(zero->line == 3);
+        const cae::FixResult fixed =
+            cae::fix_table_operation(tabs[0].text, zero->line, zero->column, zero->token);
+        CHECK(fixed.changed);
+        CHECK(fixed.text.find("table.insert(t, 1, 4)") != std::string::npos);
+    }
+    const ProblemRow* before_last = row_with("insert the value before the last element");
+    CHECK(before_last != nullptr && before_last->fix == ProblemFix::None);
+    const ProblemRow* same = row_with("a new statement is on the same line");
+    CHECK(same != nullptr);
+    if (same) {
+        CHECK(same->fix == ProblemFix::SameLine);
+        CHECK(same->line == 5);
+        const cae::FixResult fixed = cae::fix_same_line_statement(tabs[0].text, same->line, same->column);
+        CHECK(fixed.changed);
+        CHECK(fixed.text.find("print(1)\nprint(2)") != std::string::npos);
+    }
 }

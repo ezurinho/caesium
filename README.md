@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.118.0](https://img.shields.io/badge/Download-Caesium%200.118.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.118.0-setup.exe)
+[![Download Caesium 0.119.0](https://img.shields.io/badge/Download-Caesium%200.119.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.119.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.118.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.119.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.118.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.119.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -43,6 +43,10 @@ same release.
   `Instance.new`, `IsA`, local type hints) and the builtins (`task`,
   `string`, `table`, `math`, `os`, `coroutine`, `utf8`, `debug`,
   `buffer`). Toggle it in settings or the palette.
+- Inlay hints: after a local declaration with no type, the editor shows the
+  inferred type in a faint color (`local Players = game:GetService("Players")`
+  shows `: Players`, `Instance.new("Part")` shows `: Part`). Toggle it in
+  settings, the palette or the Ctrl+K list.
 - Find and replace across all open tabs: `Ctrl+Shift+F` lists every match in
   every open tab; the replace row and `Ctrl+Shift+H` preview every change per
   tab before `apply all` rewrites them in one go.
@@ -56,7 +60,8 @@ same release.
   the output, with all / errors / warnings chips, a search field, click a row
   to jump to the right tab and line, one-click fix for deprecated calls,
   unused names, `not X == Y`, chained comparisons, dead `and false or` /
-  `and nil or` parts and duplicate `elseif` branches, a `fix all` button that
+  `and nil or` parts, duplicate `elseif` branches, same-line statements and
+  table operations, a `fix all` button that
   applies every safe fix in open tabs, copy and clear. `F8` steps through the
   list (Shift+F8 goes back) and `Ctrl+Shift+M` opens the view. The sidebar
   tile shows the count.
@@ -73,8 +78,10 @@ same release.
   `ypcall`, `elapsedTime`, `printidentity`, `DebuggerManager`, `stats`,
   `version`, `Game`), a global that is only used in one function, unknown
   types and classes (`type`, `typeof`, `Instance.new`, `IsA`,
-  `GetService`), duplicate table fields or keys, and locals that are never
-  initialized or assigned.
+  `GetService`), duplicate table fields or keys, locals that are never
+  initialized or assigned, unknown globals, same-line and multi-line
+  statements, duplicate functions, implicit returns, table operations,
+  format strings, comment directives and integer parsing.
 - Symbol navigation: `F12` or Ctrl+Click jumps to the declaration of a local,
   a function, a method or a parameter; `Shift+F12` lists every use of the
   symbol under the cursor with line, column and a preview; `Ctrl+F12` renames
@@ -87,7 +94,7 @@ same release.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
   support, an always-on-top window toggle, and layouts checked from 390 px to
-  1920 px (486 renders).
+  1920 px (498 renders).
 - Live instance explorer: the core walks the game's DataModel tree (services
   and their children up to 3 levels, 400 rows) through the live build offsets
   and the panel lists them with class, name and a Lua path; filter by class,
@@ -172,6 +179,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the replace in all tabs, fix all and more lints round.
 - [docs/research/round-0.118.0.md](docs/research/round-0.118.0.md) - sources and
   changes for the signature help, two more quick fixes and five lints round.
+- [docs/research/round-0.119.0.md](docs/research/round-0.119.0.md) - sources and
+  changes for the nine more Luau lints, two quick fixes and inlay hints round.
 
 ## License
 
