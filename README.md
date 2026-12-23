@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.107.0](https://img.shields.io/badge/Download-Caesium%200.107.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.107.0-setup.exe)
+[![Download Caesium 0.108.0](https://img.shields.io/badge/Download-Caesium%200.108.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.108.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.107.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.108.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.107.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.108.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -94,6 +94,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the UI polish round.
 - [docs/research/round-0.107.0.md](docs/research/round-0.107.0.md) - sources and
   changes for the decompiler and sandbox exit fix round.
+- [docs/research/round-0.108.0.md](docs/research/round-0.108.0.md) - sources and
+  changes for the editor minimap and bracket pair colors round.
 
 ## License
 

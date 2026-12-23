@@ -36,7 +36,9 @@ add_library(caesium-common STATIC
     offsets_feed.cpp
     luau_format.cpp
     colors.cpp
-    brackets.cpp)
+    brackets.cpp
+    minimap.cpp
+    luau_tokens.cpp)
 
 target_include_directories(caesium-common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(caesium-common PUBLIC CAESIUM_VERSION="${PROJECT_VERSION}")

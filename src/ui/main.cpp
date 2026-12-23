@@ -657,6 +657,15 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hub_clear_recent();
             draw(3);
             if (!capture(L"-clearrecent")) ++failures;
+            // Minimap (0.108.0): the code preview on the right of a long
+            // script, scrolled to the middle so the viewport box shows.
+            app.preview_minimap();
+            draw(3);
+            if (!capture(L"-minimap")) ++failures;
+            // Minimap off: the editor takes the full width again.
+            app.preview_minimap_off();
+            draw(3);
+            if (!capture(L"-minimap-off")) ++failures;
             // Welcome panel: a fresh scratch tab shows the brand, a short line
             // and four quick actions instead of an empty grid.
             app.preview_welcome();

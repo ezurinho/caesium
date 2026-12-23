@@ -1,6 +1,7 @@
 #include "ui/theme.hpp"
 
 #include "common/color.hpp"
+#include "common/luau_tokens.hpp"
 #include "ui/theme_data.hpp"
 
 #include <dwmapi.h>
@@ -275,9 +276,57 @@ Theme theme_with_hue(const Theme& base, float hue) {
 
 TextEditor::Palette editor_palette(const Theme& theme) { return theme.syntax; }
 
+namespace {
+
+// Lua tokenizer for the editor: comments, strings, numbers, names and
+// brackets. Brackets cycle through four colors by nesting depth so a pair
+// and its closer share one color.
+bool lua_tokenize(const char* in_begin, const char* in_end, const char*& out_begin,
+                  const char*& out_end, TextEditor::PaletteIndex& palette_index) {
+    static const char* prev_end = nullptr;
+    static int depth = 0;
+    if (prev_end == nullptr || in_begin != prev_end) depth = 0;
+    const cae::luau_tokens::Token tok = cae::luau_tokens::next(in_begin, in_end, depth);
+    prev_end = tok.end;
+    out_begin = tok.begin;
+    out_end = tok.end;
+    switch (tok.kind) {
+        case cae::luau_tokens::Kind::Comment:
+            palette_index = TextEditor::PaletteIndex::Comment;
+            break;
+        case cae::luau_tokens::Kind::String:
+            palette_index = TextEditor::PaletteIndex::String;
+            break;
+        case cae::luau_tokens::Kind::Number:
+            palette_index = TextEditor::PaletteIndex::Number;
+            break;
+        case cae::luau_tokens::Kind::Identifier:
+            palette_index = TextEditor::PaletteIndex::Identifier;
+            break;
+        case cae::luau_tokens::Kind::Bracket: {
+            static const TextEditor::PaletteIndex colors[] = {
+                TextEditor::PaletteIndex::Punctuation, TextEditor::PaletteIndex::Keyword,
+                TextEditor::PaletteIndex::String, TextEditor::PaletteIndex::Number};
+            palette_index = colors[static_cast<size_t>(tok.depth) % 4];
+            break;
+        }
+        case cae::luau_tokens::Kind::Punctuation:
+            palette_index = TextEditor::PaletteIndex::Punctuation;
+            break;
+        default:
+            palette_index = TextEditor::PaletteIndex::Default;
+            break;
+    }
+    return true;
+}
+
+} // namespace
+
 void apply_editor_palette(TextEditor& editor, const Theme& theme) {
     editor.SetPalette(editor_palette(theme));
-    editor.SetLanguageDefinition(TextEditor::LanguageDefinition::Lua());
+    TextEditor::LanguageDefinition lang = TextEditor::LanguageDefinition::Lua();
+    lang.mTokenize = lua_tokenize;
+    editor.SetLanguageDefinition(lang);
 }
 
 void apply_theme(const Theme& theme, HWND window) {
