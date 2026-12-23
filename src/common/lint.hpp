@@ -89,4 +89,10 @@ FixResult fix_deprecated(std::string_view source);
 // already starts with `_`.
 FixResult fix_unused_name(std::string_view source, int line, std::string_view name);
 
+// Quick fix for `not X == Y` (any comparison operator): wraps the comparison
+// in parentheses so it reads `not (X == Y)`. `line` is 1-based and `column`
+// is the 0-based byte column of the `not` token. Nothing happens when the
+// token is not there or the comparison is already wrapped.
+FixResult fix_comparison_precedence(std::string_view source, int line, int column);
+
 } // namespace cae

@@ -1532,6 +1532,33 @@ TEST(replace_preview_stays_linear_on_big_files) {
           mixed.rows[3].line == 5);
 }
 
+
+TEST(sticky_headers_chain_and_closed_blocks) {
+    using namespace cae::sticky;
+    const std::string src =
+        "local function farm()\n"
+        "  if a then\n"
+        "    print(1)\n"
+        "  end\n"
+        "  for i = 1, 3 do\n"
+        "    if b then\n"
+        "      print(2)\n"
+        "    end\n"
+        "  end\n"
+        "end\n";
+    const auto chain = headers_above(src, src.find("print(2)"));
+    CHECK(chain.size() == 3);
+    if (chain.size() == 3) {
+        CHECK(chain[0].line == 1 && chain[0].text == "local function farm()");
+        CHECK(chain[1].line == 5 && chain[1].text == "for i = 1, 3 do");
+        CHECK(chain[2].line == 6 && chain[2].text == "if b then");
+    }
+    const auto after = headers_above(src, src.find("for i = 1, 3 do"));
+    CHECK(after.size() == 1 && after[0].line == 1);
+    const std::string closed = "if a then\n  print(1)\nend\nprint(2)\n";
+    CHECK(header_above(closed, closed.find("print(2)")).text.empty());
+}
+
 TEST(sticky_header_detects_repeat_and_do) {
     using namespace cae::sticky;
     const std::string src = "repeat\n  local x = 1\n  print(x)\nuntil done\n";

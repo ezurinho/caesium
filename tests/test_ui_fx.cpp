@@ -2732,6 +2732,24 @@ TEST(problems_new_lints_have_no_fix) {
     CHECK(rows[4].column == 6 && rows[4].length == 8 && rows[4].token.empty());
 }
 
+
+TEST(problems_comparison_row_gets_parens_fix) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua", "local a = 1\nlocal b = 2\nif not a == b then\n    print(a, b)\nend\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    CHECK(rows.size() == 1);
+    CHECK(rows[0].fix == ProblemFix::Parens);
+    CHECK(rows[0].token == "not");
+    CHECK(rows[0].line == 3 && rows[0].column == 3 && rows[0].length == 3);
+    const cae::FixResult fixed = cae::fix_comparison_precedence(tabs[0].text, rows[0].line, rows[0].column);
+    CHECK(fixed.changed && fixed.count == 1);
+    CHECK(fixed.text == "local a = 1\nlocal b = 2\nif not (a == b) then\n    print(a, b)\nend\n");
+    const auto after = editor_problems({{"script.lua", fixed.text}});
+    CHECK(after.empty());
+}
+
 TEST(problem_line_span_trims_the_line) {
     using namespace cae::ui::fx;
     const TextSpan plain = problem_line_span("    print(\"x\")   ");

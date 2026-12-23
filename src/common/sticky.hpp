@@ -1,16 +1,14 @@
 #pragma once
 
+#include "common/symbols.hpp"
+
 #include <cstddef>
 #include <string>
 #include <vector>
 
 namespace cae::sticky {
 
-// 0.99.0: the block header above the cursor. Scans upward from the cursor
-// line for the nearest line that opens a function block — a function
-// definition (from the same grammar the outline scanner uses, simplified to
-// a prefix match) or a `do`/`repeat` opener — and returns it trimmed, with
-// its 1-based line number. 0/empty when there is nothing above.
+// One block header line: the trimmed opener line and its 1-based line number.
 struct Header {
     std::string text;
     int line = 0;  // 1-based
@@ -51,44 +49,71 @@ inline bool is_function_open(const std::string& line) {
     return false;
 }
 
+// Every block that holds the cursor, outermost first: functions, if
+// statements, for/while loops, standalone do blocks and repeat blocks.
+// Closed blocks are popped, so an `if` that ended above the cursor is not
+// part of the chain. Capped at max_headers entries.
+inline std::vector<Header> headers_above(const std::string& text, size_t cursor_offset,
+                                         size_t max_scan_lines = 400, size_t max_headers = 8) {
+    std::vector<Header> out;
+    if (cursor_offset > text.size()) cursor_offset = text.size();
+    std::vector<size_t> starts;
+    starts.push_back(0);
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\n') starts.push_back(i + 1);
+    }
+    auto line_text = [&](int line) {
+        if (line <= 0 || line > static_cast<int>(starts.size())) return std::string();
+        const size_t b = starts[static_cast<size_t>(line - 1)];
+        const size_t e = text.find('\n', b);
+        std::string row = text.substr(b, (e == std::string::npos ? text.size() : e) - b);
+        size_t t = 0;
+        while (t < row.size() && (row[t] == ' ' || row[t] == '\t')) ++t;
+        row = row.substr(t);
+        if (row.size() > 80) row = row.substr(0, 80);
+        return row;
+    };
+    int cursor_line = 1;
+    for (size_t i = 0; i < cursor_offset && i < text.size(); ++i) {
+        if (text[i] == '\n') ++cursor_line;
+    }
+    const std::vector<symbols::Token> tokens = symbols::tokenize(text);
+    std::vector<int> stack;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.start >= cursor_offset) break;
+        const int next_depth = i + 1 < tokens.size() ? tokens[i + 1].depth : t.depth;
+        if (t.text == "function") {
+            stack.push_back(t.line);
+        } else if (t.text == "if") {
+            if (next_depth > t.depth) stack.push_back(t.line);
+        } else if (t.text == "for" || t.text == "while") {
+            stack.push_back(t.line);
+        } else if (t.text == "do") {
+            if (next_depth > t.depth) stack.push_back(t.line);
+        } else if (t.text == "repeat") {
+            stack.push_back(t.line);
+        } else if (t.text == "end" || t.text == "until") {
+            if (!stack.empty()) stack.pop_back();
+        }
+    }
+    for (const int line : stack) {
+        if (cursor_line - line > static_cast<int>(max_scan_lines)) continue;
+        Header h;
+        h.line = line;
+        h.text = line_text(line);
+        if (!h.text.empty()) out.push_back(h);
+    }
+    if (out.size() > max_headers) {
+        out.erase(out.begin() + static_cast<std::ptrdiff_t>(max_headers), out.end());
+    }
+    return out;
+}
+
 inline Header header_above(const std::string& text, size_t cursor_offset,
                            size_t max_scan_lines = 400) {
-    Header h;
-    if (cursor_offset > text.size()) cursor_offset = text.size();
-    // current line index
-    int line = 1;
-    size_t pos = 0;
-    std::vector<size_t> starts;  // offset of each line start
-    starts.push_back(0);
-    for (const char c : text) {
-        if (c == '\n') {
-            starts.push_back(pos + 1);
-            ++line;
-        }
-        ++pos;
-    }
-    (void)line;
-    // find the line containing the cursor
-    size_t idx = 0;
-    for (size_t i = 0; i < starts.size(); ++i) {
-        if (starts[i] <= cursor_offset) idx = i; else break;
-    }
-    // walk up
-    size_t scanned = 0;
-    for (size_t i = idx + 1; i-- > 0;) {
-        if (scanned >= max_scan_lines) break;
-        ++scanned;
-        const size_t end = text.find('\n', starts[i]);
-        const std::string row = text.substr(starts[i], (end == std::string::npos ? text.size() : end) - starts[i]);
-        if (is_function_open(row)) {
-            size_t b = 0;
-            while (b < row.size() && (row[b] == ' ' || row[b] == '\t')) ++b;
-            h.text = row.substr(b, 80);
-            h.line = static_cast<int>(i) + 1;
-            return h;
-        }
-    }
-    return h;
+    const std::vector<Header> chain = headers_above(text, cursor_offset, max_scan_lines, 8);
+    return chain.empty() ? Header{} : chain.back();
 }
 
 }  // namespace cae::sticky

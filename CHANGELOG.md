@@ -1,3 +1,12 @@
+## 0.116.0 - 2026-12-23
+
+- **Hover info and doc comments.** `symbols::hover_text` shows kind, name, line, declaration preview and the doc comment above a local, function, method, parameter or for loop variable; doc comments are consecutive `---` lines or a `--[[ ... ]]` / `--[=[ ... ]=]` block ending on the line above, plain `--` comments stay out.
+- **Full sticky scroll.** `sticky::headers_above` walks the block stack that holds the cursor (function, statement `if`, `for`/`while`, standalone `do`, `repeat`); headers that scrolled out of the viewport stack in a band above the editor (outermost first, up to 3 rows), the band reserves its own space, a click jumps to the opener line and a closed block above the cursor no longer shows a header.
+- **Comparison quick fix.** `fix_comparison_precedence` wraps `not X == Y` in parentheses from the Problems view `fix` button, toasts `wrapped the comparison in parentheses` and records the change in the edit history.
+- **Renders.** New `-hover` and `-sticky` captures at six sizes; hover info is off in render mode unless a capture forces it.
+- **Tests:** `test-common` 76/76, `test-ui` 175/175, `test-portable` 54/54, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 450 hidden renders at six sizes including `-hover` and `-sticky`, 0 failures.
+- **Docs:** README, `docs/limitations.md`, `docs/FEATURES.md`, `docs/RELEASE_NOTES.md`, new `docs/research/round-0.116.0.md`.
+
 ## 0.115.0 - 2026-12-23
 
 - **Shared token pass.** `lint_luau` tokenizes the script once with `symbols::tokenize` after `mask_strings` turns every string into one placeholder token, so the new checks see punctuation, block depth, line and column while comments and string text stay out. `analyze_tokens` tracks function nesting and if-expression `else` tokens.

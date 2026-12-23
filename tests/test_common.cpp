@@ -919,6 +919,56 @@ TEST(fix_unused_name_prefixes_the_declaration) {
     CHECK(!fix_unused_name("local _x = 1\n", 1, "_x").changed);
 }
 
+
+TEST(symbols_hover_text_and_doc_comments) {
+    const std::string source =
+        "--- Returns the distance between two points.\n"
+        "--- Used by the scan loop.\n"
+        "local function distance(a, b)\n"
+        "    return math.abs(a - b)\n"
+        "end\n"
+        "\n"
+        "--[[ The radius of the scan circle. ]]\n"
+        "local radius = 8\n"
+        "local hits = distance(radius, 2)\n"
+        "print(hits)\n";
+    const size_t call = source.find("distance(radius") + 2;
+    const std::string hover = symbols::hover_text(source, call);
+    CHECK(hover == "local function 'distance' \xc2\xb7 line 3\nlocal function distance(a, b)\n\n"
+                   "Returns the distance between two points.\nUsed by the scan loop.");
+    const size_t radius_use = source.find("radius, 2");
+    const std::string r = symbols::hover_text(source, radius_use);
+    CHECK(r == "local 'radius' \xc2\xb7 line 8\nlocal radius = 8\n\nThe radius of the scan circle.");
+    CHECK(symbols::hover_text(source, source.find("math.abs")).empty());
+    CHECK(symbols::doc_comment_above(source, 3) ==
+          "Returns the distance between two points.\nUsed by the scan loop.");
+    CHECK(symbols::doc_comment_above(source, 8) == "The radius of the scan circle.");
+    CHECK(symbols::doc_comment_above(source, 9).empty());
+    CHECK(symbols::doc_comment_above("-- plain\nlocal x = 1\n", 2).empty());
+    const std::string block = "--[[\n  Line one.\n  Line two.\n]]\nlocal y = 2\n";
+    CHECK(symbols::doc_comment_above(block, 5) == "Line one.\nLine two.");
+    const std::string equals = "--[=[ note ]=]\nlocal z = 3\n";
+    CHECK(symbols::doc_comment_above(equals, 2) == "note");
+}
+
+TEST(fix_comparison_precedence_wraps_the_comparison) {
+    const std::string source = "if not a == b then\n    print(1)\nend\n";
+    const auto fixed = fix_comparison_precedence(source, 1, 3);
+    CHECK(fixed.changed && fixed.count == 1);
+    CHECK(fixed.text == "if not (a == b) then\n    print(1)\nend\n");
+    CHECK(lint_luau(fixed.text).comparison_precedence == 0);
+    const auto again = fix_comparison_precedence(fixed.text, 1, 3);
+    CHECK(!again.changed && again.text == fixed.text);
+    const auto call = fix_comparison_precedence("print(not a ~= b and c)\n", 1, 6);
+    CHECK(call.changed && call.text == "print(not (a ~= b) and c)\n");
+    const auto multi = fix_comparison_precedence("local x = not a < b + 1\n", 1, 10);
+    CHECK(multi.changed && multi.text == "local x = not (a < b + 1)\n");
+    const auto wrapped = fix_comparison_precedence("if not a == f(x) then end\n", 1, 3);
+    CHECK(wrapped.changed && wrapped.text == "if not (a == f(x)) then end\n");
+    CHECK(!fix_comparison_precedence("if not (a == b) then end\n", 1, 3).changed);
+    CHECK(!fix_comparison_precedence("local x = 1\n", 1, 0).changed);
+}
+
 TEST(symbols_finds_local_declaration_and_references) {
     const std::string source =
         "local radius = 8\n"

@@ -1261,6 +1261,34 @@ void App::fix_unused_name_tab(int index, int line, const std::string& name) {
     record_transform("fix_unused", "prefix unused name with _", name, before, now_ms() - t0);
 }
 
+
+void App::fix_comparison_tab(int index, int line, int column) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_comparison_precedence(text, line, column);
+    if (!result.changed) {
+        toast("could not wrap the comparison");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "wrapped the comparison in parentheses";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_comparison", "wrap comparison in parentheses", {}, before, now_ms() - t0);
+}
+
 // ---------------------------------------------------------------------------
 // Symbol navigation (0.114.0): go to declaration, find references, rename.
 
@@ -2176,7 +2204,6 @@ void App::draw_minimap(TextEditor& editor, const std::string& text, float width,
 // parent window after the editor child so it sits over the code without
 // touching the editor widget.
 void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
-    if (live_diag_rows_.empty()) return;
     ImGuiContext* ctx = ImGui::GetCurrentContext();
     if (!ctx) return;
     ImGuiWindow* parent = ImGui::GetCurrentWindow();
@@ -2219,64 +2246,105 @@ void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
                         child->Pos.y - child->Scroll.y + child->WindowPadding.y);
     const float text_x = origin.x + text_start;
     const ImU32 ink = theme.color(ThemeField::Warning);
-    dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
     std::string hover_text;
-    for (const fx::ProblemRow& row : live_diag_rows_) {
-        const int line0 = row.line - 1;
-        if (line0 < 0 || line0 >= static_cast<int>(lines.size())) continue;
-        const float y = origin.y + static_cast<float>(line0) * row_h;
-        if (y + row_h < child->ClipRect.Min.y || y > child->ClipRect.Max.y) continue;
-        const float gx = child->Pos.x + 2.0f;
-        dl->AddRectFilled(ImVec2(gx, y + 4.0f), ImVec2(gx + 2.5f, y + row_h - 5.0f), ink, 1.2f);
-        const std::string& line_text = lines[static_cast<size_t>(line0)];
-        int byte_start = row.column;
-        int byte_len = row.length;
-        if (byte_len <= 0) {
-            const fx::TextSpan span = fx::problem_line_span(line_text);
-            byte_start = span.start;
-            byte_len = span.length;
-        }
-        if (byte_len > 0 && byte_start >= 0) {
-            const int col_start = fx::problem_visual_column(line_text, byte_start, tab_size);
-            const int col_end = fx::problem_visual_column(line_text, byte_start + byte_len, tab_size);
-            float x0 = text_x + static_cast<float>(col_start) * ch_w;
-            float x1 = text_x + static_cast<float>(std::max(col_end, col_start + 1)) * ch_w;
-            x0 = std::max(x0, child->ClipRect.Min.x + 2.0f);
-            x1 = std::min(x1, child->ClipRect.Max.x - 4.0f);
-            if (x1 > x0) {
-                dl->AddRectFilled(ImVec2(x0, y + 2.0f), ImVec2(x1, y + row_h - 3.0f),
-                                  with_alpha(ink, 0.10f), 2.0f);
-                const float y_wave = y + row_h - 3.5f;
-                float prev_x = x0;
-                float prev_y = y_wave;
-                int step = 0;
-                for (float px = x0 + 2.0f; px <= x1 + 0.01f; px += 2.0f) {
-                    const float py = y_wave + ((step % 2 == 0) ? -1.4f : 1.2f);
-                    dl->AddLine(ImVec2(prev_x, prev_y), ImVec2(px, py), ink, 1.1f);
-                    prev_x = px;
-                    prev_y = py;
-                    ++step;
+    if (!live_diag_rows_.empty()) {
+        dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
+        for (const fx::ProblemRow& row : live_diag_rows_) {
+            const int line0 = row.line - 1;
+            if (line0 < 0 || line0 >= static_cast<int>(lines.size())) continue;
+            const float y = origin.y + static_cast<float>(line0) * row_h;
+            if (y + row_h < child->ClipRect.Min.y || y > child->ClipRect.Max.y) continue;
+            const float gx = child->Pos.x + 2.0f;
+            dl->AddRectFilled(ImVec2(gx, y + 4.0f), ImVec2(gx + 2.5f, y + row_h - 5.0f), ink, 1.2f);
+            const std::string& line_text = lines[static_cast<size_t>(line0)];
+            int byte_start = row.column;
+            int byte_len = row.length;
+            if (byte_len <= 0) {
+                const fx::TextSpan span = fx::problem_line_span(line_text);
+                byte_start = span.start;
+                byte_len = span.length;
+            }
+            if (byte_len > 0 && byte_start >= 0) {
+                const int col_start = fx::problem_visual_column(line_text, byte_start, tab_size);
+                const int col_end = fx::problem_visual_column(line_text, byte_start + byte_len, tab_size);
+                float x0 = text_x + static_cast<float>(col_start) * ch_w;
+                float x1 = text_x + static_cast<float>(std::max(col_end, col_start + 1)) * ch_w;
+                x0 = std::max(x0, child->ClipRect.Min.x + 2.0f);
+                x1 = std::min(x1, child->ClipRect.Max.x - 4.0f);
+                if (x1 > x0) {
+                    dl->AddRectFilled(ImVec2(x0, y + 2.0f), ImVec2(x1, y + row_h - 3.0f),
+                                      with_alpha(ink, 0.10f), 2.0f);
+                    const float y_wave = y + row_h - 3.5f;
+                    float prev_x = x0;
+                    float prev_y = y_wave;
+                    int step = 0;
+                    for (float px = x0 + 2.0f; px <= x1 + 0.01f; px += 2.0f) {
+                        const float py = y_wave + ((step % 2 == 0) ? -1.4f : 1.2f);
+                        dl->AddLine(ImVec2(prev_x, prev_y), ImVec2(px, py), ink, 1.1f);
+                        prev_x = px;
+                        prev_y = py;
+                        ++step;
+                    }
+                    if (prev_x < x1) dl->AddLine(ImVec2(prev_x, prev_y), ImVec2(x1, y_wave), ink, 1.1f);
                 }
-                if (prev_x < x1) dl->AddLine(ImVec2(prev_x, prev_y), ImVec2(x1, y_wave), ink, 1.1f);
+            }
+            if (hover_text.empty()) {
+                const ImVec2 rmin(child->Pos.x, y);
+                const ImVec2 rmax(child->Pos.x + std::max(40.0f, child->Size.x - 16.0f), y + row_h);
+                const ImVec2 mouse = ImGui::GetIO().MousePos;
+                if (mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y && mouse.y <= rmax.y) {
+                    hover_text = "line " + std::to_string(row.line) + ": " + row.text;
+                }
             }
         }
-        if (hover_text.empty()) {
-            const ImVec2 rmin(child->Pos.x, y);
-            const ImVec2 rmax(child->Pos.x + std::max(40.0f, child->Size.x - 16.0f), y + row_h);
-            const ImVec2 mouse = ImGui::GetIO().MousePos;
-            if (mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y && mouse.y <= rmax.y) {
-                hover_text = "line " + std::to_string(row.line) + ": " + row.text;
+        dl->PopClipRect();
+    }
+    // 0.116.0: hover info for the symbol under the mouse: kind, name, line,
+    // declaration preview and doc comment. The render capture forces the
+    // offset and moves the mouse onto the symbol so the tooltip sits there.
+    if (hover_text.empty()) {
+        size_t offset = 0;
+        bool have = false;
+        if (hover_force_offset_ >= 0) {
+            offset = static_cast<size_t>(hover_force_offset_);
+            have = true;
+            int line0 = 0;
+            size_t line_start = 0;
+            for (size_t k = 0; k < offset && k < text.size(); ++k) {
+                if (text[k] == '\n') {
+                    ++line0;
+                    line_start = k + 1;
+                }
             }
+            const size_t line_end = text.find('\n', line_start);
+            const std::string line_text =
+                text.substr(line_start, (line_end == std::string::npos ? text.size() : line_end) - line_start);
+            const int visual = fx::problem_visual_column(line_text, static_cast<int>(offset - line_start), tab_size);
+            ImGui::GetIO().MousePos = ImVec2(text_x + (static_cast<float>(visual) + 0.5f) * ch_w,
+                                             origin.y + (static_cast<float>(line0) + 0.5f) * row_h);
+        } else {
+            if (!render_mode_ && editor_offset_at_mouse(editor, text, offset)) have = true;
+        }
+        if (have) {
+            size_t hash = static_cast<size_t>(1469598103934665603ull);
+            for (unsigned char c : text) {
+                hash ^= c;
+                hash *= static_cast<size_t>(1099511628211ull);
+            }
+            if (hash != hover_hash_ || offset != hover_offset_) {
+                hover_hash_ = hash;
+                hover_offset_ = offset;
+                hover_cache_ = symbols::hover_text(text, offset);
+            }
+            hover_text = hover_cache_;
         }
     }
-    dl->PopClipRect();
-    if (!hover_text.empty() && !problems_open_ && !explorer_open_ && !diag_open_ && !env_open_ &&
-        !hub_open_ && !log_open_ && !settings_open_ && !shortcuts_open_ && !palette_is_open_ &&
-        !command_open_ && !find_open_ && !goto_open_ && !tab_search_open_ && !complete_open_ &&
-        !rename_open_ && !format_preview_open_ && !replace_preview_open_ && !encoding_open_ &&
-        !presets_open_ && !history_open_ && !stats_open_ && !colors_open_ && !references_open_ &&
-        !symbol_rename_open_) {
-        ImGui::SetTooltip("%s", hover_text.c_str());
+    if (!hover_text.empty() && !any_modal_open()) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+        ImGui::TextUnformatted(hover_text.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
     }
 }
 

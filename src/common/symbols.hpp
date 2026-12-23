@@ -71,4 +71,13 @@ std::vector<Reference> references_of(const std::string& text, const Declaration&
 RenameResult rename_symbol(const std::string& text, const Declaration& decl,
                            const std::string& new_name);
 
+// Doc comment right above a declaration line: consecutive `---` lines or a
+// `--[[ ... ]]` / `--[=[ ... ]=]` block comment ending on the line above.
+// Returns the text without comment markers, trimmed; empty when none.
+std::string doc_comment_above(const std::string& text, int line);
+
+// Tooltip text for the symbol at `offset`: kind, name, line, declaration
+// preview and doc comment. Empty when no symbol is there.
+std::string hover_text(const std::string& text, size_t offset);
+
 } // namespace cae::symbols

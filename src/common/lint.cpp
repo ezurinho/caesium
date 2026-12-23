@@ -1189,4 +1189,74 @@ FixResult fix_unused_name(std::string_view source, int line, std::string_view na
     return result;
 }
 
+
+FixResult fix_comparison_precedence(std::string_view source, int line, int column) {
+    FixResult result;
+    result.text = std::string(source);
+    if (line <= 0 || column < 0) return result;
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    const int n = static_cast<int>(tokens.size());
+    int not_idx = -1;
+    for (int i = 0; i < n; ++i) {
+        if (tokens[i].text == "not" && !tokens[i].member && tokens[i].line == line &&
+            tokens[i].column == column) {
+            not_idx = i;
+            break;
+        }
+    }
+    if (not_idx < 0) return result;
+    if (not_idx + 1 >= n || tokens[not_idx + 1].text == "(") return result;
+    int nest = 0;
+    int op_idx = -1;
+    for (int j = not_idx + 1; j < n; ++j) {
+        const symbols::Token& c = tokens[j];
+        if (c.text == "(" || c.text == "[" || c.text == "{") { ++nest; continue; }
+        if (c.text == ")" || c.text == "]" || c.text == "}") { if (nest == 0) break; --nest; continue; }
+        if (nest > 0) continue;
+        if (is_comparison_op(c.text)) { op_idx = j; break; }
+        if (is_comparison_stop(c.text)) break;
+    }
+    if (op_idx < 0) return result;
+    nest = 0;
+    int end_idx = op_idx;
+    int prev = op_idx;
+    for (int j = op_idx + 1; j < n; ++j) {
+        const symbols::Token& c = tokens[j];
+        if (c.text == "(" || c.text == "[" || c.text == "{") {
+            ++nest;
+            end_idx = j;
+            prev = j;
+            continue;
+        }
+        if (c.text == ")" || c.text == "]" || c.text == "}") {
+            if (nest == 0) break;
+            --nest;
+            end_idx = j;
+            prev = j;
+            continue;
+        }
+        if (nest == 0) {
+            if (is_comparison_stop(c.text) || is_comparison_op(c.text)) break;
+            if (c.line > tokens[prev].line && !continues_after(tokens[prev].text) &&
+                !continues_before(c.text)) {
+                break;
+            }
+        }
+        end_idx = j;
+        prev = j;
+    }
+    if (end_idx <= op_idx) return result;
+    const size_t open_at = tokens[not_idx + 1].start;
+    const size_t close_at = tokens[end_idx].end;
+    if (close_at > source.size() || open_at > close_at) return result;
+    std::string out(source);
+    out.insert(close_at, ")");
+    out.insert(open_at, "(");
+    result.text = std::move(out);
+    result.count = 1;
+    result.changed = true;
+    return result;
+}
+
 } // namespace cae

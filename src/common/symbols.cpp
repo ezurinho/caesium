@@ -49,6 +49,30 @@ size_t long_bracket_end(const std::string& text, size_t at) {
     return text.size();
 }
 
+
+std::string trim_text(const std::string& s) {
+    size_t b = 0;
+    size_t e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) ++b;
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) --e;
+    return s.substr(b, e - b);
+}
+
+std::vector<std::string> split_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    size_t at = 0;
+    while (at <= text.size()) {
+        const size_t nl = text.find('\n', at);
+        if (nl == std::string::npos) {
+            lines.push_back(text.substr(at));
+            break;
+        }
+        lines.push_back(text.substr(at, nl - at));
+        at = nl + 1;
+    }
+    return lines;
+}
+
 std::string line_preview(const std::string& text, int line) {
     size_t start = 0;
     int cur = 1;
@@ -602,6 +626,81 @@ RenameResult rename_symbol(const std::string& text, const Declaration& decl,
     result.text = std::move(out);
     result.count = static_cast<int>(refs.size());
     return result;
+}
+
+
+std::string doc_comment_above(const std::string& text, int line) {
+    if (line <= 1) return "";
+    const std::vector<std::string> lines = split_lines(text);
+    const int above = line - 2;
+    if (above < 0 || above >= static_cast<int>(lines.size())) return "";
+    const std::string prev = trim_text(lines[static_cast<size_t>(above)]);
+    if (!prev.empty() && prev.back() == ']') {
+        size_t i = prev.size() - 1;
+        size_t level = 0;
+        while (i > 0 && prev[i - 1] == '=') {
+            --i;
+            ++level;
+        }
+        if (i > 0 && prev[i - 1] == ']') {
+            const std::string open_marker = "--[" + std::string(level, '=') + "[";
+            const std::string close_marker = "]" + std::string(level, '=') + "]";
+            for (int k = above; k >= 0; --k) {
+                const std::string row = trim_text(lines[static_cast<size_t>(k)]);
+                const size_t open = row.find(open_marker);
+                if (open == std::string::npos) continue;
+                std::vector<std::string> parts;
+                if (k == above) {
+                    const size_t close = row.rfind(close_marker);
+                    if (close == std::string::npos || close < open + open_marker.size()) return "";
+                    parts.push_back(trim_text(row.substr(open + open_marker.size(),
+                                                         close - open - open_marker.size())));
+                } else {
+                    parts.push_back(trim_text(row.substr(open + open_marker.size())));
+                    for (int m = k + 1; m < above; ++m) {
+                        parts.push_back(trim_text(lines[static_cast<size_t>(m)]));
+                    }
+                    const size_t close = prev.rfind(close_marker);
+                    if (close == std::string::npos) return "";
+                    parts.push_back(trim_text(prev.substr(0, close)));
+                }
+                std::string out;
+                for (const std::string& part : parts) {
+                    if (part.empty()) continue;
+                    if (!out.empty()) out += '\n';
+                    out += part;
+                }
+                return out;
+            }
+        }
+    }
+    std::vector<std::string> docs;
+    for (int k = above; k >= 0; --k) {
+        const std::string row = trim_text(lines[static_cast<size_t>(k)]);
+        if (row.size() < 3 || row.compare(0, 3, "---") != 0) break;
+        if (row.size() > 3 && row[3] == '-') break;
+        std::string body = row.substr(3);
+        if (!body.empty() && (body[0] == ' ' || body[0] == '\t')) body.erase(0, 1);
+        docs.push_back(body);
+    }
+    std::string out;
+    for (size_t k = docs.size(); k-- > 0;) {
+        if (!out.empty()) out += '\n';
+        out += docs[k];
+    }
+    return out;
+}
+
+std::string hover_text(const std::string& text, size_t offset) {
+    const Declaration decl = declaration_at(text, offset);
+    if (!decl.valid()) return "";
+    std::string out = decl.kind + " '" + decl.name + "' \xc2\xb7 line " + std::to_string(decl.line);
+    const std::string preview = line_preview(text, decl.line);
+    if (!preview.empty()) out += "\n" + preview;
+    std::string doc = doc_comment_above(text, decl.line);
+    if (doc.size() > 400) doc = doc.substr(0, 397) + "...";
+    if (!doc.empty()) out += "\n\n" + doc;
+    return out;
 }
 
 } // namespace cae::symbols

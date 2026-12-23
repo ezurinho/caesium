@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.115.0](https://img.shields.io/badge/Download-Caesium%200.115.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.115.0-setup.exe)
+[![Download Caesium 0.116.0](https://img.shields.io/badge/Download-Caesium%200.116.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.116.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.115.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.116.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.115.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.116.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -36,10 +36,16 @@ same release.
   calls to `task.*`, a clickable breadcrumb bar with the block headers above
   the cursor, and Color3 swatches: a `colors in file...` list with hex, line
   and copy, plus a status-bar swatch chip for the cursor line.
+- Hover info and doc comments: hover a local, function, method, parameter or
+  for loop variable to see its kind, name, line, declaration preview and the
+  doc comment above it (`---` lines or a `--[[ ... ]]` block). Full sticky
+  scroll: when a block header scrolls out of view, it stacks in a band above
+  the editor (outermost first, up to 3 rows) and a click jumps to its opener
+  line.
 - Problems view: live lint on every open tab plus the errors and warnings from
   the output, with all / errors / warnings chips, a search field, click a row
-  to jump to the right tab and line, one-click fix for deprecated calls, copy
-  and clear. `F8` steps through the list (Shift+F8 goes back) and
+  to jump to the right tab and line, one-click fix for deprecated calls and
+  `not X == Y` comparisons, copy and clear. `F8` steps through the list (Shift+F8 goes back) and
   `Ctrl+Shift+M` opens the view. The sidebar tile shows the count.
 - Editor diagnostics: live lint underlines under the token on the active tab
   (soft wash, zigzag and a gutter bar), a hover tooltip with the message, and
@@ -61,7 +67,7 @@ same release.
   accent focus rings on inputs, and a welcome card on a fresh scratch tab.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
-  support, and layouts checked from 390 px to 1920 px (438 renders).
+  support, and layouts checked from 390 px to 1920 px (450 renders).
 - Live instance explorer: the core walks the game's DataModel tree (services
   and their children up to 3 levels, 400 rows) through the live build offsets
   and the panel lists them with class, name and a Lua path; filter by class,
@@ -140,6 +146,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the symbol navigation round.
 - [docs/research/round-0.115.0.md](docs/research/round-0.115.0.md) - sources and
   changes for the more Luau lints round.
+- [docs/research/round-0.116.0.md](docs/research/round-0.116.0.md) - sources and
+  changes for the hover info, sticky scroll and comparison fix round.
 
 ## License
 
