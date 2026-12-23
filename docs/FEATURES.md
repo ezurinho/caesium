@@ -6,6 +6,14 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.120.0 - Workspace symbols, call hierarchy and streamer mode
+
+- Workspace symbols (`wsym::collect` / `wsym::filter` / `wsym::status_line` in `src/common/workspace_symbols.cpp`, `App::open_workspace_symbols` / `draw_workspace_symbols_modal` in `src/ui/app_editor.cpp`): `Ctrl+Shift+P` opens a search box over every function, method, local and for loop name in every open tab. Matches rank prefix first, then word start, then substring; Up/Down move the selection, Enter or a click jumps to the tab, line and column. Palette entry and Ctrl+K command.
+- Call hierarchy (`callhier::for_symbol` in `src/common/call_hierarchy.cpp`, `App::open_call_hierarchy` / `draw_call_hierarchy_modal`): `Shift+Alt+H` lists the callers of the symbol under the cursor across the open tabs (with the enclosing function name or `top level`) and the calls made inside its body in the active tab; click a row to jump. Palette entry and Ctrl+K command.
+- Streamer mode (`streamer::mask_text` / `mask_path` in `src/common/streamer.cpp`, `streamer_mode` setting, `toggle_streamer_mode`, `shown_text` / `shown_path`): replaces `<drive>:\Users\<name>` with `~` and any remaining user name with `user` in the output, toasts, activity log, copied output and recent files. Settings row, palette entry and Ctrl+K command.
+- Renders: new `-wsym`, `-callhier` and `-streamer` captures at six sizes.
+- Tests: `test-common` 97/97 with `workspace_symbols_collect_and_filter`, `call_hierarchy_finds_callers_and_callees` and `streamer_masks_user_and_profile_paths`. `test-ui` 178/178, `test-portable` 55/55, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 516 hidden renders at six sizes, 0 failures.
+
 ## 0.119.0 - Nine more Luau lints, two quick fixes and inlay hints
 
 - Nine new lints (`LintKind::UnknownGlobal`, `SameLineStatement`, `MultiLineStatement`, `DuplicateFunction`, `CommentDirective`, `IntegerParsing`, `ImplicitReturn`, `TableOperations`, `FormatString` in `src/common/lint.cpp`): unknown globals (`unknown global 'typo'; consider assigning to it first`; `setfenv` scripts, table keys, members, type names and labels stay quiet); a second statement on the same line without a semi-colon (`a new statement is on the same line; add a semi-colon on the previous statement to silence`; one finding per line, function headers and type aliases stay quiet); a statement that continues on a later line at or left of its start column (`statement spans multiple lines; use indentation to silence`; table literals stay quiet); duplicate functions in one block (`duplicate function definition: 'f' also defined on line N`); comment directives (`--!strict` twice, unknown `--!nolint` rule with a did-you-mean suggestion, bad `--!optimize` level, extra `--!native` symbols, directives after the first code token); integer literals (`binary number literal exceeded available precision and was truncated to 2^64`, the hex version, and `number literal exceeded available precision and was truncated to closest representable number`); implicit returns (`function 'f' can implicitly return no values even though there's an explicit return at line N; add explicit return to silence`; `error(...)`, `assert(false)`, `while true` without break and if/else where both sides return stay quiet); table operations (`table.insert`/`remove`/`move` index 0, `table.insert(t, #t, v)` before the last element, `table.insert(t, #t + 1, v)` append, `table.move` zero destination, `table.create(n, {})` with a table literal); and format strings (`string.format` and `("%d"):format` specifiers, `string.pack` sizes, `string.match`/`gmatch`/`find`/`gsub` patterns and captures, `gsub` replacement capture indexes and `os.date` specifiers).
@@ -335,9 +343,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    enclosing block headers stack in a band above the editor). 0.117.0 adds
    replace in all tabs with a preview and apply all. 0.118.0 adds signature
    help while typing arguments. 0.119.0 adds inlay hints after local
-   declarations. Folding is still not in the bundled editor and would need a
-   custom layer; call hierarchy, workspace symbols, semantic tokens and
-   document link from the Luau LSP list are still open.
+   declarations. 0.120.0 adds workspace symbols (`Ctrl+Shift+P`) and call
+   hierarchy (`Shift+Alt+H`). Folding is still not in the bundled editor and
+   would need a custom layer; go to type definition, document link and
+   semantic tokens from the Luau LSP list are still open.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -367,10 +376,13 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    statements, duplicate functions, comment directives, integer parsing,
    implicit returns, table operations and format strings) with quick fixes
    for same-line statements and table operations. Still open from the Luau
-   list: `DeprecatedApi` (the API dump has no deprecated flags yet).
+   list: `DeprecatedApi` (the public API dump has no deprecated flags on
+   classes or members).
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
-   not routed yet.
+   not routed yet. Streamer mode is done in 0.120.0 (user name and profile
+   paths masked in the output, toasts, activity log, copied output and recent
+   files); purchase guard and multi-instance routing are still open.
 7. **Decompiler completeness.** 0.111.0 fixes conditions (`and`/`or` chains,
    comparisons, `not a or not b`, `(a and b) or c`), `break`/`continue`, bare
    `return`, method call chains, if-expressions, `and`/`or` values, comparison

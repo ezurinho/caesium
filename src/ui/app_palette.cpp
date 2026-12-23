@@ -115,6 +115,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"go to matching bracket", "Ctrl+B · skips strings and comments", {}, "match_bracket"});
     palette_entries_.push_back({"go to declaration", "F12 · Ctrl+Click · local, function or parameter", {}, "goto_declaration"});
     palette_entries_.push_back({"find references", "Shift+F12 · every use of the symbol under the cursor", {}, "find_references"});
+    palette_entries_.push_back({"workspace symbols...", "Ctrl+Shift+P · functions, locals and for names in every open tab", {}, "workspace_symbols"});
+    palette_entries_.push_back({"call hierarchy", "Shift+Alt+H · callers and calls of the symbol under the cursor", {}, "call_hierarchy"});
     palette_entries_.push_back({"rename symbol...", "Ctrl+F12 · renames every use in this tab", {}, "rename_symbol"});
     palette_entries_.push_back({"sort lines a-z", "selection or whole file", {}, "sort_lines_asc"});
     palette_entries_.push_back({"sort lines z-a", "selection or whole file", {}, "sort_lines_desc"});
@@ -192,6 +194,8 @@ void App::palette_refresh() {
                                 "call signature popup while typing arguments", {}, "toggle_signature_help"});
     palette_entries_.push_back({"toggle inlay hints " + std::string(inlay_hints_ ? "on" : "off"),
                                 "inferred type after local declarations", {}, "toggle_inlay_hints"});
+    palette_entries_.push_back({"toggle streamer mode " + std::string(streamer_mode_ ? "on" : "off"),
+                                "hide your user name and file paths in the window", {}, "toggle_streamer_mode"});
     palette_entries_.push_back({"toggle always on top " + std::string(always_on_top_ ? "on" : "off"),
                                 "keep the window above other windows", {}, "toggle_always_on_top"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
@@ -220,7 +224,7 @@ void App::palette_refresh() {
 
     for (const std::string& path : recent_) {
         if (!paths::file_exists(wide(path))) continue;
-        palette_entries_.push_back({cae::recent::label(path), "recent · " + path, wide(path), "recent"});
+        palette_entries_.push_back({cae::recent::label(path), "recent · " + shown_path(path), wide(path), "recent"});
     }
 
     for (size_t i = 0; i < tabs_.count(); ++i) {
@@ -331,6 +335,10 @@ void App::palette_activate(int match_index) {
         goto_declaration();
     } else if (chosen.command == "find_references") {
         find_references();
+    } else if (chosen.command == "workspace_symbols") {
+        open_workspace_symbols();
+    } else if (chosen.command == "call_hierarchy") {
+        open_call_hierarchy();
     } else if (chosen.command == "rename_symbol") {
         open_symbol_rename();
     } else if (chosen.command == "toggle_bookmark") {
@@ -353,6 +361,10 @@ void App::palette_activate(int match_index) {
         goto_declaration();
     } else if (chosen.command == "find_references") {
         find_references();
+    } else if (chosen.command == "workspace_symbols") {
+        open_workspace_symbols();
+    } else if (chosen.command == "call_hierarchy") {
+        open_call_hierarchy();
     } else if (chosen.command == "rename_symbol") {
         open_symbol_rename();
     } else if (chosen.command == "sort_lines_asc") {
@@ -414,7 +426,7 @@ void App::palette_activate(int match_index) {
         std::vector<std::pair<std::string, std::string>> lines;
         {
             std::lock_guard lock(console_mutex_);
-            for (const auto& line : console_) lines.emplace_back(line.level, line.text);
+            for (const auto& line : console_) lines.emplace_back(line.level, shown_text(line.text));
         }
         ImGui::SetClipboardText(cae::outfmt::format_lines(lines).c_str());
         push("app", "output copied");
@@ -489,6 +501,8 @@ void App::palette_activate(int match_index) {
         toggle_signature_help();
     } else if (chosen.command == "toggle_inlay_hints") {
         toggle_inlay_hints();
+    } else if (chosen.command == "toggle_streamer_mode") {
+        toggle_streamer_mode();
     } else if (chosen.command == "toggle_always_on_top") {
         toggle_always_on_top();
     } else if (chosen.command == "export_settings") {
@@ -599,12 +613,15 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle minimap", "Ctrl+Alt+M", "toggle_minimap"});
     command_entries_.push_back({"toggle signature help", "call signature while typing arguments", "toggle_signature_help"});
     command_entries_.push_back({"toggle inlay hints", "inferred type after local declarations", "toggle_inlay_hints"});
+    command_entries_.push_back({"toggle streamer mode", "hide your user name and file paths in the window", "toggle_streamer_mode"});
     command_entries_.push_back({"toggle always on top", "keep the window above other windows", "toggle_always_on_top"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
     command_entries_.push_back({"go to declaration", "F12 · Ctrl+Click", "goto_declaration"});
     command_entries_.push_back({"find references", "Shift+F12", "find_references"});
+    command_entries_.push_back({"workspace symbols", "Ctrl+Shift+P", "workspace_symbols"});
+    command_entries_.push_back({"call hierarchy", "Shift+Alt+H", "call_hierarchy"});
     command_entries_.push_back({"rename symbol...", "Ctrl+F12", "rename_symbol"});
     command_entries_.push_back(
         {"fix deprecated calls", "wait/spawn/delay -> task.wait/task.spawn/task.delay", "fix_deprecated"});
@@ -675,6 +692,8 @@ void App::command_activate(int match_index) {
         toggle_signature_help();
     } else if (chosen.command == "toggle_inlay_hints") {
         toggle_inlay_hints();
+    } else if (chosen.command == "toggle_streamer_mode") {
+        toggle_streamer_mode();
     } else if (chosen.command == "toggle_always_on_top") {
         toggle_always_on_top();
     } else if (chosen.command == "open_theme_panel") {

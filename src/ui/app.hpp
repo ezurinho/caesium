@@ -8,6 +8,9 @@
 #include "common/colors.hpp"
 #include "common/complete.hpp"
 #include "common/inlay.hpp"
+#include "common/workspace_symbols.hpp"
+#include "common/call_hierarchy.hpp"
+#include "common/streamer.hpp"
 #include "common/docstats.hpp"
 #include "common/encoding.hpp"
 #include "common/luau_format.hpp"
@@ -237,6 +240,7 @@ public:
                presets_open_ || history_open_ || stats_open_ || colors_open_ ||
                references_open_ || symbol_rename_open_ || encoding_open_ ||
                format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
+               workspace_symbols_open_ || call_hierarchy_open_ ||
                shortcuts_open_ || tips_open_ || settings_open_ || find_open_;
     }
     void draw_tab_diff_modal();
@@ -598,6 +602,12 @@ public:
     void preview_inlay();
     // --render: the problems view with the 0.119.0 lints and fixes (0.119.0).
     void preview_lints3();
+    // --render: workspace symbols across two tabs with a query typed (0.120.0).
+    void preview_workspace_symbols();
+    // --render: call hierarchy of a function with callers and calls (0.120.0).
+    void preview_call_hierarchy();
+    // --render: streamer mode on with masked paths in the output (0.120.0).
+    void preview_streamer();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -651,6 +661,14 @@ private:
     void goto_declaration_at(size_t offset);
     bool editor_offset_at_mouse(TextEditor& editor, const std::string& text, size_t& offset);
     void find_references();
+    // Workspace symbols (0.120.0): search functions, locals and for names in
+    // every open tab.
+    void open_workspace_symbols();
+    void draw_workspace_symbols_modal();
+    // Call hierarchy (0.120.0): callers and calls of the symbol under the
+    // cursor across the open tabs.
+    void open_call_hierarchy();
+    void draw_call_hierarchy_modal();
     void open_symbol_rename();
     void draw_references_modal();
     void draw_symbol_rename_modal();
@@ -861,6 +879,11 @@ private:
     // Inlay hints: the inferred type after local declarations without a type.
     // Saved in settings.json as "inlay_hints".
     bool inlay_hints_ = true;
+    // Streamer mode: hides the user name and the user profile folder in the
+    // output, toasts, activity log and recent files. Saved as "streamer_mode".
+    bool streamer_mode_ = false;
+    // Windows user name read once at start, used by streamer mode.
+    std::string user_name_;
     // Always on top: keep the window above other windows. Saved in
     // settings.json as "always_on_top".
     bool always_on_top_ = false;
@@ -1219,6 +1242,10 @@ private:
     void toggle_minimap();
     void toggle_signature_help();
     void toggle_inlay_hints();
+    void toggle_streamer_mode();
+    // Text and paths as shown on screen: masked when streamer mode is on.
+    std::string shown_text(const std::string& text) const;
+    std::string shown_path(const std::string& path) const;
     void toggle_always_on_top();
     void apply_always_on_top();
     void refresh_workspace_scripts();
@@ -1319,6 +1346,22 @@ private:
     std::string symbol_rename_status_;
     symbols::Declaration symbol_rename_target_;
     int symbol_rename_tab_ = -1;
+
+    // Workspace symbols (0.120.0): every symbol of every open tab, the rows
+    // after the query filter, and the search box state.
+    bool workspace_symbols_open_ = false;
+    std::vector<wsym::Symbol> workspace_symbols_all_;
+    std::vector<wsym::Symbol> workspace_symbols_rows_;
+    char workspace_symbols_query_[128] = {};
+    bool workspace_symbols_focus_ = true;
+    int workspace_symbols_cursor_ = -1;
+    std::string workspace_symbols_status_;
+
+    // Call hierarchy (0.120.0): callers and calls of the symbol under the
+    // cursor.
+    bool call_hierarchy_open_ = false;
+    callhier::Result call_hierarchy_;
+    std::string call_hierarchy_status_;
 
     // Block headers above the cursor, drawn as a clickable bar over the editor.
     std::vector<breadcrumb::Crumb> breadcrumbs_;

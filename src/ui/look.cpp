@@ -1674,7 +1674,7 @@ void App::draw_sidebar() {
             std::string text;
             {
                 std::lock_guard lock(console_mutex_);
-                for (const auto& line : console_) text += "[" + line.level + "] " + line.text + "\n";
+                for (const auto& line : console_) text += "[" + line.level + "] " + shown_text(line.text) + "\n";
             }
             ImGui::SetClipboardText(text.c_str());
             push("app", "output copied");
@@ -2078,7 +2078,8 @@ void App::draw_console() {
             ld->AddCircleFilled(ImVec2(lp.x + 5.0f, lp.y + 9.0f), 2.6f, lc, 12);
             ld->AddText(ImVec2(lp.x + 14.0f, lp.y), theme.color(ThemeField::TextFaint), line.time.c_str());
             const float tw = ImGui::CalcTextSize(line.time.c_str()).x;
-            ld->AddText(ImVec2(lp.x + 14.0f + tw + 12.0f, lp.y), lc, line.text.c_str());
+            const std::string shown_line = shown_text(line.text);
+            ld->AddText(ImVec2(lp.x + 14.0f + tw + 12.0f, lp.y), lc, shown_line.c_str());
             ImGui::Dummy(ImVec2(4.0f, ImGui::GetTextLineHeight() + 2.0f));
         }
         if (!any_visible) {
@@ -2559,6 +2560,7 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+K", "command palette: commands, themes, tabs"},
         {"Ctrl+Shift+F", "find in all tabs"},
         {"Ctrl+Shift+H", "replace in all tabs"},
+        {"Ctrl+Shift+P", "workspace symbols in every open tab"},
     };
     static const KeyRow kEdit[] = {
         {"Ctrl+Space", "autocomplete at the cursor"},
@@ -2574,6 +2576,7 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+B", "go to matching bracket"},
         {"F12", "go to declaration (Ctrl+Click works too)"},
         {"Shift+F12", "find references of the symbol"},
+        {"Shift+Alt+H", "call hierarchy: callers and calls"},
         {"Ctrl+F12", "rename symbol in this tab"},
         {"Alt+Up/Down", "move the line"},
         {"Ctrl+] / [", "indent / outdent"},
@@ -2764,7 +2767,8 @@ void App::draw_toasts() {
             tdl->AddLine(ImVec2(ic.x, ic.y - 0.6f), ImVec2(ic.x, ic.y + 3.8f), fade(tick, opacity), 1.8f);
             tdl->AddCircleFilled(ImVec2(ic.x, ic.y - 3.2f), 1.1f, fade(tick, opacity), 8);
         }
-        ImGui::TextUnformatted(toast.text.c_str());
+        const std::string shown_toast = shown_text(toast.text);
+        ImGui::TextUnformatted(shown_toast.c_str());
         // The "copied" tick (0.75.0): a small check plus the word, success
         // tinted, for the hold window after the click. A plain show/hide —
         // reduced motion changes nothing, there is no animation to skip.
@@ -2791,7 +2795,7 @@ void App::draw_toasts() {
         } else if (fx::toast_rect_contains(rect, mouse.x, mouse.y)) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             if (ImGui::IsMouseClicked(0)) {
-                ImGui::SetClipboardText(toast.text.c_str());
+                ImGui::SetClipboardText(shown_toast.c_str());
                 toast.copied_at = now;
                 log_action("app", "toast copied to the clipboard");
             }

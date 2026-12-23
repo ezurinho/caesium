@@ -90,6 +90,11 @@ constexpr int kAttachMaxTries = 5;
 bool App::initialize(HWND window, std::string& error) {
     window_ = window;
     updates_.start();
+    {
+        wchar_t user_buf[256] = {};
+        const DWORD user_len = GetEnvironmentVariableW(L"USERNAME", user_buf, 256);
+        if (user_len > 0 && user_len < 256) user_name_ = utf8(std::wstring(user_buf, user_len));
+    }
 
     // A named profile gets its own settings and tabs, so a second window with
     // another profile runs side by side without sharing state.
@@ -225,6 +230,10 @@ void App::load_state() {
             if (const auto* inlay = settings->find("inlay_hints"); inlay && inlay->is_bool()) {
                 inlay_hints_ = inlay->as_bool();
             }
+            if (const auto* streamer_mode = settings->find("streamer_mode");
+                streamer_mode && streamer_mode->is_bool()) {
+                streamer_mode_ = streamer_mode->as_bool();
+            }
             if (const auto* top = settings->find("always_on_top"); top && top->is_bool()) {
                 always_on_top_ = top->as_bool();
             }
@@ -347,6 +356,7 @@ void App::save_state() {
     settings.set("auto_attach", json::Value(auto_attach_enabled_));
     settings.set("signature_help", json::Value(signature_help_));
     settings.set("inlay_hints", json::Value(inlay_hints_));
+    settings.set("streamer_mode", json::Value(streamer_mode_));
     settings.set("always_on_top", json::Value(always_on_top_));
     settings.set("autosave", json::Value(autosave_enabled_));
     settings.set("auto_save", json::Value(auto_save_enabled_));
@@ -1451,6 +1461,23 @@ void App::toggle_inlay_hints() {
     toast(inlay_hints_ ? "inlay hints on" : "inlay hints off", fx::ToastKind::Success);
 }
 
+// Streamer mode: hides the user name and the user profile folder in the
+// output, toasts, activity log and recent files.
+void App::toggle_streamer_mode() {
+    streamer_mode_ = !streamer_mode_;
+    touch_state();
+    log_action("app", streamer_mode_ ? "streamer mode on" : "streamer mode off");
+    toast(streamer_mode_ ? "streamer mode on" : "streamer mode off", fx::ToastKind::Success);
+}
+
+std::string App::shown_text(const std::string& text) const {
+    return streamer_mode_ ? streamer::mask_text(text, user_name_) : text;
+}
+
+std::string App::shown_path(const std::string& path) const {
+    return streamer_mode_ ? streamer::mask_path(path, user_name_) : path;
+}
+
 // Always on top: keep the window above other windows.
 void App::toggle_always_on_top() {
     always_on_top_ = !always_on_top_;
@@ -2177,6 +2204,13 @@ void App::draw_settings_modal() {
     if (shown({"inlay hints", "inlay", "hints", "types", "editor"})) {
         if (ui_toggle_row(theme, "##set-inlay-hints", "inlay hints",
                           "show the inferred type after local declarations", &inlay_hints_,
+                          reduce_motion_)) {
+            saved();
+        }
+    }
+    if (shown({"streamer mode", "streamer", "privacy", "paths", "window"})) {
+        if (ui_toggle_row(theme, "##set-streamer-mode", "streamer mode",
+                          "hide your user name and file paths in the window", &streamer_mode_,
                           reduce_motion_)) {
             saved();
         }
@@ -4700,7 +4734,8 @@ void App::frame() {
                            presets_open_ || history_open_ || stats_open_ || colors_open_ ||
                            references_open_ || symbol_rename_open_ || encoding_open_ ||
                            format_preview_open_ || replace_preview_open_ ||
-                           queue_history_open_ || shortcuts_open_ || tips_open_;
+                           queue_history_open_ || workspace_symbols_open_ || call_hierarchy_open_ ||
+                           shortcuts_open_ || tips_open_;
     if (any_modal) {
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -4739,6 +4774,8 @@ void App::frame() {
     draw_colors_modal();
     draw_references_modal();
     draw_symbol_rename_modal();
+    draw_workspace_symbols_modal();
+    draw_call_hierarchy_modal();
     draw_encoding_modal();
     draw_format_modal();
     draw_replace_preview_modal();
@@ -4790,6 +4827,16 @@ void App::frame() {
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
+    if (workspace_symbols_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) workspace_symbols_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (call_hierarchy_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) call_hierarchy_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
     if (tab_search_open_) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) tab_search_open_ = false;
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
@@ -4837,6 +4884,8 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F2)) toggle_bookmark();
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) bookmark_step(ImGui::GetIO().KeyShift ? -1 : 1);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O)) open_outline();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P)) open_workspace_symbols();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_H)) open_call_hierarchy();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_M)) toggle_problems();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_U)) caseops_current(caseops::Mode::Upper);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_L)) caseops_current(caseops::Mode::Lower);
@@ -5124,7 +5173,7 @@ void App::draw_log_modal() {
         const ImVec2 rp = ImGui::GetCursorScreenPos();
         dl->AddText(ImVec2(rp.x + 4.0f, rp.y + 3.0f), theme.color(ThemeField::TextFaint), row.time.c_str());
         dl->AddText(ImVec2(rp.x + 76.0f, rp.y + 3.0f), theme.color(tint), row.kind.c_str());
-        const std::string shown = ellipsize_text(row.text, row_w - 146.0f, false);
+        const std::string shown = ellipsize_text(shown_text(row.text), row_w - 146.0f, false);
         dl->AddText(ImVec2(rp.x + 140.0f, rp.y + 3.0f), theme.color(ThemeField::Text), shown.c_str());
         ImGui::Dummy(ImVec2(row_w, 24.0f));
     }
@@ -5179,7 +5228,11 @@ void App::draw_log_modal() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("copy the session summary as json");
     ImGui::SameLine(0.0f, 6.0f);
     if (ui_button(theme, "##log-copy", "copy", 64.0f, 30.0f, 0, false, reduce_motion_)) {
-        ImGui::SetClipboardText(fx::action_log_copy_text(rows, visible).c_str());
+        std::vector<fx::ActionLogEntry> copy_rows = rows;
+        if (streamer_mode_) {
+            for (fx::ActionLogEntry& entry : copy_rows) entry.text = shown_text(entry.text);
+        }
+        ImGui::SetClipboardText(fx::action_log_copy_text(copy_rows, visible).c_str());
         toast("copied " + std::to_string(visible.size()) + " log lines", fx::ToastKind::Success);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("copy the shown events");
