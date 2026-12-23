@@ -11,6 +11,7 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/luau_format.hpp"
+#include "common/minimap.hpp"
 #include "common/paths.hpp"
 #include "common/sha256.hpp"
 #include "common/nav.hpp"
@@ -65,6 +66,7 @@
 
 #include <TextEditor.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
 #include <commdlg.h>
@@ -189,6 +191,9 @@ void App::load_state() {
                 focus_mode_ = focus->as_bool();
             }
             word_wrap_ = wrap::from_settings(settings->find(wrap::kSettingsKey), word_wrap_);
+            if (const auto* map = settings->find("minimap"); map && map->is_bool()) {
+                minimap_ = map->as_bool();
+            }
             if (const auto* mode = settings->find("mode"); mode && mode->is_string()) {
                 simple_mode_ = mode->as_string() != "advanced";
             }
@@ -321,6 +326,7 @@ void App::save_state() {
     settings.set("reduce_motion", json::Value(reduce_motion_));
     settings.set("focus_mode", json::Value(focus_mode_));
     settings.set(wrap::kSettingsKey, wrap::to_settings(word_wrap_));
+    settings.set("minimap", json::Value(minimap_));
     settings.set("mode", json::Value(simple_mode_ ? "simple" : "advanced"));
     settings.set("console_height", json::Value(static_cast<double>(console_height_)));
     json::Value recent = json::Value::array();
@@ -1358,6 +1364,14 @@ void App::toggle_word_wrap() {
     toast(word_wrap_ ? "word wrap on" : "word wrap off", fx::ToastKind::Success);
 }
 
+// Ctrl+Alt+M: the minimap on the right of the editor flips and persists.
+void App::toggle_minimap() {
+    minimap_ = !minimap_;
+    touch_state();
+    log_action("app", minimap_ ? "minimap on" : "minimap off");
+    toast(minimap_ ? "minimap on" : "minimap off", fx::ToastKind::Success);
+}
+
 // Tab rename in place: the context menu swaps the label for an inline edit;
 // committing trims the trailing spaces and an all-whitespace candidate keeps
 // the old name. Session-only, nothing on disk.
@@ -1969,6 +1983,14 @@ void App::draw_settings_modal() {
             log_action("app", word_wrap_ ? "word wrap on" : "word wrap off");
         }
     }
+    if (shown({"minimap", "map", "editor", "preview"})) {
+        if (ui_toggle_row(theme, "##set-minimap", "minimap",
+                          "Ctrl+Alt+M: code preview on the right of the editor", &minimap_,
+                          reduce_motion_)) {
+            saved();
+            log_action("app", minimap_ ? "minimap on" : "minimap off");
+        }
+    }
     if (advanced && shown({"window opacity", "opacity", "transparent", "fade", "window"})) {
         int opacity_pct = static_cast<int>(std::lround(window_opacity_ * 100.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
@@ -2410,7 +2432,16 @@ void App::draw_editor() {
         }
         if (show_welcome) ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
-        editor.Render("##text");
+        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const float map_w = 68.0f * scale;
+        const bool show_map = minimap_ && !show_welcome && avail_w > 460.0f * scale;
+        const float line_h = ImGui::GetTextLineHeightWithSpacing();
+        const float editor_w = show_map ? std::max(160.0f, avail_w - map_w - 6.0f) : 0.0f;
+        editor.Render("##text", ImVec2(editor_w, 0.0f));
+        if (show_map) {
+            ImGui::SameLine(0.0f, 6.0f);
+            draw_minimap(editor, before_text, map_w, line_h);
+        }
         if (mono) ImGui::PopFont();
         if (show_welcome) ImGui::PopStyleColor();
         // Focus mode reads this: the editor child owning keyboard focus is the
@@ -4474,6 +4505,7 @@ void App::frame() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_O)) reopen_closed_file();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D)) duplicate_tab();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_W)) toggle_word_wrap();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_M)) toggle_minimap();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_S)) save_script(true);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) save_script(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F)) open_tab_search();

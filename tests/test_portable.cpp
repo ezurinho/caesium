@@ -17,6 +17,8 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/luau_format.hpp"
+#include "common/luau_tokens.hpp"
+#include "common/minimap.hpp"
 #include "common/nav.hpp"
 #include "common/outline.hpp"
 #include "common/outfmt.hpp"
@@ -1543,3 +1545,101 @@ TEST(sticky_header_detects_repeat_and_do) {
     CHECK(header_above(not_do, not_do.find("print")).text.empty());
 }
 
+
+TEST(minimap_layout_fits_short_and_long_files) {
+    using namespace cae::minimap;
+    const Layout empty = layout(0, 200.0f);
+    CHECK(empty.rows == 0);
+    const Layout short_file = layout(10, 200.0f);
+    CHECK(short_file.step == 1 && short_file.rows == 10);
+    CHECK(short_file.row_height > 2.999f && short_file.row_height < 3.001f);
+    const Layout mid = layout(100, 200.0f);
+    CHECK(mid.step == 1 && mid.rows == 100);
+    CHECK(mid.row_height > 1.99f && mid.row_height < 2.01f);
+    const Layout long_file = layout(1000, 200.0f);
+    CHECK(long_file.row_height == 1.0f);
+    CHECK(long_file.step == 5 && long_file.rows == 200);
+    CHECK(line_at(0.0f, long_file, 1000) == 0);
+    CHECK(line_at(199.0f, long_file, 1000) == 995);
+    CHECK(line_at(9999.0f, long_file, 1000) == 995);
+    CHECK(line_at(-5.0f, long_file, 1000) == 0);
+    CHECK(line_at(10.0f, short_file, 10) == 3);
+    CHECK(line_at(5.0f, layout(0, 200.0f), 0) == 0);
+}
+
+TEST(minimap_viewport_and_bars) {
+    using namespace cae::minimap;
+    const Viewport vp = viewport(200.0f, 400.0f, 20.0f, 100);
+    CHECK(vp.first == 10 && vp.count == 20);
+    const Viewport tail = viewport(1900.0f, 400.0f, 20.0f, 100);
+    CHECK(tail.first == 95 && tail.count == 5);
+    const Viewport none = viewport(0.0f, 400.0f, 20.0f, 0);
+    CHECK(none.count == 0);
+    const Bar blank = bar("    ", 60.0f, 1.0f);
+    CHECK(blank.width == 0.0f);
+    const Bar indented = bar("    print(1)", 60.0f, 1.0f);
+    CHECK(indented.offset == 4.0f && indented.width == 8.0f);
+    const Bar deep = bar("                    x = 1", 60.0f, 1.0f);
+    CHECK(deep.offset <= 27.001f);
+    CHECK(deep.offset + deep.width <= 60.001f);
+    const Bar long_line = bar(std::string(200, 'x'), 60.0f, 1.0f);
+    CHECK(long_line.width == 60.0f);
+    CHECK(line_class("-- note") == 1);
+    CHECK(line_class("local x = 1") == 3);
+    CHECK(line_class("print(\"hi\")") == 2);
+    CHECK(line_class("x = x + 1") == 0);
+    CHECK(line_class("") == 0);
+}
+
+TEST(luau_tokens_reads_names_strings_numbers_and_brackets) {
+    using namespace cae::luau_tokens;
+    struct Tok {
+        std::string text;
+        Kind kind;
+        int depth;
+    };
+    auto scan = [](const std::string& line) {
+        std::vector<Tok> out;
+        int depth = 0;
+        const char* p = line.data();
+        const char* end = p + line.size();
+        while (p < end) {
+            const Token t = next(p, end, depth);
+            CHECK(t.end > p);
+            out.push_back({std::string(t.begin, t.end), t.kind, t.depth});
+            p = t.end;
+        }
+        return out;
+    };
+    const auto toks = scan("local x = foo(1, \"a b\") -- note");
+    CHECK(toks.size() == 15);
+    CHECK(toks[0].text == "local" && toks[0].kind == Kind::Identifier);
+    CHECK(toks[6].text == "foo" && toks[6].kind == Kind::Identifier);
+    CHECK(toks[7].text == "(" && toks[7].kind == Kind::Bracket && toks[7].depth == 0);
+    CHECK(toks[8].text == "1" && toks[8].kind == Kind::Number);
+    CHECK(toks[11].text == "\"a b\"" && toks[11].kind == Kind::String);
+    CHECK(toks[12].text == ")" && toks[12].kind == Kind::Bracket && toks[12].depth == 0);
+    CHECK(toks[14].text == "-- note" && toks[14].kind == Kind::Comment);
+
+    const auto nested = scan("f(g(h(1)))");
+    std::vector<int> depths;
+    for (const Tok& t : nested) {
+        if (t.kind == Kind::Bracket) depths.push_back(t.depth);
+    }
+    CHECK(depths.size() == 6);
+    CHECK(depths[0] == 0 && depths[1] == 1 && depths[2] == 2);
+    CHECK(depths[3] == 2 && depths[4] == 1 && depths[5] == 0);
+
+    const auto long_str = scan("x = [[a (b) c]] y");
+    CHECK(long_str.size() == 7);
+    CHECK(long_str[4].text == "[[a (b) c]]" && long_str[4].kind == Kind::String);
+    const auto quoted = scan("s = 'it\\'s' .. \"ok\"");
+    CHECK(quoted[4].text == "'it\\'s'" && quoted[4].kind == Kind::String);
+    CHECK(quoted[9].text == "\"ok\"" && quoted[9].kind == Kind::String);
+    const auto nums = scan("0x1F 3.5e-2 .5");
+    CHECK(nums[0].text == "0x1F" && nums[0].kind == Kind::Number);
+    CHECK(nums[2].text == "3.5e-2" && nums[2].kind == Kind::Number);
+    CHECK(nums[4].text == ".5" && nums[4].kind == Kind::Number);
+    const auto comment_brackets = scan("-- (not a bracket)");
+    CHECK(comment_brackets.size() == 1 && comment_brackets[0].kind == Kind::Comment);
+}

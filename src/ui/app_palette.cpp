@@ -180,6 +180,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"duplicate tab", "Ctrl+Shift+D · copy of the active tab", {}, "duplicate_tab"});
     palette_entries_.push_back({"toggle word wrap " + std::string(word_wrap_ ? "on" : "off"),
                                 "Ctrl+Alt+W · editor wrap preference", {}, "toggle_word_wrap"});
+    palette_entries_.push_back({"toggle minimap " + std::string(minimap_ ? "on" : "off"),
+                                "Ctrl+Alt+M · code preview on the right", {}, "toggle_minimap"});
     palette_entries_.push_back({"export settings", "workspace/caesium-settings.json", {}, "export_settings"});
     palette_entries_.push_back({"import settings", "workspace/caesium-settings.json", {}, "import_settings"});
     palette_entries_.push_back({"copy settings to clipboard", "settings as json", {}, "copy_settings_clipboard"});
@@ -451,6 +453,8 @@ void App::palette_activate(int match_index) {
         duplicate_tab();
     } else if (chosen.command == "toggle_word_wrap") {
         toggle_word_wrap();
+    } else if (chosen.command == "toggle_minimap") {
+        toggle_minimap();
     } else if (chosen.command == "export_settings") {
         export_settings();
     } else if (chosen.command == "import_settings") {
@@ -556,6 +560,7 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle focus mode", "Ctrl+Alt+F", "toggle_focus"});
     command_entries_.push_back({"duplicate tab", "Ctrl+Shift+D", "duplicate_tab"});
     command_entries_.push_back({"toggle word wrap", "Ctrl+Alt+W", "toggle_word_wrap"});
+    command_entries_.push_back({"toggle minimap", "Ctrl+Alt+M", "toggle_minimap"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
@@ -618,6 +623,8 @@ void App::command_activate(int match_index) {
         duplicate_tab();
     } else if (chosen.command == "toggle_word_wrap") {
         toggle_word_wrap();
+    } else if (chosen.command == "toggle_minimap") {
+        toggle_minimap();
     } else if (chosen.command == "open_theme_panel") {
         theme_panel_open_ = true;
     } else if (chosen.command == "goto") {

@@ -243,6 +243,11 @@ public:
         word_wrap_ = false;
         toggle_word_wrap();
     }
+    // --render: minimap off, the editor back to full width.
+    void preview_minimap_off() {
+        minimap_ = false;
+        toasts_.clear();
+    }
     // --render: the active strip tab swapped for an inline rename edit.
     void preview_tab_rename() {
         tips_open_ = false;
@@ -393,6 +398,7 @@ public:
     void preview_stats();
     void preview_colors();
     void preview_crumbs();
+    void preview_minimap();
     void preview_encoding();
     void preview_format();
     void preview_replace_preview();
@@ -546,6 +552,7 @@ private:
     void draw_backup_remind();
     void draw_close_confirm();
     void draw_editor();
+    void draw_minimap(TextEditor& editor, const std::string& text, float width, float line_height);
     void draw_console();
     void draw_status_bar();
     void draw_updates_modal();
@@ -750,6 +757,11 @@ private:
     // Word wrap (Ctrl+Alt+W): the editor's wrap preference, persisted in
     // settings.json as "word_wrap" like the other toggles.
     bool word_wrap_ = false;
+    // Minimap: the thin code preview on the right of the editor. Clicking it
+    // jumps to that line. Saved in settings.json as "minimap".
+    bool minimap_ = true;
+    // True while a click that started on the minimap is held down.
+    bool minimap_drag_ = false;
     // Focus mode (Ctrl+Alt+F): with the main editor focused, the sidebar tool
     // tiles hide and the banner strips dim so the script is the only thing on
     // screen. Saved in settings.json as "focus_mode".
@@ -1076,6 +1088,7 @@ private:
     void zoom_badge_touch();
     void toggle_focus_mode();
     void toggle_word_wrap();
+    void toggle_minimap();
     void refresh_workspace_scripts();
     void run_autoexec();
     void open_presets();

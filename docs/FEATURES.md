@@ -6,6 +6,13 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.108.0 - Editor minimap and bracket pair colors
+
+- Minimap: a thin code preview on the right of the editor. Each line is one small bar, placed by its indentation and sized by its length, colored by line kind (plain, comment, string, keyword). A rounded accent box shows the lines visible in the editor. A click or drag on the map jumps to that line and focuses the editor. Short files keep compact rows; long files sample lines so the whole script always fits. The map hides on narrow windows (under about 460 px of editor width) and on the welcome panel. Toggle it with `Ctrl+Alt+M`, the `minimap` settings row, or the palette commands `toggle minimap` / `toggle minimap on|off`. Saved in `settings.json` as `"minimap"`; default is on.
+- Minimap module: `src/common/minimap.hpp/.cpp` holds the pure math: row layout and sampling, line under a y offset, visible line range from the editor scroll, bar geometry for one line and the line class (plain, comment, string, keyword).
+- Bracket pair colors: the editor's Lua language definition now uses a custom tokenizer (`src/common/luau_tokens.hpp/.cpp`) that reads comments, strings (short quotes and long `[[...]]` brackets), numbers (hex, decimals, exponents), names, punctuation and brackets. Brackets cycle through four colors by nesting depth, so an opener and its matching closer share a color; strings and comments never change the depth and `--` colors to the end of the line.
+- Tests: `test-portable` 53/53 with new `minimap_layout_fits_short_and_long_files`, `minimap_viewport_and_bars` and `luau_tokens_reads_names_strings_numbers_and_brackets`. `test-common` 55/55, `test-ui` 167/167, `test-core-e2e` 2/2, `test-inject` 34/34, `test-update` 3/3, ctest 6/6; 402 hidden renders at six sizes including `-minimap` and `-minimap-off`, 0 failures.
+
 ## 0.107.0 - Decompiler rewrite and clean sandbox exit
 
 - Sandbox exit crash fixed: `caesium-sandbox.exe` no longer crashes on exit. The sandbox destructor called `FreeLibrary(caesium-core.dll)` while the engine thread was still leaving `run()`, which pulled the code out from under it (0xC0000005 on exit in 0.105.0 and 0.106.0). The module now stays loaded until the process exits, and `CaesiumShutdown` waits for the worker thread (up to 2 s) before closing its handle.

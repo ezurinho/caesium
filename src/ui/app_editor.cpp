@@ -13,6 +13,7 @@
 #include "common/json.hpp"
 #include "common/lint.hpp"
 #include "common/luau_format.hpp"
+#include "common/minimap.hpp"
 #include "common/paths.hpp"
 #include "common/sha256.hpp"
 #include "common/nav.hpp"
@@ -67,6 +68,7 @@
 
 #include <TextEditor.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
 #include <commdlg.h>
@@ -1706,6 +1708,164 @@ void App::draw_complete() {
     ImGui::End();
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(3);
+}
+
+// Minimap: a thin code preview on the right of the editor. Each line is a
+// small bar colored by its kind; the viewport box shows the visible lines and
+// a click or drag jumps to that line.
+void App::draw_minimap(TextEditor& editor, const std::string& text, float width, float line_height) {
+    const Theme& theme = active_theme_;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, with_alpha(theme.color(ThemeField::Surface), 0.55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const bool open = ImGui::BeginChild("##minimap", ImVec2(width, 0.0f), false,
+                                       ImGuiWindowFlags_NoScrollbar |
+                                           ImGuiWindowFlags_NoScrollWithMouse |
+                                           ImGuiWindowFlags_NoMove);
+    bool jump = false;
+    int jump_line = 0;
+    ImGuiWindow* editor_window = nullptr;
+    if (open) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 org = ImGui::GetWindowPos();
+        const float w = ImGui::GetWindowWidth();
+        const float h = ImGui::GetWindowHeight();
+        std::vector<std::string> lines;
+        lines.reserve(64);
+        size_t start = 0;
+        while (start <= text.size()) {
+            const size_t nl = text.find('\n', start);
+            if (nl == std::string::npos) {
+                lines.push_back(text.substr(start));
+                break;
+            }
+            lines.push_back(text.substr(start, nl - start));
+            start = nl + 1;
+        }
+        const int line_count = static_cast<int>(lines.size());
+        const minimap::Layout lay = minimap::layout(line_count, h, 6.0f * scale);
+        const float char_w = 1.0f * scale;
+        const float pad = 4.0f * scale;
+        const float inner_w = std::max(4.0f, w - pad * 2.0f);
+        const ImU32 plain = with_alpha(theme.color(ThemeField::TextDim), 0.55f);
+        const ImU32 comment = with_alpha(theme.color(ThemeField::TextFaint), 0.45f);
+        const ImU32 string_ink =
+            with_alpha(theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::String)], 0.75f);
+        const ImU32 keyword_ink =
+            with_alpha(theme.syntax[static_cast<size_t>(TextEditor::PaletteIndex::Keyword)], 0.8f);
+        for (int row = 0; row < lay.rows; ++row) {
+            const int line_index = std::min(line_count - 1, row * lay.step);
+            const std::string& line = lines[static_cast<size_t>(line_index)];
+            const minimap::Bar b = minimap::bar(line, inner_w, char_w);
+            if (b.width <= 0.0f) continue;
+            const int cls = minimap::line_class(line);
+            const ImU32 ink =
+                cls == 1 ? comment : cls == 2 ? string_ink : cls == 3 ? keyword_ink : plain;
+            const float y = org.y + static_cast<float>(row) * lay.row_height;
+            const float bar_h = std::max(1.0f, lay.row_height - 0.6f);
+            dl->AddRectFilled(ImVec2(org.x + pad + b.offset, y),
+                              ImVec2(org.x + pad + b.offset + b.width, y + bar_h), ink, 0.5f);
+        }
+        float scroll_y = 0.0f;
+        float view_h = h;
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            ImGuiWindow* parent = ImGui::GetCurrentWindow()->ParentWindow;
+            for (ImGuiWindow* win : ctx->Windows) {
+                if (win && win->ParentWindow == parent && win->Name &&
+                    std::strstr(win->Name, "/##text_")) {
+                    editor_window = win;
+                    break;
+                }
+            }
+        }
+        if (editor_window) {
+            scroll_y = editor_window->Scroll.y;
+            view_h = editor_window->InnerRect.GetHeight();
+        }
+        const minimap::Viewport vp = minimap::viewport(scroll_y, view_h, line_height, line_count);
+        if (vp.count > 0 && line_count > 0) {
+            const float total_h = static_cast<float>(lay.rows) * lay.row_height;
+            const float y0 =
+                org.y + static_cast<float>(vp.first) / static_cast<float>(line_count) * total_h;
+            const float y1 = org.y + static_cast<float>(vp.first + vp.count) /
+                                       static_cast<float>(line_count) * total_h;
+            const float top = std::max(org.y, y0);
+            const float bottom = std::min(org.y + h, std::max(y1, top + 6.0f * scale));
+            dl->AddRectFilled(ImVec2(org.x + 1.0f, top), ImVec2(org.x + w - 1.0f, bottom),
+                              with_alpha(theme.color(ThemeField::Accent), 0.14f), 2.0f);
+            dl->AddRect(ImVec2(org.x + 1.0f, top), ImVec2(org.x + w - 1.0f, bottom),
+                        with_alpha(theme.color(ThemeField::Accent), 0.45f), 2.0f, 0, 1.0f);
+        }
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            minimap_drag_ = true;
+        }
+        if (minimap_drag_ && ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsWindowHovered()) {
+            const float my = ImGui::GetIO().MousePos.y - org.y;
+            jump = true;
+            jump_line = minimap::line_at(my, lay, line_count);
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) minimap_drag_ = false;
+    if (jump) {
+        editor.SetCursorPosition(TextEditor::Coordinates(jump_line, 0));
+        if (editor_window) ImGui::FocusWindow(editor_window);
+    }
+}
+
+// --render: minimap on the right of a long script, scrolled to the middle so
+// the viewport box sits in the center of the map.
+void App::preview_minimap() {
+    presets_open_ = false;
+    history_open_ = false;
+    stats_open_ = false;
+    colors_open_ = false;
+    encoding_open_ = false;
+    goto_open_ = false;
+    complete_open_ = false;
+    find_open_ = false;
+    palette_is_open_ = false;
+    tab_search_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    log_open_ = false;
+    updates_open_ = false;
+    settings_open_ = false;
+    shortcuts_open_ = false;
+    tips_open_ = false;
+    theme_panel_open_ = false;
+    focus_mode_ = false;
+    editor_focused_ = false;
+    clear_session_banner();
+    minimap_ = true;
+    const int active = tabs_.active_index();
+    if (active < 0 || active >= static_cast<int>(editors_.size())) return;
+    TextEditor& editor = editor_at(active);
+    std::string script;
+    for (int i = 1; i <= 12; ++i) {
+        script += "local function step" + std::to_string(i) + "(value)\n";
+        script += "    if value > " + std::to_string(i * 10) + " then\n";
+        script += "        print(\"step " + std::to_string(i) + "\", value)\n";
+        script += "    else\n";
+        script += "        value = value + " + std::to_string(i) + "\n";
+        script += "    end\n";
+        script += "    return value\n";
+        script += "end\n\n";
+    }
+    script += "-- run every step in order\n";
+    script += "local total = 0\n";
+    script += "for i = 1, 12 do\n";
+    script += "    total = total + step1(i)\n";
+    script += "end\n";
+    script += "print(\"total\", total)\n";
+    editor.SetText(script);
+    editor.SetCursorPosition(TextEditor::Coordinates(52, 0));
+    sync_active_tab();
+    toasts_.clear();
 }
 
 } // namespace cae::ui
