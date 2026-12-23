@@ -1,5 +1,7 @@
 #include "common/lint.hpp"
 
+#include "common/symbols.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -31,17 +33,18 @@ void blank(std::string& out, size_t from, size_t to) {
     }
 }
 
-// Replaces the body of every comment and string literal with spaces, so the
-// scanners below only see code. Newlines stay, so line numbers hold.
-std::string strip_comments_and_strings(std::string_view source) {
+// Replaces the body of every comment with spaces and every string literal
+// with `marker` at its first byte plus spaces, so the scanners below only see
+// code. Newlines stay, so line numbers hold. A space marker hides strings
+// completely; the 0x01 marker leaves one token where a string value was.
+std::string mask_source(std::string_view source, char marker) {
     std::string out(source);
     const size_t n = out.size();
     size_t i = 0;
     while (i < n) {
         const char c = out[i];
         const bool comment = c == '-' && i + 1 < n && out[i + 1] == '-';
-        const bool long_open = c == '[' && i + 1 < n && (out[i + 1] == '[' || out[i + 1] == '=');
-        if (comment && long_open == false) {
+        if (comment) {
             // Check for a long comment `--[=[` after the dashes: `[`, then
             // `=` signs, then `[`. The close has the same number of `=` signs.
             size_t eq = 0;
@@ -63,7 +66,7 @@ std::string strip_comments_and_strings(std::string_view source) {
             blank(out, start, i);
             continue;
         }
-        if (long_open) {
+        if (c == '[' && i + 1 < n && (out[i + 1] == '[' || out[i + 1] == '=')) {
             size_t eq = 0;
             size_t p = i + 1;
             while (p < n && out[p] == '=') { ++eq; ++p; }
@@ -73,6 +76,7 @@ std::string strip_comments_and_strings(std::string_view source) {
                 while (i < n && !long_bracket_at(out, i, eq, ']')) ++i;
                 i = i < n ? i + eq + 2 : n;
                 blank(out, start, i);
+                if (marker != ' ') out[start] = marker;
                 continue;
             }
         }
@@ -86,11 +90,22 @@ std::string strip_comments_and_strings(std::string_view source) {
                 ++i;
             }
             blank(out, start, i);
+            if (marker != ' ') out[start] = marker;
             continue;
         }
         ++i;
     }
     return out;
+}
+
+std::string strip_comments_and_strings(std::string_view source) {
+    return mask_source(source, ' ');
+}
+
+// Strings become one placeholder token so the token checks can count values
+// without reading string text.
+std::string mask_strings(std::string_view source) {
+    return mask_source(source, '\x01');
 }
 
 struct Deprecated {
@@ -387,6 +402,675 @@ void add_builtin_writes(const std::string& code, const std::vector<Token>& token
     }
 }
 
+
+bool is_string_token(const symbols::Token& token) {
+    return token.text.size() == 1 && token.text[0] == '\x01';
+}
+
+void add_finding(LintResult& result, int line, std::string text, LintKind kind, int column, int length,
+                 std::string token) {
+    if (result.findings.size() >= kLintMaxFindings) return;
+    result.findings.push_back({line, std::move(text), kind, column, length, std::move(token)});
+}
+
+std::string count_label(int count, const char* one, const char* many) {
+    return std::to_string(count) + " " + (count == 1 ? one : many);
+}
+
+struct TokenInfo {
+    std::vector<int> fn_level;
+    std::vector<bool> expr_else;
+};
+
+// Function nesting level per token and which `else` tokens close an if
+// expression instead of an if statement. The block stack follows the same
+// depth rules as symbols::tokenize.
+TokenInfo analyze_tokens(const std::vector<symbols::Token>& tokens) {
+    TokenInfo info;
+    info.fn_level.assign(tokens.size(), 0);
+    info.expr_else.assign(tokens.size(), false);
+    std::vector<char> blocks;
+    int fn = 0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const symbols::Token& t = tokens[i];
+        info.fn_level[i] = fn;
+        const int next_depth = i + 1 < tokens.size() ? tokens[i + 1].depth : t.depth;
+        if (t.text == "function") {
+            blocks.push_back('f');
+            ++fn;
+        } else if (t.text == "if") {
+            blocks.push_back(next_depth > t.depth ? 'i' : 'e');
+        } else if (t.text == "for" || t.text == "while") {
+            blocks.push_back('l');
+        } else if (t.text == "do") {
+            if (next_depth > t.depth) blocks.push_back('d');
+        } else if (t.text == "repeat") {
+            blocks.push_back('r');
+        } else if (t.text == "else") {
+            if (!blocks.empty() && blocks.back() == 'e') {
+                blocks.pop_back();
+                info.expr_else[i] = true;
+            }
+        } else if (t.text == "end") {
+            if (!blocks.empty()) {
+                if (blocks.back() == 'f') --fn;
+                blocks.pop_back();
+            }
+        } else if (t.text == "until") {
+            if (!blocks.empty()) blocks.pop_back();
+        }
+    }
+    return info;
+}
+
+struct Decl {
+    std::string name;
+    int token = -1;
+    int depth = 0;
+    int fn = 0;
+    int group = 0;
+    int line = 0;
+};
+
+void skip_type_annotation(const std::vector<symbols::Token>& tokens, int& i) {
+    const int n = static_cast<int>(tokens.size());
+    int nest = 0;
+    while (i < n) {
+        const std::string& s = tokens[i].text;
+        if (s == "(" || s == "{" || s == "[" || s == "<") {
+            ++nest;
+        } else if (s == ")" || s == "}" || s == "]" || s == ">") {
+            if (nest == 0) break;
+            --nest;
+        } else if (nest == 0 && (s == "," || s == "=" || s == "in")) {
+            break;
+        } else if (nest == 0 && i > 0 && tokens[i].line > tokens[i - 1].line) {
+            break;
+        }
+        ++i;
+    }
+}
+
+void parse_params(const std::vector<symbols::Token>& tokens, int open, int group,
+                  const std::vector<int>& fn_levels, std::vector<Decl>& decls) {
+    const int n = static_cast<int>(tokens.size());
+    if (open < 0 || open >= n || tokens[open].text != "(") return;
+    int i = open + 1;
+    while (i < n) {
+        const symbols::Token& t = tokens[i];
+        if (t.text == ")") break;
+        if (t.text == ",") { ++i; continue; }
+        if (t.text == "...") {
+            ++i;
+            if (i < n && tokens[i].text == ":") { ++i; skip_type_annotation(tokens, i); }
+            continue;
+        }
+        if (t.ident) {
+            decls.push_back({t.text, i, t.depth, fn_levels[i], group, t.line});
+            ++i;
+            if (i < n && tokens[i].text == ":") { ++i; skip_type_annotation(tokens, i); }
+            continue;
+        }
+        ++i;
+    }
+}
+
+void parse_local_decl(const std::vector<symbols::Token>& tokens, int local_idx, int& next_group,
+                      const std::vector<int>& fn_levels, std::vector<Decl>& decls) {
+    const int n = static_cast<int>(tokens.size());
+    int i = local_idx + 1;
+    if (i >= n) return;
+    const int group = next_group++;
+    if (tokens[i].text == "function") {
+        if (i + 1 < n && tokens[i + 1].ident) {
+            const symbols::Token& name = tokens[i + 1];
+            decls.push_back({name.text, i + 1, tokens[local_idx].depth, fn_levels[local_idx], group, name.line});
+        }
+        if (i + 2 < n && tokens[i + 2].text == "(") parse_params(tokens, i + 2, next_group++, fn_levels, decls);
+        return;
+    }
+    while (i < n) {
+        if (!tokens[i].ident) break;
+        const symbols::Token& name = tokens[i];
+        decls.push_back({name.text, i, tokens[local_idx].depth, fn_levels[local_idx], group, name.line});
+        ++i;
+        if (i < n && tokens[i].text == "<") {
+            while (i < n && tokens[i].text != ">") ++i;
+            if (i < n) ++i;
+        }
+        if (i < n && tokens[i].text == ":") { ++i; skip_type_annotation(tokens, i); }
+        if (i < n && tokens[i].text == ",") { ++i; continue; }
+        break;
+    }
+}
+
+void parse_function_decl(const std::vector<symbols::Token>& tokens, int fn_idx, int& next_group,
+                         const std::vector<int>& fn_levels, std::vector<Decl>& decls) {
+    const int n = static_cast<int>(tokens.size());
+    int i = fn_idx + 1;
+    if (i >= n) return;
+    if (tokens[i].ident) {
+        ++i;
+        while (i + 1 < n && (tokens[i].text == "." || tokens[i].text == ":") && tokens[i + 1].ident) i += 2;
+        if (i < n && tokens[i].text == "(") parse_params(tokens, i, next_group++, fn_levels, decls);
+        return;
+    }
+    if (tokens[i].text == "(") parse_params(tokens, i, next_group++, fn_levels, decls);
+}
+
+void parse_for_decl(const std::vector<symbols::Token>& tokens, int for_idx, int group,
+                    const std::vector<int>& fn_levels, std::vector<Decl>& decls) {
+    const int n = static_cast<int>(tokens.size());
+    int i = for_idx + 1;
+    while (i < n) {
+        if (!tokens[i].ident) break;
+        const symbols::Token& name = tokens[i];
+        decls.push_back({name.text, i, name.depth, fn_levels[i], group, name.line});
+        ++i;
+        if (i < n && tokens[i].text == ":") { ++i; skip_type_annotation(tokens, i); }
+        if (i < n && tokens[i].text == ",") { ++i; continue; }
+        break;
+    }
+}
+
+std::vector<Decl> collect_declarations(const std::vector<symbols::Token>& tokens,
+                                       const std::vector<int>& fn_levels) {
+    std::vector<Decl> decls;
+    int next_group = 0;
+    const int n = static_cast<int>(tokens.size());
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.member) continue;
+        if (t.text == "local") {
+            parse_local_decl(tokens, i, next_group, fn_levels, decls);
+        } else if (t.text == "function") {
+            if (i > 0 && tokens[i - 1].text == "local") continue;
+            parse_function_decl(tokens, i, next_group, fn_levels, decls);
+        } else if (t.text == "for") {
+            parse_for_decl(tokens, i, next_group++, fn_levels, decls);
+        }
+    }
+    return decls;
+}
+
+void add_shadow_and_duplicates(const std::vector<symbols::Token>& tokens, const TokenInfo& info,
+                               LintResult& result) {
+    const std::vector<Decl> decls = collect_declarations(tokens, info.fn_level);
+    std::vector<int> active;
+    size_t next_decl = 0;
+    for (size_t ti = 0; ti < tokens.size(); ++ti) {
+        const symbols::Token& t = tokens[ti];
+        if (t.text == "end" || t.text == "until" || t.text == "elseif" ||
+            (t.text == "else" && !info.expr_else[ti])) {
+            active.erase(std::remove_if(active.begin(), active.end(),
+                                        [&](int d) { return decls[static_cast<size_t>(d)].depth >= t.depth; }),
+                         active.end());
+        }
+        while (next_decl < decls.size() && decls[next_decl].token == static_cast<int>(ti)) {
+            const Decl& d = decls[next_decl];
+            if (!d.name.empty() && d.name[0] != '_') {
+                bool duplicate = false;
+                int shadow_line = 0;
+                for (int a : active) {
+                    const Decl& prev = decls[static_cast<size_t>(a)];
+                    if (prev.name != d.name) continue;
+                    if (prev.group == d.group) {
+                        duplicate = true;
+                        break;
+                    }
+                    if (prev.fn == d.fn && shadow_line == 0) shadow_line = prev.line;
+                }
+                const symbols::Token& name = tokens[ti];
+                if (duplicate) {
+                    result.duplicate_local += 1;
+                    add_finding(result, name.line,
+                                "duplicate name '" + d.name + "' in the same declaration",
+                                LintKind::DuplicateLocal, name.column,
+                                static_cast<int>(name.text.size()), d.name);
+                } else if (shadow_line > 0) {
+                    result.shadow += 1;
+                    add_finding(result, name.line,
+                                "variable '" + d.name + "' shadows a previous declaration at line " +
+                                    std::to_string(shadow_line),
+                                LintKind::LocalShadow, name.column,
+                                static_cast<int>(name.text.size()), d.name);
+                }
+            }
+            active.push_back(static_cast<int>(next_decl));
+            ++next_decl;
+        }
+    }
+}
+
+std::string shorten_condition(const std::string& text) {
+    if (text.size() <= 40) return text;
+    return text.substr(0, 37) + "...";
+}
+
+void add_duplicate_conditions(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.text != "if" || t.member) continue;
+        if (i + 1 >= n || tokens[i + 1].depth <= t.depth) continue;
+        const int body_depth = t.depth + 1;
+        auto collect = [&](int from, int& end_idx) {
+            std::string out;
+            int nested_if = 0;
+            int j = from;
+            for (; j < n; ++j) {
+                const symbols::Token& c = tokens[j];
+                if (c.depth < body_depth) break;
+                if (c.depth == body_depth) {
+                    if (c.text == "if") ++nested_if;
+                    if (c.text == "then") {
+                        if (nested_if > 0) {
+                            --nested_if;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if (!out.empty()) out += ' ';
+                out += c.text;
+            }
+            end_idx = j;
+            return out;
+        };
+        int then_idx = i;
+        const std::string first_cond = collect(i + 1, then_idx);
+        if (first_cond.empty() || then_idx >= n || tokens[then_idx].text != "then") continue;
+        std::vector<std::pair<std::string, int>> seen;
+        seen.push_back({first_cond, t.line});
+        int j = then_idx + 1;
+        while (j < n) {
+            const symbols::Token& c = tokens[j];
+            if (c.depth < body_depth) break;
+            if (c.depth == body_depth && (c.text == "end" || c.text == "else")) break;
+            if (c.depth == body_depth && c.text == "elseif") {
+                int next_then = j;
+                const std::string cond = collect(j + 1, next_then);
+                if (next_then < n && tokens[next_then].text == "then" && !cond.empty()) {
+                    int first_line = 0;
+                    for (const auto& item : seen) {
+                        if (item.first == cond) {
+                            first_line = item.second;
+                            break;
+                        }
+                    }
+                    if (first_line > 0) {
+                        const symbols::Token& first = tokens[j + 1];
+                        const symbols::Token& last = tokens[next_then - 1];
+                        int column = first.column;
+                        int length = static_cast<int>(first.text.size());
+                        if (first.line == last.line) length = static_cast<int>(last.end - first.start);
+                        result.duplicate_condition += 1;
+                        add_finding(result, first.line,
+                                    "condition '" + shorten_condition(cond) + "' was already checked at line " +
+                                        std::to_string(first_line),
+                                    LintKind::DuplicateCondition, column, length, std::string());
+                    }
+                    seen.push_back({cond, tokens[j].line});
+                }
+                j = next_then + 1;
+                continue;
+            }
+            ++j;
+        }
+    }
+}
+
+void add_misleading_and_or(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    for (size_t i = 0; i + 2 < tokens.size(); ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.text != "and" || t.member) continue;
+        const symbols::Token& mid = tokens[i + 1];
+        if (mid.text != "false" && mid.text != "nil") continue;
+        if (tokens[i + 2].text != "or") continue;
+        result.misleading_and_or += 1;
+        add_finding(result, mid.line,
+                    "'and' followed by false or nil always picks the value after 'or'; use an if expression",
+                    LintKind::MisleadingAndOr, mid.column, static_cast<int>(mid.text.size()), mid.text);
+    }
+}
+
+bool parse_int_literal(const std::vector<symbols::Token>& tokens, size_t& i, long long& value) {
+    bool negative = false;
+    size_t j = i;
+    if (j < tokens.size() && tokens[j].text == "-") {
+        negative = true;
+        ++j;
+    }
+    if (j >= tokens.size()) return false;
+    const std::string& text = tokens[j].text;
+    if (text.empty()) return false;
+    long long v = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') return false;
+        if (v > 100000000000000000LL) return false;
+        v = v * 10 + (c - '0');
+    }
+    value = negative ? -v : v;
+    i = j + 1;
+    return true;
+}
+
+void add_for_ranges(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const size_t n = tokens.size();
+    for (size_t i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.text != "for" || t.member) continue;
+        size_t j = i + 1;
+        if (j >= n || !tokens[j].ident) continue;
+        ++j;
+        if (j < n && tokens[j].text == ":") {
+            ++j;
+            int nest = 0;
+            while (j < n) {
+                const std::string& s = tokens[j].text;
+                if (s == "(" || s == "{" || s == "[" || s == "<") ++nest;
+                else if (s == ")" || s == "}" || s == "]" || s == ">") { if (nest == 0) break; --nest; }
+                else if (nest == 0 && (s == "=" || s == "," || s == "in")) break;
+                ++j;
+            }
+        }
+        if (j >= n || tokens[j].text != "=") continue;
+        ++j;
+        long long start = 0, stop = 0, step = 1;
+        if (!parse_int_literal(tokens, j, start)) continue;
+        if (j >= n || tokens[j].text != ",") continue;
+        ++j;
+        if (!parse_int_literal(tokens, j, stop)) continue;
+        bool has_step = false;
+        if (j < n && tokens[j].text == ",") {
+            ++j;
+            if (!parse_int_literal(tokens, j, step)) continue;
+            has_step = true;
+        }
+        if (j >= n || tokens[j].text != "do") continue;
+        std::string message;
+        if (has_step && step == 0) {
+            message = "for loop step is 0; the loop never advances";
+        } else if (start == stop) {
+            message = "this for loop runs only once: start equals stop";
+        } else if (step > 0 && start > stop) {
+            message = "this for loop never runs: start is greater than stop with step " + std::to_string(step);
+        } else if (step < 0 && start < stop) {
+            message = "this for loop never runs: start is less than stop with step " + std::to_string(step);
+        }
+        if (message.empty()) continue;
+        result.for_range += 1;
+        add_finding(result, t.line, message, LintKind::ForRange, t.column, 3, "for");
+    }
+}
+
+bool continues_after(const std::string& s) {
+    static const char* const kList[] = {",", "=", "+", "-", "*", "/", "%", "^", "..", "and", "or", "not",
+                                        "(", "{", "[", "<", ">", "==", "~=", "<=", ">=", "::", ":", "#", "?",
+                                        "|", "&", "//", "<<", ">>", "->", "+=", "-=", "*=", "/=", "%=", "^=",
+                                        "..=", "//="};
+    for (const char* item : kList) {
+        if (s == item) return true;
+    }
+    return false;
+}
+
+bool continues_before(const std::string& s) {
+    static const char* const kList[] = {",", "and", "or", "+", "-", "*", "/", "%", "^", "..", "==", "~=",
+                                        "<=", ">=", "<", ">", "|", "&", "//", "<<", ">>", "?", "::"};
+    for (const char* item : kList) {
+        if (s == item) return true;
+    }
+    return false;
+}
+
+bool is_value_stop_keyword(const std::string& s) {
+    static const char* const kList[] = {"local", "return", "break", "goto", "for", "while", "repeat",
+                                        "end", "else", "elseif", "until", "then", "do", "if", "function"};
+    for (const char* item : kList) {
+        if (s == item) return true;
+    }
+    return false;
+}
+
+struct NameList {
+    int count = 0;
+    int first = -1;
+    int last = -1;
+    int eq = -1;
+};
+
+NameList parse_local_names(const std::vector<symbols::Token>& tokens, int local_idx) {
+    NameList out;
+    const int n = static_cast<int>(tokens.size());
+    int i = local_idx + 1;
+    while (i < n) {
+        if (!tokens[i].ident) break;
+        if (out.first < 0) out.first = i;
+        out.last = i;
+        ++out.count;
+        ++i;
+        if (i < n && tokens[i].text == "<") {
+            while (i < n && tokens[i].text != ">") ++i;
+            if (i < n) ++i;
+        }
+        if (i < n && tokens[i].text == ":") {
+            ++i;
+            skip_type_annotation(tokens, i);
+        }
+        if (i < n && tokens[i].text == ",") { ++i; continue; }
+        break;
+    }
+    if (i < n && tokens[i].text == "=") out.eq = i;
+    return out;
+}
+
+NameList parse_assign_names(const std::vector<symbols::Token>& tokens, int start) {
+    NameList out;
+    const int n = static_cast<int>(tokens.size());
+    int i = start;
+    while (i < n) {
+        if (!tokens[i].ident) return {};
+        if (out.first < 0) out.first = i;
+        out.last = i;
+        ++out.count;
+        ++i;
+        if (i < n && tokens[i].text == ",") { ++i; continue; }
+        break;
+    }
+    if (i < n && tokens[i].text == "=") out.eq = i;
+    else return {};
+    return out;
+}
+
+struct ValueList {
+    int count = 0;
+    int first = -1;
+    int last = -1;
+};
+
+ValueList parse_values(const std::vector<symbols::Token>& tokens, int eq_idx, int base_depth) {
+    ValueList out;
+    const int n = static_cast<int>(tokens.size());
+    int nest = 0;
+    int prev = eq_idx;
+    bool value_start = true;
+    for (int i = eq_idx + 1; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.depth < base_depth) break;
+        if (t.depth == base_depth && nest == 0) {
+            if (t.text == ";") break;
+            if (value_start) {
+                if (is_value_stop_keyword(t.text) && t.text != "if" && t.text != "function") break;
+            } else {
+                if (is_value_stop_keyword(t.text)) break;
+                if (t.line > tokens[prev].line && !continues_after(tokens[prev].text) &&
+                    !continues_before(t.text)) {
+                    break;
+                }
+            }
+        }
+        if (out.first < 0) out.first = i;
+        out.last = i;
+        if (value_start) {
+            ++out.count;
+            value_start = false;
+        }
+        if (t.depth == base_depth && nest == 0 && t.text == ",") value_start = true;
+        if (t.text == "(" || t.text == "[" || t.text == "{") ++nest;
+        else if (t.text == ")" || t.text == "]" || t.text == "}") { if (nest > 0) --nest; }
+        prev = i;
+    }
+    return out;
+}
+
+bool last_value_is_call(const std::vector<symbols::Token>& tokens, const ValueList& values) {
+    if (values.last < 0) return false;
+    const int last = values.last;
+    const std::string& text = tokens[last].text;
+    if (text == ")" || text == "...") return true;
+    if (text == "}") {
+        int depth = 0;
+        for (int j = last; j >= values.first; --j) {
+            if (tokens[j].text == "}") {
+                ++depth;
+            } else if (tokens[j].text == "{") {
+                --depth;
+                if (depth == 0) {
+                    if (j > values.first) {
+                        const symbols::Token& before = tokens[j - 1];
+                        if (before.ident || before.text == ")" || before.text == "]" || before.text == "}") return true;
+                    }
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+    if (is_string_token(tokens[last])) {
+        if (last > values.first) {
+            const symbols::Token& before = tokens[last - 1];
+            if (before.ident || before.text == ")" || before.text == "]" || before.text == "}") return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+bool at_statement_start(const std::vector<symbols::Token>& tokens, int i) {
+    if (i <= 0) return true;
+    const symbols::Token& prev = tokens[i - 1];
+    if (prev.text == ";" || prev.text == "then" || prev.text == "do" || prev.text == "else" || prev.text == "repeat") {
+        return true;
+    }
+    if (tokens[i].line > prev.line && !continues_after(prev.text) && !continues_before(tokens[i].text)) return true;
+    return false;
+}
+
+void add_unbalanced_assignments(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    std::vector<int> nesting(tokens.size(), 0);
+    int nest = 0;
+    for (int i = 0; i < n; ++i) {
+        nesting[i] = nest;
+        const std::string& s = tokens[i].text;
+        if (s == "(" || s == "[" || s == "{") ++nest;
+        else if (s == ")" || s == "]" || s == "}") { if (nest > 0) --nest; }
+    }
+    auto check = [&](const NameList& names, int base_depth) {
+        if (names.eq < 0 || names.count <= 0 || names.first < 0) return;
+        const ValueList values = parse_values(tokens, names.eq, base_depth);
+        if (values.count <= 0 || values.last < 0 || values.count == names.count) return;
+        if (last_value_is_call(tokens, values)) return;
+        const int first = names.first;
+        const int last = values.last;
+        int column = tokens[first].column;
+        int length = static_cast<int>(tokens[first].text.size());
+        if (tokens[first].line == tokens[last].line) {
+            length = static_cast<int>(tokens[last].end - tokens[first].start);
+        }
+        std::string message = count_label(names.count, "name", "names") + " but " +
+                              count_label(values.count, "value", "values");
+        message += names.count > values.count ? "; extra names get nil" : "; extra values are dropped";
+        result.unbalanced += 1;
+        add_finding(result, tokens[first].line, message, LintKind::Unbalanced, column, length, std::string());
+    };
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.member) continue;
+        if (t.text == "local") {
+            if (i + 1 < n && tokens[i + 1].text == "function") continue;
+            check(parse_local_names(tokens, i), t.depth);
+        } else if (t.ident && nesting[i] == 0 && at_statement_start(tokens, i)) {
+            const NameList names = parse_assign_names(tokens, i);
+            if (names.eq >= 0) check(names, t.depth);
+        }
+    }
+}
+
+bool is_comparison_op(const std::string& s) {
+    return s == "==" || s == "~=" || s == "<" || s == ">" || s == "<=" || s == ">=";
+}
+
+bool is_comparison_stop(const std::string& s) {
+    static const char* const kList[] = {"and", "or", "then", "do", ",", ";", "=", "end", "else", "elseif",
+                                        "until", "local", "return", "if", "for", "while", "function",
+                                        "repeat", "break", "goto", "in"};
+    for (const char* item : kList) {
+        if (s == item) return true;
+    }
+    return false;
+}
+
+void add_comparison_precedence(const std::vector<symbols::Token>& tokens, LintResult& result) {
+    const int n = static_cast<int>(tokens.size());
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if (t.text != "not" || t.member) continue;
+        if (i + 1 >= n || tokens[i + 1].text == "(") continue;
+        if (i > 0 && tokens[i - 1].text == "not") continue;
+        int nest = 0;
+        std::string op;
+        for (int j = i + 1; j < n; ++j) {
+            const symbols::Token& c = tokens[j];
+            if (c.text == "(" || c.text == "[" || c.text == "{") { ++nest; continue; }
+            if (c.text == ")" || c.text == "]" || c.text == "}") { if (nest == 0) break; --nest; continue; }
+            if (nest > 0) continue;
+            if (is_comparison_op(c.text)) { op = c.text; break; }
+            if (is_comparison_stop(c.text)) break;
+        }
+        if (op.empty()) continue;
+        result.comparison_precedence += 1;
+        add_finding(result, t.line,
+                    "not X " + op + " Y parses as (not X) " + op + " Y; wrap the comparison in parentheses",
+                    LintKind::ComparisonPrecedence, t.column, 3, "not");
+    }
+    std::vector<bool> chained(tokens.size(), false);
+    for (int i = 0; i < n; ++i) {
+        const symbols::Token& t = tokens[i];
+        if ((t.text != "==" && t.text != "~=") || t.member) continue;
+        if (chained[static_cast<size_t>(i)]) continue;
+        int nest = 0;
+        bool saw_operand = false;
+        int second = -1;
+        for (int j = i + 1; j < n; ++j) {
+            const symbols::Token& c = tokens[j];
+            if (c.text == "(" || c.text == "[" || c.text == "{") { ++nest; saw_operand = true; continue; }
+            if (c.text == ")" || c.text == "]" || c.text == "}") { if (nest == 0) break; --nest; saw_operand = true; continue; }
+            if (nest > 0) { saw_operand = true; continue; }
+            if ((c.text == "==" || c.text == "~=") && saw_operand) { second = j; break; }
+            if (is_comparison_stop(c.text) || is_comparison_op(c.text)) break;
+            saw_operand = true;
+        }
+        if (second < 0) continue;
+        chained[static_cast<size_t>(second)] = true;
+        const symbols::Token& op = tokens[second];
+        result.comparison_precedence += 1;
+        add_finding(result, op.line, "comparison chained without parentheses; add parentheses to say what you mean",
+                    LintKind::ComparisonPrecedence, op.column, static_cast<int>(op.text.size()), op.text);
+    }
+}
+
 } // namespace
 
 std::string lint_message(const LintFinding& finding) {
@@ -434,6 +1118,16 @@ LintResult lint_luau(std::string_view source) {
     add_unused_locals(code, tokens, result);
     add_builtin_writes(code, tokens, result);
     add_unreachable(code, result);
+
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> rich = symbols::tokenize(masked);
+    const TokenInfo info = analyze_tokens(rich);
+    add_shadow_and_duplicates(rich, info, result);
+    add_duplicate_conditions(rich, result);
+    add_misleading_and_or(rich, result);
+    add_for_ranges(rich, result);
+    add_unbalanced_assignments(rich, result);
+    add_comparison_precedence(rich, result);
 
     std::stable_sort(result.findings.begin(), result.findings.end(),
                      [](const LintFinding& a, const LintFinding& b) { return a.line < b.line; });

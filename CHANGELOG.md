@@ -1,3 +1,18 @@
+## 0.115.0 - 2026-12-23
+
+- **Shared token pass.** `lint_luau` tokenizes the script once with `symbols::tokenize` after `mask_strings` turns every string into one placeholder token, so the new checks see punctuation, block depth, line and column while comments and string text stay out. `analyze_tokens` tracks function nesting and if-expression `else` tokens.
+- **Local shadowing.** `LocalShadow` (`LintResult::shadow`): a local, local function, parameter or for loop variable that shadows another local in the same function reports `variable 'x' shadows a previous declaration at line N`; `_` names, nested functions and separate `else` branches or loop bodies stay quiet.
+- **Duplicate names.** `DuplicateLocal` (`LintResult::duplicate_local`): the same name twice in one `local` declaration, parameter list or `for` name list reports `duplicate name 'a' in the same declaration`.
+- **Duplicate condition.** `DuplicateCondition` (`LintResult::duplicate_condition`): an `elseif` whose condition matches an earlier `if` or `elseif` in the same chain reports `condition 'x == 1' was already checked at line N` and underlines the condition.
+- **Misleading `and`/`or`.** `MisleadingAndOr` (`LintResult::misleading_and_or`): `a and false or b` and `a and nil or b` report `'and' followed by false or nil always picks the value after 'or'; use an if expression` on the `false` or `nil` token.
+- **Numeric `for` ranges.** `ForRange` (`LintResult::for_range`): literal integer ranges that never run, run once or have step 0 report a clear message on the `for` keyword; non-literal bounds, floats and generic `for` loops stay quiet.
+- **Unbalanced assignment.** `Unbalanced` (`LintResult::unbalanced`): a `local` declaration or plain assignment with more names than values or more values than names reports `N names but M values; extra names get nil` or `...; extra values are dropped`; calls (`f()`, `f{}`, `f"x"`) and `...` on the right stay quiet.
+- **Comparison precedence.** `ComparisonPrecedence` (`LintResult::comparison_precedence`): `not x == y` reports `not X == Y parses as (not X) == Y; wrap the comparison in parentheses`; `a == b == c` and `a ~= b ~= c` report `comparison chained without parentheses; add parentheses to say what you mean`.
+- **Problems view and underlines.** Every new finding carries line, column, length and token; the Problems view lists it and the editor underlines the exact span. The new checks have no quick fix yet.
+- **Renders.** New `-lints` capture at six sizes with a script that triggers six of the new checks.
+- **Tests:** `test-common` 74/74, `test-ui` 174/174, `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 438 hidden renders at six sizes including `-lints`, 0 failures.
+- **Docs:** README, `docs/limitations.md`, `docs/FEATURES.md`, `docs/RELEASE_NOTES.md`, new `docs/research/round-0.115.0.md`.
+
 ## 0.114.0 - 2026-12-23
 
 - **Go to declaration.** `F12` or Ctrl+Click on a local, a local function, a function, a method, a parameter or a for loop variable jumps to its declaration (`symbols::declaration_at` in `src/common/symbols.cpp`). Block depth keeps a local inside an `if` or a loop from leaking after the block closes, a shadowing local stops the outer symbol, and member calls find `function M.name(` or `function M:name(`.

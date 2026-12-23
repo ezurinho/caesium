@@ -5127,6 +5127,56 @@ void App::preview_underlines() {
     toasts_.clear();
 }
 
+void App::preview_lints() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        editor.SetText(
+            "local score = 1\n"
+            "local score = 2\n"
+            "local a, b, c = 1, 2\n"
+            "if score == 1 then\n"
+            "    print(\"one\")\n"
+            "elseif score == 1 then\n"
+            "    print(\"again\")\n"
+            "end\n"
+            "local pick = a and false or b\n"
+            "for i = 10, 1 do\n"
+            "    print(i)\n"
+            "end\n"
+            "if not a == b then\n"
+            "    print(\"bad\")\n"
+            "end\n"
+            "print(score, c, pick)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(1, 6));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_open_ = true;
+    rebuild_problems();
+    toasts_.clear();
+}
+
 void App::preview_references() {
     format_preview_open_ = false;
     clear_session_banner();

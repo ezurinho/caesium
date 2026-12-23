@@ -6,6 +6,20 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.115.0 - More Luau lints: shadowing, duplicates, ranges and comparisons
+
+- Shared token pass: `lint_luau` now tokenizes the script once with `symbols::tokenize` after masking strings to one placeholder token (`mask_strings` in `src/common/lint.cpp`), so the new checks see punctuation, block depth, line and column while comments and string text stay out. A small block stack (`analyze_tokens`) gives each token its function nesting level and tells an `else` of an if expression from an `else` of an if statement.
+- Local shadowing (`LocalShadow`, `LintResult::shadow`): a local, local function, parameter or for loop variable that shadows another local in the same function reports `variable 'x' shadows a previous declaration at line N`. Names starting with `_` stay quiet, a local inside a nested function does not shadow the outer function, and separate `else` branches or loop bodies do not count as shadowing.
+- Duplicate names (`DuplicateLocal`, `LintResult::duplicate_local`): the same name twice in one `local` declaration, parameter list or `for` name list reports `duplicate name 'a' in the same declaration`; `_` names stay quiet.
+- Duplicate condition (`DuplicateCondition`, `LintResult::duplicate_condition`): an `elseif` whose condition matches an earlier `if` or `elseif` in the same chain (same tokens, spaces ignored) reports `condition 'x == 1' was already checked at line N` and underlines the condition.
+- Misleading `and`/`or` (`MisleadingAndOr`, `LintResult::misleading_and_or`): `a and false or b` and `a and nil or b` report `'and' followed by false or nil always picks the value after 'or'; use an if expression` on the `false` or `nil` token.
+- Numeric `for` ranges (`ForRange`, `LintResult::for_range`): literal integer ranges that never run (`for i = 10, 1 do`, `for i = 1, 5, -1 do`), run once (`for i = 1, 1 do`) or have step 0 report a clear message on the `for` keyword. Non-literal bounds, floats and generic `for` loops stay quiet.
+- Unbalanced assignment (`Unbalanced`, `LintResult::unbalanced`): a `local` declaration or plain assignment with more names than values (`local a, b, c = 1, 2`) or more values than names (`local a = 1, 2`) reports `3 names but 2 values; extra names get nil` or `1 name but 2 values; extra values are dropped`. Calls (`f()`, `f{}`, `f"x"`) and `...` on the right stay quiet because they can return several values; type annotations, attributes, table constructors and multi-line value lists are handled.
+- Comparison precedence (`ComparisonPrecedence`, `LintResult::comparison_precedence`): `not x == y` (any comparison operator) reports `not X == Y parses as (not X) == Y; wrap the comparison in parentheses` on `not`; `a == b == c` and `a ~= b ~= c` report `comparison chained without parentheses; add parentheses to say what you mean` on the second operator. `not (x == y)`, `not a and b == c`, `(a == b) == c` and generic type annotations stay quiet.
+- Problems view and underlines: every new finding carries line, column, length and token, so the Problems view lists it with the file and line, the search matches the message, and the editor draws the underline on the exact span. The new checks have no quick fix yet, so their rows show no `fix` button.
+- Renders: new `-lints` capture at six sizes with a script that triggers six of the new checks, the Problems modal open and the underlines in the editor behind it.
+- Tests: `test-common` 74/74 with `lint_flags_local_shadow_and_duplicate_local`, `lint_flags_duplicate_condition`, `lint_flags_misleading_and_or`, `lint_flags_for_range_mistakes`, `lint_flags_unbalanced_assignment` and `lint_flags_comparison_precedence`. `test-ui` 174/174 with `problems_new_lints_have_no_fix`. `test-portable` 53/53, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 438 hidden renders at six sizes, 0 failures.
+
 ## 0.114.0 - Symbol navigation: go to declaration, find references and rename
 
 - Go to declaration: `F12` or Ctrl+Click on a local, a local function, a function, a method, a parameter or a for loop variable jumps to its declaration (`symbols::declaration_at` in `src/common/symbols.cpp`). The scanner tracks block depth so a local inside an `if` or a loop is not visible after the block closes, and a shadowing local stops the outer symbol. Member calls like `M.greet()` find `function M.greet(` and `M:wave()` finds `function M:wave(`; a global function called before its definition still resolves.
@@ -298,6 +312,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    unknown globals, shadowing). 0.113.0 adds live underlines and hover
    messages in the editor, a problems count chip in the status bar, a
    one-click `_` fix for unused locals and the built-in global write lint.
+   0.115.0 adds seven more lints (local shadowing, duplicate names, duplicate
+   conditions, misleading `and`/`or`, numeric `for` ranges, unbalanced
+   assignments and comparison precedence) with exact spans; quick fixes for
+   the new checks and lints that need full parsing (types, unknown globals)
+   are still open.
 6. **Multi-instance picker.** The injector lists processes and the top bar
    picks one target; several attached sessions at once (one pipe per pid) are
    not routed yet.

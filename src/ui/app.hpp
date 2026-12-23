@@ -545,6 +545,8 @@ public:
     // --render: the editor with live lint squiggles under the code and the
     // problems count in the status bar (0.113.0).
     void preview_underlines();
+    // --render: the problems view over a script with the new 0.115.0 lints.
+    void preview_lints();
     // --render: the references list of the local under the cursor (0.114.0).
     void preview_references();
     // --render: the rename symbol box with the new name typed (0.114.0).

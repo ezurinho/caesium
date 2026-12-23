@@ -9,7 +9,11 @@ namespace cae {
 // What kind of check reported one finding. The problems view uses it to
 // decide which rows get a quick fix and the editor uses the span to draw the
 // underline.
-enum class LintKind { Deprecated, LongLine, UnusedLocal, Unreachable, BuiltinWrite };
+enum class LintKind {
+    Deprecated, LongLine, UnusedLocal, Unreachable, BuiltinWrite,
+    LocalShadow, DuplicateLocal, DuplicateCondition, MisleadingAndOr,
+    ForRange, Unbalanced, ComparisonPrecedence
+};
 
 // Small static checks over a Luau script, run before F5 sends it. They are
 // warnings, never errors: the script still runs, the console names the line.
@@ -35,6 +39,13 @@ struct LintResult {
     int unused = 0;
     int unreachable = 0;
     int builtin_write = 0;
+    int shadow = 0;
+    int duplicate_local = 0;
+    int duplicate_condition = 0;
+    int misleading_and_or = 0;
+    int for_range = 0;
+    int unbalanced = 0;
+    int comparison_precedence = 0;
 };
 
 constexpr int kLintMaxLineLength = 120;
@@ -46,6 +57,12 @@ constexpr size_t kLintMaxFindings = 20;
 // code after a `return` or `break` that can never run, and built-in globals
 // (math, string, table, ...) that a plain assignment overwrites. Comments and
 // string literals are skipped so a mention in a comment is not a warning.
+// Also flags common Luau mistakes: a local that shadows another local in the
+// same function, the same name twice in one declaration, a repeated condition
+// in an if/elseif chain, `and false or` / `and nil or`, a numeric for loop
+// that never runs or runs once, a local or plain assignment with a different
+// number of names and values (calls and `...` on the right stay quiet), and
+// `not X == Y` or a chained comparison without parentheses.
 // Findings are capped at kLintMaxFindings, in source order.
 LintResult lint_luau(std::string_view source);
 

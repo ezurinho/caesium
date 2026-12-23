@@ -664,6 +664,244 @@ TEST(lint_flags_builtin_global_writes) {
           "line 1: built-in global 'math' is overwritten here; consider using a local or changing the name");
 }
 
+
+TEST(lint_flags_local_shadow_and_duplicate_local) {
+    const auto result = lint_luau(
+        "local score = 1\n"
+        "local score = 2\n"
+        "local a, a = 1, 2\n"
+        "local function f(score, score)\n"
+        "    local score = 3\n"
+        "    return score\n"
+        "end\n"
+        "print(score, a, f)\n");
+    CHECK(result.shadow == 2);
+    CHECK(result.duplicate_local == 2);
+    CHECK(result.findings.size() == 4);
+    CHECK(result.findings[0].kind == LintKind::LocalShadow);
+    CHECK(result.findings[0].line == 2 && result.findings[0].column == 6 && result.findings[0].length == 5);
+    CHECK(result.findings[0].token == "score");
+    CHECK(lint_message(result.findings[0]) == "line 2: variable 'score' shadows a previous declaration at line 1");
+    CHECK(result.findings[1].kind == LintKind::DuplicateLocal);
+    CHECK(result.findings[1].line == 3 && result.findings[1].column == 9 && result.findings[1].length == 1);
+    CHECK(result.findings[1].token == "a");
+    CHECK(lint_message(result.findings[1]) == "line 3: duplicate name 'a' in the same declaration");
+    CHECK(result.findings[2].kind == LintKind::DuplicateLocal);
+    CHECK(result.findings[2].line == 4 && result.findings[2].column == 24 && result.findings[2].length == 5);
+    CHECK(lint_message(result.findings[2]) == "line 4: duplicate name 'score' in the same declaration");
+    CHECK(result.findings[3].kind == LintKind::LocalShadow);
+    CHECK(result.findings[3].line == 5 && result.findings[3].column == 10 && result.findings[3].length == 5);
+    CHECK(lint_message(result.findings[3]) == "line 5: variable 'score' shadows a previous declaration at line 4");
+    const auto clean = lint_luau(
+        "local x = 1\n"
+        "local function f()\n"
+        "    local x = 2\n"
+        "    return x\n"
+        "end\n"
+        "if x then\n"
+        "    local y = 1\n"
+        "    print(y)\n"
+        "else\n"
+        "    local y = 2\n"
+        "    print(y)\n"
+        "end\n"
+        "for i = 1, 3 do\n"
+        "    print(i)\n"
+        "end\n"
+        "for i = 1, 3 do\n"
+        "    print(i)\n"
+        "end\n"
+        "local _skip = 1\n"
+        "local _skip = 2\n"
+        "print(f, _skip)\n");
+    CHECK(clean.shadow == 0);
+    CHECK(clean.duplicate_local == 0);
+    CHECK(clean.findings.empty());
+}
+
+TEST(lint_flags_duplicate_condition) {
+    const auto result = lint_luau(
+        "local x = 1\n"
+        "if x == 1 then\n"
+        "    print(\"one\")\n"
+        "elseif x == 2 then\n"
+        "    print(\"two\")\n"
+        "elseif x == 1 then\n"
+        "    print(\"again\")\n"
+        "end\n"
+        "print(x)\n");
+    CHECK(result.duplicate_condition == 1);
+    CHECK(result.findings.size() == 1);
+    const LintFinding& row = result.findings[0];
+    CHECK(row.kind == LintKind::DuplicateCondition);
+    CHECK(row.line == 6 && row.column == 7 && row.length == 6);
+    CHECK(row.token.empty());
+    CHECK(lint_message(row) == "line 6: condition 'x == 1' was already checked at line 2");
+    const auto clean = lint_luau(
+        "local x = 1\n"
+        "if x == 1 then\n"
+        "    print(1)\n"
+        "elseif x == 2 then\n"
+        "    print(2)\n"
+        "else\n"
+        "    print(3)\n"
+        "end\n"
+        "if x == 1 then\n"
+        "    print(4)\n"
+        "end\n"
+        "print(x)\n");
+    CHECK(clean.duplicate_condition == 0);
+    CHECK(clean.findings.empty());
+}
+
+TEST(lint_flags_misleading_and_or) {
+    const auto result = lint_luau(
+        "local flag = true\n"
+        "local a = flag and false or true\n"
+        "local b = flag and nil or 5\n"
+        "print(a, b)\n");
+    CHECK(result.misleading_and_or == 2);
+    CHECK(result.findings.size() == 2);
+    CHECK(result.findings[0].kind == LintKind::MisleadingAndOr);
+    CHECK(result.findings[0].line == 2 && result.findings[0].column == 19 && result.findings[0].length == 5);
+    CHECK(result.findings[0].token == "false");
+    CHECK(lint_message(result.findings[0]) ==
+          "line 2: 'and' followed by false or nil always picks the value after 'or'; use an if expression");
+    CHECK(result.findings[1].line == 3 && result.findings[1].column == 19 && result.findings[1].length == 3);
+    CHECK(result.findings[1].token == "nil");
+    const auto clean = lint_luau(
+        "local flag = true\n"
+        "local a = flag and 1 or 2\n"
+        "local b = flag and (false) or true\n"
+        "local c = flag and false\n"
+        "print(a, b, c)\n");
+    CHECK(clean.misleading_and_or == 0);
+    CHECK(clean.findings.empty());
+}
+
+TEST(lint_flags_for_range_mistakes) {
+    const auto result = lint_luau(
+        "for i = 10, 1 do\n"
+        "    print(i)\n"
+        "end\n"
+        "for j = 1, 5, -1 do\n"
+        "    print(j)\n"
+        "end\n"
+        "for k = 1, 1 do\n"
+        "    print(k)\n"
+        "end\n"
+        "for m = 1, 10, 0 do\n"
+        "    print(m)\n"
+        "end\n");
+    CHECK(result.for_range == 4);
+    CHECK(result.findings.size() == 4);
+    CHECK(result.findings[0].kind == LintKind::ForRange);
+    CHECK(result.findings[0].line == 1 && result.findings[0].column == 0 && result.findings[0].length == 3);
+    CHECK(result.findings[0].token == "for");
+    CHECK(lint_message(result.findings[0]) == "line 1: this for loop never runs: start is greater than stop with step 1");
+    CHECK(result.findings[1].line == 4);
+    CHECK(lint_message(result.findings[1]) == "line 4: this for loop never runs: start is less than stop with step -1");
+    CHECK(result.findings[2].line == 7);
+    CHECK(lint_message(result.findings[2]) == "line 7: this for loop runs only once: start equals stop");
+    CHECK(result.findings[3].line == 10);
+    CHECK(lint_message(result.findings[3]) == "line 10: for loop step is 0; the loop never advances");
+    const auto clean = lint_luau(
+        "for i = 1, 10 do\n"
+        "    print(i)\n"
+        "end\n"
+        "for j = 10, 1, -1 do\n"
+        "    print(j)\n"
+        "end\n"
+        "for k = 1, 10, 2 do\n"
+        "    print(k)\n"
+        "end\n"
+        "local n = 3\n"
+        "for m = n, 1, -1 do\n"
+        "    print(m)\n"
+        "end\n"
+        "for _, v in ipairs({1, 2}) do\n"
+        "    print(v)\n"
+        "end\n");
+    CHECK(clean.for_range == 0);
+    CHECK(clean.findings.empty());
+}
+
+TEST(lint_flags_unbalanced_assignment) {
+    const auto result = lint_luau(
+        "local a, b, c = 1, 2\n"
+        "local d = 1, 2\n"
+        "local e, f = 1\n"
+        "local g, h = \"x\"\n"
+        "print(a, b, c, d, e, f, g, h)\n");
+    CHECK(result.unbalanced == 4);
+    CHECK(result.findings.size() == 4);
+    CHECK(result.findings[0].kind == LintKind::Unbalanced);
+    CHECK(result.findings[0].line == 1 && result.findings[0].column == 6 && result.findings[0].length == 14);
+    CHECK(result.findings[0].token.empty());
+    CHECK(lint_message(result.findings[0]) == "line 1: 3 names but 2 values; extra names get nil");
+    CHECK(result.findings[1].line == 2 && result.findings[1].column == 6 && result.findings[1].length == 8);
+    CHECK(lint_message(result.findings[1]) == "line 2: 1 name but 2 values; extra values are dropped");
+    CHECK(result.findings[2].line == 3 && result.findings[2].column == 6 && result.findings[2].length == 8);
+    CHECK(lint_message(result.findings[2]) == "line 3: 2 names but 1 value; extra names get nil");
+    CHECK(result.findings[3].line == 4 && result.findings[3].column == 6 && result.findings[3].length == 8);
+    CHECK(lint_message(result.findings[3]) == "line 4: 2 names but 1 value; extra names get nil");
+    const auto clean = lint_luau(
+        "local function pair()\n"
+        "    return 1, 2\n"
+        "end\n"
+        "local a, b = pair()\n"
+        "local c, d = 1, 2\n"
+        "local e, f = pair(), 1\n"
+        "local g = {1, 2}\n"
+        "local h, i = ...\n"
+        "local j, k = \"x\", \"y\"\n"
+        "local m, n = 1,\n"
+        "    2\n"
+        "print(a, b, c, d, e, f, g, h, i, j, k, m, n)\n");
+    CHECK(clean.unbalanced == 0);
+    CHECK(clean.findings.empty());
+}
+
+TEST(lint_flags_comparison_precedence) {
+    const auto result = lint_luau(
+        "local a = 1\n"
+        "local b = 2\n"
+        "local c = 3\n"
+        "if not a == b then\n"
+        "    print(\"bad\")\n"
+        "end\n"
+        "local diff = not a ~= b\n"
+        "local same = a == b == c\n"
+        "print(diff, same)\n");
+    CHECK(result.comparison_precedence == 3);
+    CHECK(result.findings.size() == 3);
+    CHECK(result.findings[0].kind == LintKind::ComparisonPrecedence);
+    CHECK(result.findings[0].line == 4 && result.findings[0].column == 3 && result.findings[0].length == 3);
+    CHECK(result.findings[0].token == "not");
+    CHECK(lint_message(result.findings[0]) ==
+          "line 4: not X == Y parses as (not X) == Y; wrap the comparison in parentheses");
+    CHECK(result.findings[1].line == 7 && result.findings[1].column == 13 && result.findings[1].length == 3);
+    CHECK(lint_message(result.findings[1]) ==
+          "line 7: not X ~= Y parses as (not X) ~= Y; wrap the comparison in parentheses");
+    CHECK(result.findings[2].line == 8 && result.findings[2].column == 20 && result.findings[2].length == 2);
+    CHECK(result.findings[2].token == "==");
+    CHECK(lint_message(result.findings[2]) ==
+          "line 8: comparison chained without parentheses; add parentheses to say what you mean");
+    const auto clean = lint_luau(
+        "local a = 1\n"
+        "local b = 2\n"
+        "local c = 3\n"
+        "if not (a == b) then\n"
+        "    print(\"ok\")\n"
+        "end\n"
+        "local ok = not a and b == c\n"
+        "local same = (a == b) == true\n"
+        "local map: Map<string, number> = {}\n"
+        "print(ok, same, map)\n");
+    CHECK(clean.comparison_precedence == 0);
+    CHECK(clean.findings.empty());
+}
+
 TEST(fix_unused_name_prefixes_the_declaration) {
     const std::string source = "local spare = 1\nlocal function helper()\nend\nprint(2)\n";
     const auto var = fix_unused_name(source, 1, "spare");
