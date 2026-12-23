@@ -1007,6 +1007,23 @@ print("second", target(9, 4))
         }
     }
 
+    // Instance explorer in the sandbox: the core answers with the same frame
+    // type and says a live Roblox session is needed.
+    CHECK(send(pipe, proto::MessageType::Explorer, ""));
+    const auto explorer = wait_frame(pipe, reader, 5000);
+    CHECK(explorer.has_value());
+    CHECK(explorer && explorer->type == proto::MessageType::Explorer);
+    if (explorer && explorer->type == proto::MessageType::Explorer) {
+        std::string parse_error;
+        const auto body = json::parse(explorer->body, parse_error);
+        CHECK(body.has_value());
+        if (body) {
+            CHECK(body->find("ok") && !body->find("ok")->as_bool(true));
+            CHECK(body->find("error") &&
+                  body->find("error")->as_string().find("live Roblox session") != std::string::npos);
+        }
+    }
+
     CHECK(send(pipe, proto::MessageType::Shutdown, ""));
     const auto bye = wait_frame(pipe, reader, 3000);
     CHECK(bye.has_value());

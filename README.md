@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.109.0](https://img.shields.io/badge/Download-Caesium%200.109.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.109.0-setup.exe)
+[![Download Caesium 0.110.0](https://img.shields.io/badge/Download-Caesium%200.110.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.110.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.109.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.110.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.109.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.110.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -43,7 +43,13 @@ same release.
   accent focus rings on inputs, and a welcome card on a fresh scratch tab.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
-  support, and layouts checked from 390 px to 1920 px (390 renders).
+  support, and layouts checked from 390 px to 1920 px (408 renders).
+- Live instance explorer: the core walks the game's DataModel tree (services
+  and their children up to 3 levels, 400 rows) through the live build offsets
+  and the panel lists them with class, name and a Lua path; filter by class,
+  name or path, refresh, and insert the path at the cursor. Reads the modern
+  instance layout (name container, class descriptor, 16-byte child entries)
+  and keeps the old layout for older offset tables.
 - Live console, run queue, a headless `caesium-sandbox.exe` runner, and a
   Luau sandbox with a task scheduler (`task.wait`, `spawn`, `defer`, `delay`,
   `cancel`), Roblox datatypes (`Vector3`, `CFrame`, `Color3`, `UDim2`, `Enum`,
@@ -98,6 +104,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the editor minimap and bracket pair colors round.
 - [docs/research/round-0.109.0.md](docs/research/round-0.109.0.md) - sources and
   changes for the inject thread pool callback round.
+- [docs/research/round-0.110.0.md](docs/research/round-0.110.0.md) - sources and
+  changes for the live instance explorer and modern instance layout round.
 
 ## License
 

@@ -6,6 +6,13 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.110.0 - Live instance explorer and modern instance layout
+
+- Live instance explorer: the core walks the game's DataModel tree and the panel lists it. `Explorer` (message type 13) asks the core; in player mode the bridge reads the DataModel through the live offsets table and returns the rows (`depth`, `class`, `name`, `path`, `service`), the service count and the scanned count; in the sandbox it answers `the explorer needs a live Roblox session`. The tree covers 3 levels and up to 400 rows (64 children per node), collected breadth-first so every service shows up even when the cap hits inside Workspace, then emitted depth-first so each node is followed by its children. Paths read `game:GetService("Workspace")` for services, `parent.Name` for plain identifiers and `parent["Name"]` (quotes escaped) for anything else.
+- Modern instance layout: `playermem` now reads `Instance.NameContainer` -> MSVC `std::string` (length at `+0x10`, pointer at `+0` for 16 or more chars, inline bytes otherwise), `Instance.ClassDescriptor` -> `+ ClassName` -> string, and `Instance.ChildrenStart` -> children container (`start` at `+0`, `end` at `+ChildrenEnd`, 16-byte shared_ptr entries). The layout is picked from the offsets table: tables with `Instance.NameContainer`, `Instance.ClassDescriptor` and `Instance.ClassName` use the modern layout, older tables keep the old inline name and 8-byte child array. `select_player_fields` picks the three new fields when present and skips them when absent.
+- Explorer UI: `open_explorer()` opens the modal, clears the filter and asks the core; the refresh button asks again; the reply fills the rows and the status line (`live · N instances · M services`). The subtitle adds the match count while a filter is typed, the list shows a `no matches` empty state, and the palette (`instance explorer...`), the Ctrl+K command list and the sidebar tool tile all open it. If the modal is open before the attach finishes, the tree is requested as soon as the core connects.
+- Tests: `test-common` 56/56 with new `player_memory_reads_the_modern_instance_layout_and_walks_the_tree` (fake modern image: name containers, class descriptors, children containers, heap strings, DFS order, paths, depth and node caps, `child_path` quoting), the offsets test now expects 12 picked fields and checks the three new ones plus a table without them still picks 9, and the frame test round-trips the explorer frame. `test-core-e2e` 2/2 (the sandbox test sends `Explorer` and checks the `ok:false` reply). `test-portable` 53/53, `test-ui` 167/167, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 408 hidden renders at six sizes including `-explorer-filter`, 0 failures.
+
 ## 0.109.0 - Inject fix: thread pool callback path
 
 - Thread pool callback path (PoolParty variant 7): the injector posts a `TP_DIRECT` packet to the target's thread pool completion port, so an existing pool worker calls the mapped code. No new thread is created (Hyperion kills new threads that start in private memory with `0xC000071C`) and no game thread is suspended or redirected. The pool is found through the target's `TpWorkerFactory` handles: `NtQueryInformationProcess(ProcessHandleInformation)` lists the handles, `DuplicateHandle` + `NtQueryObject` finds the `TpWorkerFactory` type, `NtQueryInformationWorkerFactory` gives `StartParameter` (`FULL_TP_POOL`), and `FULL_TP_POOL.CompletionPort` at `+0x40` is duplicated into a local `IoCompletion` handle. The stub and the zeroed `TP_DIRECT` (Callback at `+0x38`) live in the stub page at `+0x1000` / `+0x2000`; `NtSetIoCompletion` queues the packet and the injector polls the stub's done flag. The hijack path stays as the fallback when the target has no pool worker. `CAESIUM_POOL_OFF=1` skips the pool path, `CAESIUM_POOL_ONLY=1` uses only the pool path.
@@ -233,8 +240,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    Monaco set. `TextEditor` has no minimap; folding and sticky scroll are not
    in the bundled editor and would need a custom layer.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
-   reads. The bridge now reads the DataModel pointer from the offsets table,
-   so the data source exists; the panel does not.
+   reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
+   tree (3 levels, 400 rows) with the modern instance layout and the panel
+   lists class, name and Lua path with filter, refresh and insert. Still
+   open: property and value reads, and a live-client check of the layout.
 5. **Problems tab.** The console already counts and colours errors; a
    Problems view listing lint + run errors with jump-to-line is a small UI add.
 6. **Multi-instance picker.** The injector lists processes and the top bar

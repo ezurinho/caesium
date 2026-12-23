@@ -520,6 +520,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_explorer();
             draw(3);
             if (!capture(L"-explorer")) ++failures;
+            // Instance explorer with a filter typed: the match count in the
+            // subtitle and only the matching rows in the list.
+            app.preview_explorer_filter();
+            draw(3);
+            if (!capture(L"-explorer-filter")) ++failures;
             // Problems tab: warnings and errors pulled from the output log.
             app.preview_problems();
             draw(3);

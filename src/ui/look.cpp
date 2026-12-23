@@ -1577,7 +1577,7 @@ void App::draw_sidebar() {
                     push("app", std::string("format on save ") + (format_on_save_ ? "on" : "off"));
                     break;
                 case 9:
-                    explorer_open_ = true;
+                    open_explorer();
                     problems_open_ = false;
                     break;
                 case 10:

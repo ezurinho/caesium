@@ -146,6 +146,9 @@ bool PlayerBridge::initialize(std::string& error) {
         const int parent = field_offset("Instance.Parent");
         const int name = field_offset("Instance.Name");
         const int camera = field_offset("Workspace.CurrentCamera");
+        const int name_container = field_offset("Instance.NameContainer");
+        const int class_descriptor = field_offset("Instance.ClassDescriptor");
+        const int class_name = field_offset("Instance.ClassName");
         if (pointer == 0) {
             offsets_status_ = "offsets: version-" + live.hash + " incomplete - not attaching";
             error = "offsets for version-" + live.hash + " are incomplete (" + pointer_error +
@@ -162,6 +165,9 @@ bool PlayerBridge::initialize(std::string& error) {
         bridge_offsets_.parent = parent;
         bridge_offsets_.name = name;
         bridge_offsets_.current_camera = camera;
+        bridge_offsets_.name_container = name_container;
+        bridge_offsets_.class_descriptor = class_descriptor;
+        bridge_offsets_.class_name = class_name;
         bridge_offsets_ready_ = real_dm >= 0 && place >= 0 && game >= 0;
     }
 
@@ -259,6 +265,49 @@ void PlayerBridge::refresh_player() {
                                  size, &read) != 0 && read == size;
     };
     player_info_ = playermem::resolve(base_, size_, bridge_offsets_, reader);
+}
+
+std::string PlayerBridge::explorer_json(int max_depth, std::size_t max_nodes) {
+    json::Value root = json::Value::object();
+    if (!module_found_ || !bridge_offsets_ready_) {
+        root["ok"] = false;
+        root["error"] = "the player bridge is not ready";
+        return json::dump(root);
+    }
+    if (!player_info_.ok) {
+        root["ok"] = false;
+        root["error"] = player_info_.error.empty() ? "the DataModel is not ready" : player_info_.error;
+        return json::dump(root);
+    }
+    const auto reader = [](uint64_t address, void* out, size_t size) {
+        SIZE_T read = 0;
+        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(address), out,
+                                 size, &read) != 0 && read == size;
+    };
+    const playermem::TreeResult tree =
+        playermem::walk_tree(player_info_.data_model, bridge_offsets_, reader, max_depth, max_nodes);
+    if (!tree.ok) {
+        root["ok"] = false;
+        root["error"] = tree.error;
+        return json::dump(root);
+    }
+    root["ok"] = true;
+    root["place_id"] = static_cast<double>(player_info_.place_id);
+    root["game_id"] = static_cast<double>(player_info_.game_id);
+    root["services"] = tree.services;
+    root["scanned"] = tree.scanned;
+    json::Value nodes = json::Value::array();
+    for (const auto& node : tree.nodes) {
+        json::Value entry = json::Value::object();
+        entry["depth"] = node.depth;
+        entry["class"] = node.cls;
+        entry["name"] = node.name;
+        entry["path"] = node.path;
+        entry["service"] = node.service;
+        nodes.push_back(std::move(entry));
+    }
+    root["nodes"] = std::move(nodes);
+    return json::dump(root);
 }
 
 ExecResult PlayerBridge::execute(std::string_view source) {

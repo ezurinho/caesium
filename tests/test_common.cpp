@@ -177,6 +177,16 @@ TEST(frames_round_trip_across_partial_reads) {
     CHECK(frame && frame->type == proto::MessageType::Execute);
     CHECK(frame && frame->body == "print('hi')");
     CHECK(!reader.next().has_value());
+
+    // The explorer frame type is accepted by the reader and named.
+    const std::string explorer = proto::encode(proto::MessageType::Explorer, "{}");
+    proto::Reader explorer_reader;
+    CHECK(explorer_reader.feed(explorer.data(), explorer.size(), error));
+    const auto explorer_frame = explorer_reader.next();
+    CHECK(explorer_frame.has_value());
+    CHECK(explorer_frame && explorer_frame->type == proto::MessageType::Explorer);
+    CHECK(explorer_frame && explorer_frame->body == "{}");
+    CHECK(std::string(proto::name(proto::MessageType::Explorer)) == "explorer");
 }
 
 TEST(frames_reject_invalid_lengths) {
@@ -1739,15 +1749,36 @@ TEST(offsets_player_fields_are_used_and_missing_ones_refuse) {
     CHECK(fields.has_value());
     if (!fields || !fields->is_object()) return;
     // Real values from rbxoffsets for version-c1f9d027352b4852.
-    CHECK(fields->fields().size() == 9);
+    CHECK(fields->fields().size() == 12);
     CHECK(fields->find("DataModel.PlaceId")->as_number() == 424.0);
     CHECK(fields->find("DataModel.GameId")->as_number() == 416.0);
     CHECK(fields->find("Player.LocalPlayer")->as_number() == 280.0);
     CHECK(fields->find("Instance.ChildrenStart")->as_number() == 112.0);
     CHECK(fields->find("Instance.ChildrenEnd")->as_number() == 8.0);
     CHECK(fields->find("Instance.Parent")->as_number() == 96.0);
+    CHECK(fields->find("Instance.Name")->as_number() == 0.0);
+    // Modern instance layout fields: name container and class descriptor.
+    CHECK(fields->find("Instance.NameContainer")->as_number() == 104.0);
+    CHECK(fields->find("Instance.ClassDescriptor")->as_number() == 24.0);
+    CHECK(fields->find("Instance.ClassName")->as_number() == 8.0);
     CHECK(fields->find("Workspace.CurrentCamera")->as_number() == 1232.0);
     CHECK(fields->find("FakeDataModel.RealDataModel")->as_number() == 504.0);
+
+    // A table without the modern layout fields still works: the optional
+    // fields are skipped and the bridge keeps the old layout.
+    const std::string old_table =
+        "{\"DataModel\":{\"PlaceId\":424,\"GameId\":416},\"Player\":{\"LocalPlayer\":280},"
+        "\"Instance\":{\"ChildrenStart\":112,\"ChildrenEnd\":8,\"Parent\":96,\"Name\":0},"
+        "\"Workspace\":{\"CurrentCamera\":1232},\"FakeDataModel\":{\"RealDataModel\":504}}";
+    std::string old_error = "stale";
+    const std::string old_picked = offsets::select_player_fields(old_table, old_error);
+    CHECK(old_error.empty());
+    const auto old_fields = json::parse(old_picked, parse_error);
+    CHECK(old_fields.has_value());
+    if (old_fields && old_fields->is_object()) {
+        CHECK(old_fields->fields().size() == 9);
+        CHECK(old_fields->find("Instance.NameContainer") == nullptr);
+    }
 
     // A table without DataModel (or with a non-numeric value) fails closed and
     // names every missing field instead of reusing older numbers.
@@ -2027,5 +2058,183 @@ TEST(offsets_fake_datamodel_pointer_and_player_memory_chain) {
     const playermem::PlayerInfo loading = playermem::resolve(module_base, module_size, offsets, reader);
     CHECK(!loading.ok);
     CHECK(loading.stage == "loading");
+}
+
+TEST(player_memory_reads_the_modern_instance_layout_and_walks_the_tree) {
+    // Modern layout: Instance.NameContainer -> std::string, Instance.ClassDescriptor
+    // -> ClassName pointer -> std::string, Instance.ChildrenStart -> CHILDREN_STRUCT
+    // { start at +0, end at +ChildrenEnd } with 16-byte shared_ptr entries.
+    const uint64_t module_base = 0x140000000ULL;
+    const uint64_t module_size = 200000000ULL;
+    const uint32_t pointer = 155243344u;
+    const uint64_t fake_dm = 0x10000000ULL;
+    const uint64_t data_model = 0x20000000ULL;
+    const uint64_t workspace = 0x30000000ULL;
+    const uint64_t map = 0x35000000ULL;
+    const uint64_t baseplate = 0x35500000ULL;
+    const uint64_t long_part = 0x36000000ULL;
+    const uint64_t players = 0x40001000ULL;
+    const uint64_t player = 0x41000000ULL;
+    const uint64_t replicated = 0x50000000ULL;
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> image;
+    auto put = [&](uint64_t address, const void* data, size_t size) {
+        std::vector<uint8_t> bytes(size);
+        std::memcpy(bytes.data(), data, size);
+        image.emplace_back(address, std::move(bytes));
+    };
+    auto put_u64 = [&](uint64_t address, uint64_t value) { put(address, &value, sizeof(value)); };
+    auto put_i32 = [&](uint64_t address, int32_t value) { put(address, &value, sizeof(value)); };
+    auto put_string = [&](uint64_t address, const std::string& text) {
+        // MSVC std::string: length at +0x10, inline bytes at +0 when short,
+        // pointer at +0 when 16 or more chars.
+        std::vector<uint8_t> block(0x20, 0);
+        const uint64_t length = text.size();
+        std::memcpy(block.data() + 0x10, &length, sizeof(length));
+        if (length >= 16) {
+            const uint64_t heap = address + 0x1000;
+            put(heap, text.data(), text.size());
+            std::memcpy(block.data(), &heap, sizeof(heap));
+        } else {
+            std::memcpy(block.data(), text.data(), text.size());
+        }
+        put(address, block.data(), block.size());
+    };
+    auto put_instance = [&](uint64_t instance, uint64_t name_container, uint64_t class_descriptor,
+                            const std::string& name, const std::string& cls) {
+        put_u64(instance + 104, name_container);
+        put_u64(instance + 24, class_descriptor);
+        put_string(name_container, name);
+        put_u64(class_descriptor + 8, class_descriptor + 0x100);
+        put_string(class_descriptor + 0x100, cls);
+    };
+    auto put_children = [&](uint64_t instance, uint64_t container, uint64_t array,
+                            const std::vector<uint64_t>& kids) {
+        put_u64(instance + 112, container);
+        put_u64(container + 0, array);
+        put_u64(container + 8, array + kids.size() * 16);
+        for (size_t i = 0; i < kids.size(); ++i) {
+            put_u64(array + i * 16, kids[i]);
+            put_u64(array + i * 16 + 8, 0x7FF000000000ULL + i * 0x10);
+        }
+    };
+    put_u64(module_base + pointer, fake_dm);
+    put_u64(fake_dm + 504, data_model);
+    put_i32(data_model + 424, 4242);
+    put_i32(data_model + 416, 777);
+    put_instance(data_model, 0x21000000ULL, 0x22000000ULL, "game", "DataModel");
+    put_children(data_model, 0x23000000ULL, 0x24000000ULL, {workspace, players, replicated});
+    put_instance(workspace, 0x31000000ULL, 0x32000000ULL, "Workspace", "Workspace");
+    put_children(workspace, 0x33000000ULL, 0x34000000ULL, {map, long_part});
+    put_instance(map, 0x35100000ULL, 0x35200000ULL, "Map", "Model");
+    put_children(map, 0x35300000ULL, 0x35400000ULL, {baseplate});
+    put_instance(baseplate, 0x35600000ULL, 0x35700000ULL, "Baseplate", "Part");
+    put_instance(long_part, 0x36100000ULL, 0x36300000ULL, "My Very Long Part 123", "Part");
+    put_instance(players, 0x40100000ULL, 0x40200000ULL, "Players", "Players");
+    put_children(players, 0x40300000ULL, 0x40400000ULL, {player});
+    put_instance(player, 0x41100000ULL, 0x41200000ULL, "Ezur", "Player");
+    put_u64(players + 280, player);
+    put_instance(replicated, 0x50100000ULL, 0x50300000ULL, "ReplicatedStorage", "ReplicatedStorage");
+    const playermem::Reader reader = [&](uint64_t address, void* out, size_t size) {
+        for (const auto& [at, bytes] : image) {
+            if (address >= at && address + size <= at + bytes.size()) {
+                std::memcpy(out, bytes.data() + (address - at), size);
+                return true;
+            }
+        }
+        return false;
+    };
+    playermem::BridgeOffsets offsets;
+    offsets.fake_data_model_pointer = pointer;
+    offsets.real_data_model = 504;
+    offsets.place_id = 424;
+    offsets.game_id = 416;
+    offsets.local_player = 280;
+    offsets.children_start = 112;
+    offsets.children_end = 8;
+    offsets.parent = 96;
+    offsets.name = 0;
+    offsets.current_camera = 1232;
+    offsets.name_container = 104;
+    offsets.class_descriptor = 24;
+    offsets.class_name = 8;
+
+    const playermem::PlayerInfo info = playermem::resolve(module_base, module_size, offsets, reader);
+    CHECK(info.ok);
+    CHECK(info.in_game);
+    CHECK(info.place_id == 4242);
+    CHECK(info.game_id == 777);
+    CHECK(info.data_model == data_model);
+    CHECK(info.players == players);
+    CHECK(info.local_player == player);
+    CHECK(info.player_name == "Ezur");
+    CHECK(info.children_scanned == 2);
+
+    const playermem::TreeResult tree = playermem::walk_tree(data_model, offsets, reader, 3, 400);
+    CHECK(tree.ok);
+    CHECK(tree.services == 3);
+    CHECK(tree.scanned == 7);
+    CHECK(tree.nodes.size() == 8);
+    if (tree.nodes.size() == 8) {
+        CHECK(tree.nodes[0].depth == 0);
+        CHECK(tree.nodes[0].cls == "DataModel");
+        CHECK(tree.nodes[0].name == "game");
+        CHECK(tree.nodes[0].path == "game");
+        CHECK(tree.nodes[0].service);
+        CHECK(tree.nodes[1].depth == 1);
+        CHECK(tree.nodes[1].cls == "Workspace");
+        CHECK(tree.nodes[1].path == "game:GetService(\"Workspace\")");
+        CHECK(tree.nodes[1].service);
+        CHECK(tree.nodes[2].depth == 2);
+        CHECK(tree.nodes[2].cls == "Model");
+        CHECK(tree.nodes[2].name == "Map");
+        CHECK(tree.nodes[2].path == "game:GetService(\"Workspace\").Map");
+        CHECK(!tree.nodes[2].service);
+        CHECK(tree.nodes[3].depth == 3);
+        CHECK(tree.nodes[3].cls == "Part");
+        CHECK(tree.nodes[3].name == "Baseplate");
+        CHECK(tree.nodes[3].path == "game:GetService(\"Workspace\").Map.Baseplate");
+        // Heap string name with spaces: read through the pointer and quoted in the path.
+        CHECK(tree.nodes[4].depth == 2);
+        CHECK(tree.nodes[4].name == "My Very Long Part 123");
+        CHECK(tree.nodes[4].path == "game:GetService(\"Workspace\")[\"My Very Long Part 123\"]");
+        CHECK(tree.nodes[5].depth == 1);
+        CHECK(tree.nodes[5].cls == "Players");
+        CHECK(tree.nodes[6].depth == 2);
+        CHECK(tree.nodes[6].cls == "Player");
+        CHECK(tree.nodes[6].name == "Ezur");
+        CHECK(tree.nodes[6].path == "game:GetService(\"Players\").Ezur");
+        // Heap string class name.
+        CHECK(tree.nodes[7].depth == 1);
+        CHECK(tree.nodes[7].cls == "ReplicatedStorage");
+        CHECK(tree.nodes[7].service);
+    }
+
+    // Depth cap: only the DataModel and its services.
+    const playermem::TreeResult shallow = playermem::walk_tree(data_model, offsets, reader, 1, 400);
+    CHECK(shallow.ok);
+    CHECK(shallow.nodes.size() == 4);
+    CHECK(shallow.services == 3);
+    // Node cap: the top of the tree is collected first, then emitted depth-first.
+    const playermem::TreeResult capped = playermem::walk_tree(data_model, offsets, reader, 3, 6);
+    CHECK(capped.ok);
+    CHECK(capped.nodes.size() == 6);
+    if (capped.nodes.size() == 6) {
+        CHECK(capped.nodes[0].name == "game");
+        CHECK(capped.nodes[1].name == "Workspace");
+        CHECK(capped.nodes[2].name == "Map");
+        CHECK(capped.nodes[3].name == "My Very Long Part 123");
+        CHECK(capped.nodes[4].name == "Players");
+        CHECK(capped.nodes[5].name == "ReplicatedStorage");
+    }
+    // A missing DataModel fails with a clear error instead of reading garbage.
+    const playermem::TreeResult none = playermem::walk_tree(0, offsets, reader, 3, 400);
+    CHECK(!none.ok);
+    CHECK(none.error.find("DataModel") != std::string::npos);
+
+    // Paths: plain identifiers use a dot, anything else is quoted and escaped.
+    CHECK(playermem::child_path("game", "Part_1", false) == "game.Part_1");
+    CHECK(playermem::child_path("game", "1Part", false) == "game[\"1Part\"]");
+    CHECK(playermem::child_path("game", "a\"b", false) == "game[\"a\\\"b\"]");
+    CHECK(playermem::child_path("game", "Workspace", true) == "game:GetService(\"Workspace\")");
 }
 #endif

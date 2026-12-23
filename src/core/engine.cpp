@@ -152,6 +152,9 @@ void Engine::run() {
             case proto::MessageType::Drain:
                 handle_drain(frame.body);
                 break;
+            case proto::MessageType::Explorer:
+                handle_explorer();
+                break;
             case proto::MessageType::Diagnose:
                 send(proto::MessageType::Diagnostics, diagnostics_json());
                 break;
@@ -336,6 +339,24 @@ void Engine::handle_drain(std::string_view body) {
     reply["ms"] = ms;
     reply["pending"] = remaining;
     send_json(proto::MessageType::Result, json::dump(reply));
+}
+
+void Engine::handle_explorer() {
+    json::Value reply = json::Value::object();
+    if (mode_ != CoreMode::Player) {
+        reply["ok"] = false;
+        reply["error"] = "the explorer needs a live Roblox session";
+        send_json(proto::MessageType::Explorer, json::dump(reply));
+        return;
+    }
+    if (!ensure_bridge()) {
+        reply["ok"] = false;
+        reply["error"] = "player bridge unavailable: " + bridge_error_;
+        send_json(proto::MessageType::Explorer, json::dump(reply));
+        return;
+    }
+    bridge_.refresh_player();
+    send_json(proto::MessageType::Explorer, bridge_.explorer_json(3, 400));
 }
 
 bool Engine::ensure_bridge() {

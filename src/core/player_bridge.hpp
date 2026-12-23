@@ -27,6 +27,11 @@ public:
     void refresh_player();
     const playermem::PlayerInfo& player_info() const { return player_info_; }
 
+    // Walks the live DataModel tree for the instance explorer and returns the
+    // JSON reply: {"ok":true,"nodes":[...],"services":N,"scanned":N} or
+    // {"ok":false,"error":"..."}.
+    std::string explorer_json(int max_depth, std::size_t max_nodes);
+
     // Build offsets resolved from the live offsets table (for the running
     // Roblox version). Keys are "Class.Field"; -1 means absent.
     int field_offset(std::string_view key) const;

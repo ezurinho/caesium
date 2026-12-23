@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.109.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.110.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -11,6 +11,18 @@ The token file lives in the user's profile folder, so AppContainer clients can o
 ## Player execution is not implemented
 
 `PlayerBridge::execute` resolves every signature in `caesium-signatures.json`, checks the required ones and returns a clear error instead of running anything. Calling Roblox's script context requires a signature set for the current client build and a call into its VM; that work is not in this version. The workspace still injects, connects and reports diagnostics, so the transport and the UI are ready for that step.
+
+## Instance explorer
+
+The explorer reads the live DataModel tree through the same offsets table and
+memory reader as the player data: services and their children up to 3 levels
+and 400 rows, with class, name and a Lua path. It reads the modern instance
+layout (name container, class descriptor, 16-byte child entries) and keeps the
+old layout for offset tables without those fields. The layout comes from
+public external-explorer sources and is tested against a fake memory image,
+not against a live Roblox client on this machine. In the sandbox the explorer
+answers "the explorer needs a live Roblox session". It reads names and classes
+only: properties are not read yet.
 
 ## Signatures ship empty
 

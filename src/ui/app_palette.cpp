@@ -168,6 +168,7 @@ void App::palette_refresh() {
     palette_entries_.push_back({"toggle simple mode " + std::string(simple_mode_ ? "off" : "on"),
                                 "simple hides the sidebar, advanced shows the full workspace", {}, "toggle_simple"});
     palette_entries_.push_back({"script hub...", "RoScripts and ScriptBlox", {}, "open_hub"});
+    palette_entries_.push_back({"instance explorer...", "live tree of the game from the core", {}, "open_explorer"});
     palette_entries_.push_back({"environment...", "executor functions the core provides", {}, "open_env"});
     palette_entries_.push_back({"diagnostics...", "core pid, uptime, init state, pipe", {}, "open_diag"});
     palette_entries_.push_back({"check updates...", "current version and the newest release", {}, "open_updates"});
@@ -427,6 +428,8 @@ void App::palette_activate(int match_index) {
         toast(simple_mode_ ? "simple mode" : "advanced mode");
     } else if (chosen.command == "open_hub") {
         open_hub();
+    } else if (chosen.command == "open_explorer") {
+        open_explorer();
     } else if (chosen.command == "open_env") {
         env_open_ = true;
     } else if (chosen.command == "open_diag") {
@@ -578,6 +581,8 @@ void App::command_refresh() {
     command_entries_.push_back(
         {"open diagnostics...", "core pid, uptime, init state, pipe", "open_diag"});
     command_entries_.push_back(
+        {"open instance explorer...", "live tree of the game from the core", "open_explorer"});
+    command_entries_.push_back(
         {"open activity log...", "last 200 events, filter and copy", "open_log"});
     command_entries_.push_back({"save settings", "writes settings.json now", "save_settings"});
     command_entries_.push_back(
@@ -639,6 +644,8 @@ void App::command_activate(int match_index) {
         updates_open_ = true;
     } else if (chosen.command == "open_diag") {
         diag_open_ = true;
+    } else if (chosen.command == "open_explorer") {
+        open_explorer();
     } else if (chosen.command == "open_log") {
         log_open_ = true;
     } else if (chosen.command == "save_settings") {
