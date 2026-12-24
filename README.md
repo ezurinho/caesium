@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.123.0](https://img.shields.io/badge/Download-Caesium%200.123.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.123.0-setup.exe)
+[![Download Caesium 0.124.0](https://img.shields.io/badge/Download-Caesium%200.124.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.124.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.123.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.124.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.123.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.124.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -128,10 +128,20 @@ same release.
   dialogs with a title, subtitle, accent top line and footer hint, a dim
   layer behind open dialogs, tinted warning and error rows in the console,
   accent focus rings on inputs, and a welcome card on a fresh scratch tab.
-- Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
-  contrast, an RGB accent option, 120-220 ms motion with reduced-motion
-  support, an always-on-top window toggle, and layouts checked from 390 px to
-  1920 px (570 renders).
+- Simple and advanced layouts: the top bar has a `simple | advanced` switch,
+  Simple mode keeps only the editor, run, console and the basic settings
+  (no minimap, no technical status chips, no update chip unless an update
+  needs attention, no themes or help buttons), and the settings modal opens
+  with a `simple mode · basic options only` banner and an `advanced` button.
+  Advanced mode shows every panel, chip and option. 9 dark and light themes
+  checked for WCAG AA contrast, an RGB accent option, 120-220 ms motion with
+  reduced-motion support, an always-on-top window toggle, and layouts checked
+  from 390 px to 1920 px (570 renders).
+- Clear inputs and copy: modal text fields sit on a darker well so they read
+  as fields even when unfocused, toasts measure their text so the first frame
+  never clips, the disconnected status segment is a button that attaches,
+  the welcome card lists up to three recent files, replace and format
+  previews color `-` lines red and `+` lines green, and every arrow is `→`.
 - Live instance explorer: the core walks the game's DataModel tree (services
   and their children up to 3 levels, 400 rows) through the live build offsets
   and the panel lists them with class, name and a Lua path; filter by class,
@@ -228,6 +238,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   round.
 - [docs/research/round-0.123.0.md](docs/research/round-0.123.0.md) - sources and
   changes for the regex search, occurrence highlight and todos round.
+- [docs/research/round-0.124.0.md](docs/research/round-0.124.0.md) - sources and
+  changes for the big UI/UX pass: simple mode, clear inputs and clean copy.
 
 ## License
 
