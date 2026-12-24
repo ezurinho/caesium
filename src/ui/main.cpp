@@ -797,6 +797,21 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_require_links();
             draw(3);
             if (!capture(L"-requirelinks")) ++failures;
+            // Regex search (0.123.0): the find bar with the .* chip on and
+            // three matches for a pattern.
+            app.preview_regex();
+            draw(3);
+            if (!capture(L"-regex")) ++failures;
+            // Occurrence highlight (0.123.0): every use of the symbol under
+            // the cursor gets a soft accent wash.
+            app.preview_occurrences();
+            draw(3);
+            if (!capture(L"-occurrences")) ++failures;
+            // Todos (0.123.0): TODO, FIXME, NOTE and HACK comments in the
+            // active tab with tag, file:line and text.
+            app.preview_todos();
+            draw(3);
+            if (!capture(L"-todos")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

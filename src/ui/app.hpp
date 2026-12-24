@@ -23,6 +23,8 @@
 #include "common/indent_guides.hpp"
 #include "common/type_defs.hpp"
 #include "common/require_links.hpp"
+#include "common/occurrences.hpp"
+#include "common/todos.hpp"
 #include "common/settings_io.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
@@ -230,6 +232,10 @@ public:
     // Inlay hints cache: the text hash and the hints found for it.
     size_t inlay_hash_ = 0;
     std::vector<inlay::Hint> inlay_cache_;
+    // 0.123.0: occurrence highlight cache, keyed by text hash and cursor.
+    size_t occurrence_hash_ = 0;
+    size_t occurrence_cursor_ = static_cast<size_t>(-1);
+    std::vector<occurrences::Span> occurrence_cache_;
     // 0.118.0: signature help. -1 follows the cursor; a byte offset forces the
     // popup for the render capture.
     int sig_force_offset_ = -1;
@@ -245,7 +251,7 @@ public:
                references_open_ || symbol_rename_open_ || encoding_open_ ||
                format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
                workspace_symbols_open_ || call_hierarchy_open_ ||
-               type_defs_open_ || require_links_open_ ||
+               type_defs_open_ || require_links_open_ || todos_open_ ||
                shortcuts_open_ || tips_open_ || settings_open_ || find_open_;
     }
     void draw_tab_diff_modal();
@@ -626,6 +632,12 @@ public:
     void preview_type_defs();
     // --render: the require links modal with found and missing targets (0.122.0).
     void preview_require_links();
+    // --render: regex search in the find bar with matches (0.123.0).
+    void preview_regex();
+    // --render: every occurrence of the symbol under the cursor (0.123.0).
+    void preview_occurrences();
+    // --render: the todos modal with TODO and FIXME comments (0.123.0).
+    void preview_todos();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -686,6 +698,13 @@ private:
     // and the modal lists every require in the active tab.
     void open_require_links();
     void draw_require_links_modal();
+    // TODOs (0.123.0): TODO, FIXME, HACK, NOTE, BUG and XXX comments in the
+    // open tabs or the workspace files.
+    void open_todos();
+    void refresh_todos();
+    void draw_todos_modal();
+    void jump_to_todo(int index);
+    std::vector<cae::search::Source> todo_sources();
     bool open_require_at(size_t offset);
     std::string workspace_relative_path(const std::string& path_utf8) const;
     std::wstring workspace_script_path(const std::string& relative);
@@ -914,6 +933,9 @@ private:
     // Indent guides: faint vertical lines in the leading whitespace of indented
     // lines. Saved in settings.json as "indent_guides".
     bool indent_guides_ = true;
+    // Occurrence highlight: every use of the symbol under the cursor gets a
+    // soft accent wash. Saved in settings.json as "occurrence_highlight".
+    bool occurrence_highlight_ = true;
     // Streamer mode: hides the user name and the user profile folder in the
     // output, toasts, activity log and recent files. Saved as "streamer_mode".
     bool streamer_mode_ = false;
@@ -1219,6 +1241,9 @@ private:
     // 0.122.0: match whole word in the find bar and the Find modal.
     bool find_whole_word_ = false;
     bool tab_search_whole_word_ = false;
+    // 0.123.0: regular expression search in the find bar and the Find modal.
+    bool find_regex_ = false;
+    bool tab_search_regex_ = false;
 
     // 0.122.0: go to type definition modal for a Roblox class or enum.
     struct TypeDefRow {
@@ -1241,6 +1266,16 @@ private:
     size_t require_links_hash_ = 0;
     std::string require_links_cache_file_;
     std::vector<cae::reqlinks::Link> require_links_cache_;
+
+    // 0.123.0: TODO, FIXME, HACK, NOTE, BUG and XXX comments modal.
+    bool todos_open_ = false;
+    bool todos_workspace_ = false;
+    bool todos_focus_ = false;
+    std::string todos_query_;
+    std::string todos_status_;
+    std::vector<cae::todos::Item> todos_all_;
+    std::vector<cae::todos::Item> todos_rows_;
+    int todos_selected_ = 0;
 
     // Quick open palette (Ctrl+P).
     void draw_palette();
@@ -1313,6 +1348,7 @@ private:
     void toggle_signature_help();
     void toggle_inlay_hints();
     void toggle_indent_guides();
+    void toggle_occurrence_highlight();
     void toggle_streamer_mode();
     // Text and paths as shown on screen: masked when streamer mode is on.
     std::string shown_text(const std::string& text) const;

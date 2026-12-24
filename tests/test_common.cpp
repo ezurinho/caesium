@@ -33,6 +33,9 @@
 #include "common/indent_guides.hpp"
 #include "common/type_defs.hpp"
 #include "common/require_links.hpp"
+#include "common/regex.hpp"
+#include "common/occurrences.hpp"
+#include "common/todos.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
 #include "common/symbols.hpp"
@@ -3164,6 +3167,178 @@ TEST(whole_word_search_and_replace) {
         CHECK(applied.changes[0].text == "local points = 10\nprint(points)\n");
         CHECK(applied.changes[1].text == "local coins2 = 1\nlocal points = coins2\n");
     }
+}
+
+TEST(regex_search_and_replace) {
+    using namespace cae::replace;
+    std::string error;
+    CHECK(rx::valid("coins\\s*[<>=]", error) && error.empty());
+    CHECK(!rx::valid("coins(", error) && !error.empty());
+    CHECK(rx::valid("", error));
+
+    const std::string text =
+        "local coins = 10\n"
+        "if coins < price then\n"
+        "    player.coins = coins - price\n"
+        "end\n";
+    CHECK(count_matches(text, "coins\\s*[<>=]", true, false, true) == 3);
+    CHECK(count_matches(text, "coins\\s*[<>=]", true, true, true) == 3);
+    CHECK(count_matches(text, "coins\\s*[<>=]", false, false, true) == 3);
+    // Case folding with icase.
+    CHECK(count_matches(text, "COINS\\s*[<>=]", false, false, true) == 3);
+    CHECK(count_matches(text, "COINS\\s*[<>=]", true, false, true) == 0);
+    // Bad pattern gives no matches and no change.
+    CHECK(count_matches(text, "coins(", true, false, true) == 0);
+    const Result bad = replace_all(text, "coins(", "x", true, false, true);
+    CHECK(!bad.ok && bad.text == text);
+
+    // Capture groups in the replacement.
+    const Result grouped = replace_all(text, "(\\w+)\\.coins", "$1.points", true, false, true);
+    CHECK(grouped.ok && grouped.count == 1);
+    CHECK(grouped.text.find("player.points = coins - price") != std::string::npos);
+
+    // Whole word with regex: coins2 is not matched.
+    const std::string words = "coins coins2 coins\n";
+    CHECK(count_matches(words, "coins", true, false, true) == 3);
+    CHECK(count_matches(words, "coins", true, true, true) == 2);
+    const Result replaced = replace_all(words, "coins", "points", true, true, true);
+    CHECK(replaced.ok && replaced.count == 2);
+    CHECK(replaced.text == "points coins2 points\n");
+
+    // replace_next with regex moves forward and wraps.
+    const Result next = replace_next(text, 0, "coins\\s*=", "points =", true, false, true);
+    CHECK(next.ok && next.count == 1);
+    CHECK(next.text.find("local points = 10") == 0);
+    const Result wrap = replace_next(text, text.size(), "coins\\s*=", "points =", true, false, true);
+    CHECK(wrap.ok && wrap.text.find("local points = 10") == 0);
+
+    // Preview rows show the matched text and the expanded replacement.
+    const Preview preview_all = preview(text, "(\\w+)\\.coins", "$1.points", true, 4, false, true);
+    CHECK(preview_all.count == 1 && preview_all.lines == 1);
+    CHECK(preview_all.rows.size() == 1);
+    if (preview_all.rows.size() == 1) {
+        CHECK(preview_all.rows[0].line == 3);
+        CHECK(preview_all.rows[0].before == "player.coins");
+        CHECK(preview_all.rows[0].after == "player.points");
+    }
+
+    // find_next forward, backward and wrap.
+    const Hit first = find_next(text, 0, "coins\\s*[<>=]", true, false, true, false);
+    CHECK(first.found && first.start == 6 && first.length == 7);
+    const Hit second =
+        find_next(text, first.start + first.length, "coins\\s*[<>=]", true, false, true, false);
+    CHECK(second.found && second.start == text.find("coins <"));
+    const Hit back = find_next(text, second.start, "coins\\s*[<>=]", true, false, true, true);
+    CHECK(back.found && back.start == 6);
+    const Hit wrapped = find_next(text, text.size(), "coins\\s*[<>=]", true, false, true, false);
+    CHECK(wrapped.found && wrapped.start == 6);
+    const Hit none = find_next(text, 0, "coins(", true, false, true, false);
+    CHECK(!none.found);
+
+    // search::find_all with regex reports line, column and length per match.
+    const std::vector<search::Source> sources = {
+        {"shop.lua", "local coins = 10\nif coins < price then\nend\n"},
+        {"util.lua", "player.coins = coins - price\n"},
+    };
+    const search::Result found = search::find_all(sources, "coins\\s*[<>=]", true, 300, false, true);
+    CHECK(found.matches.size() == 3);
+    CHECK(found.sources_matched == 2);
+    if (found.matches.size() == 3) {
+        CHECK(found.matches[0].source == 0 && found.matches[0].line == 0 &&
+              found.matches[0].column == 6);
+        CHECK(found.matches[0].length == 7);
+        CHECK(found.matches[1].source == 0 && found.matches[1].line == 1 &&
+              found.matches[1].column == 3);
+        CHECK(found.matches[2].source == 1 && found.matches[2].line == 0 &&
+              found.matches[2].column == 7);
+    }
+    const search::ReplacePreview rp =
+        search::preview_replace(sources, "(\\w+)\\.coins", "$1.points", true, 6, false, true);
+    CHECK(rp.count == 1 && rp.sources == 1);
+    const wsearch::ApplyResult applied =
+        wsearch::replace_all({{"shop.lua", "local coins = 10\n"}, {"util.lua", "player.coins = 1\n"}},
+                             "(\\w+)\\.coins", "$1.points", true, false, true);
+    CHECK(applied.total == 1 && applied.changes.size() == 1);
+    if (applied.changes.size() == 1) CHECK(applied.changes[0].text == "player.points = 1\n");
+}
+
+TEST(occurrence_spans_for_symbol) {
+    using namespace cae::occurrences;
+    const std::string text =
+        "local function giveCoins(player, amount)\n"
+        "    local coins = player.coins\n"
+        "    if coins <= 0 then\n"
+        "        return 0\n"
+        "    end\n"
+        "    player.coins = coins + amount\n"
+        "    return coins\n"
+        "end\n"
+        "print(giveCoins)\n";
+    const size_t cursor = text.find("coins =");
+    const std::vector<Span> spans = at(text, cursor);
+    CHECK(spans.size() == 4);
+    if (spans.size() == 4) {
+        CHECK(spans[0].line == 2 && spans[0].column == 10 && spans[0].length == 5);
+        CHECK(spans[1].line == 3 && spans[1].column == 7 && spans[1].length == 5);
+        CHECK(spans[2].line == 6 && spans[2].column == 19 && spans[2].length == 5);
+        CHECK(spans[3].line == 7 && spans[3].column == 11 && spans[3].length == 5);
+    }
+    // Cursor on a keyword finds nothing, and the cap holds.
+    CHECK(at(text, 0).empty());
+    CHECK(at(text, cursor, 2).size() == 2);
+    // Member call: the method declaration and its calls.
+    const std::string member =
+        "local M = {}\n"
+        "function M:Fire(v)\n"
+        "    return v\n"
+        "end\n"
+        "M:Fire(1)\n";
+    const std::vector<Span> calls = at(member, member.find("Fire("));
+    CHECK(calls.size() == 2);
+}
+
+TEST(todos_scan_filter_and_summarize) {
+    using namespace cae::todos;
+    const std::string text =
+        "-- TODO: add a cooldown\n"
+        "local function buyItem(player)\n"
+        "    -- FIXME: price from config\n"
+        "    local msg = \"TODO: not a comment\"\n"
+        "    --[[ NOTE: long comment TODO later ]]\n"
+        "    -- HACK remove this\n"
+        "    -- nothing here\n"
+        "    -- todo lowercase works\n"
+        "    return player\n"
+        "end\n";
+    const std::vector<Item> items = scan(text, "shop.lua");
+    CHECK(items.size() == 5);
+    if (items.size() == 5) {
+        CHECK(items[0].tag == "TODO" && items[0].line == 1 && items[0].column == 3);
+        CHECK(items[0].text == "add a cooldown");
+        CHECK(items[0].file == "shop.lua");
+        CHECK(items[1].tag == "FIXME" && items[1].line == 3 && items[1].text == "price from config");
+        CHECK(items[2].tag == "NOTE" && items[2].line == 5 &&
+              items[2].text == "long comment TODO later");
+        CHECK(items[3].tag == "HACK" && items[3].line == 6 && items[3].text == "remove this");
+        CHECK(items[4].tag == "TODO" && items[4].line == 8 && items[4].text == "lowercase works");
+    }
+    // Strings are skipped and a tag inside a word does not count.
+    CHECK(scan("local s = \"-- TODO: no\"\n-- TODOS: no\n-- todo: yes\n", "a.lua").size() == 1);
+    // Filter by tag, file and text.
+    CHECK(filter(items, "").size() == 5);
+    CHECK(filter(items, "fixme").size() == 1);
+    CHECK(filter(items, "SHOP").size() == 5);
+    CHECK(filter(items, "cooldown").size() == 1);
+    CHECK(filter(items, "zzz").empty());
+    // Summarize counts items and distinct files.
+    CHECK(summarize(items, 1) == "5 todos in 1 file");
+    CHECK(summarize({items[0]}, 1) == "1 todo in 1 file");
+    CHECK(summarize({}, 0) == "no todos");
+    std::vector<Item> two = {items[0], items[1]};
+    two[1].file = "util.lua";
+    CHECK(summarize(two, 2) == "2 todos in 2 files");
+    // Cap.
+    CHECK(scan(text, "shop.lua", 2).size() == 2);
 }
 
 #ifdef _WIN32

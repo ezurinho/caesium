@@ -22,6 +22,9 @@ add_library(caesium-common STATIC
     indent_guides.cpp
     type_defs.cpp
     require_links.cpp
+    regex.cpp
+    occurrences.cpp
+    todos.cpp
     nav.cpp
     recent.cpp
     outfmt.cpp

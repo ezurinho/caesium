@@ -21,6 +21,7 @@
 #include "common/pipe.hpp"
 #include "common/recent.hpp"
 #include "common/replace.hpp"
+#include "common/regex.hpp"
 #include "common/queue_history.hpp"
 #include "common/search.hpp"
 #include "common/version.hpp"
@@ -234,6 +235,10 @@ void App::load_state() {
             if (const auto* guides = settings->find("indent_guides"); guides && guides->is_bool()) {
                 indent_guides_ = guides->as_bool();
             }
+            if (const auto* occurrence = settings->find("occurrence_highlight");
+                occurrence && occurrence->is_bool()) {
+                occurrence_highlight_ = occurrence->as_bool();
+            }
             if (const auto* streamer_mode = settings->find("streamer_mode");
                 streamer_mode && streamer_mode->is_bool()) {
                 streamer_mode_ = streamer_mode->as_bool();
@@ -361,6 +366,7 @@ void App::save_state() {
     settings.set("signature_help", json::Value(signature_help_));
     settings.set("inlay_hints", json::Value(inlay_hints_));
     settings.set("indent_guides", json::Value(indent_guides_));
+    settings.set("occurrence_highlight", json::Value(occurrence_highlight_));
     settings.set("streamer_mode", json::Value(streamer_mode_));
     settings.set("always_on_top", json::Value(always_on_top_));
     settings.set("autosave", json::Value(autosave_enabled_));
@@ -1474,6 +1480,15 @@ void App::toggle_indent_guides() {
     toast(indent_guides_ ? "indent guides on" : "indent guides off", fx::ToastKind::Success);
 }
 
+// Occurrence highlight: every use of the symbol under the cursor.
+void App::toggle_occurrence_highlight() {
+    occurrence_highlight_ = !occurrence_highlight_;
+    touch_state();
+    log_action("app", occurrence_highlight_ ? "occurrence highlight on" : "occurrence highlight off");
+    toast(occurrence_highlight_ ? "occurrence highlight on" : "occurrence highlight off",
+          fx::ToastKind::Success);
+}
+
 // Streamer mode: hides the user name and the user profile folder in the
 // output, toasts, activity log and recent files.
 void App::toggle_streamer_mode() {
@@ -2225,6 +2240,13 @@ void App::draw_settings_modal() {
         if (ui_toggle_row(theme, "##set-indent-guides", "indent guides",
                           "show faint lines in the leading whitespace", &indent_guides_,
                           reduce_motion_)) {
+            saved();
+        }
+    }
+    if (shown({"occurrence highlight", "occurrence", "highlight", "editor"})) {
+        if (ui_toggle_row(theme, "##set-occurrence-highlight", "occurrence highlight",
+                          "highlight every use of the symbol under the cursor",
+                          &occurrence_highlight_, reduce_motion_)) {
             saved();
         }
     }
@@ -3890,11 +3912,21 @@ void App::open_replace_preview() {
         toast("enter text to find", fx::ToastKind::Error);
         return;
     }
+    if (find_regex_) {
+        std::string error;
+        if (!rx::valid(find_buffer_, error)) {
+            find_status_ = "bad pattern: " + error;
+            toast("bad pattern: " + error, fx::ToastKind::Error);
+            return;
+        }
+    }
     const std::string text = editor_at(index).GetText();
     replace_preview_ = replace::preview(text, find_buffer_, replace_buffer_, find_match_case_, 4,
-                                        find_whole_word_);
+                                        find_whole_word_, find_regex_);
     replace_preview_query_ = "\"" + find_buffer_ + "\" -> \"" + replace_buffer_ + "\" · " +
-                             (find_match_case_ ? "case on" : "case off");
+                             (find_match_case_ ? "case on" : "case off") +
+                             (find_whole_word_ ? " · whole word" : "") +
+                             (find_regex_ ? " · regex" : "");
     replace_preview_open_ = true;
     queue_history_open_ = false;
     encoding_open_ = false;
@@ -4760,7 +4792,7 @@ void App::frame() {
                            references_open_ || symbol_rename_open_ || encoding_open_ ||
                            format_preview_open_ || replace_preview_open_ ||
                            queue_history_open_ || workspace_symbols_open_ || call_hierarchy_open_ ||
-                           type_defs_open_ || require_links_open_ ||
+                           type_defs_open_ || require_links_open_ || todos_open_ ||
                            shortcuts_open_ || tips_open_;
     if (any_modal) {
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -4804,6 +4836,7 @@ void App::frame() {
     draw_call_hierarchy_modal();
     draw_type_defs_modal();
     draw_require_links_modal();
+    draw_todos_modal();
     draw_encoding_modal();
     draw_format_modal();
     draw_replace_preview_modal();
@@ -4872,6 +4905,11 @@ void App::frame() {
     }
     if (require_links_open_) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) require_links_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (todos_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) todos_open_ = false;
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
@@ -5695,6 +5733,7 @@ void App::preview_replace_tabs() {
     tab_search_focus_ = false;
     tab_search_match_case_ = false;
     tab_search_whole_word_ = false;
+    tab_search_regex_ = false;
     tab_search_query_ = "warn";
     tab_search_replace_ = "log";
     tab_search_selected_ = 0;

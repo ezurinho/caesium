@@ -31,6 +31,9 @@
 #include "common/indent_guides.hpp"
 #include "common/type_defs.hpp"
 #include "common/require_links.hpp"
+#include "common/regex.hpp"
+#include "common/occurrences.hpp"
+#include "common/todos.hpp"
 #include "common/sunc.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
@@ -1764,4 +1767,35 @@ TEST(type_defs_and_require_links_portable) {
         CHECK(!links[2].exists && links[2].target == "missing");
     }
     CHECK(normalize_path("a/../b") == "b");
+}
+
+TEST(regex_occurrences_and_todos_portable) {
+    using namespace cae::rx;
+    std::string error;
+    CHECK(valid("a+b", error));
+    CHECK(!valid("a(", error));
+    const Result found = find("aa bb aa", "a+", "", true);
+    CHECK(found.ok && found.matches.size() == 2);
+    if (found.matches.size() == 2) {
+        CHECK(found.matches[0].start == 0 && found.matches[0].length == 2);
+        CHECK(found.matches[1].start == 6 && found.matches[1].length == 2);
+    }
+    const Result swapped = find("coins = 10", "(\\w+) = (\\d+)", "$2 $1", true);
+    CHECK(swapped.ok && swapped.matches.size() == 1);
+    if (swapped.matches.size() == 1) CHECK(swapped.matches[0].expanded == "10 coins");
+
+    using namespace cae::occurrences;
+    const std::string text = "local coins = 1\nprint(coins)\n";
+    const std::vector<Span> spans = at(text, text.find("coins"));
+    CHECK(spans.size() == 2);
+
+    using namespace cae::todos;
+    const std::vector<Item> items = scan("-- TODO: one\n-- FIXME: two\n", "a.lua");
+    CHECK(items.size() == 2);
+    if (items.size() == 2) {
+        CHECK(items[0].tag == "TODO" && items[1].tag == "FIXME");
+        CHECK(items[0].text == "one" && items[1].text == "two");
+    }
+    CHECK(filter(items, "fix").size() == 1);
+    CHECK(summarize(items, 1) == "2 todos in 1 file");
 }

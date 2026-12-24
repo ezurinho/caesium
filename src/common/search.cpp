@@ -1,5 +1,6 @@
 #include "common/search.hpp"
 
+#include "common/regex.hpp"
 #include "common/replace.hpp"
 
 #include <algorithm>
@@ -58,10 +59,51 @@ std::string preview_of(const std::string& line, size_t column, size_t length) {
 } // namespace
 
 Result find_all(const std::vector<Source>& sources, const std::string& query, bool match_case,
-                size_t max_matches, bool whole_word) {
+                size_t max_matches, bool whole_word, bool regex) {
     Result result;
     result.sources_scanned = sources.size();
     if (query.empty() || max_matches == 0) return result;
+
+    if (regex) {
+        bool current_matched = false;
+        for (size_t s = 0; s < sources.size(); ++s) {
+            const std::string& text = sources[s].text;
+            const rx::Result found = rx::find(text, query, "", match_case);
+            if (!found.ok) return result;
+            int line_number = 0;
+            size_t line_start = 0;
+            size_t scanned_to = 0;
+            for (const rx::Match& m : found.matches) {
+                if (whole_word && !word_boundary(text, m.start, m.length)) continue;
+                for (; scanned_to < m.start; ++scanned_to) {
+                    if (text[scanned_to] == '\n') {
+                        ++line_number;
+                        line_start = scanned_to + 1;
+                    }
+                }
+                Match match;
+                match.source = s;
+                match.line = line_number;
+                match.column = static_cast<int>(m.start - line_start);
+                match.length = m.length;
+                size_t line_end = text.find('\n', line_start);
+                if (line_end == std::string::npos) line_end = text.size();
+                match.preview = preview_of(text.substr(line_start, line_end - line_start),
+                                           static_cast<size_t>(match.column), match.length);
+                result.matches.push_back(std::move(match));
+                if (!current_matched) {
+                    current_matched = true;
+                    ++result.sources_matched;
+                }
+                if (result.matches.size() >= max_matches) {
+                    result.truncated = true;
+                    return result;
+                }
+            }
+            current_matched = false;
+        }
+        return result;
+    }
 
     const std::string needle = match_case ? query : lower_bytes(query, 0, query.size());
     bool current_matched = false;
@@ -129,12 +171,12 @@ std::string summarize(const Result& result) {
 
 ReplacePreview preview_replace(const std::vector<Source>& sources, const std::string& query,
                                const std::string& replacement, bool match_case,
-                               size_t max_rows, bool whole_word) {
+                               size_t max_rows, bool whole_word, bool regex) {
     ReplacePreview out;
     if (query.empty()) return out;
     for (size_t s = 0; s < sources.size(); ++s) {
-        const replace::Preview one =
-            replace::preview(sources[s].text, query, replacement, match_case, max_rows, whole_word);
+        const replace::Preview one = replace::preview(sources[s].text, query, replacement,
+                                                      match_case, max_rows, whole_word, regex);
         if (one.count == 0) continue;
         out.count += one.count;
         ++out.sources;

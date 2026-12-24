@@ -6,6 +6,14 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.123.0 - Regex search, occurrence highlight and todos
+
+- Regex search and replace (`rx::valid` / `rx::find` in `src/common/regex.cpp`, `regex` flag on `replace::count_matches` / `replace_all` / `replace_next` / `preview` / `find_next` in `src/common/replace.cpp`, `search::find_all` / `preview_replace` in `src/common/search.cpp`, `wsearch::replace_all` in `src/common/workspace_search.cpp`): the find bar and the Find modal get a `.*` chip for ECMAScript regular expressions next to `Aa` and `W`; `$1`..`$9`, `$&` and `$$` work in the replacement, whole word adds the same boundary check, and a bad pattern shows `bad pattern: ...` in the status line. The find bar uses `replace::find_next` for forward, backward and wrap-around.
+- Occurrence highlight (`occurrences::at` in `src/common/occurrences.cpp`, drawn in `App::draw_editor_diags`): every use of the symbol under the cursor gets a soft accent wash, cached by text hash and cursor. The `occurrence_highlight` setting is on by default, with a settings row, a palette entry and a Ctrl+K command.
+- Todos (`todos::scan` / `filter` / `summarize` in `src/common/todos.cpp`, `App::open_todos` / `refresh_todos` / `draw_todos_modal` / `jump_to_todo` in `src/ui/app_editor.cpp`): `todos...` lists every TODO, FIXME, HACK, NOTE, BUG and XXX comment in the open tabs or the workspace files, one row per comment with the first tag, tag colors, a filter box, `open tabs` / `workspace files` chips and click or Enter to jump to the line. Palette entry and Ctrl+K command.
+- Renders: new `-regex`, `-occurrences` and `-todos` captures at six sizes.
+- Tests: `test-common` 106/106 with `regex_search_and_replace`, `occurrence_spans_for_symbol` and `todos_scan_filter_and_summarize`; `test-ui` 179/179; `test-portable` 59/59 with `regex_occurrences_and_todos_portable`; `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 570 hidden renders at six sizes, 0 failures.
+
 ## 0.122.0 - Go to type definition, require links and whole word search
 
 - Go to type definition (`typedefs::is_builtin` / `aliases` / `type_at` / `resolve` in `src/common/type_defs.cpp`, `App::goto_type_definition` / `open_type_defs` / `draw_type_defs_modal` in `src/ui/app_editor.cpp`): `Alt+F12` resolves the symbol under the cursor from an explicit annotation, a Roblox class hint or a simple literal or call inference. A `type Name = ...` or `export type Name = ...` alias in the active tab or another open tab jumps to the alias line; a Roblox class or enum opens a `Type definition` modal with a filter box and rows for properties, functions, events and callbacks; a builtin type shows a toast. Palette entry and Ctrl+K command.
@@ -366,8 +374,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    workspace files on disk, a matching bracket highlight and indent guides.
    0.122.0 adds go to type definition (`Alt+F12`), require links (`Ctrl+Click`
    and the `require links...` modal) and a whole word chip in the find bar and
-   the Find modal. Folding is still not in the bundled editor and would need a
-   custom layer; semantic tokens from the Luau LSP list are still open.
+   the Find modal. 0.123.0 adds a regex chip (`.*`) with `$1` captures, an
+   occurrence highlight for the symbol under the cursor and a `todos...` modal
+   for TODO, FIXME, HACK, NOTE, BUG and XXX comments. Folding is still not in
+   the bundled editor and would need a custom layer; semantic tokens from the
+   Luau LSP list are still open.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel

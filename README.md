@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.122.0](https://img.shields.io/badge/Download-Caesium%200.122.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.122.0-setup.exe)
+[![Download Caesium 0.123.0](https://img.shields.io/badge/Download-Caesium%200.123.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.123.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.122.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.123.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.122.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.123.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -113,6 +113,16 @@ same release.
 - Whole word search: the find bar and the Find modal have a `W` chip that
   matches only whole words (not touching a letter, digit or underscore), and
   replace, replace all and the previews follow it.
+- Regex search and replace: the find bar and the Find modal have a `.*` chip
+  for regular expressions (ECMAScript syntax, `$1`..`$9` and `$$` in the
+  replacement), next to `Aa` and `W`; a bad pattern shows a short error in
+  the status line instead of failing silently.
+- Occurrence highlight: every use of the symbol under the cursor gets a soft
+  accent wash in the editor, like VS Code. Toggle it in settings, the palette
+  or the Ctrl+K list (`occurrence_highlight`, on by default).
+- Todos: `todos...` lists every TODO, FIXME, HACK, NOTE, BUG and XXX comment
+  in the open tabs or the workspace files, with tag colors, a filter box and
+  click or Enter to jump to the line.
 - One shared look across the workspace: rounded cards with top highlights,
   a top bar that fits every width with a status dot on the target picker,
   dialogs with a title, subtitle, accent top line and footer hint, a dim
@@ -121,7 +131,7 @@ same release.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
   support, an always-on-top window toggle, and layouts checked from 390 px to
-  1920 px (552 renders).
+  1920 px (570 renders).
 - Live instance explorer: the core walks the game's DataModel tree (services
   and their children up to 3 levels, 400 rows) through the live build offsets
   and the panel lists them with class, name and a Lua path; filter by class,
@@ -216,6 +226,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
 - [docs/research/round-0.122.0.md](docs/research/round-0.122.0.md) - sources and
   changes for the go to type definition, require links and whole word search
   round.
+- [docs/research/round-0.123.0.md](docs/research/round-0.123.0.md) - sources and
+  changes for the regex search, occurrence highlight and todos round.
 
 ## License
 
