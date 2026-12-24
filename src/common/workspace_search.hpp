@@ -34,6 +34,7 @@ std::string summarize(const search::Result& result);
 // `changes`; `total` counts every replacement across all files. An empty
 // query changes nothing.
 ApplyResult replace_all(const std::vector<FileText>& files, const std::string& query,
-                        const std::string& replacement, bool match_case);
+                        const std::string& replacement, bool match_case,
+                        bool whole_word = false);
 
 } // namespace cae::wsearch

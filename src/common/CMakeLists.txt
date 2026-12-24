@@ -20,6 +20,8 @@ add_library(caesium-common STATIC
     search.cpp
     workspace_search.cpp
     indent_guides.cpp
+    type_defs.cpp
+    require_links.cpp
     nav.cpp
     recent.cpp
     outfmt.cpp

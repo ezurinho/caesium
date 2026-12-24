@@ -21,6 +21,8 @@
 #include "common/search.hpp"
 #include "common/workspace_search.hpp"
 #include "common/indent_guides.hpp"
+#include "common/type_defs.hpp"
+#include "common/require_links.hpp"
 #include "common/settings_io.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
@@ -243,6 +245,7 @@ public:
                references_open_ || symbol_rename_open_ || encoding_open_ ||
                format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
                workspace_symbols_open_ || call_hierarchy_open_ ||
+               type_defs_open_ || require_links_open_ ||
                shortcuts_open_ || tips_open_ || settings_open_ || find_open_;
     }
     void draw_tab_diff_modal();
@@ -619,6 +622,10 @@ public:
     void preview_brackets();
     // --render: indent guides in a nested script (0.121.0).
     void preview_indent_guides();
+    // --render: the type definition modal of a Roblox class (0.122.0).
+    void preview_type_defs();
+    // --render: the require links modal with found and missing targets (0.122.0).
+    void preview_require_links();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -670,6 +677,20 @@ private:
     // references (Shift+F12) and rename symbol (Ctrl+F12).
     void goto_declaration();
     void goto_declaration_at(size_t offset);
+    // Go to type definition (0.122.0): jumps to a `type` alias or opens the
+    // class or enum info modal.
+    void goto_type_definition();
+    void open_type_defs(const std::string& type_name);
+    void draw_type_defs_modal();
+    // Require links (0.122.0): Ctrl+Click on a require string opens the file,
+    // and the modal lists every require in the active tab.
+    void open_require_links();
+    void draw_require_links_modal();
+    bool open_require_at(size_t offset);
+    std::string workspace_relative_path(const std::string& path_utf8) const;
+    std::wstring workspace_script_path(const std::string& relative);
+    std::vector<std::string> workspace_relative_files();
+    void refresh_require_links_cache(const std::string& text, const std::string& file);
     bool editor_offset_at_mouse(TextEditor& editor, const std::string& text, size_t& offset);
     void find_references();
     // Workspace symbols (0.120.0): search functions, locals and for names in
@@ -1195,6 +1216,31 @@ private:
     bool tab_replace_preview_open_ = false;
     cae::search::ReplacePreview tab_replace_preview_;
     std::string tab_replace_query_;
+    // 0.122.0: match whole word in the find bar and the Find modal.
+    bool find_whole_word_ = false;
+    bool tab_search_whole_word_ = false;
+
+    // 0.122.0: go to type definition modal for a Roblox class or enum.
+    struct TypeDefRow {
+        std::string kind;
+        std::string name;
+        std::string detail;
+    };
+    bool type_defs_open_ = false;
+    std::string type_defs_title_;
+    std::string type_defs_subtitle_;
+    std::string type_defs_filter_;
+    bool type_defs_focus_ = false;
+    std::vector<TypeDefRow> type_defs_rows_;
+
+    // 0.122.0: require links modal and the editor underline cache.
+    bool require_links_open_ = false;
+    std::string require_links_subtitle_;
+    std::vector<cae::reqlinks::Link> require_links_rows_;
+    std::string require_links_file_;
+    size_t require_links_hash_ = 0;
+    std::string require_links_cache_file_;
+    std::vector<cae::reqlinks::Link> require_links_cache_;
 
     // Quick open palette (Ctrl+P).
     void draw_palette();
@@ -1207,6 +1253,7 @@ private:
         std::wstring path;
         std::string command;
     };
+    void palette_activate_more(const PaletteEntry& chosen);
     std::vector<PaletteEntry> palette_entries_;
     std::vector<int> palette_matches_;
     bool palette_is_open_ = false;

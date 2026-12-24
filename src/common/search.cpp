@@ -3,12 +3,23 @@
 #include "common/replace.hpp"
 
 #include <algorithm>
+#include <cctype>
 
 namespace cae::search {
 
 namespace {
 
 constexpr size_t kPreviewBytes = 96;
+
+bool is_word_char(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+bool word_boundary(const std::string& text, size_t start, size_t length) {
+    if (start > 0 && is_word_char(text[start - 1])) return false;
+    if (start + length < text.size() && is_word_char(text[start + length])) return false;
+    return true;
+}
 
 std::string lower_bytes(const std::string& text, size_t from, size_t count) {
     std::string out;
@@ -47,7 +58,7 @@ std::string preview_of(const std::string& line, size_t column, size_t length) {
 } // namespace
 
 Result find_all(const std::vector<Source>& sources, const std::string& query, bool match_case,
-                size_t max_matches) {
+                size_t max_matches, bool whole_word) {
     Result result;
     result.sources_scanned = sources.size();
     if (query.empty() || max_matches == 0) return result;
@@ -74,6 +85,11 @@ Result find_all(const std::vector<Source>& sources, const std::string& query, bo
             while (line_length >= needle.size()) {
                 const size_t at = scan->find(needle, base + pos);
                 if (at == std::string::npos || at + needle.size() > base + line_length) break;
+                const size_t absolute = match_case ? at : line_start + at;
+                if (whole_word && !word_boundary(text, absolute, needle.size())) {
+                    pos = at - base + 1;
+                    continue;
+                }
                 Match match;
                 match.source = s;
                 match.line = line_number;
@@ -113,12 +129,12 @@ std::string summarize(const Result& result) {
 
 ReplacePreview preview_replace(const std::vector<Source>& sources, const std::string& query,
                                const std::string& replacement, bool match_case,
-                               size_t max_rows) {
+                               size_t max_rows, bool whole_word) {
     ReplacePreview out;
     if (query.empty()) return out;
     for (size_t s = 0; s < sources.size(); ++s) {
         const replace::Preview one =
-            replace::preview(sources[s].text, query, replacement, match_case, max_rows);
+            replace::preview(sources[s].text, query, replacement, match_case, max_rows, whole_word);
         if (one.count == 0) continue;
         out.count += one.count;
         ++out.sources;

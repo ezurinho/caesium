@@ -19,17 +19,22 @@ struct Result {
 
 // Non-overlapping matches of needle in text. Case folding is ASCII-only so
 // offsets keep the byte layout of UTF-8 input. Empty needle has no matches.
-size_t count_matches(const std::string& text, const std::string& needle, bool match_case);
+// With whole_word, a match must not touch a letter, digit or underscore on
+// either side.
+size_t count_matches(const std::string& text, const std::string& needle, bool match_case,
+                     bool whole_word = false);
 
 // Replaces every non-overlapping match. An empty needle is refused (ok=false).
 Result replace_all(const std::string& text, const std::string& needle,
-                   const std::string& replacement, bool match_case);
+                   const std::string& replacement, bool match_case,
+                   bool whole_word = false);
 
 // Replaces the first match at or after `cursor`; wraps to the start when no
 // match follows. An empty needle or no match anywhere gives ok=false and the
 // input text untouched.
 Result replace_next(const std::string& text, size_t cursor, const std::string& needle,
-                    const std::string& replacement, bool match_case);
+                    const std::string& replacement, bool match_case,
+                    bool whole_word = false);
 
 // Dry-run summary of replace all: how many matches, on how many distinct
 // lines, and up to `max_rows` examples (1-based line number, matched text and
@@ -47,6 +52,7 @@ struct Preview {
 };
 
 Preview preview(const std::string& text, const std::string& needle,
-                const std::string& replacement, bool match_case, size_t max_rows = 4);
+                const std::string& replacement, bool match_case, size_t max_rows = 4,
+                bool whole_word = false);
 
 } // namespace cae::replace

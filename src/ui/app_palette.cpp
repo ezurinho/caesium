@@ -116,6 +116,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"toggle comment", "Ctrl+/", {}, "toggle_comment"});
     palette_entries_.push_back({"go to matching bracket", "Ctrl+B · skips strings and comments", {}, "match_bracket"});
     palette_entries_.push_back({"go to declaration", "F12 · Ctrl+Click · local, function or parameter", {}, "goto_declaration"});
+    palette_entries_.push_back({"go to type definition", "Alt+F12 · type alias, class or builtin type of the symbol", {}, "goto_type_definition"});
+    palette_entries_.push_back({"require links...", "every require(\"...\") in this tab and its target file", {}, "require_links"});
     palette_entries_.push_back({"find references", "Shift+F12 · every use of the symbol under the cursor", {}, "find_references"});
     palette_entries_.push_back({"workspace symbols...", "Ctrl+Shift+P · functions, locals and for names in every open tab", {}, "workspace_symbols"});
     palette_entries_.push_back({"call hierarchy", "Shift+Alt+H · callers and calls of the symbol under the cursor", {}, "call_hierarchy"});
@@ -341,6 +343,10 @@ void App::palette_activate(int match_index) {
         open_goto();
     } else if (chosen.command == "goto_declaration") {
         goto_declaration();
+    } else if (chosen.command == "goto_type_definition") {
+        goto_type_definition();
+    } else if (chosen.command == "require_links") {
+        open_require_links();
     } else if (chosen.command == "find_references") {
         find_references();
     } else if (chosen.command == "workspace_symbols") {
@@ -365,16 +371,6 @@ void App::palette_activate(int match_index) {
         toggle_comment_current();
     } else if (chosen.command == "match_bracket") {
         goto_matching_bracket();
-    } else if (chosen.command == "goto_declaration") {
-        goto_declaration();
-    } else if (chosen.command == "find_references") {
-        find_references();
-    } else if (chosen.command == "workspace_symbols") {
-        open_workspace_symbols();
-    } else if (chosen.command == "call_hierarchy") {
-        open_call_hierarchy();
-    } else if (chosen.command == "rename_symbol") {
-        open_symbol_rename();
     } else if (chosen.command == "sort_lines_asc") {
         sort_lines_current(false);
     } else if (chosen.command == "sort_lines_desc") {
@@ -427,7 +423,13 @@ void App::palette_activate(int match_index) {
             TextEditor& editor = editor_at(active);
             editor.SetShowWhitespaces(!editor.IsShowingWhitespaces());
         }
-    } else if (chosen.command == "clear_console") {
+    } else {
+        palette_activate_more(chosen);
+    }
+}
+
+void App::palette_activate_more(const PaletteEntry& chosen) {
+    if (chosen.command == "clear_console") {
         std::lock_guard lock(console_mutex_);
         console_.clear();
     } else if (chosen.command == "copy_output") {
@@ -634,6 +636,8 @@ void App::command_refresh() {
     command_entries_.push_back({"replace in workspace files", "preview and replace across workspace files", "replace_workspace"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
     command_entries_.push_back({"go to declaration", "F12 · Ctrl+Click", "goto_declaration"});
+    command_entries_.push_back({"go to type definition", "Alt+F12", "goto_type_definition"});
+    command_entries_.push_back({"require links", "every require in this tab and its target file", "require_links"});
     command_entries_.push_back({"find references", "Shift+F12", "find_references"});
     command_entries_.push_back({"workspace symbols", "Ctrl+Shift+P", "workspace_symbols"});
     command_entries_.push_back({"call hierarchy", "Shift+Alt+H", "call_hierarchy"});
@@ -727,6 +731,10 @@ void App::command_activate(int match_index) {
         open_workspace_replace();
     } else if (chosen.command == "goto_declaration") {
         goto_declaration();
+    } else if (chosen.command == "goto_type_definition") {
+        goto_type_definition();
+    } else if (chosen.command == "require_links") {
+        open_require_links();
     } else if (chosen.command == "find_references") {
         find_references();
     } else if (chosen.command == "workspace_symbols") {

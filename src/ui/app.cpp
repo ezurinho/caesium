@@ -2677,7 +2677,8 @@ void App::draw_editor() {
         if (!show_welcome && ImGui::GetIO().KeyCtrl &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             size_t click_offset = 0;
-            if (editor_offset_at_mouse(editor, before_text, click_offset)) {
+            if (editor_offset_at_mouse(editor, before_text, click_offset) &&
+                !open_require_at(click_offset)) {
                 goto_declaration_at(click_offset);
             }
         }
@@ -3890,7 +3891,8 @@ void App::open_replace_preview() {
         return;
     }
     const std::string text = editor_at(index).GetText();
-    replace_preview_ = replace::preview(text, find_buffer_, replace_buffer_, find_match_case_, 4);
+    replace_preview_ = replace::preview(text, find_buffer_, replace_buffer_, find_match_case_, 4,
+                                        find_whole_word_);
     replace_preview_query_ = "\"" + find_buffer_ + "\" -> \"" + replace_buffer_ + "\" · " +
                              (find_match_case_ ? "case on" : "case off");
     replace_preview_open_ = true;
@@ -4758,6 +4760,7 @@ void App::frame() {
                            references_open_ || symbol_rename_open_ || encoding_open_ ||
                            format_preview_open_ || replace_preview_open_ ||
                            queue_history_open_ || workspace_symbols_open_ || call_hierarchy_open_ ||
+                           type_defs_open_ || require_links_open_ ||
                            shortcuts_open_ || tips_open_;
     if (any_modal) {
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -4799,6 +4802,8 @@ void App::frame() {
     draw_symbol_rename_modal();
     draw_workspace_symbols_modal();
     draw_call_hierarchy_modal();
+    draw_type_defs_modal();
+    draw_require_links_modal();
     draw_encoding_modal();
     draw_format_modal();
     draw_replace_preview_modal();
@@ -4857,6 +4862,16 @@ void App::frame() {
     }
     if (call_hierarchy_open_) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) call_hierarchy_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (type_defs_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) type_defs_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (require_links_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) require_links_open_ = false;
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }
@@ -4933,7 +4948,9 @@ void App::frame() {
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) find_next(!ImGui::GetIO().KeyShift);
     if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) problem_step(!ImGui::GetIO().KeyShift);
     if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) {
-        if (ImGui::GetIO().KeyShift) {
+        if (ImGui::GetIO().KeyAlt) {
+            goto_type_definition();
+        } else if (ImGui::GetIO().KeyShift) {
             find_references();
         } else if (ImGui::GetIO().KeyCtrl) {
             open_symbol_rename();
@@ -5677,6 +5694,7 @@ void App::preview_replace_tabs() {
     tab_search_open_ = true;
     tab_search_focus_ = false;
     tab_search_match_case_ = false;
+    tab_search_whole_word_ = false;
     tab_search_query_ = "warn";
     tab_search_replace_ = "log";
     tab_search_selected_ = 0;

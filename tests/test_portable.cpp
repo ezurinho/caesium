@@ -29,6 +29,8 @@
 #include "common/search.hpp"
 #include "common/workspace_search.hpp"
 #include "common/indent_guides.hpp"
+#include "common/type_defs.hpp"
+#include "common/require_links.hpp"
 #include "common/sunc.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
@@ -1733,4 +1735,33 @@ TEST(indent_guides_skip_blank_and_flat_lines) {
         CHECK(rows[2].line == 3 && rows[2].columns == 1);
     }
     CHECK(for_text("    x\n", 4, 4, 0).empty());
+}
+
+TEST(type_defs_and_require_links_portable) {
+    using namespace cae::typedefs;
+    const std::string text =
+        "type Coins = number\n"
+        "local data: Coins = 5\n"
+        "local part = Instance.new(\"Part\")\n"
+        "print(data, part)\n";
+    const TypeInfo data = resolve(text, text.find("data:"));
+    CHECK(data.found && data.type_name == "Coins" && data.alias && data.alias_line == 1);
+    const TypeInfo part = resolve(text, text.find("part ="));
+    CHECK(part.found && part.type_name == "Part" && !part.alias && !part.builtin);
+    CHECK(is_builtin("number") && !is_builtin("Part"));
+
+    using namespace cae::reqlinks;
+    const std::vector<std::string> files = {"util.lua", "shared/config.lua"};
+    const std::vector<Link> links = scan(
+        "local util = require(\"./util\")\n"
+        "local config = require(\"@game/shared/config\")\n"
+        "local missing = require(\"./missing\")\n",
+        "shop.lua", files);
+    CHECK(links.size() == 3);
+    if (links.size() == 3) {
+        CHECK(links[0].exists && links[0].target == "util.lua");
+        CHECK(links[1].exists && links[1].target == "shared/config.lua");
+        CHECK(!links[2].exists && links[2].target == "missing");
+    }
+    CHECK(normalize_path("a/../b") == "b");
 }
