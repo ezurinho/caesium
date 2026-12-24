@@ -175,7 +175,8 @@ public:
         tips_dismissed_ = false;
         clear_session_banner();
     }
-    // --render: a fresh scratch tab shows the welcome panel in the editor.
+    // --render: a fresh scratch tab shows the welcome panel in the editor,
+    // with three recent files and the simple-mode layout.
     void preview_welcome() {
         tips_open_ = false;
         focus_mode_ = false;
@@ -185,6 +186,11 @@ public:
         hub_open_ = false;
         clear_session_banner();
         toasts_.clear();
+        simple_mode_ = true;
+        recent_.clear();
+        recent_.push_back("C:\\scripts\\farm.lua");
+        recent_.push_back("C:\\scripts\\auto-reap.lua");
+        recent_.push_back("C:\\scripts\\teleport.lua");
         new_tab();
     }
     // --render: the tab strip with the first two tabs pinned to the front

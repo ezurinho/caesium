@@ -918,7 +918,7 @@ void App::open_tab_replace_preview() {
     tab_replace_preview_ = search::preview_replace(tab_search_sources(), tab_search_query_,
                                                    tab_search_replace_, tab_search_match_case_, 6,
                                                    tab_search_whole_word_, tab_search_regex_);
-    tab_replace_query_ = "\"" + tab_search_query_ + "\" -> \"" + tab_search_replace_ + "\" \xc2\xb7 " +
+    tab_replace_query_ = "\"" + tab_search_query_ + "\" → \"" + tab_search_replace_ + "\" \xc2\xb7 " +
                          (tab_search_match_case_ ? "case on" : "case off") +
                          (tab_search_whole_word_ ? " \xc2\xb7 whole word" : "") +
                          (tab_search_regex_ ? " \xc2\xb7 regex" : "") +
@@ -2122,7 +2122,7 @@ void App::draw_symbol_rename_modal() {
                                 (result.count == 1 ? " place" : " places");
     push("app", message);
     toast(message, fx::ToastKind::Success);
-    record_transform("rename_symbol", "rename symbol", decl.name + " -> " + symbol_rename_buffer_,
+    record_transform("rename_symbol", "rename symbol", decl.name + " → " + symbol_rename_buffer_,
                      before, now_ms() - t0);
     symbol_rename_open_ = false;
     symbol_rename_status_.clear();
@@ -2281,12 +2281,12 @@ void App::draw_format_modal() {
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
             ImGui::Text("line %d", row.line);
             ImGui::PopStyleColor();
-            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextWrapped("- %s", row.before.c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
-            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Success));
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextWrapped("+ %s", row.after.c_str());
             ImGui::PopTextWrapPos();
@@ -3710,7 +3710,7 @@ void App::draw_require_links_modal() {
                     raw.c_str());
         const float raw_w = ImGui::CalcTextSize(raw.c_str()).x;
         const float arrow_x = row_pos.x + 76.0f + raw_w + 12.0f;
-        dl->AddText(ImVec2(arrow_x, row_pos.y + 9.0f), theme.color(ThemeField::TextFaint), "->");
+        dl->AddText(ImVec2(arrow_x, row_pos.y + 9.0f), theme.color(ThemeField::TextFaint), "→");
         const std::string target =
             link.exists ? link.target
                         : (link.target.empty() ? std::string("unknown path")

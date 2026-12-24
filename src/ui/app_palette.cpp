@@ -142,7 +142,7 @@ void App::palette_refresh() {
                                                 : "off; format the tab before save and autosave",
                                 {}, "toggle_format_on_save"});
     palette_entries_.push_back({"fix deprecated calls",
-                                "wait/spawn/delay -> task.wait/task.spawn/task.delay", {},
+                                "wait/spawn/delay → task.wait/task.spawn/task.delay", {},
                                 "fix_deprecated"});
     palette_entries_.push_back({"colors in file...", "Color3 swatches with hex and line", {}, "colors"});
     palette_entries_.push_back({"strip utf-8 bom", "whole file", {}, "enc_strip_bom"});
@@ -620,7 +620,7 @@ void App::command_refresh() {
     for (const Theme& skin : themes()) {
         const bool current = &skin == &theme_at(theme_index_);
         command_entries_.push_back({std::string("switch theme: ") + skin.name,
-                                    current ? "current skin" : "skin",
+                                    current ? "current theme" : "theme",
                                     "theme:" + skin.id});
     }
     command_entries_.push_back({"cycle accent preset", "Ctrl+T", "cycle_accent"});
@@ -638,7 +638,7 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle streamer mode", "hide your user name and file paths in the window", "toggle_streamer_mode"});
     command_entries_.push_back({"toggle always on top", "keep the window above other windows", "toggle_always_on_top"});
     command_entries_.push_back(
-        {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
+        {"open themes panel...", "themes, accent presets and rgb", "open_theme_panel"});
     command_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", "find_tabs"});
     command_entries_.push_back({"replace in all tabs", "Ctrl+Shift+H", "replace_tabs"});
     command_entries_.push_back({"find in workspace files", "every .lua and .luau file in the workspace folder", "find_workspace"});
@@ -652,7 +652,7 @@ void App::command_refresh() {
     command_entries_.push_back({"call hierarchy", "Shift+Alt+H", "call_hierarchy"});
     command_entries_.push_back({"rename symbol...", "Ctrl+F12", "rename_symbol"});
     command_entries_.push_back(
-        {"fix deprecated calls", "wait/spawn/delay -> task.wait/task.spawn/task.delay", "fix_deprecated"});
+        {"fix deprecated calls", "wait/spawn/delay → task.wait/task.spawn/task.delay", "fix_deprecated"});
     command_entries_.push_back({"colors in file...", "Color3 swatches with hex and line", "colors"});
     for (size_t i = 0; i < tabs_.count(); ++i) {
         const EditorTab& tab = tabs_.items()[i];
@@ -846,8 +846,9 @@ void App::draw_command_palette() {
                             theme.color(ThemeField::Border));
         float y = 62.0f;
         if (shown == 0) {
+            const std::string empty_line = "no commands match \"" + command_query_ + "\" · try \"theme\" or \"run\"";
             draw->AddText(ImVec2(org.x + 22.0f, org.y + y + 6.0f), theme.color(ThemeField::TextFaint),
-                          "no commands match");
+                          empty_line.c_str());
         }
         for (int row = 0; row < shown; ++row) {
             const fx::CommandEntry& entry =
@@ -983,8 +984,9 @@ void App::draw_palette() {
                             theme.color(ThemeField::Border));
         float y = 62.0f;
         if (shown == 0) {
+            const std::string empty_line = "no matches for \"" + palette_query_ + "\" · try a file name or \"theme\"";
             draw->AddText(ImVec2(org.x + 22.0f, org.y + y + 6.0f), theme.color(ThemeField::TextFaint),
-                          "no matches");
+                          empty_line.c_str());
         }
         for (int row = 0; row < shown; ++row) {
             const PaletteEntry& entry = palette_entries_[static_cast<size_t>(

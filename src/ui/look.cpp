@@ -561,6 +561,11 @@ bool begin_modal(const Theme& theme, const ModalSpec& spec) {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, color_of(theme, ThemeField::Surface, 0.985f));
     ImGui::PushStyleColor(ImGuiCol_PopupBg, color_of(theme, ThemeField::Surface, 0.985f));
     ImGui::PushStyleColor(ImGuiCol_Border, color_of(theme, ThemeField::BorderStrong));
+    // Inputs sit on a darker well so an unfocused field still reads as a field
+    // inside the modal surface.
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, color_of(theme, ThemeField::Background));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, color_of(theme, ThemeField::SurfaceRaised));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, color_of(theme, ThemeField::SurfaceRaised));
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
@@ -569,7 +574,7 @@ bool begin_modal(const Theme& theme, const ModalSpec& spec) {
                                  : ImGui::Begin(spec.id, nullptr, flags);
     if (!open) {
         if (!spec.popup) ImGui::End();
-        ImGui::PopStyleColor(3);
+        ImGui::PopStyleColor(6);
         ImGui::PopStyleVar(3);
         return false;
     }
@@ -628,7 +633,7 @@ void end_modal(bool popup) {
     } else {
         ImGui::End();
     }
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(6);
     ImGui::PopStyleVar(3);
 }
 
@@ -713,21 +718,35 @@ void App::draw_chrome() {
     }
     brand_right += 12.0f;
 
-    // Right cluster widths, laid out from the right edge inward.
+    // Right cluster widths, laid out from the right edge inward. Simple mode
+    // keeps the bar to the essentials: the update chip only shows when it
+    // needs attention, and themes and help live in advanced mode. Tiny
+    // windows drop them too so the bar never overlaps.
+    const bool update_attention = update.phase == UpdateSnapshot::Phase::Available ||
+                                  update.phase == UpdateSnapshot::Phase::Downloading ||
+                                  update.phase == UpdateSnapshot::Phase::Ready ||
+                                  update.phase == UpdateSnapshot::Phase::Error;
+    const design::TopbarChrome chrome = design::topbar_chrome(simple_mode_, update_attention, tiny);
     const float min_w = 32.0f;
-    const float help_w = 32.0f;
-    const float themes_w = compact ? 34.0f : (roomy ? 104.0f : 36.0f);
+    const float help_w = chrome.help ? 32.0f : 0.0f;
+    const float themes_w = chrome.themes ? (compact ? 34.0f : (roomy ? 104.0f : 36.0f)) : 0.0f;
     const float settings_w = compact ? 34.0f : (roomy ? 104.0f : 36.0f);
     const float rgb_w = roomy && !simple_mode_ ? 64.0f : 0.0f;
-    const float mode_w = compact ? 58.0f : 172.0f;
+    const float mode_w = compact ? 112.0f : 172.0f;
     std::string update_label = phase_label(update.phase);
     if (!compact && update.phase == UpdateSnapshot::Phase::Available && !update.latest.empty()) {
         update_label += " " + update.latest;
     }
-    const float update_w = compact ? 92.0f : ImGui::CalcTextSize(update_label.c_str()).x + 44.0f;
-    float right_cluster = mode_w + gap + update_w + gap;
+    const float update_w = chrome.update_chip
+                               ? (compact ? 92.0f : ImGui::CalcTextSize(update_label.c_str()).x + 44.0f)
+                               : 0.0f;
+    float right_cluster = mode_w + gap;
+    if (chrome.update_chip) right_cluster += update_w + gap;
     if (rgb_w > 0.0f) right_cluster += rgb_w + gap;
-    right_cluster += settings_w + gap + themes_w + gap + help_w + gap + min_w;
+    right_cluster += settings_w + gap;
+    if (chrome.themes) right_cluster += themes_w + gap;
+    if (chrome.help) right_cluster += help_w + gap;
+    right_cluster += min_w;
     const float right_x = width - 14.0f - right_cluster;
 
     float cx = right_x;
@@ -736,24 +755,36 @@ void App::draw_chrome() {
     {
         ImGui::SetCursorPos(ImVec2(cx, mid));
         if (compact) {
-            float e = 0.0f;
-            float bg = 0.0f;
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
-            if (icon_button("##mode", ImVec2(mode_w, 32), e, reduce_motion_, bg)) {
-                simple_mode_ = !simple_mode_;
-                touch_state();
+            const float half = (mode_w - 4.0f) * 0.5f;
+            const ImVec2 seg = ImGui::GetCursorScreenPos();
+            draw->AddRectFilled(seg, ImVec2(seg.x + mode_w, seg.y + 32),
+                                theme.color(ThemeField::SurfaceRaised), 16.0f);
+            draw->AddRect(seg, ImVec2(seg.x + mode_w, seg.y + 32),
+                          fade(theme.color(ThemeField::Border), 0.9f), 16.0f, 0, 1.0f);
+            const float tx = seg.x + 2.0f + (simple_mode_ ? 0.0f : half);
+            draw->AddRectFilled(ImVec2(tx, seg.y + 2.0f), ImVec2(tx + half, seg.y + 30.0f),
+                                theme.color(ThemeField::Accent), 14.0f);
+            top_highlight(draw, ImVec2(tx, seg.y + 2.0f), ImVec2(tx + half, seg.y + 30.0f),
+                          IM_COL32(255, 255, 255, 42), 10.0f);
+            const ImU32 simple_ink =
+                simple_mode_ ? theme.color(ThemeField::AccentText) : theme.color(ThemeField::TextDim);
+            const ImU32 adv_ink =
+                simple_mode_ ? theme.color(ThemeField::TextDim) : theme.color(ThemeField::AccentText);
+            const float sw = ImGui::CalcTextSize("simple").x;
+            const float aw = ImGui::CalcTextSize("adv").x;
+            draw->AddText(ImVec2(seg.x + (half - sw) * 0.5f + 2.0f, seg.y + 8.0f), simple_ink, "simple");
+            draw->AddText(ImVec2(seg.x + mode_w - half + (half - aw) * 0.5f - 2.0f, seg.y + 8.0f),
+                          adv_ink, "adv");
+            ImGui::InvisibleButton("##mode", ImVec2(mode_w, 32));
+            if (ImGui::IsItemClicked()) {
+                const bool want_simple = ImGui::GetIO().MousePos.x < seg.x + mode_w * 0.5f;
+                if (want_simple != simple_mode_) {
+                    simple_mode_ = want_simple;
+                    touch_state();
+                }
             }
-            draw->AddRectFilled(pos, ImVec2(pos.x + mode_w, pos.y + 32),
-                                mix(theme.color(ThemeField::SurfaceRaised),
-                                    theme.color(ThemeField::SurfaceHover), e), 8.0f);
-            const char* label = simple_mode_ ? "simple" : "adv";
-            const float lw = ImGui::CalcTextSize(label).x;
-            draw->AddText(ImVec2(pos.x + (mode_w - lw) * 0.5f, pos.y + 7.0f),
-                          simple_mode_ ? theme.color(ThemeField::Text) : theme.color(ThemeField::Accent),
-                          label);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(simple_mode_ ? "simple mode: click for the full workspace"
-                                               : "advanced mode: click for the clean view");
+                ImGui::SetTooltip("simple: editor, run, console. advanced: every panel and statistic.");
         } else {
             const float half = (mode_w - 4.0f) * 0.5f;
             const ImVec2 seg = ImGui::GetCursorScreenPos();
@@ -801,11 +832,8 @@ void App::draw_chrome() {
     }
 
     // Update chip: the phase label carries the state; the click opens the panel.
-    {
-        const bool attention = update.phase == UpdateSnapshot::Phase::Available ||
-                               update.phase == UpdateSnapshot::Phase::Downloading ||
-                               update.phase == UpdateSnapshot::Phase::Ready ||
-                               update.phase == UpdateSnapshot::Phase::Error;
+    if (chrome.update_chip) {
+        const bool attention = update_attention;
         ImGui::SetCursorPos(ImVec2(cx, mid));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##update-chip", ImVec2(update_w, 32));
@@ -901,7 +929,7 @@ void App::draw_chrome() {
     }
 
     // Themes panel: skin list, accent presets, RGB cycling and reduce motion.
-    {
+    if (chrome.themes) {
         ImGui::SetCursorPos(ImVec2(cx, mid));
         float e = 0.0f;
         float bg = 0.0f;
@@ -924,7 +952,7 @@ void App::draw_chrome() {
     }
 
     // Keyboard shortcuts sheet (F1).
-    {
+    if (chrome.help) {
         ImGui::SetCursorPos(ImVec2(cx, mid));
         float e = 0.0f;
         float bg = 0.0f;
@@ -1075,11 +1103,13 @@ void App::draw_chrome() {
             attach_roblox();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("attach to the selected Roblox process · Ctrl+Alt+R");
-        ImGui::SetCursorPos(ImVec2(slots.sandbox_x, mid));
-        if (ui_button(theme, "##sandbox", "sandbox", slots.sandbox_w, 32.0f, 0, connected, reduce_motion_))
-            attach_sandbox();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("run scripts in the local sandbox, no game needed · Ctrl+Shift+S");
+        if (slots.sandbox_w > 0.0f) {
+            ImGui::SetCursorPos(ImVec2(slots.sandbox_x, mid));
+            if (ui_button(theme, "##sandbox", "sandbox", slots.sandbox_w, 32.0f, 0, connected, reduce_motion_))
+                attach_sandbox();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("run scripts in the local sandbox, no game needed · Ctrl+Shift+S");
+        }
     }
 
     ImGui::EndChild();
@@ -1243,8 +1273,12 @@ void App::draw_sidebar() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("new tab · Ctrl+N");
         ImGui::SameLine(0, 6);
         ImGui::SetNextItemWidth(inner - 38.0f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, color_of(theme, ThemeField::Background));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, color_of(theme, ThemeField::SurfaceRaised));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, color_of(theme, ThemeField::SurfaceRaised));
         filter_enter = ImGui::InputTextWithHint("##script-filter", "search scripts", script_filter_,
                                                 sizeof(script_filter_), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleColor(3);
         filter_active = ImGui::IsItemActive();
         input_focus_ring(theme, filter_active);
         if (script_filter_[0] != '\0') {
@@ -1298,6 +1332,7 @@ void App::draw_sidebar() {
                     tab_rename_focus_ = false;
                 }
                 ImGui::SetNextItemWidth(inner);
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, color_of(theme, ThemeField::Background));
                 if (ImGui::InputText("##tab-rename-rail", &tab_rename_buffer_,
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
                     commit_tab_rename(i);
@@ -1306,6 +1341,7 @@ void App::draw_sidebar() {
                 } else if (ImGui::IsItemDeactivated()) {
                     commit_tab_rename(i);
                 }
+                ImGui::PopStyleColor();
                 ImGui::PopID();
                 y += row_h;
                 continue;
@@ -1479,7 +1515,7 @@ void App::draw_sidebar() {
             // 0.87.0: the empty line uses the same wording the tests pin, so a
             // filter with no hits names the query instead of a bare blank list.
             const std::string empty_line = workspace_scripts_.empty()
-                ? std::string("no .lua scripts yet")
+                ? std::string("no .lua scripts yet · + makes one")
                 : fx::script_filter_empty(shown_scripts, filter);
             draw->PushClipRect(ImVec2(org.x + x, org.y + y), ImVec2(org.x + x + inner, org.y + y + 22.0f), true);
             draw->AddText(ImVec2(org.x + x + 2.0f, org.y + y + 2.0f), theme.color(ThemeField::TextFaint),
@@ -1731,6 +1767,7 @@ void App::draw_tab_strip() {
                 tab_rename_focus_ = false;
             }
             ImGui::SetNextItemWidth(tab_width);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, color_of(theme, ThemeField::Background));
             if (ImGui::InputText("##tab-rename", &tab_rename_buffer_,
                                  ImGuiInputTextFlags_EnterReturnsTrue)) {
                 commit_tab_rename(i);
@@ -1739,6 +1776,7 @@ void App::draw_tab_strip() {
             } else if (ImGui::IsItemDeactivated()) {
                 commit_tab_rename(i);
             }
+            ImGui::PopStyleColor();
             ImGui::PopID();
             x += tab_width + 4.0f;
             continue;
@@ -1832,8 +1870,12 @@ void App::draw_tab_strip() {
         x += 40.0f;
     }
     if (!compact && width > 980.0f) {
-        draw->AddText(ImVec2(org.x + x, org.y + 15.0f), theme.color(ThemeField::TextFaint),
-                      "ctrl+n new · ctrl+w close · ctrl+p files");
+        const char* hint = "ctrl+n new · ctrl+w close · ctrl+p files";
+        const float hint_w = ImGui::CalcTextSize(hint).x;
+        const float run_x = width - controls_width + 12.0f;
+        if (x + hint_w + 12.0f <= run_x) {
+            draw->AddText(ImVec2(org.x + x, org.y + 15.0f), theme.color(ThemeField::TextFaint), hint);
+        }
     }
 
     // Right cluster: run (primary), open, save.
@@ -2208,7 +2250,27 @@ void App::draw_status_bar() {
                           "s";
             put(line, theme.color(ThemeField::Warning));
         } else {
+            // The disconnected segment is a button: a click starts the attach
+            // flow, so the bar itself is the shortest way back to the game.
+            const float disc_x = x;
+            const float disc_w = text_w("disconnected");
             put("disconnected", theme.color(ThemeField::TextDim));
+            ImGui::PushID("##status-attach");
+            ImGui::SetCursorScreenPos(ImVec2(org.x + disc_x - 4.0f, org.y + 3.0f));
+            if (ImGui::InvisibleButton("##attach-seg", ImVec2(disc_w + 8.0f, kStatusHeight - 6.0f))) {
+                attach_roblox();
+            }
+            const bool disc_hover = ImGui::IsItemHovered();
+            if (disc_hover) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                draw->AddRectFilled(ImVec2(org.x + disc_x - 4.0f, org.y + 4.0f),
+                                    ImVec2(org.x + disc_x + disc_w + 4.0f, org.y + kStatusHeight - 4.0f),
+                                    fade(theme.color(ThemeField::SurfaceRaised), 0.85f), 7.0f);
+                draw->AddText(ImVec2(org.x + disc_x, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
+                              theme.color(ThemeField::Text), "disconnected");
+                ImGui::SetTooltip("attach Roblox \xc2\xb7 Ctrl+Alt+R");
+            }
+            ImGui::PopID();
             if (!compact_status) {
                 x += 6.0f;
                 if (inject::game_loaded(targets_)) {
@@ -2237,12 +2299,15 @@ void App::draw_status_bar() {
     }
 
     if (!compact_status) {
-        if (!offsets_line.empty()) {
+        // Simple mode keeps the bar to the state, the cursor, the word count
+        // and the version. The technical chips (offsets, result, encoding,
+        // color, bookmarks, queue) live in advanced mode only.
+        if (!simple_mode_ && !offsets_line.empty()) {
             sep();
             put(offsets_line, offsets_bad ? theme.color(ThemeField::Warning)
                                           : theme.color(ThemeField::TextDim));
         }
-        if (!result.empty()) {
+        if (!simple_mode_ && !result.empty()) {
             sep();
             put(result, theme.color(ThemeField::TextDim));
         }
@@ -2256,25 +2321,28 @@ void App::draw_status_bar() {
             // Column-80 ruler chip: warning tint only when the active line
             // crosses the ruler (tabs count as 4, whitespace-only lines never
             // mark). Pure maths lives in ui/line_ruler.hpp.
-            if (ruler::ruler_mark(editor.GetCurrentLineText())) {
+            if (!simple_mode_ && ruler::ruler_mark(editor.GetCurrentLineText())) {
                 x += 6.0f;
                 put("col 80", theme.color(ThemeField::Warning));
             }
-            if (editor.HasSelection()) {
+            if (!simple_mode_ && editor.HasSelection()) {
                 x += 6.0f;
                 put("sel " + std::to_string(editor.GetSelectedText().size()), theme.color(ThemeField::TextFaint));
             }
             const std::string document = editor.GetText();
-            x += 6.0f;
-            put(document.find("\r\n") != std::string::npos ? "crlf" : "lf", theme.color(ThemeField::TextFaint));
-            const std::string encoding_badge = encoding::status_badge(document);
-            if (!encoding_badge.empty()) {
+            if (!simple_mode_) {
                 x += 6.0f;
-                put(encoding_badge, theme.color(ThemeField::Accent));
+                put(document.find("\r\n") != std::string::npos ? "crlf" : "lf", theme.color(ThemeField::TextFaint));
+                const std::string encoding_badge = encoding::status_badge(document);
+                if (!encoding_badge.empty()) {
+                    x += 6.0f;
+                    put(encoding_badge, theme.color(ThemeField::Accent));
+                }
             }
             // Color3 swatch chip: when the cursor line holds a Color3 literal,
             // a small swatch and its hex ride the bar; a click copies the hex.
-            const std::vector<colors::Hit> line_colors = colors::scan(editor.GetCurrentLineText(), 1);
+            const std::vector<colors::Hit> line_colors =
+                simple_mode_ ? std::vector<colors::Hit>() : colors::scan(editor.GetCurrentLineText(), 1);
             if (!line_colors.empty()) {
                 const colors::Hit& hit = line_colors.front();
                 const std::string hex = hit.hex;
@@ -2308,7 +2376,7 @@ void App::draw_status_bar() {
             }
             const EditorTab& tab = tabs_.items()[static_cast<size_t>(active)];
             const size_t marks = cae::bookmarks::inside(tab.bookmarks, editor.GetTotalLines()).size();
-            if (marks > 0) {
+            if (!simple_mode_ && marks > 0) {
                 x += 6.0f;
                 put("bm " + std::to_string(marks), theme.color(ThemeField::Accent));
             }
@@ -2394,7 +2462,7 @@ void App::draw_status_bar() {
                 }
             }
         }
-        const std::string queue_text = cae::runqueue::progress_text(run_queue_);
+        const std::string queue_text = simple_mode_ ? std::string() : cae::runqueue::progress_text(run_queue_);
         if (!queue_text.empty()) {
             sep();
             put(queue_text, theme.color(ThemeField::Accent));
@@ -2412,23 +2480,25 @@ void App::draw_status_bar() {
         const std::string ver = std::string("v") + version();
         const float vw = ImGui::CalcTextSize(ver.c_str()).x + 16.0f;
         const char* backup_label = fx::backup_now_button_text();
-        const float bw = ImGui::CalcTextSize(backup_label).x + 16.0f;
+        const float bw = simple_mode_ ? 0.0f : ImGui::CalcTextSize(backup_label).x + 16.0f;
         const float vx = bar_width - vw - 10.0f;
-        const float bx = vx - bw - 8.0f;
-        ImGui::PushID("##status-backup");
-        const ImVec2 bpos(org.x + bx, org.y + 4.0f);
-        ImGui::SetCursorScreenPos(bpos);
-        float be = 0.0f;
-        float bbg = 0.0f;
-        if (icon_button("##backup-now", ImVec2(bw, 22), be, reduce_motion_, bbg)) backup_now();
-        draw->AddRectFilled(bpos, ImVec2(bpos.x + bw, bpos.y + 22),
-                            mix(fade(theme.color(ThemeField::Accent), 0.08f), fade(theme.color(ThemeField::Accent), 0.22f), be),
-                            8.0f);
-        draw->AddRect(bpos, ImVec2(bpos.x + bw, bpos.y + 22), fade(theme.color(ThemeField::Accent), 0.28f),
-                      8.0f, 0, 1.0f);
-        draw->AddText(ImVec2(bpos.x + 8.0f, bpos.y + 3.0f), theme.color(ThemeField::Text), backup_label);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("save the active buffer now, like ctrl+s");
-        ImGui::PopID();
+        const float bx = simple_mode_ ? vx : vx - bw - 8.0f;
+        if (!simple_mode_) {
+            ImGui::PushID("##status-backup");
+            const ImVec2 bpos(org.x + bx, org.y + 4.0f);
+            ImGui::SetCursorScreenPos(bpos);
+            float be = 0.0f;
+            float bbg = 0.0f;
+            if (icon_button("##backup-now", ImVec2(bw, 22), be, reduce_motion_, bbg)) backup_now();
+            draw->AddRectFilled(bpos, ImVec2(bpos.x + bw, bpos.y + 22),
+                                mix(fade(theme.color(ThemeField::Accent), 0.08f), fade(theme.color(ThemeField::Accent), 0.22f), be),
+                                8.0f);
+            draw->AddRect(bpos, ImVec2(bpos.x + bw, bpos.y + 22), fade(theme.color(ThemeField::Accent), 0.28f),
+                          8.0f, 0, 1.0f);
+            draw->AddText(ImVec2(bpos.x + 8.0f, bpos.y + 3.0f), theme.color(ThemeField::Text), backup_label);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("save the active buffer now, like ctrl+s");
+            ImGui::PopID();
+        }
         ImGui::PushID("##status-version");
         const ImVec2 pos(org.x + vx, org.y + 4.0f);
         ImGui::SetCursorScreenPos(pos);
@@ -2451,7 +2521,7 @@ void App::draw_status_bar() {
                                                           : "F5 run · Ctrl+P files";
             const float hw = ImGui::CalcTextSize(hint).x;
             const float hx = bx - hw - 16.0f;
-            const bool hint_drawn = hx > x + 12.0f;
+            const bool hint_drawn = !simple_mode_ && hx > x + 12.0f;
             if (hint_drawn) {
                 draw->AddText(ImVec2(org.x + hx, org.y + (kStatusHeight - ImGui::GetFontSize()) * 0.5f - 1.0f),
                               theme.color(ThemeField::TextFaint), hint);
@@ -2556,11 +2626,11 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+Tab", "next tab (add Shift for previous)"},
         {"Ctrl+S", "save"},
         {"Ctrl+Alt+S", "save as"},
-        {"Ctrl+P", "command palette: files, recent, symbols, commands"},
-        {"Ctrl+K", "command palette: commands, themes, tabs"},
+        {"Ctrl+P", "palette: files, recent, symbols, commands"},
+        {"Ctrl+K", "palette: commands, themes, tabs"},
         {"Ctrl+Shift+F", "find in all tabs or workspace files"},
         {"Ctrl+Shift+H", "replace in all tabs"},
-        {"Ctrl+Shift+P", "workspace symbols in every open tab"},
+        {"Ctrl+Shift+P", "symbols in every open tab"},
     };
     static const KeyRow kEdit[] = {
         {"Ctrl+Space", "autocomplete at the cursor"},
@@ -2574,8 +2644,8 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+D", "duplicate the line"},
         {"Ctrl+/", "toggle line comment"},
         {"Ctrl+B", "go to matching bracket"},
-        {"F12", "go to declaration (Ctrl+Click also opens require files)"},
-        {"Alt+F12", "go to type definition: alias, class or builtin type"},
+        {"F12", "go to declaration (Ctrl+Click)"},
+        {"Alt+F12", "go to type: alias, class or builtin type"},
         {"Shift+F12", "find references of the symbol"},
         {"Shift+Alt+H", "call hierarchy: callers and calls"},
         {"Ctrl+F12", "rename symbol in this tab"},
@@ -2593,7 +2663,7 @@ void App::draw_shortcuts_modal() {
         {"Esc", "close a popup, the palette or find"},
         {"Ctrl+T", "cycle the accent preset"},
         {"Ctrl+Shift+R", "toggle rgb cycling"},
-        {"right-click", "script menu: open, run now, queue, save, rename, duplicate, delete"},
+        {"right-click", "script menu: open, run, queue, save, rename, delete"},
     };
     static const KeyGroup kLeft[] = {
         {"Run", kRun, static_cast<int>(sizeof(kRun) / sizeof(kRun[0]))},
@@ -2652,7 +2722,7 @@ void App::draw_shortcuts_modal() {
         for (const KeyGroup& g : kRight) draw_group(g);
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "F1 or the ? chip opens this sheet · Esc closes");
+    modal_footer_hint(theme, "F1 opens this sheet · Esc closes");
     end_modal();
 }
 
@@ -2728,8 +2798,21 @@ void App::draw_toasts() {
                            : toast.kind == fx::ToastKind::Success
                                ? theme.color(ThemeField::Success)
                                : theme.color(ThemeField::Accent);
+        // Size the toast from the measured text before the window opens. An
+        // auto-resize window starts at zero width on its first frame and cuts
+        // long lines; an explicit size draws the whole line at once.
+        const std::string shown_toast = shown_text(toast.text);
+        const bool copy_tick = fx::toast_copy_tick_visible(toast.copied_at, now);
+        const float text_w = ImGui::CalcTextSize(shown_toast.c_str()).x;
+        const float tick_w = copy_tick ? 10.0f + 12.0f + 4.0f + ImGui::CalcTextSize("copied").x : 0.0f;
+        const float toast_w = std::min(38.0f + text_w + tick_w + 38.0f, viewport->WorkSize.x - 48.0f);
+        const float toast_h = 11.0f + ImGui::GetFontSize() + 11.0f;
         ImGui::SetNextWindowPos(ImVec2(base.x + slide, base.y - static_cast<float>(i) * 48.0f),
                                 ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowSize(ImVec2(toast_w, toast_h), ImGuiCond_Always);
+        // ImGui keys windows by name, so every toast needs its own name or
+        // the stack collapses into one window.
+        const std::string toast_window = "##toast-" + std::to_string(i);
         ImGui::PushStyleColor(ImGuiCol_WindowBg,
                               color_of(theme, ThemeField::SurfaceRaised, 0.98f * opacity));
         ImGui::PushStyleColor(ImGuiCol_Border,
@@ -2741,10 +2824,10 @@ void App::draw_toasts() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
         // Click-to-copy (0.75.0): the toast takes the mouse now, so a click
         // copies the text instead of falling through to the editor behind it.
-        ImGui::Begin("##toast", nullptr,
+        ImGui::Begin(toast_window.c_str(), nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
         const ImVec2 tp = ImGui::GetWindowPos();
         const float th = ImGui::GetWindowHeight();
         const float tw = ImGui::GetWindowWidth();
@@ -2768,12 +2851,11 @@ void App::draw_toasts() {
             tdl->AddLine(ImVec2(ic.x, ic.y - 0.6f), ImVec2(ic.x, ic.y + 3.8f), fade(tick, opacity), 1.8f);
             tdl->AddCircleFilled(ImVec2(ic.x, ic.y - 3.2f), 1.1f, fade(tick, opacity), 8);
         }
-        const std::string shown_toast = shown_text(toast.text);
         ImGui::TextUnformatted(shown_toast.c_str());
         // The "copied" tick (0.75.0): a small check plus the word, success
         // tinted, for the hold window after the click. A plain show/hide —
         // reduced motion changes nothing, there is no animation to skip.
-        if (fx::toast_copy_tick_visible(toast.copied_at, now)) {
+        if (copy_tick) {
             ImGui::SameLine(0.0f, 10.0f);
             const ImVec2 cp = ImGui::GetCursorScreenPos();
             ImDrawList* list = ImGui::GetWindowDrawList();

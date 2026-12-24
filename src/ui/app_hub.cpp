@@ -548,6 +548,29 @@ void App::draw_hub_modal() {
             row_x = w;
         }
     };
+    // Pair of exchange buttons: flush right on wide modals, wrapped in the
+    // flow on narrow ones. Keeps the filter chips on the left and the file
+    // actions on the right, so the two groups never read as one list.
+    auto exchange = [&](const char* id_a, const char* label_a, const char* tip_a, void (App::*action_a)(),
+                        const char* id_b, const char* label_b, const char* tip_b, void (App::*action_b)()) {
+        const float bw = 104.0f;
+        if (!narrow) {
+            ImGui::SameLine(avail - (bw * 2.0f + 6.0f));
+            if (ui_button(theme, id_a, label_a, bw, 28.0f, 2, false, reduce_motion_)) (this->*action_a)();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip_a);
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ui_button(theme, id_b, label_b, bw, 28.0f, 2, false, reduce_motion_)) (this->*action_b)();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip_b);
+            row_x = avail;
+        } else {
+            flow(bw);
+            if (ui_button(theme, id_a, label_a, bw, 28.0f, 2, false, reduce_motion_)) (this->*action_a)();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip_a);
+            flow(bw);
+            if (ui_button(theme, id_b, label_b, bw, 28.0f, 2, false, reduce_motion_)) (this->*action_b)();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip_b);
+        }
+    };
 
     // Row 1: search field and the fetch buttons.
     bool query_has_focus = false;
@@ -603,10 +626,9 @@ void App::draw_hub_modal() {
         if (ui_button(theme, "##hub-src-ros", "RoScripts", 92.0f, 28.0f, hub_source_ == 1 ? 4 : 0, false, reduce_motion_)) hub_source_ = 1;
         flow(96.0f);
         if (ui_button(theme, "##hub-src-sb", "ScriptBlox", 96.0f, 28.0f, hub_source_ == 2 ? 4 : 0, false, reduce_motion_)) hub_source_ = 2;
-        flow(96.0f);
-        if (ui_button(theme, "##hub-export", "export list", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_export();
-        flow(96.0f);
-        if (ui_button(theme, "##hub-import", "import list", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_import();
+        exchange("##hub-export", "export results", "write the saved search results to workspace/hub-saved.json",
+                 &App::hub_export, "##hub-import", "import results",
+                 "load saved search results from workspace/hub-saved.json", &App::hub_import);
         ImGui::Dummy(ImVec2(avail, 2.0f));
         // Row 4: toggles and the persisted lists.
         row_x = 0.0f;
@@ -619,12 +641,11 @@ void App::draw_hub_modal() {
         flow(ImGui::CalcTextSize("Sort by runs").x + 26.0f);
         chip("sortruns", "Sort by runs", hub_sort_runs_, ThemeField::Accent);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("order the rows by the run counter, most run first");
-        flow(96.0f);
-        if (ui_button(theme, "##hub-export-lists", "export lists", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_export_lists();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("write the star, history and run counters to workspace/caesium-hub-lists.json");
-        flow(96.0f);
-        if (ui_button(theme, "##hub-import-lists", "import lists", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_import_lists();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("merge counters (max) and stars from workspace/caesium-hub-lists.json");
+        exchange("##hub-export-lists", "export stars",
+                 "write stars, history and run counters to workspace/caesium-hub-lists.json",
+                 &App::hub_export_lists, "##hub-import-lists", "import stars",
+                 "merge stars and counters (max) from workspace/caesium-hub-lists.json",
+                 &App::hub_import_lists);
         ImGui::Dummy(ImVec2(avail, 2.0f));
     } else {
         ImGui::SetNextItemWidth(avail);
@@ -672,10 +693,9 @@ void App::draw_hub_modal() {
         if (ui_button(theme, "##hub-src-ros", "RoScripts", 92.0f, 28.0f, hub_source_ == 1 ? 4 : 0, false, reduce_motion_)) hub_source_ = 1;
         flow(96.0f);
         if (ui_button(theme, "##hub-src-sb", "ScriptBlox", 96.0f, 28.0f, hub_source_ == 2 ? 4 : 0, false, reduce_motion_)) hub_source_ = 2;
-        flow(96.0f);
-        if (ui_button(theme, "##hub-export", "export list", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_export();
-        flow(96.0f);
-        if (ui_button(theme, "##hub-import", "import list", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_import();
+        exchange("##hub-export", "export results", "write the saved search results to workspace/hub-saved.json",
+                 &App::hub_export, "##hub-import", "import results",
+                 "load saved search results from workspace/hub-saved.json", &App::hub_import);
         ImGui::Dummy(ImVec2(avail, 2.0f));
         row_x = 0.0f;
         flow(ImGui::CalcTextSize("Keyless only").x + 26.0f);
@@ -686,10 +706,11 @@ void App::draw_hub_modal() {
         chip("recent", "Recently run", hub_recent_only_, ThemeField::Accent);
         flow(ImGui::CalcTextSize("Sort by runs").x + 26.0f);
         chip("sortruns", "Sort by runs", hub_sort_runs_, ThemeField::Accent);
-        flow(96.0f);
-        if (ui_button(theme, "##hub-export-lists", "export lists", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_export_lists();
-        flow(96.0f);
-        if (ui_button(theme, "##hub-import-lists", "import lists", 96.0f, 28.0f, 2, false, reduce_motion_)) hub_import_lists();
+        exchange("##hub-export-lists", "export stars",
+                 "write stars, history and run counters to workspace/caesium-hub-lists.json",
+                 &App::hub_export_lists, "##hub-import-lists", "import stars",
+                 "merge stars and counters (max) from workspace/caesium-hub-lists.json",
+                 &App::hub_import_lists);
         ImGui::Dummy(ImVec2(avail, 2.0f));
     }
 
