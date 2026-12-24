@@ -18,6 +18,8 @@ add_library(caesium-portable STATIC
     ../src/common/search.cpp
     ../src/common/workspace_search.cpp
     ../src/common/indent_guides.cpp
+    ../src/common/type_defs.cpp
+    ../src/common/require_links.cpp
     ../src/common/nav.cpp
     ../src/common/recent.cpp
     ../src/common/outfmt.cpp

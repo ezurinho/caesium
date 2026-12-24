@@ -787,6 +787,16 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_indent_guides();
             draw(3);
             if (!capture(L"-guides")) ++failures;
+            // Go to type definition (0.122.0): the modal lists the members
+            // of the Roblox class with a filter box.
+            app.preview_type_defs();
+            draw(3);
+            if (!capture(L"-typedefs")) ++failures;
+            // Require links (0.122.0): every require in the tab with its
+            // target file and a found or missing badge.
+            app.preview_require_links();
+            draw(3);
+            if (!capture(L"-requirelinks")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

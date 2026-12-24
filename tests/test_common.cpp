@@ -31,6 +31,8 @@
 #include "common/search.hpp"
 #include "common/workspace_search.hpp"
 #include "common/indent_guides.hpp"
+#include "common/type_defs.hpp"
+#include "common/require_links.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
 #include "common/symbols.hpp"
@@ -2961,6 +2963,207 @@ TEST(indent_guides_count_levels) {
     CHECK(tabs.size() == 1 && tabs[0].columns == 2);
     // No indented lines.
     CHECK(for_text("local x = 1\nprint(x)\n", 4, 4).empty());
+}
+
+TEST(type_defs_resolve_alias_class_and_builtin) {
+    using namespace cae::typedefs;
+    CHECK(is_builtin("number") && is_builtin("string") && is_builtin("table"));
+    CHECK(is_builtin("boolean") && is_builtin("any") && is_builtin("unknown"));
+    CHECK(!is_builtin("Part") && !is_builtin("Player") && !is_builtin(""));
+
+    const std::string text =
+        "type Coins = number\n"
+        "export type PlayerData = { coins: Coins, name: string }\n"
+        "local function add(a: number, b: number): number\n"
+        "    return a + b\n"
+        "end\n"
+        "local data: PlayerData = { coins = 1, name = \"ana\" }\n"
+        "local part = Instance.new(\"Part\")\n"
+        "local label = \"hi\"\n"
+        "local count = 10\n"
+        "local ok = true\n"
+        "local bag = { 1, 2 }\n"
+        "print(data, part, label, count, ok, bag, add)\n";
+    const std::vector<Alias> list = aliases(text);
+    CHECK(list.size() == 2);
+    if (list.size() == 2) {
+        CHECK(list[0].name == "Coins" && list[0].line == 1 && list[0].column == 5);
+        CHECK(list[0].preview == "type Coins = number");
+        CHECK(list[1].name == "PlayerData" && list[1].line == 2 && list[1].column == 12);
+        CHECK(list[1].preview == "export type PlayerData = { coins: Coins, name: string }");
+    }
+
+    // Explicit annotation resolves to the alias.
+    const size_t data_at = text.find("data: PlayerData");
+    const TypeInfo data = resolve(text, data_at);
+    CHECK(data.found && data.symbol == "data");
+    CHECK(data.type_name == "PlayerData");
+    CHECK(data.alias && data.alias_line == 2 && data.alias_column == 12);
+    CHECK(!data.builtin);
+    CHECK(data.alias_preview.find("export type PlayerData") == 0);
+
+    // Builtin annotation.
+    const size_t a_at = text.find("a: number");
+    const TypeInfo a = resolve(text, a_at);
+    CHECK(a.found && a.type_name == "number" && a.builtin && !a.alias);
+
+    // Roblox class from Instance.new.
+    const size_t part_at = text.find("part =");
+    const TypeInfo part = resolve(text, part_at);
+    CHECK(part.found && part.symbol == "part");
+    CHECK(part.type_name == "Part");
+    CHECK(!part.builtin && !part.alias);
+
+    // Literal inference.
+    CHECK(resolve(text, text.find("label =")).type_name == "string");
+    CHECK(resolve(text, text.find("count =")).type_name == "number");
+    CHECK(resolve(text, text.find("ok =")).type_name == "boolean");
+    CHECK(resolve(text, text.find("bag =")).type_name == "table");
+
+    // Function return annotation.
+    const TypeInfo add = resolve(text, text.find("add(a"));
+    CHECK(add.found && add.type_name == "number" && add.builtin);
+
+    // Cursor on a type alias name resolves to itself.
+    const TypeInfo alias = resolve(text, text.find("Coins = number"));
+    CHECK(alias.found && alias.type_name == "Coins" && alias.alias && alias.alias_line == 1);
+
+    // Unknown type stays unresolved, and blank text has no symbol.
+    const std::string unknown = "local thing: Mystery = nil\n";
+    const TypeInfo mystery = resolve(unknown, 6);
+    CHECK(mystery.found && mystery.type_name == "Mystery" && !mystery.alias && !mystery.builtin);
+    CHECK(!type_at("   \n", 1).found);
+}
+
+TEST(require_links_resolve_and_scan) {
+    using namespace cae::reqlinks;
+    CHECK(normalize_path("./util") == "util");
+    CHECK(normalize_path("a/./b/../c") == "a/c");
+    CHECK(normalize_path("a\\b\\c") == "a/b/c");
+    CHECK(normalize_path("../x").empty());
+    CHECK(normalize_path("").empty());
+
+    const std::vector<std::string> files = {
+        "util.lua",        "ui.lua",         "shared/config.lua", "shared/init.luau",
+        "lib/init.lua",    "lib/extra.luau", "Shop.lua",
+    };
+    // Relative to the file folder.
+    Resolved r = resolve("./util", "shop.lua", files);
+    CHECK(r.exists && r.path == "util.lua");
+    r = resolve("./ui", "shop.lua", files);
+    CHECK(r.exists && r.path == "ui.lua");
+    // Extension is added when missing.
+    r = resolve("./lib/extra", "shop.lua", files);
+    CHECK(r.exists && r.path == "lib/extra.luau");
+    // Folder init file.
+    r = resolve("./lib", "shop.lua", files);
+    CHECK(r.exists && r.path == "lib/init.lua");
+    // @game from the root.
+    r = resolve("@game/shared/config", "shop.lua", files);
+    CHECK(r.exists && r.path == "shared/config.lua");
+    // @self from the file folder.
+    r = resolve("@self/extra", "lib/shop.lua", files);
+    CHECK(r.exists && r.path == "lib/extra.luau");
+    // Parent folder.
+    r = resolve("../shared/config", "lib/shop.lua", files);
+    CHECK(r.exists && r.path == "shared/config.lua");
+    // Leading slash from the root.
+    r = resolve("/shared/config", "lib/shop.lua", files);
+    CHECK(r.exists && r.path == "shared/config.lua");
+    // Case-insensitive fallback returns the real file name.
+    r = resolve("./shop", "main.lua", files);
+    CHECK(r.exists && r.path == "Shop.lua");
+    // Missing file keeps the normalized candidate.
+    r = resolve("./missing", "shop.lua", files);
+    CHECK(!r.exists && r.path == "missing");
+    // Unknown alias and escape above the root give no path.
+    CHECK(resolve("@packages/x", "shop.lua", files).path.empty());
+    CHECK(resolve("../../x", "shop.lua", files).path.empty());
+    CHECK(resolve("", "shop.lua", files).path.empty());
+
+    const std::string text =
+        "local util = require(\"./util\")\n"
+        "local ui = require \"./ui\"\n"
+        "-- local old = require(\"./commented\")\n"
+        "local msg = \"require('./in_string')\"\n"
+        "local missing = require(\"./missing\")\n"
+        "local config = require(\"@game/shared/config\")\n"
+        "local other = obj.require(\"./not_a_call\")\n"
+        "local long = [[ require(\"./long\") ]]\n";
+    const std::vector<Link> links = scan(text, "shop.lua", files);
+    CHECK(links.size() == 4);
+    if (links.size() == 4) {
+        CHECK(links[0].raw == "./util" && links[0].target == "util.lua" && links[0].exists);
+        CHECK(links[0].line == 1);
+        CHECK(links[0].column == static_cast<int>(text.find("\"./util\"")));
+        CHECK(links[0].start == text.find("\"./util\""));
+        CHECK(links[0].end == links[0].start + 8);
+        CHECK(links[1].raw == "./ui" && links[1].target == "ui.lua" && links[1].exists);
+        CHECK(links[1].line == 2);
+        CHECK(links[2].raw == "./missing" && links[2].target == "missing" && !links[2].exists);
+        CHECK(links[2].line == 5);
+        CHECK(links[3].raw == "@game/shared/config" && links[3].target == "shared/config.lua" &&
+              links[3].exists);
+        CHECK(links[3].line == 6);
+    }
+}
+
+TEST(whole_word_search_and_replace) {
+    using namespace cae::replace;
+    const std::string text = "local coins = 10\nlocal coins2 = coins + 1\nprint(coins)\n";
+    CHECK(count_matches(text, "coins", true) == 4);
+    CHECK(count_matches(text, "coins", true, true) == 3);
+    CHECK(count_matches(text, "coins", false, true) == 3);
+    CHECK(count_matches(text, "coin", true, true) == 0);
+
+    const Result all = replace_all(text, "coins", "points", true, true);
+    CHECK(all.ok && all.count == 3);
+    CHECK(all.text == "local points = 10\nlocal coins2 = points + 1\nprint(points)\n");
+
+    const Result next = replace_next(text, 0, "coins", "points", true, true);
+    CHECK(next.ok && next.count == 1);
+    CHECK(next.text == "local points = 10\nlocal coins2 = coins + 1\nprint(coins)\n");
+    // The cursor inside coins2 skips it and lands on the next whole word.
+    const Result after = replace_next(text, 15, "coins", "points", true, true);
+    CHECK(after.ok);
+    CHECK(after.text == "local coins = 10\nlocal coins2 = points + 1\nprint(coins)\n");
+    // Wrap from the end back to the first whole word.
+    const Result wrap = replace_next(text, text.size(), "coins", "points", true, true);
+    CHECK(wrap.ok);
+    CHECK(wrap.text == "local points = 10\nlocal coins2 = coins + 1\nprint(coins)\n");
+    // No whole word match leaves the text alone.
+    const Result none = replace_next(text, 0, "coin", "x", true, true);
+    CHECK(!none.ok && none.text == text);
+
+    const Preview preview_all = preview(text, "coins", "points", true, 4, true);
+    CHECK(preview_all.count == 3 && preview_all.lines == 3);
+    CHECK(preview_all.rows.size() == 3);
+
+    using namespace cae::search;
+    const std::vector<Source> sources = {
+        {"shop.lua", "local coins = 10\nprint(coins)\n"},
+        {"util.lua", "local coins2 = 1\nlocal coins = coins2\n"},
+    };
+    const search::Result found = find_all(sources, "coins", true, 300, true);
+    CHECK(found.matches.size() == 3);
+    CHECK(found.sources_matched == 2);
+    const search::Result partial = find_all(sources, "coins", true, 300, false);
+    CHECK(partial.matches.size() == 5);
+    const ReplacePreview rp = preview_replace(sources, "coins", "points", true, 6, true);
+    CHECK(rp.count == 3 && rp.sources == 2);
+
+    using namespace cae::wsearch;
+    const std::vector<FileText> files = {
+        {"shop.lua", "local coins = 10\nprint(coins)\n"},
+        {"util.lua", "local coins2 = 1\nlocal coins = coins2\n"},
+    };
+    const ApplyResult applied = replace_all(files, "coins", "points", true, true);
+    CHECK(applied.total == 3);
+    CHECK(applied.changes.size() == 2);
+    if (applied.changes.size() == 2) {
+        CHECK(applied.changes[0].text == "local points = 10\nprint(points)\n");
+        CHECK(applied.changes[1].text == "local coins2 = 1\nlocal points = coins2\n");
+    }
 }
 
 #ifdef _WIN32

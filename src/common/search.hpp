@@ -32,9 +32,11 @@ struct Result {
 // Matching is byte-exact (ASCII case folding when match_case is false) and
 // non-overlapping: after a hit the scan resumes at the end of the match.
 // `max_matches` bounds the work a huge corpus or a one-letter query can ask
-// for; when it is reached the result stops early and sets truncated.
+// for; when it is reached the result stops early and sets truncated. With
+// whole_word, a match must not touch a letter, digit or underscore on either
+// side.
 Result find_all(const std::vector<Source>& sources, const std::string& query, bool match_case,
-                size_t max_matches = 300);
+                size_t max_matches = 300, bool whole_word = false);
 
 // "3 matches in 2 tabs", "1 match in 1 tab", "no matches" — for the status line.
 std::string summarize(const Result& result);
@@ -57,6 +59,6 @@ struct ReplacePreview {
 
 ReplacePreview preview_replace(const std::vector<Source>& sources, const std::string& query,
                                const std::string& replacement, bool match_case,
-                               size_t max_rows = 6);
+                               size_t max_rows = 6, bool whole_word = false);
 
 } // namespace cae::search

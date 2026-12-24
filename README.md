@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.121.0](https://img.shields.io/badge/Download-Caesium%200.121.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.121.0-setup.exe)
+[![Download Caesium 0.122.0](https://img.shields.io/badge/Download-Caesium%200.122.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.122.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.121.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.122.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.121.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.122.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -99,6 +99,20 @@ same release.
   every `.lua` and `.luau` file in the workspace folder on disk, with a
   preview before replace all rewrites the files; the editor highlights the
   bracket pair under the cursor and draws faint indent guides.
+- Go to type definition: `Alt+F12` jumps to a `type Name = ...` alias in the
+  active tab or another open tab, or opens a `Type definition` modal for a
+  Roblox class or enum with a filter box and every property, function, event
+  and callback; builtin types show a toast.
+- Require links: `Ctrl+Click` on a `require("...")` string opens the target
+  file, and `require links...` lists every require in the tab with its line,
+  resolved target and a found or missing badge. The editor underlines every
+  require string (accent when the file exists, warning when it is missing).
+  Paths follow the Luau require-by-string rules: `./`, `../`, `@self/`,
+  `@game/`, a leading `/` and bare paths, trying the exact path, `.luau`,
+  `.lua`, `/init.luau` and `/init.lua`.
+- Whole word search: the find bar and the Find modal have a `W` chip that
+  matches only whole words (not touching a letter, digit or underscore), and
+  replace, replace all and the previews follow it.
 - One shared look across the workspace: rounded cards with top highlights,
   a top bar that fits every width with a status dot on the target picker,
   dialogs with a title, subtitle, accent top line and footer hint, a dim
@@ -107,7 +121,7 @@ same release.
 - Simple and advanced layouts, 9 dark and light themes checked for WCAG AA
   contrast, an RGB accent option, 120-220 ms motion with reduced-motion
   support, an always-on-top window toggle, and layouts checked from 390 px to
-  1920 px (540 renders).
+  1920 px (552 renders).
 - Live instance explorer: the core walks the game's DataModel tree (services
   and their children up to 3 levels, 400 rows) through the live build offsets
   and the panel lists them with class, name and a Lua path; filter by class,
@@ -198,6 +212,9 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the workspace symbols, call hierarchy and streamer mode round.
 - [docs/research/round-0.121.0.md](docs/research/round-0.121.0.md) - sources and
   changes for the find in workspace files, bracket highlight and indent guides
+  round.
+- [docs/research/round-0.122.0.md](docs/research/round-0.122.0.md) - sources and
+  changes for the go to type definition, require links and whole word search
   round.
 
 ## License

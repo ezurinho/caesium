@@ -6,6 +6,15 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.122.0 - Go to type definition, require links and whole word search
+
+- Go to type definition (`typedefs::is_builtin` / `aliases` / `type_at` / `resolve` in `src/common/type_defs.cpp`, `App::goto_type_definition` / `open_type_defs` / `draw_type_defs_modal` in `src/ui/app_editor.cpp`): `Alt+F12` resolves the symbol under the cursor from an explicit annotation, a Roblox class hint or a simple literal or call inference. A `type Name = ...` or `export type Name = ...` alias in the active tab or another open tab jumps to the alias line; a Roblox class or enum opens a `Type definition` modal with a filter box and rows for properties, functions, events and callbacks; a builtin type shows a toast. Palette entry and Ctrl+K command.
+- Require links (`reqlinks::normalize_path` / `resolve` / `scan` in `src/common/require_links.cpp`, `App::open_require_links` / `draw_require_links_modal` / `open_require_at` in `src/ui/app_editor.cpp`): `Ctrl+Click` on a `require("...")` string opens the target file, and `require links...` lists every require in the tab with `line:col`, the raw string, the resolved target and a found or missing badge; click a row to open the file or toast `file not found`. The editor underlines every require string (accent when the file exists, warning when it is missing). Paths follow the Luau require-by-string rules (`./`, `../`, `@self/`, `@game/`, a leading `/` and bare paths; exact path, `.luau`, `.lua`, `/init.luau`, `/init.lua`; case-insensitive fallback). Palette entry and Ctrl+K command.
+- Whole word search (`replace::count_matches` / `replace_all` / `replace_next` / `preview` in `src/common/replace.cpp`, `search::find_all` / `preview_replace` in `src/common/search.cpp`, `wsearch::replace_all` in `src/common/workspace_search.cpp`): the find bar and the Find modal get a `W` chip; a match must not touch a letter, digit or underscore on either side, and replace, replace all, the replace preview and the workspace search and replace follow the flag.
+- Ctrl+K fix (`App::palette_activate` / `palette_activate_more` in `src/ui/app_palette.cpp`): the long command chain is split in two and a duplicated block is removed so MSVC no longer hits the block nesting limit; `go to type definition` and `require links` run from the palette and the Ctrl+K list.
+- Renders: new `-typedefs` and `-requirelinks` captures at six sizes.
+- Tests: `test-common` 103/103 with `type_defs_resolve_alias_class_and_builtin`, `require_links_resolve_and_scan` and `whole_word_search_and_replace`; `test-ui` 179/179; `test-portable` 58/58 with `type_defs_and_require_links_portable`; `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 552 hidden renders at six sizes, 0 failures.
+
 ## 0.121.0 - Find in workspace files, bracket highlight and indent guides
 
 - Find in workspace files (`wsearch::summarize` / `wsearch::replace_all` in `src/common/workspace_search.cpp`, `App::load_workspace_search_files` / `open_workspace_search` / `open_workspace_replace` in `src/ui/app_editor.cpp`, labels in `src/ui/search_scope.hpp`): the Find modal (`Ctrl+Shift+F`) has two scope chips, `open tabs` and `workspace files`. The workspace scope searches every `.lua` and `.luau` file in the workspace folder on disk, shows `relative:line:col` rows with a preview, and Enter or a double-click opens the file in a tab and jumps to the match. Replace all previews the rows and `apply all` rewrites the changed files with `paths::write_text`, keeps open tabs in sync (unsaved edits get the same replacement and stay dirty), rebuilds the Problems view, toasts `replaced N matches in M files` and records the change in the edit history. Palette entries and Ctrl+K commands.
@@ -355,10 +364,10 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    declarations. 0.120.0 adds workspace symbols (`Ctrl+Shift+P`) and call
    hierarchy (`Shift+Alt+H`). 0.121.0 adds find and replace across the
    workspace files on disk, a matching bracket highlight and indent guides.
-   Folding is still not in the bundled editor and would need a custom layer;
-   auto-closing brackets would need a change inside the fetched TextEditor
-   widget; go to type definition, document link and semantic tokens from the
-   Luau LSP list are still open.
+   0.122.0 adds go to type definition (`Alt+F12`), require links (`Ctrl+Click`
+   and the `require links...` modal) and a whole word chip in the find bar and
+   the Find modal. Folding is still not in the bundled editor and would need a
+   custom layer; semantic tokens from the Luau LSP list are still open.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
