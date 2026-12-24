@@ -1,3 +1,13 @@
+## 0.121.0 - 2026-12-23
+
+- **Find in workspace files.** The Find modal (`Ctrl+Shift+F`) now has two scope chips: `open tabs` and `workspace files`. The workspace scope searches every `.lua` and `.luau` file in the workspace folder on disk (`wsearch::summarize` / `wsearch::replace_all` in `src/common/workspace_search.cpp`, `App::load_workspace_search_files` in `src/ui/app_editor.cpp`), shows `relative:line:col` rows with a preview, and Enter or a double-click opens the file in a tab and jumps to the match. Replace all previews the rows and `apply all` rewrites the changed files on disk, keeps open tabs in sync (unsaved edits get the same replacement and stay dirty), toasts `replaced N matches in M files` and records the change in the edit history. Also palette entries and Ctrl+K commands.
+- **Matching bracket highlight.** The bracket at the cursor and its partner get a soft accent box in the editor; a bracket with no partner gets a warning box (`brackets::highlight` in `src/common/brackets.cpp`, drawn in `App::draw_editor_diags`). Brackets inside strings and comments stay quiet.
+- **Indent guides.** Faint vertical lines mark each indent level in the leading whitespace of indented lines (`guides::for_text` in `src/common/indent_guides.cpp`). The `indent_guides` setting is on by default, with a settings row, a palette entry and a Ctrl+K command.
+- **Ctrl+K command fix.** The Ctrl+K list now runs `goto declaration`, `find references`, `workspace symbols`, `call hierarchy` and `rename symbol` (they had no handler in `command_activate`), and it lists `find in all tabs` and `replace in all tabs`.
+- **Renders.** New `-wsearch`, `-wreplace`, `-brackets` and `-guides` captures at six sizes.
+- **Tests:** `test-common` 100/100, `test-ui` 179/179, `test-portable` 57/57, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 540 hidden renders at six sizes including `-wsearch`, `-wreplace`, `-brackets` and `-guides`, 0 failures.
+- **Docs:** README, `docs/limitations.md`, `docs/FEATURES.md`, `docs/RELEASE_NOTES.md`, new `docs/research/round-0.121.0.md`.
+
 ## 0.120.0 - 2026-12-23
 
 - **Workspace symbols.** `Ctrl+Shift+P` opens a search box over every function, method, local and for loop name in every open tab (`wsym::collect`, `wsym::filter` in `src/common/workspace_symbols.cpp`, `App::draw_workspace_symbols_modal`). Matches rank prefix first, then word start, then substring; Up/Down move, Enter or a click jumps to the tab, line and column. Also a palette entry and a Ctrl+K command.

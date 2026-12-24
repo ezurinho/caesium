@@ -48,6 +48,7 @@
 #include "ui/tab_dot.hpp"
 #include "ui/close_others.hpp"
 #include "ui/recovery.hpp"
+#include "ui/search_scope.hpp"
 #include "ui/design.hpp"
 #include "ui/theme_data.hpp"
 
@@ -2901,4 +2902,22 @@ TEST(problems_same_line_and_table_operation_fixes) {
         CHECK(fixed.changed);
         CHECK(fixed.text.find("print(1)\nprint(2)") != std::string::npos);
     }
+}
+
+TEST(search_scope_labels_cover_both_scopes) {
+    using namespace cae::ui::scope;
+    const SearchLabels tabs = labels_for(false);
+    const SearchLabels files = labels_for(true);
+    CHECK(std::string(tabs.title) == "Find in all tabs");
+    CHECK(std::string(files.title) == "Find in workspace files");
+    CHECK(std::string(tabs.unit_single) == "tab" && std::string(tabs.unit_plural) == "tabs");
+    CHECK(std::string(files.unit_single) == "file" && std::string(files.unit_plural) == "files");
+    CHECK(std::string(tabs.replace_title) == "Replace in all tabs");
+    CHECK(std::string(files.replace_title) == "Replace in workspace files");
+    CHECK(std::string(tabs.apply_note).find("open tab") != std::string::npos);
+    CHECK(std::string(files.apply_note).find("workspace file") != std::string::npos);
+    CHECK(std::string(files.input_hint).find("workspace file") != std::string::npos);
+    CHECK(std::string(files.no_files).find("workspace folder") != std::string::npos);
+    CHECK(std::string(tabs.empty_status).find("open tab") != std::string::npos);
+    CHECK(std::string(files.empty_status).find("workspace file") != std::string::npos);
 }

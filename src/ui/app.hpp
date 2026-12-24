@@ -19,6 +19,8 @@
 #include "common/frame.hpp"
 #include "common/outline.hpp"
 #include "common/search.hpp"
+#include "common/workspace_search.hpp"
+#include "common/indent_guides.hpp"
 #include "common/settings_io.hpp"
 #include "common/workspace_presets.hpp"
 #include "common/runqueue.hpp"
@@ -608,6 +610,15 @@ public:
     void preview_call_hierarchy();
     // --render: streamer mode on with masked paths in the output (0.120.0).
     void preview_streamer();
+    // --render: find in workspace files with matches across the workspace
+    // folder on disk (0.121.0).
+    void preview_workspace_search();
+    // --render: the replace-in-workspace-files preview before apply (0.121.0).
+    void preview_workspace_replace_preview();
+    // --render: the matching bracket pair highlighted under the cursor (0.121.0).
+    void preview_brackets();
+    // --render: indent guides in a nested script (0.121.0).
+    void preview_indent_guides();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -879,6 +890,9 @@ private:
     // Inlay hints: the inferred type after local declarations without a type.
     // Saved in settings.json as "inlay_hints".
     bool inlay_hints_ = true;
+    // Indent guides: faint vertical lines in the leading whitespace of indented
+    // lines. Saved in settings.json as "indent_guides".
+    bool indent_guides_ = true;
     // Streamer mode: hides the user name and the user profile folder in the
     // output, toasts, activity log and recent files. Saved as "streamer_mode".
     bool streamer_mode_ = false;
@@ -1116,11 +1130,14 @@ private:
     void draw_tab_search();
     void open_tab_search();
     void open_tab_replace();
+    void open_workspace_search();
+    void open_workspace_replace();
     void open_tab_replace_preview();
     void apply_tab_replace();
     void draw_tab_replace_preview_modal();
     void refresh_tab_search();
     void jump_to_tab_match(int match_index);
+    void load_workspace_search_files();
     std::vector<cae::search::Source> tab_search_sources();
     void duplicate_current_line();
     void toggle_comment_current();
@@ -1162,10 +1179,16 @@ private:
     bool tab_search_open_ = false;
     bool tab_search_focus_ = false;
     bool tab_search_match_case_ = false;
+    // 0.121.0: false searches the open tabs, true searches the .lua and .luau
+    // files in the workspace folder on disk.
+    bool tab_search_workspace_ = false;
     std::string tab_search_query_;
     std::string tab_search_status_;
     cae::search::Result tab_search_result_;
     std::vector<std::string> tab_search_names_;
+    std::vector<std::string> tab_search_paths_;
+    std::vector<cae::wsearch::FileText> tab_search_files_;
+    bool tab_search_files_loaded_ = false;
     int tab_search_selected_ = 0;
     std::string tab_search_replace_;
     bool tab_search_replace_focus_ = false;
@@ -1242,6 +1265,7 @@ private:
     void toggle_minimap();
     void toggle_signature_help();
     void toggle_inlay_hints();
+    void toggle_indent_guides();
     void toggle_streamer_mode();
     // Text and paths as shown on screen: masked when streamer mode is on.
     std::string shown_text(const std::string& text) const;

@@ -1,6 +1,7 @@
 #include "ui/app.hpp"
 #include "ui/app_util.hpp"
 #include "ui/fonts.hpp"
+#include "ui/search_scope.hpp"
 
 #include "common/bookmarks.hpp"
 #include "common/caseops.hpp"
@@ -230,6 +231,9 @@ void App::load_state() {
             if (const auto* inlay = settings->find("inlay_hints"); inlay && inlay->is_bool()) {
                 inlay_hints_ = inlay->as_bool();
             }
+            if (const auto* guides = settings->find("indent_guides"); guides && guides->is_bool()) {
+                indent_guides_ = guides->as_bool();
+            }
             if (const auto* streamer_mode = settings->find("streamer_mode");
                 streamer_mode && streamer_mode->is_bool()) {
                 streamer_mode_ = streamer_mode->as_bool();
@@ -356,6 +360,7 @@ void App::save_state() {
     settings.set("auto_attach", json::Value(auto_attach_enabled_));
     settings.set("signature_help", json::Value(signature_help_));
     settings.set("inlay_hints", json::Value(inlay_hints_));
+    settings.set("indent_guides", json::Value(indent_guides_));
     settings.set("streamer_mode", json::Value(streamer_mode_));
     settings.set("always_on_top", json::Value(always_on_top_));
     settings.set("autosave", json::Value(autosave_enabled_));
@@ -1461,6 +1466,14 @@ void App::toggle_inlay_hints() {
     toast(inlay_hints_ ? "inlay hints on" : "inlay hints off", fx::ToastKind::Success);
 }
 
+// Indent guides: faint vertical lines in the leading whitespace.
+void App::toggle_indent_guides() {
+    indent_guides_ = !indent_guides_;
+    touch_state();
+    log_action("app", indent_guides_ ? "indent guides on" : "indent guides off");
+    toast(indent_guides_ ? "indent guides on" : "indent guides off", fx::ToastKind::Success);
+}
+
 // Streamer mode: hides the user name and the user profile folder in the
 // output, toasts, activity log and recent files.
 void App::toggle_streamer_mode() {
@@ -2208,6 +2221,13 @@ void App::draw_settings_modal() {
             saved();
         }
     }
+    if (shown({"indent guides", "indent", "guides", "editor"})) {
+        if (ui_toggle_row(theme, "##set-indent-guides", "indent guides",
+                          "show faint lines in the leading whitespace", &indent_guides_,
+                          reduce_motion_)) {
+            saved();
+        }
+    }
     if (shown({"streamer mode", "streamer", "privacy", "paths", "window"})) {
         if (ui_toggle_row(theme, "##set-streamer-mode", "streamer mode",
                           "hide your user name and file paths in the window", &streamer_mode_,
@@ -2367,7 +2387,7 @@ void App::draw_settings_modal() {
         static const char* const kShortcuts[][2] = {
             {"F5", "run the active tab"}, {"Ctrl+S", "save"}, {"Ctrl+N", "new tab"},
             {"Ctrl+W", "close tab"}, {"Ctrl+Shift+T", "reopen closed tab"}, {"Ctrl+Alt+O", "reopen closed file"}, {"Ctrl+Shift+D", "duplicate tab"}, {"Ctrl+P", "command palette"}, {"Ctrl+K", "command palette: commands, themes, tabs"}, {"Ctrl+F", "find"},
-            {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs"}, {"Ctrl+Shift+H", "replace in all tabs"},
+            {"Ctrl+G", "go to line"}, {"Ctrl+Shift+F", "find in all tabs or workspace files"}, {"Ctrl+Shift+H", "replace in all tabs"},
             {"Ctrl+Shift+S", "attach sandbox"}, {"Ctrl+Alt+R", "attach Roblox"},
             {"Ctrl+T", "cycle accent preset"}, {"Ctrl+Alt+T", "cycle theme"}, {"Ctrl+Shift+R", "toggle rgb cycling"},
             {"Ctrl+Alt+F", "toggle focus mode"}, {"Ctrl+Alt+W", "toggle word wrap"},
@@ -3954,8 +3974,9 @@ void App::draw_replace_preview_modal() {
 void App::draw_tab_replace_preview_modal() {
     if (!tab_replace_preview_open_) return;
     const Theme& theme = active_theme_;
-    const std::string subtitle = tab_replace_query_.empty() ? "replace in all open tabs" : tab_replace_query_;
-    const ModalSpec spec{"##tab-replace-preview", "Replace in all tabs", subtitle.c_str(), 620.0f, 460.0f,
+    const scope::SearchLabels& labels = scope::labels_for(tab_search_workspace_);
+    const std::string subtitle = tab_replace_query_.empty() ? labels.replace_subtitle : tab_replace_query_;
+    const ModalSpec spec{"##tab-replace-preview", labels.replace_title, subtitle.c_str(), 620.0f, 460.0f,
                          &tab_replace_preview_open_};
     if (!begin_modal(theme, spec)) return;
     const float avail = ImGui::GetContentRegionAvail().x;
@@ -3965,8 +3986,9 @@ void App::draw_tab_replace_preview_modal() {
             : std::to_string(tab_replace_preview_.count) +
                   (tab_replace_preview_.count == 1 ? " match in " : " matches in ") +
                   std::to_string(tab_replace_preview_.sources) +
-                  (tab_replace_preview_.sources == 1 ? " tab" : " tabs") +
-                  " \xc2\xb7 apply all rewrites every open tab";
+                  (tab_replace_preview_.sources == 1 ? std::string(" ") + labels.unit_single
+                                                     : std::string(" ") + labels.unit_plural) +
+                  " \xc2\xb7 " + labels.apply_note;
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, tab_replace_preview_.count == 0 ? ThemeField::TextFaint
                                                                                          : ThemeField::TextDim));
     ImGui::TextUnformatted(summary.c_str());
@@ -3983,7 +4005,7 @@ void App::draw_tab_replace_preview_modal() {
     for (const auto& row : tab_replace_preview_.rows) {
         const std::string name = row.source < tab_search_names_.size()
                                      ? tab_search_names_[row.source]
-                                     : std::string("tab");
+                                     : std::string(labels.unit_single);
         const std::string where = name + ":" + std::to_string(row.line);
         ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
         ImGui::TextUnformatted(where.c_str());
@@ -4010,7 +4032,8 @@ void App::draw_tab_replace_preview_modal() {
                   tab_replace_preview_.count == 0, reduce_motion_)) {
         apply = true;
     }
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 apply all rewrites every open tab");
+    const std::string footer = std::string("Esc closes \xc2\xb7 ") + labels.apply_note;
+    modal_footer_hint(theme, footer.c_str());
     end_modal();
     if (apply) apply_tab_replace();
 }

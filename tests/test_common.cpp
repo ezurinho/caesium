@@ -29,6 +29,8 @@
 #include "common/recent.hpp"
 #include "common/replace.hpp"
 #include "common/search.hpp"
+#include "common/workspace_search.hpp"
+#include "common/indent_guides.hpp"
 #include "common/sha256.hpp"
 #include "common/signature.hpp"
 #include "common/symbols.hpp"
@@ -1955,8 +1957,8 @@ TEST(search_across_tabs) {
     CHECK(exact.matches.size() == 2 && exact.sources_matched == 1);
     const Result limited = find_all(sources, "print", false, 1);
     CHECK(limited.truncated && limited.matches.size() == 1);
-    CHECK(summarize(folded) == "3 matches in 2 tabs");
-    CHECK(summarize(find_all(sources, "zzz", false, 100)) == "no matches");
+    CHECK(search::summarize(folded) == "3 matches in 2 tabs");
+    CHECK(search::summarize(find_all(sources, "zzz", false, 100)) == "no matches");
 }
 
 TEST(script_hub_parses_roscripts_and_scriptblox) {
@@ -2857,6 +2859,108 @@ TEST(streamer_masks_user_and_profile_paths) {
     CHECK(streamer::mask_text("hello", "") == "hello");
     CHECK(streamer::mask_path("C:\\Users\\Administrator\\Documents\\script.lua", "Administrator") ==
           "~\\Documents\\script.lua");
+}
+
+TEST(brackets_highlight_marks_pair_and_lone_bracket) {
+    using namespace cae::brackets;
+    const std::string code = "if (a and b) then\n    call(x)\nend\n";
+    const size_t open = code.find('(');
+    const size_t close = code.find(')');
+    const Highlight fwd = highlight(code, open);
+    CHECK(fwd.found && fwd.matched && fwd.forward);
+    CHECK(fwd.from == open && fwd.to == close);
+    const Highlight back = highlight(code, close + 1);
+    CHECK(back.found && back.matched && !back.forward);
+    CHECK(back.from == close && back.to == open);
+    // Not on a bracket.
+    const Highlight none = highlight(code, 0);
+    CHECK(!none.found);
+    // A bracket inside a string is not highlighted.
+    const std::string quoted = "print(\")\")\n";
+    const Highlight in_string = highlight(quoted, quoted.find('"') + 1);
+    CHECK(!in_string.found);
+    // A lone bracket is found but not matched.
+    const Highlight lone = highlight("call(a, b", 4);
+    CHECK(lone.found && !lone.matched);
+    CHECK(lone.from == 4 && lone.to == 4);
+    const Highlight lone_close = highlight("x) + 1", 1);
+    CHECK(lone_close.found && !lone_close.matched);
+    CHECK(lone_close.from == 1 && lone_close.to == 1);
+}
+
+TEST(workspace_search_summarize_and_replace) {
+    using namespace cae::wsearch;
+    std::vector<FileText> files = {
+        {"shop.lua", "local coins = 10\nprint(coins)\n"},
+        {"util.lua", "local function formatCoins(n)\n    return n\nend\n"},
+        {"ui.lua", "print(\"hello\")\n"},
+    };
+    std::vector<search::Source> sources;
+    for (const auto& f : files) sources.push_back({f.name, f.text});
+    const search::Result found = search::find_all(sources, "coins", false);
+    CHECK(found.matches.size() == 3);
+    CHECK(found.sources_matched == 2);
+    CHECK(wsearch::summarize(found) == "3 matches in 2 files");
+    search::Result one;
+    one.matches.push_back(search::Match{});
+    one.sources_matched = 1;
+    CHECK(wsearch::summarize(one) == "1 match in 1 file");
+    CHECK(wsearch::summarize(search::Result{}) == "no matches");
+    search::Result cut;
+    cut.matches.push_back(search::Match{});
+    cut.sources_matched = 1;
+    cut.truncated = true;
+    CHECK(wsearch::summarize(cut) == "1 match in 1 file (first 1 shown)");
+
+    const ApplyResult applied = replace_all(files, "coins", "points", false);
+    CHECK(applied.total == 3);
+    CHECK(applied.changes.size() == 2);
+    if (applied.changes.size() == 2) {
+        CHECK(applied.changes[0].file == 0 && applied.changes[0].count == 2);
+        CHECK(applied.changes[0].text == "local points = 10\nprint(points)\n");
+        CHECK(applied.changes[1].file == 1 && applied.changes[1].count == 1);
+        CHECK(applied.changes[1].text == "local function formatpoints(n)\n    return n\nend\n");
+    }
+    // Case-sensitive search only hits the exact case.
+    const ApplyResult exact = replace_all(files, "Coins", "Points", true);
+    CHECK(exact.total == 1);
+    CHECK(exact.changes.size() == 1 && exact.changes[0].file == 1);
+    // Empty query changes nothing.
+    const ApplyResult empty = replace_all(files, "", "x", false);
+    CHECK(empty.total == 0 && empty.changes.empty());
+}
+
+TEST(indent_guides_count_levels) {
+    using namespace cae::guides;
+    const std::string text =
+        "local function f()\n"
+        "    local a = 1\n"
+        "        if a then\n"
+        "\t\tprint(a)\n"
+        "        end\n"
+        "    end\n"
+        "\n"
+        "   \n"
+        "end\n";
+    const std::vector<LineGuide> rows = for_text(text, 4, 4);
+    CHECK(rows.size() == 5);
+    if (rows.size() == 5) {
+        CHECK(rows[0].line == 1 && rows[0].columns == 1);
+        CHECK(rows[1].line == 2 && rows[1].columns == 2);
+        CHECK(rows[2].line == 3 && rows[2].columns == 2);
+        CHECK(rows[3].line == 4 && rows[3].columns == 2);
+        CHECK(rows[4].line == 5 && rows[4].columns == 1);
+    }
+    // Cap and bad widths.
+    const std::vector<LineGuide> capped = for_text("                    x\n", 4, 4, 3);
+    CHECK(capped.size() == 1 && capped[0].columns == 3);
+    CHECK(for_text("    x\n", 4, 0).empty());
+    CHECK(for_text("    x\n", 4, 4, 0).empty());
+    // Tabs advance to the next tab stop.
+    const std::vector<LineGuide> tabs = for_text("\t\tx\n", 4, 4);
+    CHECK(tabs.size() == 1 && tabs[0].columns == 2);
+    // No indented lines.
+    CHECK(for_text("local x = 1\nprint(x)\n", 4, 4).empty());
 }
 
 #ifdef _WIN32

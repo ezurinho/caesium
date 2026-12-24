@@ -3,6 +3,7 @@
 #include "ui/app.hpp"
 #include "ui/app_util.hpp"
 #include "ui/fonts.hpp"
+#include "ui/search_scope.hpp"
 
 #include "common/bookmarks.hpp"
 #include "common/caseops.hpp"
@@ -771,11 +772,36 @@ void App::draw_goto() {
 // ---------------------------------------------------------------------------
 // Find in all tabs (Ctrl+Shift+F)
 
+void App::load_workspace_search_files() {
+    if (workspace_scripts_.empty()) refresh_workspace_scripts();
+    tab_search_files_.clear();
+    tab_search_paths_.clear();
+    tab_search_files_.reserve(workspace_scripts_.size());
+    tab_search_paths_.reserve(workspace_scripts_.size());
+    for (const auto& script : workspace_scripts_) {
+        const auto text = paths::read_text(script.path);
+        if (!text) continue;
+        tab_search_files_.push_back({script.relative, *text});
+        tab_search_paths_.push_back(utf8(script.path));
+    }
+    tab_search_files_loaded_ = true;
+}
+
 std::vector<cae::search::Source> App::tab_search_sources() {
     std::vector<cae::search::Source> sources;
+    tab_search_names_.clear();
+    if (tab_search_workspace_) {
+        if (!tab_search_files_loaded_) load_workspace_search_files();
+        sources.reserve(tab_search_files_.size());
+        for (const auto& file : tab_search_files_) {
+            sources.push_back({file.name, file.text});
+            tab_search_names_.push_back(file.name);
+        }
+        return sources;
+    }
+    tab_search_paths_.clear();
     const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
                                     static_cast<int>(editors_.size()));
-    tab_search_names_.clear();
     sources.reserve(static_cast<size_t>(std::max(0, count)));
     for (int i = 0; i < count; ++i) {
         const EditorTab& tab = tabs_.items()[static_cast<size_t>(i)];
@@ -788,14 +814,23 @@ std::vector<cae::search::Source> App::tab_search_sources() {
 void App::refresh_tab_search() {
     tab_search_result_ = search::find_all(tab_search_sources(), tab_search_query_,
                                           tab_search_match_case_);
-    tab_search_status_ = tab_search_query_.empty() ? "type to search every open tab"
-                                                   : search::summarize(tab_search_result_);
+    const scope::SearchLabels& labels = scope::labels_for(tab_search_workspace_);
+    if (tab_search_query_.empty()) {
+        tab_search_status_ = labels.empty_status;
+    } else if (tab_search_workspace_ && tab_search_result_.sources_scanned == 0) {
+        tab_search_status_ = labels.no_files;
+    } else if (tab_search_workspace_) {
+        tab_search_status_ = wsearch::summarize(tab_search_result_);
+    } else {
+        tab_search_status_ = search::summarize(tab_search_result_);
+    }
     const int shown = static_cast<int>(tab_search_result_.matches.size());
     if (tab_search_selected_ >= shown) tab_search_selected_ = std::max(0, shown - 1);
 }
 
 void App::open_tab_search() {
     tab_search_open_ = true;
+    tab_search_workspace_ = false;
     tab_search_focus_ = true;
     tab_search_replace_focus_ = false;
     refresh_tab_search();
@@ -803,8 +838,27 @@ void App::open_tab_search() {
 
 void App::open_tab_replace() {
     tab_search_open_ = true;
+    tab_search_workspace_ = false;
     tab_search_focus_ = false;
     tab_search_replace_focus_ = true;
+    refresh_tab_search();
+}
+
+void App::open_workspace_search() {
+    tab_search_open_ = true;
+    tab_search_workspace_ = true;
+    tab_search_focus_ = true;
+    tab_search_replace_focus_ = false;
+    tab_search_files_loaded_ = false;
+    refresh_tab_search();
+}
+
+void App::open_workspace_replace() {
+    tab_search_open_ = true;
+    tab_search_workspace_ = true;
+    tab_search_focus_ = false;
+    tab_search_replace_focus_ = true;
+    tab_search_files_loaded_ = false;
     refresh_tab_search();
 }
 
@@ -816,12 +870,72 @@ void App::open_tab_replace_preview() {
     tab_replace_preview_ = search::preview_replace(tab_search_sources(), tab_search_query_,
                                                    tab_search_replace_, tab_search_match_case_, 6);
     tab_replace_query_ = "\"" + tab_search_query_ + "\" -> \"" + tab_search_replace_ + "\" \xc2\xb7 " +
-                         (tab_search_match_case_ ? "case on" : "case off");
+                         (tab_search_match_case_ ? "case on" : "case off") +
+                         (tab_search_workspace_ ? " \xc2\xb7 workspace" : "");
     tab_replace_preview_open_ = true;
 }
 
 void App::apply_tab_replace() {
     if (tab_search_query_.empty()) return;
+    if (tab_search_workspace_) {
+        if (!tab_search_files_loaded_) load_workspace_search_files();
+        const std::vector<wsearch::FileText>& files = tab_search_files_;
+        const std::vector<std::string>& paths_utf8 = tab_search_paths_;
+        size_t before_total = 0;
+        for (const auto& file : files) before_total += file.text.size();
+        const double t0 = now_ms();
+        const wsearch::ApplyResult result = wsearch::replace_all(
+            files, tab_search_query_, tab_search_replace_, tab_search_match_case_);
+        if (result.total == 0) {
+            toast("no matches");
+            return;
+        }
+        int written = 0;
+        int failed = 0;
+        for (const wsearch::Change& change : result.changes) {
+            if (change.file >= paths_utf8.size()) continue;
+            std::string error;
+            if (!paths::write_text(wide(paths_utf8[change.file]), change.text, error)) {
+                ++failed;
+                push("error", "could not write " + files[change.file].name + ": " + error);
+                continue;
+            }
+            ++written;
+            // An open tab follows the disk file; unsaved edits in it get the
+            // same replacement and stay dirty.
+            const int open = tabs_.find_path(paths_utf8[change.file]);
+            if (open >= 0 && open < static_cast<int>(editors_.size())) {
+                TextEditor& editor = editor_at(open);
+                EditorTab& tab = tabs_.items()[static_cast<size_t>(open)];
+                const std::string current = editor.GetText();
+                const replace::Result tab_result = replace::replace_all(
+                    current, tab_search_query_, tab_search_replace_, tab_search_match_case_);
+                if (tab_result.ok) {
+                    const size_t cursor = offset_for_coordinates(current, editor.GetCursorPosition());
+                    editor.SetText(tab_result.text);
+                    editor.SetCursorPosition(coordinates_for_offset(
+                        tab_result.text, std::min(cursor, tab_result.text.size())));
+                    tab.text = normalize_text(tab_result.text);
+                    if (tab.dirty && tab.dirty_since_ms == 0) tab.dirty_since_ms = GetTickCount64();
+                }
+            }
+        }
+        touch_state();
+        problems_sig_ = 0;
+        rebuild_problems();
+        const std::string message = "replaced " + std::to_string(result.total) +
+                                    (result.total == 1 ? " match" : " matches") + " in " +
+                                    std::to_string(written) + (written == 1 ? " file" : " files");
+        push("app", message);
+        toast(message, failed == 0 ? fx::ToastKind::Success : fx::ToastKind::Error);
+        const std::string param = tab_search_query_ + '\x1f' + tab_search_replace_ + '\x1f' +
+                                  (tab_search_match_case_ ? "1" : "0");
+        record_transform("replace_all_workspace", "replace in workspace files", param, before_total,
+                         now_ms() - t0);
+        tab_replace_preview_open_ = false;
+        tab_search_open_ = false;
+        return;
+    }
     const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
                                     static_cast<int>(editors_.size()));
     const double t0 = now_ms();
@@ -867,34 +981,70 @@ void App::apply_tab_replace() {
 void App::jump_to_tab_match(int match_index) {
     if (match_index < 0 || match_index >= static_cast<int>(tab_search_result_.matches.size())) return;
     const search::Match match = tab_search_result_.matches[static_cast<size_t>(match_index)];
+    const std::string name = match.source < tab_search_names_.size()
+                                 ? tab_search_names_[match.source]
+                                 : std::string("tab");
+    if (tab_search_workspace_) {
+        if (match.source >= tab_search_paths_.size()) return;
+        const std::string path = tab_search_paths_[match.source];
+        open_path(wide(path));
+        const int index = tabs_.find_path(path);
+        if (index < 0 || index >= static_cast<int>(editors_.size())) return;
+        select_tab(index);
+        TextEditor& editor = editor_at(index);
+        editor.SetCursorPosition(TextEditor::Coordinates(match.line, match.column));
+        tab_search_open_ = false;
+        toast(name + ":" + std::to_string(match.line + 1));
+        return;
+    }
     if (match.source >= tabs_.count() || match.source >= editors_.size()) return;
     select_tab(static_cast<int>(match.source));
     TextEditor& editor = editor_at(static_cast<int>(match.source));
     editor.SetCursorPosition(TextEditor::Coordinates(match.line, match.column));
     tab_search_open_ = false;
-    const std::string where =
-        (match.source < tab_search_names_.size() ? tab_search_names_[match.source]
-                                                 : std::string("tab")) +
-        ":" + std::to_string(match.line + 1);
+    const std::string where = name + ":" + std::to_string(match.line + 1);
     toast(where);
 }
 
 void App::draw_tab_search() {
     if (!tab_search_open_ || tab_replace_preview_open_) return;
     const Theme& theme = active_theme_;
+    const scope::SearchLabels& labels = scope::labels_for(tab_search_workspace_);
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float width = std::min(660.0f, viewport->WorkSize.x - 24.0f);
     const float height = std::min(480.0f, viewport->WorkSize.y - 140.0f);
-    const ModalSpec spec{"##tab-search", "Find in all tabs", "Enter jumps · Esc closes", width, height,
+    const ModalSpec spec{"##tab-search", labels.title, "Enter jumps · Esc closes", width, height,
                          &tab_search_open_, false, false, 96.0f};
     if (!begin_modal(theme, spec)) return;
     const float avail = ImGui::GetContentRegionAvail().x;
+    // 0.121.0: scope chips. Open tabs or the .lua and .luau files in the
+    // workspace folder on disk.
+    if (ui_button(theme, "##tab-search-scope-tabs", "open tabs", 104.0f, 26.0f,
+                  tab_search_workspace_ ? 0 : 4, false, reduce_motion_)) {
+        if (tab_search_workspace_) {
+            tab_search_workspace_ = false;
+            tab_search_selected_ = 0;
+            refresh_tab_search();
+        }
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    if (ui_button(theme, "##tab-search-scope-workspace", "workspace files", 132.0f, 26.0f,
+                  tab_search_workspace_ ? 4 : 0, false, reduce_motion_)) {
+        if (!tab_search_workspace_) {
+            tab_search_workspace_ = true;
+            tab_search_files_loaded_ = false;
+            tab_search_selected_ = 0;
+            refresh_tab_search();
+        }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("every .lua and .luau file in the workspace folder");
+    ImGui::Dummy(ImVec2(avail, 2.0f));
     if (tab_search_focus_) {
         ImGui::SetKeyboardFocusHere();
         tab_search_focus_ = false;
     }
     ImGui::SetNextItemWidth(avail - 56.0f);
-    const bool edited = ImGui::InputTextWithHint("##tab-search-input", "type a word to find in every open tab",
+    const bool edited = ImGui::InputTextWithHint("##tab-search-input", labels.input_hint,
                                                  &tab_search_query_);
     draw_focus_ring(theme, ImGui::IsItemActive());
     if (edited) refresh_tab_search();
@@ -911,7 +1061,7 @@ void App::draw_tab_search() {
         tab_search_replace_focus_ = false;
     }
     const bool replace_submitted =
-        ImGui::InputTextWithHint("##tab-search-replace", "replace with (replace all rewrites every open tab)",
+        ImGui::InputTextWithHint("##tab-search-replace", labels.replace_hint,
                                  &tab_search_replace_, ImGuiInputTextFlags_EnterReturnsTrue);
     draw_focus_ring(theme, ImGui::IsItemActive());
     if (replace_submitted) open_tab_replace_preview();
@@ -920,7 +1070,7 @@ void App::draw_tab_search() {
                   tab_search_result_.matches.empty(), reduce_motion_)) {
         open_tab_replace_preview();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("preview and replace every match in every open tab");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(labels.replace_tip);
     ImGui::Dummy(ImVec2(avail, 2.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
     ImGui::TextUnformatted(tab_search_status_.c_str());
@@ -945,8 +1095,8 @@ void App::draw_tab_search() {
     if (total == 0) {
         const ImVec2 c = ImGui::GetCursorScreenPos();
         ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 70.0f), row_w,
-                 tab_search_query_.empty() ? "search every open tab" : "no matches",
-                 tab_search_query_.empty() ? "the active tab and every other open tab are scanned"
+                 tab_search_query_.empty() ? labels.empty_title : "no matches",
+                 tab_search_query_.empty() ? labels.empty_sub
                                            : "try a shorter word or turn off match case");
     }
     for (int row = 0; row < total; ++row) {
@@ -987,7 +1137,7 @@ void App::draw_tab_search() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "↑↓ move · Enter jump · replace all previews every open tab · Esc close");
+    modal_footer_hint(theme, labels.footer);
     end_modal();
 }
 
@@ -998,6 +1148,7 @@ void App::preview_search() {
     goto_open_ = false;
     tab_replace_preview_open_ = false;
     tab_search_open_ = true;
+    tab_search_workspace_ = false;
     tab_search_focus_ = false;
     tab_search_match_case_ = false;
     // The earlier previews have already run replace-all on the demo, so the
@@ -2587,6 +2738,53 @@ void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
         }
         dl->PopClipRect();
     }
+    // Indent guides (0.121.0): faint vertical lines in the leading whitespace
+    // of every indented line, one per indent level.
+    if (indent_guides_) {
+        const std::vector<guides::LineGuide> rows = guides::for_text(text, tab_size, tab_size);
+        if (!rows.empty()) {
+            dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
+            const ImU32 guide_ink = with_alpha(theme.color(ThemeField::TextFaint), 0.38f);
+            for (const guides::LineGuide& row : rows) {
+                if (row.line < 0 || row.line >= static_cast<int>(lines.size())) continue;
+                const float y = origin.y + static_cast<float>(row.line) * row_h;
+                if (y + row_h < child->ClipRect.Min.y || y > child->ClipRect.Max.y) continue;
+                for (int level = 0; level < row.columns; ++level) {
+                    const float x = text_x + (static_cast<float>(level * tab_size) + 0.5f) * ch_w;
+                    dl->AddLine(ImVec2(x, y), ImVec2(x, y + row_h), guide_ink, 1.0f);
+                }
+            }
+            dl->PopClipRect();
+        }
+    }
+    // Matching bracket highlight (0.121.0): the bracket at the cursor and its
+    // partner get a soft accent box; a bracket with no partner gets a warning
+    // box so an unbalanced pair stands out.
+    {
+        const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+        const brackets::Highlight hl = brackets::highlight(text, cursor);
+        if (hl.found) {
+            dl->PushClipRect(child->ClipRect.Min, child->ClipRect.Max, true);
+            const ImU32 box = hl.matched ? theme.color(ThemeField::Accent) : theme.color(ThemeField::Warning);
+            const size_t offsets[2] = {hl.from, hl.to};
+            const int count = hl.matched && hl.to != hl.from ? 2 : 1;
+            for (int i = 0; i < count; ++i) {
+                const TextEditor::Coordinates at = coordinates_for_offset(text, offsets[i]);
+                const int line0 = at.mLine;
+                if (line0 < 0 || line0 >= static_cast<int>(lines.size())) continue;
+                const float y = origin.y + static_cast<float>(line0) * row_h;
+                if (y + row_h < child->ClipRect.Min.y || y > child->ClipRect.Max.y) continue;
+                const int visual = fx::problem_visual_column(lines[static_cast<size_t>(line0)],
+                                                             at.mColumn, tab_size);
+                const float x = text_x + static_cast<float>(visual) * ch_w;
+                dl->AddRectFilled(ImVec2(x, y + 1.0f), ImVec2(x + ch_w, y + row_h - 1.0f),
+                                  with_alpha(box, 0.22f), 2.0f);
+                dl->AddRect(ImVec2(x, y + 1.0f), ImVec2(x + ch_w, y + row_h - 1.0f),
+                            with_alpha(box, 0.85f), 2.0f, 0, 1.2f);
+            }
+            dl->PopClipRect();
+        }
+    }
     // Inlay hints (0.119.0): the inferred type after local declarations that
     // have no type annotation, drawn in a faint color after the code.
     if (inlay_hints_) {
@@ -3530,6 +3728,181 @@ void App::preview_streamer() {
     }
     toasts_.clear();
     toast("backup saved \xc2\xb7 C:\\Users\\Administrator\\scripts\\shop.lua", fx::ToastKind::Success);
+}
+
+// --render: find in workspace files across the workspace folder on disk (0.121.0).
+void App::preview_workspace_search() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    workspace_symbols_open_ = false;
+    call_hierarchy_open_ = false;
+    tab_replace_preview_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
+    const std::wstring root = data_root_.empty() ? paths::app_data_directory() : data_root_;
+    const std::wstring folder = paths::join(root, L"workspace");
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(folder), code);
+    std::string error;
+    paths::write_text(paths::join(folder, L"shop.lua"),
+                      "local function buyItem(player, id)\n"
+                      "    local price = 10\n"
+                      "    if player.coins < price then\n"
+                      "        warn(\"not enough coins\")\n"
+                      "        return false\n"
+                      "    end\n"
+                      "    player.coins = player.coins - price\n"
+                      "    return true\n"
+                      "end\n"
+                      "print(buyItem)\n",
+                      error);
+    paths::write_text(paths::join(folder, L"util.lua"),
+                      "local function formatCoins(n)\n"
+                      "    return tostring(n) .. \" coins\"\n"
+                      "end\n"
+                      "local function warnLow(player)\n"
+                      "    warn(\"low coins\", player.coins)\n"
+                      "end\n"
+                      "print(formatCoins, warnLow)\n",
+                      error);
+    paths::write_text(paths::join(folder, L"ui.lua"),
+                      "local function showCoins(player)\n"
+                      "    print(\"coins\", player.coins)\n"
+                      "end\n"
+                      "print(showCoins)\n",
+                      error);
+    refresh_workspace_scripts();
+    if (editors_.size() > 0) {
+        TextEditor& editor = editor_at(0);
+        editor.SetText(
+            "local function buyItem(player, id)\n"
+            "    local price = 10\n"
+            "    if player.coins < price then\n"
+            "        warn(\"not enough coins\")\n"
+            "        return false\n"
+            "    end\n"
+            "    return true\n"
+            "end\n"
+            "print(buyItem)\n");
+        editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[0].name = "shop.lua";
+        sync_active_tab();
+    }
+    tab_search_open_ = true;
+    tab_search_workspace_ = true;
+    tab_search_focus_ = false;
+    tab_search_match_case_ = false;
+    tab_search_query_ = "coins";
+    tab_search_replace_ = "points";
+    tab_search_selected_ = 0;
+    tab_search_files_loaded_ = false;
+    refresh_tab_search();
+    toasts_.clear();
+}
+
+// --render: the replace-in-workspace-files preview before apply (0.121.0).
+void App::preview_workspace_replace_preview() {
+    preview_workspace_search();
+    open_tab_replace_preview();
+    toasts_.clear();
+}
+
+// --render: the matching bracket pair highlighted under the cursor (0.121.0).
+void App::preview_brackets() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    workspace_symbols_open_ = false;
+    call_hierarchy_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
+    const std::string script =
+        "local function giveItem(player, itemName, amount)\n"
+        "    if amount > 0 and player:FindFirstChild(\"Backpack\") then\n"
+        "        local bag = player.Backpack\n"
+        "        bag:AddItem(itemName, amount)\n"
+        "    end\n"
+        "end\n"
+        "print(giveItem)\n";
+    if (editors_.size() > 0) {
+        TextEditor& editor = editor_at(0);
+        editor.SetText(script);
+        const size_t at = script.find("FindFirstChild(");
+        if (at != std::string::npos) {
+            editor.SetCursorPosition(coordinates_for_offset(
+                script, at + std::string("FindFirstChild").size()));
+            editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        }
+        tabs_.items()[0].name = "shop.lua";
+        sync_active_tab();
+    }
+    inlay_hints_ = false;
+    toasts_.clear();
+}
+
+// --render: indent guides in a nested script (0.121.0).
+void App::preview_indent_guides() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    references_open_ = false;
+    symbol_rename_open_ = false;
+    workspace_symbols_open_ = false;
+    call_hierarchy_open_ = false;
+    tab_search_open_ = false;
+    tab_replace_preview_open_ = false;
+    hover_force_offset_ = -1;
+    sig_force_offset_ = -1;
+    while (tabs_.count() > 1) close_tab(static_cast<int>(tabs_.count()) - 1);
+    const std::string script =
+        "local function updateShop(player, items)\n"
+        "    local total = 0\n"
+        "    for _, item in ipairs(items) do\n"
+        "        if item.enabled then\n"
+        "            for i = 1, item.count do\n"
+        "                total = total + item.price\n"
+        "            end\n"
+        "        end\n"
+        "    end\n"
+        "    return total\n"
+        "end\n"
+        "print(updateShop)\n";
+    if (editors_.size() > 0) {
+        TextEditor& editor = editor_at(0);
+        editor.SetText(script);
+        editor.SetCursorPosition(TextEditor::Coordinates(0, 0));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[0].name = "shop.lua";
+        sync_active_tab();
+    }
+    indent_guides_ = true;
+    inlay_hints_ = false;
+    toasts_.clear();
 }
 
 } // namespace cae::ui

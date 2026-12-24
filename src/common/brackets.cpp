@@ -187,4 +187,18 @@ Match match(const std::string& text, size_t cursor) {
     return fail_unmatched(start);
 }
 
+Highlight highlight(const std::string& text, size_t cursor) {
+    Highlight out;
+    const size_t at = bracket_at(text, cursor);
+    if (at == std::string::npos) return out;
+    const Match found = match(text, cursor);
+    if (found.error.rfind("bracket is inside", 0) == 0) return out;
+    out.found = true;
+    out.from = at;
+    out.matched = found.ok;
+    out.to = found.ok ? found.to : at;
+    out.forward = found.ok ? found.forward : is_open(text[at]);
+    return out;
+}
+
 } // namespace cae::brackets

@@ -767,6 +767,26 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_streamer();
             draw(3);
             if (!capture(L"-streamer")) ++failures;
+            // Find in workspace files (0.121.0): matches across the .lua files
+            // in the workspace folder on disk.
+            app.preview_workspace_search();
+            draw(3);
+            if (!capture(L"-wsearch")) ++failures;
+            // Replace in workspace files (0.121.0): the preview rows before
+            // apply all rewrites the workspace files.
+            app.preview_workspace_replace_preview();
+            draw(3);
+            if (!capture(L"-wreplace")) ++failures;
+            // Matching bracket highlight (0.121.0): the bracket at the cursor
+            // and its partner boxed in the accent color.
+            app.preview_brackets();
+            draw(3);
+            if (!capture(L"-brackets")) ++failures;
+            // Indent guides (0.121.0): faint lines in the leading whitespace
+            // of a nested script.
+            app.preview_indent_guides();
+            draw(3);
+            if (!capture(L"-guides")) ++failures;
             g_app = nullptr;
             app.shutdown();
         }

@@ -29,4 +29,19 @@ size_t bracket_at(const std::string& text, size_t cursor);
 // modifies the text: `from` and `to` are byte offsets into it.
 Match match(const std::string& text, size_t cursor);
 
+// The bracket pair to highlight under the cursor: the bracket at or directly
+// before `cursor` and its partner. `found` is false when the cursor is not on
+// a bracket or the bracket sits inside a string or comment. When the bracket
+// has no partner, `matched` is false and `to` equals `from` so the caller can
+// mark the lone bracket.
+struct Highlight {
+    bool found = false;
+    bool matched = false;
+    size_t from = 0;
+    size_t to = 0;
+    bool forward = false;
+};
+
+Highlight highlight(const std::string& text, size_t cursor);
+
 } // namespace cae::brackets

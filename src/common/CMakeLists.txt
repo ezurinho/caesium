@@ -18,6 +18,8 @@ add_library(caesium-common STATIC
     roblox_api_data.cpp
     replace.cpp
     search.cpp
+    workspace_search.cpp
+    indent_guides.cpp
     nav.cpp
     recent.cpp
     outfmt.cpp

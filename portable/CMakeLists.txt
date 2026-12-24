@@ -16,6 +16,8 @@ add_library(caesium-portable STATIC
     ../src/common/roblox_api_data.cpp
     ../src/common/replace.cpp
     ../src/common/search.cpp
+    ../src/common/workspace_search.cpp
+    ../src/common/indent_guides.cpp
     ../src/common/nav.cpp
     ../src/common/recent.cpp
     ../src/common/outfmt.cpp
