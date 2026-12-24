@@ -103,6 +103,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"find in file", "Ctrl+F", {}, "find"});
     palette_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", {}, "find_tabs"});
     palette_entries_.push_back({"replace in all tabs", "Ctrl+Shift+H", {}, "replace_tabs"});
+    palette_entries_.push_back({"find in workspace files", "every .lua and .luau file in the workspace folder", {}, "find_workspace"});
+    palette_entries_.push_back({"replace in workspace files", "preview and replace across workspace files", {}, "replace_workspace"});
     palette_entries_.push_back({"replace in file", "Ctrl+H", {}, "replace"});
     palette_entries_.push_back({"go to line", "Ctrl+G", {}, "goto"});
     palette_entries_.push_back({"toggle bookmark", "Ctrl+F2", {}, "toggle_bookmark"});
@@ -194,6 +196,8 @@ void App::palette_refresh() {
                                 "call signature popup while typing arguments", {}, "toggle_signature_help"});
     palette_entries_.push_back({"toggle inlay hints " + std::string(inlay_hints_ ? "on" : "off"),
                                 "inferred type after local declarations", {}, "toggle_inlay_hints"});
+    palette_entries_.push_back({"toggle indent guides " + std::string(indent_guides_ ? "on" : "off"),
+                                "faint lines in the leading whitespace", {}, "toggle_indent_guides"});
     palette_entries_.push_back({"toggle streamer mode " + std::string(streamer_mode_ ? "on" : "off"),
                                 "hide your user name and file paths in the window", {}, "toggle_streamer_mode"});
     palette_entries_.push_back({"toggle always on top " + std::string(always_on_top_ ? "on" : "off"),
@@ -324,6 +328,10 @@ void App::palette_activate(int match_index) {
         open_tab_search();
     } else if (chosen.command == "replace_tabs") {
         open_tab_replace();
+    } else if (chosen.command == "find_workspace") {
+        open_workspace_search();
+    } else if (chosen.command == "replace_workspace") {
+        open_workspace_replace();
     } else if (chosen.command == "replace") {
         find_open_ = true;
         replace_focus_ = true;
@@ -501,6 +509,8 @@ void App::palette_activate(int match_index) {
         toggle_signature_help();
     } else if (chosen.command == "toggle_inlay_hints") {
         toggle_inlay_hints();
+    } else if (chosen.command == "toggle_indent_guides") {
+        toggle_indent_guides();
     } else if (chosen.command == "toggle_streamer_mode") {
         toggle_streamer_mode();
     } else if (chosen.command == "toggle_always_on_top") {
@@ -613,10 +623,15 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle minimap", "Ctrl+Alt+M", "toggle_minimap"});
     command_entries_.push_back({"toggle signature help", "call signature while typing arguments", "toggle_signature_help"});
     command_entries_.push_back({"toggle inlay hints", "inferred type after local declarations", "toggle_inlay_hints"});
+    command_entries_.push_back({"toggle indent guides", "faint lines in the leading whitespace", "toggle_indent_guides"});
     command_entries_.push_back({"toggle streamer mode", "hide your user name and file paths in the window", "toggle_streamer_mode"});
     command_entries_.push_back({"toggle always on top", "keep the window above other windows", "toggle_always_on_top"});
     command_entries_.push_back(
         {"open themes panel...", "skins, accent presets and rgb", "open_theme_panel"});
+    command_entries_.push_back({"find in all tabs", "Ctrl+Shift+F", "find_tabs"});
+    command_entries_.push_back({"replace in all tabs", "Ctrl+Shift+H", "replace_tabs"});
+    command_entries_.push_back({"find in workspace files", "every .lua and .luau file in the workspace folder", "find_workspace"});
+    command_entries_.push_back({"replace in workspace files", "preview and replace across workspace files", "replace_workspace"});
     command_entries_.push_back({"go to line", "Ctrl+G", "goto"});
     command_entries_.push_back({"go to declaration", "F12 · Ctrl+Click", "goto_declaration"});
     command_entries_.push_back({"find references", "Shift+F12", "find_references"});
@@ -692,6 +707,8 @@ void App::command_activate(int match_index) {
         toggle_signature_help();
     } else if (chosen.command == "toggle_inlay_hints") {
         toggle_inlay_hints();
+    } else if (chosen.command == "toggle_indent_guides") {
+        toggle_indent_guides();
     } else if (chosen.command == "toggle_streamer_mode") {
         toggle_streamer_mode();
     } else if (chosen.command == "toggle_always_on_top") {
@@ -700,6 +717,24 @@ void App::command_activate(int match_index) {
         theme_panel_open_ = true;
     } else if (chosen.command == "goto") {
         open_goto();
+    } else if (chosen.command == "find_tabs") {
+        open_tab_search();
+    } else if (chosen.command == "replace_tabs") {
+        open_tab_replace();
+    } else if (chosen.command == "find_workspace") {
+        open_workspace_search();
+    } else if (chosen.command == "replace_workspace") {
+        open_workspace_replace();
+    } else if (chosen.command == "goto_declaration") {
+        goto_declaration();
+    } else if (chosen.command == "find_references") {
+        find_references();
+    } else if (chosen.command == "workspace_symbols") {
+        open_workspace_symbols();
+    } else if (chosen.command == "call_hierarchy") {
+        open_call_hierarchy();
+    } else if (chosen.command == "rename_symbol") {
+        open_symbol_rename();
     } else if (chosen.command == "fix_deprecated") {
         fix_deprecated_current();
     } else if (chosen.command == "colors") {

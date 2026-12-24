@@ -6,6 +6,15 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.121.0 - Find in workspace files, bracket highlight and indent guides
+
+- Find in workspace files (`wsearch::summarize` / `wsearch::replace_all` in `src/common/workspace_search.cpp`, `App::load_workspace_search_files` / `open_workspace_search` / `open_workspace_replace` in `src/ui/app_editor.cpp`, labels in `src/ui/search_scope.hpp`): the Find modal (`Ctrl+Shift+F`) has two scope chips, `open tabs` and `workspace files`. The workspace scope searches every `.lua` and `.luau` file in the workspace folder on disk, shows `relative:line:col` rows with a preview, and Enter or a double-click opens the file in a tab and jumps to the match. Replace all previews the rows and `apply all` rewrites the changed files with `paths::write_text`, keeps open tabs in sync (unsaved edits get the same replacement and stay dirty), rebuilds the Problems view, toasts `replaced N matches in M files` and records the change in the edit history. Palette entries and Ctrl+K commands.
+- Matching bracket highlight (`brackets::highlight` in `src/common/brackets.cpp`, drawn in `App::draw_editor_diags`): the bracket at the cursor and its partner get a soft accent box; a bracket with no partner gets a warning box; brackets inside strings and comments stay quiet.
+- Indent guides (`guides::for_text` in `src/common/indent_guides.cpp`, drawn in `App::draw_editor_diags`): faint vertical lines mark each indent level in the leading whitespace of indented lines (tabs advance to the next tab stop). The `indent_guides` setting is on by default, with a settings row, a palette entry and a Ctrl+K command.
+- Ctrl+K command fix (`App::command_activate` in `src/ui/app_palette.cpp`): `goto declaration`, `find references`, `workspace symbols`, `call hierarchy` and `rename symbol` now run from the Ctrl+K list, and the list also has `find in all tabs` and `replace in all tabs`.
+- Renders: new `-wsearch`, `-wreplace`, `-brackets` and `-guides` captures at six sizes.
+- Tests: `test-common` 100/100 with `brackets_highlight_marks_pair_and_lone_bracket`, `workspace_search_summarize_and_replace` and `indent_guides_count_levels`; `test-ui` 179/179 with `search_scope_labels_cover_both_scopes`; `test-portable` 57/57 with `workspace_search_replaces_across_files` and `indent_guides_skip_blank_and_flat_lines`; `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, ctest 6/6; 540 hidden renders at six sizes, 0 failures.
+
 ## 0.120.0 - Workspace symbols, call hierarchy and streamer mode
 
 - Workspace symbols (`wsym::collect` / `wsym::filter` / `wsym::status_line` in `src/common/workspace_symbols.cpp`, `App::open_workspace_symbols` / `draw_workspace_symbols_modal` in `src/ui/app_editor.cpp`): `Ctrl+Shift+P` opens a search box over every function, method, local and for loop name in every open tab. Matches rank prefix first, then word start, then substring; Up/Down move the selection, Enter or a click jumps to the tab, line and column. Palette entry and Ctrl+K command.
@@ -344,9 +353,12 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    replace in all tabs with a preview and apply all. 0.118.0 adds signature
    help while typing arguments. 0.119.0 adds inlay hints after local
    declarations. 0.120.0 adds workspace symbols (`Ctrl+Shift+P`) and call
-   hierarchy (`Shift+Alt+H`). Folding is still not in the bundled editor and
-   would need a custom layer; go to type definition, document link and
-   semantic tokens from the Luau LSP list are still open.
+   hierarchy (`Shift+Alt+H`). 0.121.0 adds find and replace across the
+   workspace files on disk, a matching bracket highlight and indent guides.
+   Folding is still not in the bundled editor and would need a custom layer;
+   auto-closing brackets would need a change inside the fetched TextEditor
+   widget; go to type definition, document link and semantic tokens from the
+   Luau LSP list are still open.
 4. **Instance explorer.** A tree of `game` from the bridge with live property
    reads. 0.110.0 wires the panel to the core: `Explorer` walks the DataModel
    tree (3 levels, 400 rows) with the modern instance layout and the panel
@@ -388,8 +400,11 @@ Sources: <https://potassium.pro/>, <https://roscripts.io/executors/potassium>,
    `return`, method call chains, if-expressions, `and`/`or` values, comparison
    results, repeat-until chains, tables with computed fields and the missing
    function `end`; the covered inputs live in `tests/test_core_e2e.cpp` (the
-   `decomp3` block). Still approximate: mixed `(a and b) or (c and d)` with
-   calls, `goto`, and unusual generic-for iterators.
+   `decomp3` block). A 0.121.0 sandbox check showed mixed `(a and b) or (c and
+   d)` with calls, `next, t` and `t` generic-for iterators already decompile to
+   valid Luau (nested `if`s or De Morgan form), and Luau has no `goto`
+   statement. The only difference left is cosmetic: `local ok = (a and b) or
+   (c and d)` prints with double parentheses.
 8. **Drawing / overlay API.** `Drawing` names exist in the sUNC probe; the
    real overlay window is not implemented.
 - Toast history (0.68.0): the last 50 faded toasts stay queryable in a

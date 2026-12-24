@@ -27,6 +27,8 @@
 #include "common/queue_history.hpp"
 #include "common/scripthub.hpp"
 #include "common/search.hpp"
+#include "common/workspace_search.hpp"
+#include "common/indent_guides.hpp"
 #include "common/sunc.hpp"
 #include "common/settings_io.hpp"
 #include "common/signature.hpp"
@@ -373,7 +375,7 @@ TEST(search_finds_every_match_across_tabs) {
     CHECK(folded.matches[2].source == 0 && folded.matches[2].column == 14);
     CHECK(folded.matches[3].source == 1 && folded.matches[3].line == 0);
     CHECK(folded.matches[4].source == 1 && folded.matches[4].line == 1);
-    CHECK(summarize(folded) == "5 matches in 2 tabs");
+    CHECK(search::summarize(folded) == "5 matches in 2 tabs");
 
     const Result exact = find_all(sources, "print", true, 50);
     CHECK(exact.matches.size() == 4 && exact.sources_matched == 2);
@@ -382,17 +384,17 @@ TEST(search_finds_every_match_across_tabs) {
 
     const Result none = find_all(sources, "missing", false, 50);
     CHECK(none.matches.empty() && none.sources_scanned == 3 && none.sources_matched == 0);
-    CHECK(summarize(none) == "no matches");
+    CHECK(search::summarize(none) == "no matches");
 
     const Result empty_query = find_all(sources, "", false, 50);
     CHECK(empty_query.matches.empty() && summarize(empty_query) == "no matches");
 
     const Result capped = find_all(sources, "print", false, 2);
     CHECK(capped.truncated && capped.matches.size() == 2);
-    CHECK(summarize(capped).find("first 2 shown") != std::string::npos);
+    CHECK(search::summarize(capped).find("first 2 shown") != std::string::npos);
 
     const Result one = find_all({{"a.lua", "wait()\n"}}, "wait", false, 50);
-    CHECK(summarize(one) == "1 match in 1 tab");
+    CHECK(search::summarize(one) == "1 match in 1 tab");
 
     // Long lines keep the hit inside the preview window.
     const std::string long_line = std::string(120, 'x') + "needle" + std::string(120, 'y');
@@ -1694,4 +1696,41 @@ TEST(luau_tokens_reads_names_strings_numbers_and_brackets) {
     CHECK(nums[4].text == ".5" && nums[4].kind == Kind::Number);
     const auto comment_brackets = scan("-- (not a bracket)");
     CHECK(comment_brackets.size() == 1 && comment_brackets[0].kind == Kind::Comment);
+}
+
+TEST(workspace_search_replaces_across_files) {
+    using namespace cae::wsearch;
+    const std::vector<FileText> files = {
+        {"a.lua", "local warn = 1\nwarn(\"x\")\n"},
+        {"b.lua", "print(\"ok\")\n"},
+        {"c.lua", "warn(\"two\")\n"},
+    };
+    std::vector<search::Source> sources;
+    for (const auto& f : files) sources.push_back({f.name, f.text});
+    const search::Result found = search::find_all(sources, "warn", false);
+    CHECK(found.matches.size() == 3);
+    CHECK(found.sources_matched == 2);
+    CHECK(wsearch::summarize(found) == "3 matches in 2 files");
+    const ApplyResult applied = replace_all(files, "warn", "log", false);
+    CHECK(applied.total == 3);
+    CHECK(applied.changes.size() == 2);
+    if (applied.changes.size() == 2) {
+        CHECK(applied.changes[0].file == 0 && applied.changes[0].count == 2);
+        CHECK(applied.changes[0].text == "local log = 1\nlog(\"x\")\n");
+        CHECK(applied.changes[1].file == 2 && applied.changes[1].count == 1);
+    }
+    CHECK(replace_all(files, "", "x", false).total == 0);
+}
+
+TEST(indent_guides_skip_blank_and_flat_lines) {
+    using namespace cae::guides;
+    const std::string text = "local x = 1\n    if x then\n        print(x)\n    end\n\n";
+    const std::vector<LineGuide> rows = for_text(text, 4, 4);
+    CHECK(rows.size() == 3);
+    if (rows.size() == 3) {
+        CHECK(rows[0].line == 1 && rows[0].columns == 1);
+        CHECK(rows[1].line == 2 && rows[1].columns == 2);
+        CHECK(rows[2].line == 3 && rows[2].columns == 1);
+    }
+    CHECK(for_text("    x\n", 4, 4, 0).empty());
 }

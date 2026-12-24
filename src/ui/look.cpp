@@ -2558,7 +2558,7 @@ void App::draw_shortcuts_modal() {
         {"Ctrl+Alt+S", "save as"},
         {"Ctrl+P", "command palette: files, recent, symbols, commands"},
         {"Ctrl+K", "command palette: commands, themes, tabs"},
-        {"Ctrl+Shift+F", "find in all tabs"},
+        {"Ctrl+Shift+F", "find in all tabs or workspace files"},
         {"Ctrl+Shift+H", "replace in all tabs"},
         {"Ctrl+Shift+P", "workspace symbols in every open tab"},
     };
