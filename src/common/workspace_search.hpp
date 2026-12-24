@@ -35,6 +35,6 @@ std::string summarize(const search::Result& result);
 // query changes nothing.
 ApplyResult replace_all(const std::vector<FileText>& files, const std::string& query,
                         const std::string& replacement, bool match_case,
-                        bool whole_word = false);
+                        bool whole_word = false, bool regex = false);
 
 } // namespace cae::wsearch

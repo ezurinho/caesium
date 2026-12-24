@@ -15,12 +15,13 @@ std::string summarize(const search::Result& result) {
 }
 
 ApplyResult replace_all(const std::vector<FileText>& files, const std::string& query,
-                        const std::string& replacement, bool match_case, bool whole_word) {
+                        const std::string& replacement, bool match_case, bool whole_word,
+                        bool regex) {
     ApplyResult out;
     if (query.empty()) return out;
     for (size_t i = 0; i < files.size(); ++i) {
-        const replace::Result one =
-            replace::replace_all(files[i].text, query, replacement, match_case, whole_word);
+        const replace::Result one = replace::replace_all(files[i].text, query, replacement,
+                                                         match_case, whole_word, regex);
         if (!one.ok || one.count == 0) continue;
         Change change;
         change.file = i;

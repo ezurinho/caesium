@@ -200,6 +200,9 @@ void App::palette_refresh() {
                                 "inferred type after local declarations", {}, "toggle_inlay_hints"});
     palette_entries_.push_back({"toggle indent guides " + std::string(indent_guides_ ? "on" : "off"),
                                 "faint lines in the leading whitespace", {}, "toggle_indent_guides"});
+    palette_entries_.push_back({"toggle occurrence highlight " + std::string(occurrence_highlight_ ? "on" : "off"),
+                                "highlight every use of the symbol under the cursor", {}, "toggle_occurrence_highlight"});
+    palette_entries_.push_back({"todos...", "TODO, FIXME, HACK, NOTE, BUG and XXX comments", {}, "todos"});
     palette_entries_.push_back({"toggle streamer mode " + std::string(streamer_mode_ ? "on" : "off"),
                                 "hide your user name and file paths in the window", {}, "toggle_streamer_mode"});
     palette_entries_.push_back({"toggle always on top " + std::string(always_on_top_ ? "on" : "off"),
@@ -513,6 +516,10 @@ void App::palette_activate_more(const PaletteEntry& chosen) {
         toggle_inlay_hints();
     } else if (chosen.command == "toggle_indent_guides") {
         toggle_indent_guides();
+    } else if (chosen.command == "toggle_occurrence_highlight") {
+        toggle_occurrence_highlight();
+    } else if (chosen.command == "todos") {
+        open_todos();
     } else if (chosen.command == "toggle_streamer_mode") {
         toggle_streamer_mode();
     } else if (chosen.command == "toggle_always_on_top") {
@@ -626,6 +633,8 @@ void App::command_refresh() {
     command_entries_.push_back({"toggle signature help", "call signature while typing arguments", "toggle_signature_help"});
     command_entries_.push_back({"toggle inlay hints", "inferred type after local declarations", "toggle_inlay_hints"});
     command_entries_.push_back({"toggle indent guides", "faint lines in the leading whitespace", "toggle_indent_guides"});
+    command_entries_.push_back({"toggle occurrence highlight", "highlight every use of the symbol under the cursor", "toggle_occurrence_highlight"});
+    command_entries_.push_back({"todos...", "TODO, FIXME, HACK, NOTE, BUG and XXX comments", "todos"});
     command_entries_.push_back({"toggle streamer mode", "hide your user name and file paths in the window", "toggle_streamer_mode"});
     command_entries_.push_back({"toggle always on top", "keep the window above other windows", "toggle_always_on_top"});
     command_entries_.push_back(
@@ -713,6 +722,10 @@ void App::command_activate(int match_index) {
         toggle_inlay_hints();
     } else if (chosen.command == "toggle_indent_guides") {
         toggle_indent_guides();
+    } else if (chosen.command == "toggle_occurrence_highlight") {
+        toggle_occurrence_highlight();
+    } else if (chosen.command == "todos") {
+        open_todos();
     } else if (chosen.command == "toggle_streamer_mode") {
         toggle_streamer_mode();
     } else if (chosen.command == "toggle_always_on_top") {
