@@ -4,6 +4,7 @@ add_library(caesium-core SHARED
     engine.cpp
     sandbox_runtime.cpp
     player_bridge.cpp
+    vm_hook.cpp
     sunc_lib.cpp
     sunc_bind.cpp
     luau_native.cpp
