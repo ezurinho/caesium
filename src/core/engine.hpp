@@ -2,6 +2,7 @@
 
 #include "core/player_bridge.hpp"
 #include "core/sandbox_runtime.hpp"
+#include "core/vm_hook.hpp"
 
 #include "common/frame.hpp"
 #include "common/log.hpp"
@@ -28,6 +29,8 @@ private:
     bool authenticate(std::string_view token);
     bool wait_for_client();
     bool ensure_bridge();
+    void arm_vm_hooks();
+    void disarm_vm_hooks();
     void send(proto::MessageType type, std::string_view body);
     void send_json(proto::MessageType type, const std::string& text);
     void send_log(std::string_view level, std::string_view text);
@@ -44,6 +47,8 @@ private:
     CoreMode mode_ = CoreMode::Sandbox;
     SandboxRuntime sandbox_;
     PlayerBridge bridge_;
+    vmhook::LuauHooks vm_hooks_;
+    bool vm_hooks_armed_ = false;
     FileLog file_log_;
     std::wstring log_path_;
     ULONGLONG started_at_ = 0;

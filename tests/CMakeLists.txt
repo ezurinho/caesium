@@ -3,6 +3,11 @@ target_link_libraries(test-common PRIVATE caesium-common ws2_32)
 target_compile_definitions(test-common PRIVATE CAESIUM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME common COMMAND test-common)
 
+add_executable(test-vm-hook main.cpp test_vm_hook.cpp ${PROJECT_SOURCE_DIR}/src/core/vm_hook.cpp)
+target_include_directories(test-vm-hook PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-vm-hook PRIVATE caesium-common psapi)
+add_test(NAME vm-hook COMMAND test-vm-hook)
+
 if(TARGET caesium-core)
     add_executable(test-core-e2e main.cpp test_core_e2e.cpp)
     target_link_libraries(test-core-e2e PRIVATE caesium-common)

@@ -69,7 +69,10 @@ set.
   DataModel (PlaceId, GameId, LocalPlayer) with the live offsets, but it does
   not call Roblox's Lua VM, so scripts still run in the sandbox only and the
   diagnostics say `sUNC: player mode has no script context in this build`.
-  That is the gap between this map and a real sUNC result.
+  That is the gap between this map and a real sUNC result. Since 0.125.0 the
+  core also arms hash hooks on `luau_load`, `lua_resume` and `luaD_throw` and
+  logs every `luau_load` chunk name and size; the captured state is not used
+  to run scripts yet.
 
 ## sUNC report entry (0.42.0)
 

@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.124.0](https://img.shields.io/badge/Download-Caesium%200.124.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.124.0-setup.exe)
+[![Download Caesium 0.125.0](https://img.shields.io/badge/Download-Caesium%200.125.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.125.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.124.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.125.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.124.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.125.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -148,6 +148,12 @@ same release.
   name or path, refresh, and insert the path at the cursor. Reads the modern
   instance layout (name container, class descriptor, 16-byte child entries)
   and keeps the old layout for older offset tables.
+- VM hooks (first step of the exec path): in Player mode the core scans
+  `RobloxPlayerBeta.dll` for `luau_load`, `lua_resume` and `luaD_throw` by
+  byte pattern and hash (no hardcoded RVAs), arms an inline hook on each hit
+  and logs every `luau_load` chunk name and script size to the core log; the
+  hooks disarm when the engine stops. Running a script inside Roblox is not
+  wired yet. See [docs/limitations.md](docs/limitations.md).
 - Live console, run queue, a headless `caesium-sandbox.exe` runner, and a
   Luau sandbox with a task scheduler (`task.wait`, `spawn`, `defer`, `delay`,
   `cancel`), Roblox datatypes (`Vector3`, `CFrame`, `Color3`, `UDim2`, `Enum`,
@@ -240,6 +246,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the regex search, occurrence highlight and todos round.
 - [docs/research/round-0.124.0.md](docs/research/round-0.124.0.md) - sources and
   changes for the big UI/UX pass: simple mode, clear inputs and clean copy.
+- [docs/research/round-0.125.0.md](docs/research/round-0.125.0.md) - sources and
+  changes for the VM hooks: hash scan, inline detour and the luau_load log.
 
 ## License
 

@@ -32,6 +32,12 @@ uint32_t load_le32(const unsigned char* bytes) {
            (static_cast<uint32_t>(bytes[2]) << 16u) | (static_cast<uint32_t>(bytes[3]) << 24u);
 }
 
+std::string hex_address(uintptr_t value) {
+    char buffer[32] = {};
+    std::snprintf(buffer, sizeof(buffer), "0x%llX", static_cast<unsigned long long>(value));
+    return buffer;
+}
+
 } // namespace
 
 bool Engine::initialize(std::string& error) {
@@ -115,6 +121,9 @@ void Engine::run() {
         return;
     }
     cae_boot_trace("engine: pipe server ready");
+    // The pipe opens first so the host connects fast; the hooks arm right
+    // after, on the game's own module, and disarm when the engine stops.
+    if (mode_ == CoreMode::Player) arm_vm_hooks();
 
     while (!stopping_) {
         file_log_.info("workspace connected");
@@ -176,6 +185,7 @@ void Engine::run() {
         if (stopping_ || !wait_for_client()) break;
     }
 
+    disarm_vm_hooks();
     {
         std::lock_guard lock(pipe_mutex_);
         pipe::close(pipe_);
@@ -359,6 +369,54 @@ void Engine::handle_explorer() {
     send_json(proto::MessageType::Explorer, bridge_.explorer_json(3, 400));
 }
 
+void Engine::arm_vm_hooks() {
+    if (mode_ != CoreMode::Player) return;
+    const HMODULE module = GetModuleHandleW(L"RobloxPlayerBeta.dll");
+    if (!module) {
+        file_log_.info("vm hooks: RobloxPlayerBeta.dll is not loaded");
+        return;
+    }
+    std::vector<vmhook::Fingerprint> fingerprints = vmhook::default_fingerprints();
+    const std::wstring config_path =
+        paths::join(paths::module_directory(nullptr), L"caesium-signatures.json");
+    if (const auto text = paths::read_text(config_path)) {
+        std::vector<vmhook::Fingerprint> from_file;
+        std::string parse_error;
+        if (vmhook::fingerprints_from_json(*text, from_file, parse_error)) {
+            fingerprints = std::move(from_file);
+        } else if (!parse_error.empty()) {
+            file_log_.error("vm hooks: " + parse_error + "; using the built-in fingerprints");
+        }
+    }
+    vm_hooks_.set_callbacks(
+        [this](const char* chunk, size_t size) {
+            file_log_.info("vm hook: luau_load " + std::string(chunk ? chunk : "?") + " " +
+                           std::to_string(size) + " bytes");
+        },
+        []() {},
+        [this](int code) {
+            file_log_.info("vm hook: luaD_throw code " + std::to_string(code));
+        });
+    std::string error;
+    const int armed = vm_hooks_.arm(module, fingerprints, error);
+    vm_hooks_armed_ = armed > 0;
+    for (const auto& result : vm_hooks_.results()) {
+        if (result.armed) {
+            file_log_.info("vm hook armed: " + result.name + " at " + hex_address(result.address));
+        } else {
+            file_log_.info("vm hook skipped: " + result.name + " (" + result.error + ")");
+        }
+    }
+    if (armed == 0) file_log_.error("vm hooks: " + error);
+}
+
+void Engine::disarm_vm_hooks() {
+    if (!vm_hooks_armed_) return;
+    vm_hooks_.disarm();
+    vm_hooks_armed_ = false;
+    file_log_.info("vm hooks disarmed");
+}
+
 bool Engine::ensure_bridge() {
     if (bridge_attempted_) return bridge_ready_;
     bridge_attempted_ = true;
@@ -411,6 +469,27 @@ std::string Engine::diagnostics_json() {
                        "run in Roblox (r.sunc.io)";
         root["sunc"] = std::move(sunc);
         root["player_context"] = bridge_.player_info().in_game;
+
+        json::Value hooks = json::Value::object();
+        const vmhook::Stats stats = vm_hooks_.stats();
+        hooks["armed"] = vm_hooks_armed_;
+        hooks["luau_load_calls"] = static_cast<double>(stats.luau_load_calls);
+        hooks["lua_resume_calls"] = static_cast<double>(stats.lua_resume_calls);
+        hooks["luaD_throw_calls"] = static_cast<double>(stats.luaD_throw_calls);
+        hooks["last_script_size"] = static_cast<double>(stats.last_script_size);
+        hooks["last_error_code"] = stats.last_error_code;
+        hooks["last_chunk"] = stats.last_chunk;
+        json::Value targets = json::Value::array();
+        for (const auto& result : vm_hooks_.results()) {
+            json::Value entry = json::Value::object();
+            entry["name"] = result.name;
+            entry["armed"] = result.armed;
+            entry["address"] = static_cast<double>(result.address);
+            if (!result.error.empty()) entry["error"] = result.error;
+            targets.push_back(std::move(entry));
+        }
+        hooks["targets"] = std::move(targets);
+        root["vm_hooks"] = std::move(hooks);
     }
     std::string parse_error;
     if (const auto runtime = json::parse(runtime_text, parse_error); runtime) {

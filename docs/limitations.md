@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.124.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.125.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -11,6 +11,8 @@ The token file lives in the user's profile folder, so AppContainer clients can o
 ## Player execution is not implemented
 
 `PlayerBridge::execute` resolves every signature in `caesium-signatures.json`, checks the required ones and returns a clear error instead of running anything. Calling Roblox's script context requires a signature set for the current client build and a call into its VM; that work is not in this version. The workspace still injects, connects and reports diagnostics, so the transport and the UI are ready for that step.
+
+0.125.0 adds the first step of the exec path (`src/core/vm_hook.{hpp,cpp}`): in Player mode the core scans `RobloxPlayerBeta.dll` for `luau_load`, `lua_resume` and `luaD_throw` by byte pattern and hash (no hardcoded RVA), checks the hash at the hit, installs an inline detour with a trampoline and logs every `luau_load` chunk name and script size to the core log. The hooks disarm when the engine stops. The fingerprints come from public executor sources and the Luau 0.750 source build; when the live client differs the scanner reports the target as `pattern not found` instead of guessing, and the diagnostics JSON carries `vm_hooks` with each target and the call counts. Nothing runs inside Roblox yet: the sandboxed `lua_State`, the `caesium_exec` export and the `Exec` message are the next step, and they still need a live client to verify.
 
 ## Instance explorer
 
@@ -44,6 +46,8 @@ The release includes `caesium-signatures.json` with an empty `symbols` array. Ad
 ```
 
 `pattern` uses IDA syntax with `?` / `??` wildcards. `deref` is a list of byte offsets applied in order; each read is a guarded `ReadProcessMemory`, so a wrong chain reports an error instead of crashing. Keep the file next to `caesium-core.dll`.
+
+The same file can override the VM hook fingerprints with a `vm_hooks` array: `{"vm_hooks": [{"name": "luau_load", "pattern": "48 89 5C 24 ? ..."}]}`. Names are `luau_load`, `lua_resume` and `luaD_throw`; when the array is missing or empty the built-in fingerprints are used.
 
 ## Sandbox, not Roblox
 

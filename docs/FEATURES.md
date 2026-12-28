@@ -6,6 +6,13 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.125.0 - VM hooks: hash scan, inline detour and the luau_load log
+
+- Hash scan (`vmhook::make_fingerprint` / `hash_at` in `src/core/vm_hook.cpp`): a fingerprint is an IDA-style pattern plus the FNV-1a hash of its fixed bytes. The scanner walks the module's executable pages with `signature::find`, checks the hash at the hit before patching and reports `pattern not found` or `hash mismatch` instead of guessing. No RVA is stored.
+- Inline detour (`VmHook::arm` / `disarm`): each hit gets a 14-byte absolute jump and a trampoline allocated near the target. The trampoline copies whole prologue instructions with a small x86-64 length decoder, relocates rel32 branches and RIP-relative operands, expands short branches to the long form, and refuses unknown opcodes or short loop branches. `disarm()` restores the original bytes and frees the trampolines.
+- Luau targets (`vmhook::LuauHooks`): `luau_load`, `lua_resume` and `luaD_throw` with typed detours. The engine arms them in Player mode after the pipe opens, logs `vm hook: luau_load <chunk> <size> bytes` to the core log, counts the calls, reports `vm_hooks` in the diagnostics JSON and disarms on stop. `caesium-signatures.json` can override the fingerprints with a `vm_hooks` array.
+- Tests: `test-vm-hook` 6/6 (`tests/test_vm_hook.cpp`): hash and fingerprint compile, the decoder on common prologues, arming a hook on a real function, the detour running and the original returning the right value through the trampoline, the prologue restored on disarm, a wrong hash refused, a missing pattern reported and the three default fingerprints.
+
 ## 0.124.0 - Big UI/UX pass: simple mode, clear inputs and clean copy
 
 - Simple mode is truly simple (`topbar_chrome` and the attach-only fallback in `topbar_slots` in `src/ui/design.hpp`, `App::draw_chrome` in `src/ui/look.cpp`): the top bar has a two-segment `simple | adv` switch (wide bars say `simple | advanced`), the update chip only shows in Simple mode when an update needs attention, themes and help live in Advanced mode, and tiny windows drop them too. Simple mode hides the minimap, the technical status chips (offsets, result, ruler, selection, line ending, encoding, color, bookmarks, queue), the backup-now pill and the shortcut hints; the cursor, word count, problems count, uptime and version stay.
