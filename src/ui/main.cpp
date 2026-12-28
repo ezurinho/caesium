@@ -701,6 +701,7 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_welcome();
             draw(3);
             if (!capture(L"-welcome")) ++failures;
+            app.preview_mode(false);
             // References (0.114.0): every use of the local under the cursor,
             // with line, column and a preview of each line.
             app.preview_references();

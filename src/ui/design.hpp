@@ -92,8 +92,34 @@ inline TopbarSlots topbar_slots(float width, float brand_right, float right_clus
         s.attach_x = cursor - (attach_w + gap + sandbox_w);
         s.sandbox_w = sandbox_w;
         s.sandbox_x = s.attach_x + attach_w + gap;
+    } else if (attach_w > 0.0f && avail >= attach_w) {
+        // Narrow window: the attach button alone still fits, so a phone-width
+        // window can attach without opening the settings modal.
+        s.show_attach = true;
+        s.attach_w = attach_w;
+        s.attach_x = cursor - attach_w;
+        s.sandbox_w = 0.0f;
+        s.sandbox_x = -1.0f;
     }
     return s;
+}
+
+// Simple mode keeps the top bar to the essentials: the update chip only
+// shows when it needs attention, and the themes and help buttons live in
+// advanced mode (or the settings modal). Tiny windows drop them too so the
+// bar never overlaps.
+struct TopbarChrome {
+    bool update_chip = true;
+    bool themes = true;
+    bool help = true;
+};
+
+inline TopbarChrome topbar_chrome(bool simple_mode, bool update_attention, bool tiny) {
+    TopbarChrome c;
+    c.update_chip = update_attention || (!simple_mode && !tiny);
+    c.themes = !simple_mode && !tiny;
+    c.help = !simple_mode && !tiny;
+    return c;
 }
 
 // Toast slide-in: 12 px from the right edge, eased out over 180 ms. Reduce

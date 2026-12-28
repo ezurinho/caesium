@@ -2012,7 +2012,27 @@ void App::draw_settings_modal() {
         toast("settings saved", fx::ToastKind::Success);
     };
     ImGui::Dummy(ImVec2(avail, 6.0f));
-    const float scroll_h = std::max(120.0f, content_h - 29.0f - 6.0f - 42.0f);
+    // Simple mode banner: says what this list is and offers the full list in
+    // one click, so the short settings never feel like the only settings.
+    if (simple_mode_) {
+        const ImVec2 bp = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(bp, ImVec2(bp.x + avail, bp.y + 38.0f),
+                          with_alpha(theme.color(ThemeField::Accent), 0.10f), 9.0f);
+        dl->AddRect(bp, ImVec2(bp.x + avail, bp.y + 38.0f),
+                    with_alpha(theme.color(ThemeField::Accent), 0.35f), 9.0f, 0, 1.0f);
+        dl->AddText(ImVec2(bp.x + 12.0f, bp.y + 11.0f), theme.color(ThemeField::Text),
+                    "simple mode · basic options only");
+        const float bw = 96.0f;
+        ImGui::SetCursorScreenPos(ImVec2(bp.x + avail - bw - 6.0f, bp.y + 5.0f));
+        if (ui_button(theme, "##settings-go-advanced", "advanced", bw, 28.0f, 1, false, reduce_motion_)) {
+            simple_mode_ = false;
+            saved();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("show every panel and option");
+        ImGui::SetCursorScreenPos(ImVec2(bp.x, bp.y + 46.0f));
+    }
+    const float scroll_h = std::max(120.0f, content_h - 29.0f - 6.0f - 42.0f - (simple_mode_ ? 46.0f : 0.0f));
     ImGui::BeginChild("##settings-scroll", ImVec2(avail, scroll_h), false);
     const float row_w = ImGui::GetContentRegionAvail().x;
     const float label_x = std::min(220.0f, row_w * 0.45f);
@@ -2132,7 +2152,7 @@ void App::draw_settings_modal() {
             log_action("app", word_wrap_ ? "word wrap on" : "word wrap off");
         }
     }
-    if (shown({"minimap", "map", "editor", "preview"})) {
+    if (advanced && shown({"minimap", "map", "editor", "preview"})) {
         if (ui_toggle_row(theme, "##set-minimap", "minimap",
                           "Ctrl+Alt+M: code preview on the right of the editor", &minimap_,
                           reduce_motion_)) {
@@ -2169,7 +2189,8 @@ void App::draw_settings_modal() {
     ImGui::Dummy(ImVec2(row_w, 6.0f));
 
     // ---- editor -----------------------------------------------------------
-    if (shown({"editor", "font", "size", "format", "autosave", "attach", "execute"})) {
+    if (advanced ? shown({"editor", "font", "size", "format", "autosave", "attach", "execute"})
+                 : shown({"editor", "font", "size", "wrap"})) {
         ui_section(theme, "Editor");
     }
     if (shown({"font", "size", "editor"})) {
@@ -2191,73 +2212,73 @@ void App::draw_settings_modal() {
         if (ui_button(theme, "##font-reset", "reset", 58.0f, 28.0f, 2, false, reduce_motion_)) reset_font();
         ImGui::Dummy(ImVec2(row_w, 2.0f));
     }
-    if (shown({"format on save", "format", "save"})) {
+    if (advanced && shown({"format on save", "format", "save"})) {
         if (ui_toggle_row(theme, "##set-format-save", "format on save",
                           "format the tab before save and autosave", &format_on_save_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"autosave", "save"})) {
+    if (advanced && shown({"autosave", "save"})) {
         if (ui_toggle_row(theme, "##set-autosave", "autosave",
                           "save tabs that have a file path", &autosave_enabled_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"auto save", "autosave", "save"})) {
+    if (advanced && shown({"auto save", "autosave", "save"})) {
         if (ui_toggle_row(theme, "##set-auto-save", "auto save",
                           "save the active tab on its own once the edit is old enough",
                           &auto_save_enabled_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"auto-attach", "attach"})) {
+    if (advanced && shown({"auto-attach", "attach"})) {
         if (ui_toggle_row(theme, "##set-auto-attach", "auto-attach",
                           "attach on its own when Roblox loads a place", &auto_attach_enabled_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"auto-execute", "autoexec", "execute"})) {
+    if (advanced && shown({"auto-execute", "autoexec", "execute"})) {
         if (ui_toggle_row(theme, "##set-autoexec", "auto-execute",
                           "run autoexec scripts when a session attaches", &autoexec_enabled_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"signature help", "signature", "arguments", "editor"})) {
+    if (advanced && shown({"signature help", "signature", "arguments", "editor"})) {
         if (ui_toggle_row(theme, "##set-signature-help", "signature help",
                           "show the call signature while you type arguments", &signature_help_,
                           reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"inlay hints", "inlay", "hints", "types", "editor"})) {
+    if (advanced && shown({"inlay hints", "inlay", "hints", "types", "editor"})) {
         if (ui_toggle_row(theme, "##set-inlay-hints", "inlay hints",
                           "show the inferred type after local declarations", &inlay_hints_,
                           reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"indent guides", "indent", "guides", "editor"})) {
+    if (advanced && shown({"indent guides", "indent", "guides", "editor"})) {
         if (ui_toggle_row(theme, "##set-indent-guides", "indent guides",
                           "show faint lines in the leading whitespace", &indent_guides_,
                           reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"occurrence highlight", "occurrence", "highlight", "editor"})) {
+    if (advanced && shown({"occurrence highlight", "occurrence", "highlight", "editor"})) {
         if (ui_toggle_row(theme, "##set-occurrence-highlight", "occurrence highlight",
                           "highlight every use of the symbol under the cursor",
                           &occurrence_highlight_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"streamer mode", "streamer", "privacy", "paths", "window"})) {
+    if (advanced && shown({"streamer mode", "streamer", "privacy", "paths", "window"})) {
         if (ui_toggle_row(theme, "##set-streamer-mode", "streamer mode",
                           "hide your user name and file paths in the window", &streamer_mode_,
                           reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"always on top", "top", "window"})) {
+    if (advanced && shown({"always on top", "top", "window"})) {
         if (ui_toggle_row(theme, "##set-always-on-top", "always on top",
                           "keep the window above other windows", &always_on_top_,
                           reduce_motion_)) {
@@ -2268,7 +2289,8 @@ void App::draw_settings_modal() {
     ImGui::Dummy(ImVec2(row_w, 6.0f));
 
     // ---- output -----------------------------------------------------------
-    if (shown({"output", "console", "follow", "print", "warn", "error", "filter"})) {
+    if (advanced ? shown({"output", "console", "follow", "print", "warn", "error", "filter"})
+                 : shown({"output", "console", "follow"})) {
         ui_section(theme, "Output");
     }
     if (shown({"follow", "output"})) {
@@ -2277,25 +2299,25 @@ void App::draw_settings_modal() {
             saved();
         }
     }
-    if (shown({"print", "output"})) {
+    if (advanced && shown({"print", "output"})) {
         if (ui_toggle_row(theme, "##set-print", "print", "show print lines in the output",
                           &filter_print_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"warn", "output"})) {
+    if (advanced && shown({"warn", "output"})) {
         if (ui_toggle_row(theme, "##set-warn", "warn", "show warnings in the output",
                           &filter_warn_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"error", "output"})) {
+    if (advanced && shown({"error", "output"})) {
         if (ui_toggle_row(theme, "##set-error", "error", "show errors in the output",
                           &filter_error_, reduce_motion_)) {
             saved();
         }
     }
-    if (shown({"app", "output"})) {
+    if (advanced && shown({"app", "output"})) {
         if (ui_toggle_row(theme, "##set-app", "app", "show workspace messages in the output",
                           &filter_app_, reduce_motion_)) {
             saved();
@@ -2677,7 +2699,7 @@ void App::draw_editor() {
         if (mono) ImGui::PushFont(mono, static_cast<float>(font_size_) * scale);
         const float avail_w = ImGui::GetContentRegionAvail().x;
         const float map_w = 68.0f * scale;
-        const bool show_map = minimap_ && !show_welcome && avail_w > 460.0f * scale;
+        const bool show_map = minimap_ && !simple_mode_ && !show_welcome && avail_w > 460.0f * scale;
         const float line_h = ImGui::GetTextLineHeightWithSpacing();
         const float editor_w = show_map ? std::max(160.0f, avail_w - map_w - 6.0f) : 0.0f;
         // 0.116.0: full sticky scroll. Headers that scrolled out of the view
@@ -2799,8 +2821,10 @@ void App::draw_editor() {
                         }
                     }
                     const float card_w = std::min(560.0f, ww - 32.0f);
+                    const int recent_count = std::min<int>(3, static_cast<int>(recent_.size()));
+                    const bool has_recent = recent_count > 0;
                     const ImVec2 card_lo(cx - card_w * 0.5f, top - 26.0f);
-                    const ImVec2 card_hi(cx + card_w * 0.5f, by + 82.0f);
+                    const ImVec2 card_hi(cx + card_w * 0.5f, by + (has_recent ? 112.0f : 82.0f));
                     dl->AddRectFilled(card_lo, card_hi, with_alpha(theme.color(ThemeField::Surface), 0.62f), 18.0f);
                     dl->AddRect(card_lo, card_hi, with_alpha(theme.color(ThemeField::Border), 0.9f), 18.0f, 0, 1.0f);
                     dl->AddLine(ImVec2(card_lo.x + 28.0f, card_lo.y + 1.5f), ImVec2(card_hi.x - 28.0f, card_lo.y + 1.5f),
@@ -2854,10 +2878,40 @@ void App::draw_editor() {
                         }
                         bx += actions[a].w + gap;
                     }
+                    // Recent files: up to three chips so the last script is one
+                    // click away from the welcome screen.
+                    if (has_recent) {
+                        const char* recent_label = "recent";
+                        const float label_w = ImGui::CalcTextSize(recent_label).x;
+                        float chip_w[3] = {0.0f, 0.0f, 0.0f};
+                        float chips_total = 0.0f;
+                        for (int r = 0; r < recent_count; ++r) {
+                            const std::string name = cae::recent::label(recent_[static_cast<size_t>(r)]);
+                            chip_w[r] = std::min(150.0f, ImGui::CalcTextSize(name.c_str()).x + 24.0f);
+                            chips_total += chip_w[r] + (r > 0 ? gap : 0.0f);
+                        }
+                        float rx = cx - (label_w + 10.0f + chips_total) * 0.5f;
+                        const float ry = by + 50.0f;
+                        dl->AddText(ImVec2(rx, ry + 7.0f), theme.color(ThemeField::TextFaint), recent_label);
+                        rx += label_w + 10.0f;
+                        for (int r = 0; r < recent_count; ++r) {
+                            const std::string& path = recent_[static_cast<size_t>(r)];
+                            const std::string name = cae::recent::label(path);
+                            ImGui::SetCursorScreenPos(ImVec2(rx, ry));
+                            ImGui::PushID(r);
+                            if (ui_button(theme, "##welcome-recent", name.c_str(), chip_w[r], 28.0f, 0, false, reduce_motion_)) {
+                                open_path(wide(path));
+                            }
+                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.c_str());
+                            ImGui::PopID();
+                            rx += chip_w[r] + gap;
+                        }
+                    }
                     // Keyboard hints.
                     const char* hints = "Ctrl+P command palette · Ctrl+K commands · F1 shortcuts";
                     const float hw = ImGui::CalcTextSize(hints).x;
-                    dl->AddText(ImVec2(cx - hw * 0.5f, by + 54.0f), theme.color(ThemeField::TextFaint), hints);
+                    dl->AddText(ImVec2(cx - hw * 0.5f, by + (has_recent ? 88.0f : 54.0f)),
+                                theme.color(ThemeField::TextFaint), hints);
                     ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
             }
             ImGui::EndChild();
@@ -2933,7 +2987,7 @@ void App::draw_editor() {
             ImGui::EndPopup();
         }
     } else {
-        ImGui::TextUnformatted("no tab open.");
+        ImGui::TextUnformatted("no tab open · Ctrl+N makes one");
     }
     if (find_open_) draw_find_bar();
     ImGui::EndChild();
@@ -3619,7 +3673,7 @@ void App::draw_history_modal() {
                     with_alpha(theme.color(ThemeField::Border), 0.8f), 10.0f);
         const std::string label = ellipsize_text(entry.label, row_w - 100.0f, false);
         dl->AddText(ImVec2(row_pos.x + 12.0f, row_pos.y + 8.0f), theme.color(ThemeField::Text), label.c_str());
-        const std::string detail = cae::txn::size_text(entry.bytes_before) + " -> " +
+        const std::string detail = cae::txn::size_text(entry.bytes_before) + " → " +
                                    cae::txn::size_text(entry.bytes_after) + " (" +
                                    cae::txn::delta_text(entry) + ") · " +
                                    cae::txn::duration_text(entry.ms) +
@@ -3923,7 +3977,7 @@ void App::open_replace_preview() {
     const std::string text = editor_at(index).GetText();
     replace_preview_ = replace::preview(text, find_buffer_, replace_buffer_, find_match_case_, 4,
                                         find_whole_word_, find_regex_);
-    replace_preview_query_ = "\"" + find_buffer_ + "\" -> \"" + replace_buffer_ + "\" · " +
+    replace_preview_query_ = "\"" + find_buffer_ + "\" → \"" + replace_buffer_ + "\" · " +
                              (find_match_case_ ? "case on" : "case off") +
                              (find_whole_word_ ? " · whole word" : "") +
                              (find_regex_ ? " · regex" : "");
@@ -3976,11 +4030,15 @@ void App::draw_replace_preview_modal() {
         ImGui::Text("line %zu", row.line);
         ImGui::PopStyleColor();
         ImGui::SameLine(72.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextWrapped("\"%s\" -> \"%s\"", row.before.c_str(), row.after.c_str());
-        ImGui::PopTextWrapPos();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+        ImGui::TextWrapped("- \"%s\"", row.before.c_str());
         ImGui::PopStyleColor();
+        ImGui::SetCursorPosX(72.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Success));
+        ImGui::TextWrapped("+ \"%s\"", row.after.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::Separator();
     }
@@ -4045,11 +4103,15 @@ void App::draw_tab_replace_preview_modal() {
         ImGui::TextUnformatted(where.c_str());
         ImGui::PopStyleColor();
         ImGui::SameLine(150.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Text));
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextWrapped("\"%s\" -> \"%s\"", row.before.c_str(), row.after.c_str());
-        ImGui::PopTextWrapPos();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Danger));
+        ImGui::TextWrapped("- \"%s\"", row.before.c_str());
         ImGui::PopStyleColor();
+        ImGui::SetCursorPosX(150.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::Success));
+        ImGui::TextWrapped("+ \"%s\"", row.after.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::Separator();
     }
@@ -5037,7 +5099,7 @@ void App::draw_env_modal() {
     }
     if (api.empty() && missing.empty()) {
         const ImVec2 c = ImGui::GetCursorScreenPos();
-        ui_empty(theme, ImVec2(c.x + avail * 0.5f, c.y + 120.0f), avail, "probing the executor table...",
+        ui_empty(theme, ImVec2(c.x + avail * 0.5f, c.y + 120.0f), avail, "probing the executor table…",
                  "waiting for the core reply");
         modal_footer_hint(theme, "Esc closes");
         end_modal();
@@ -5057,7 +5119,7 @@ void App::draw_env_modal() {
         ImGui::PopStyleColor();
     }
     ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
-    ImGui::TextWrapped("green = present in the live global table · red = missing (a script that calls it fails)");
+    ImGui::TextWrapped("green = ready · red = missing (a script that calls it fails)");
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(avail, 4.0f));
     const float list_h = std::max(80.0f, ImGui::GetContentRegionAvail().y - 42.0f);
@@ -5081,7 +5143,7 @@ void App::draw_env_modal() {
     for (const auto& name : missing) draw_row(name, false);
     for (const auto& name : api) draw_row(name, true);
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes · missing functions fail when a script calls them");
+    modal_footer_hint(theme, "Esc closes · a missing function fails when called");
     end_modal();
 }
 
@@ -6120,8 +6182,12 @@ void App::draw_problems_modal() {
     if (rows.empty()) {
         const ImVec2 c = ImGui::GetCursorScreenPos();
         if (has_any) {
+            const std::string hint = problems_query_[0] != '\0'
+                                         ? std::string("nothing matches \"") + problems_query_ +
+                                               "\" · clear the filter or the search"
+                                         : std::string("clear the filter or the search to see them all");
             ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no problems match",
-                     "clear the filter or the search to see them all");
+                     hint.c_str());
         } else {
             ui_empty(theme, ImVec2(c.x + row_w * 0.5f, c.y + 100.0f), row_w, "no problems right now",
                      "open tabs and the output are clean");
@@ -6223,7 +6289,7 @@ void App::draw_problems_modal() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump to its line \xc2\xb7 fix rewrites wait, spawn, delay, unused names, comparisons, dead branches, same-line statements and table operations \xc2\xb7 fix all does every safe fix");
+    modal_footer_hint(theme, "Esc closes \xc2\xb7 click a row to jump \xc2\xb7 fix repairs one problem \xc2\xb7 fix all does every safe fix");
     end_modal();
 }
 

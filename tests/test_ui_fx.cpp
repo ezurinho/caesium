@@ -2481,9 +2481,16 @@ TEST(topbar_slots_never_overlap) {
                 CHECK(s.attach_x >= s.target_x + s.target_w + gap - 0.01f);
             }
             if (s.show_attach) {
-                CHECK(s.sandbox_x >= s.attach_x + s.attach_w + gap - 0.01f);
-                CHECK(s.sandbox_x + s.sandbox_w <= s.right_x - gap + 0.01f);
-                if (s.show_pill) CHECK(s.sandbox_x + s.sandbox_w <= s.pill_x - gap + 0.01f);
+                if (s.sandbox_w > 0.0f) {
+                    CHECK(s.sandbox_x >= s.attach_x + s.attach_w + gap - 0.01f);
+                    CHECK(s.sandbox_x + s.sandbox_w <= s.right_x - gap + 0.01f);
+                    if (s.show_pill) CHECK(s.sandbox_x + s.sandbox_w <= s.pill_x - gap + 0.01f);
+                } else {
+                    // Attach-only fallback: the sandbox button is hidden and
+                    // the attach button still sits inside the free space.
+                    CHECK(s.sandbox_x < 0.0f);
+                    CHECK(s.attach_x + s.attach_w <= s.right_x - gap + 0.01f);
+                }
             }
         }
     }
@@ -2504,6 +2511,53 @@ TEST(topbar_slots_hide_target_before_attach) {
     const auto tiny = topbar_slots(390.0f, 190.0f, 600.0f, 0.0f, 208.0f, 72.0f, 84.0f);
     CHECK(!tiny.show_target);
     CHECK(!tiny.show_attach);
+}
+
+TEST(topbar_slots_attach_only_fallback) {
+    using cae::ui::design::topbar_slots;
+    // Phone width in simple mode: brand 52 and a 194 px right cluster (mode
+    // switch, settings, minimize) leave room for the attach button alone.
+    const auto phone = topbar_slots(390.0f, 52.0f, 194.0f, 0.0f, 208.0f, 72.0f, 84.0f);
+    CHECK(!phone.show_target);
+    CHECK(phone.show_attach);
+    CHECK(phone.attach_w == 72.0f);
+    CHECK(phone.sandbox_w == 0.0f);
+    CHECK(phone.sandbox_x < 0.0f);
+    CHECK(phone.attach_x >= 52.0f + 8.0f - 0.01f);
+    CHECK(phone.attach_x + phone.attach_w <= phone.right_x - 8.0f + 0.01f);
+    // No room at all: the attach button hides too.
+    const auto none = topbar_slots(390.0f, 190.0f, 600.0f, 0.0f, 208.0f, 72.0f, 84.0f);
+    CHECK(!none.show_attach);
+    CHECK(none.attach_x < 0.0f);
+}
+
+TEST(topbar_chrome_keeps_simple_mode_clean) {
+    using cae::ui::design::topbar_chrome;
+    // Simple mode: no update chip while nothing needs attention, no themes or help.
+    const auto simple = topbar_chrome(true, false, false);
+    CHECK(!simple.update_chip);
+    CHECK(!simple.themes);
+    CHECK(!simple.help);
+    // Simple mode still shows the update chip when an update needs attention.
+    const auto simple_update = topbar_chrome(true, true, false);
+    CHECK(simple_update.update_chip);
+    CHECK(!simple_update.themes);
+    CHECK(!simple_update.help);
+    // Advanced mode shows everything on a normal window.
+    const auto adv = topbar_chrome(false, false, false);
+    CHECK(adv.update_chip);
+    CHECK(adv.themes);
+    CHECK(adv.help);
+    // Tiny windows drop themes and help in advanced mode too.
+    const auto tiny = topbar_chrome(false, false, true);
+    CHECK(!tiny.update_chip);
+    CHECK(!tiny.themes);
+    CHECK(!tiny.help);
+    // An update that needs attention shows the chip even on a tiny window.
+    const auto tiny_update = topbar_chrome(false, true, true);
+    CHECK(tiny_update.update_chip);
+    CHECK(!tiny_update.themes);
+    CHECK(!tiny_update.help);
 }
 
 TEST(toast_slide_offset_eases_in_and_respects_reduce_motion) {
