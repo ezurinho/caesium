@@ -12,8 +12,9 @@ skipped. Deprecated members go in their own `#deprecated` section and hidden
 members (real scriptable properties such as BasePart.Position and
 TextLabel.Font) in `#hidden`, so the linter accepts them and warns about the
 deprecated ones while completion keeps listing only the current public API.
-Services are classes tagged Service; creatable classes are the classes
-Instance.new accepts.
+Read-only members go in `#readonly` (the linter flags writes to them) and
+deprecated enum items in `#deprecated_enums`. Services are classes tagged
+Service; creatable classes are the classes Instance.new accepts.
 """
 
 import json
@@ -71,6 +72,7 @@ def build(dump: dict):
     member_lines = []
     deprecated_lines = []
     hidden_lines = []
+    readonly_lines = []
     for cls in sorted(classes, key=lambda item: item["Name"]):
         tags = set(cls.get("Tags") or [])
         flags = ""
@@ -116,11 +118,31 @@ def build(dump: dict):
                 hidden_lines.append(line)
             else:
                 member_lines.append(line)
+            if "ReadOnly" in tags:
+                readonly_lines.append(clean(cls["Name"]) + "|" + clean(member["Name"]))
     enum_lines = []
+    deprecated_enum_lines = []
     for enum in sorted(dump["Enums"], key=lambda item: item["Name"]):
         items = [clean(item["Name"]) for item in enum.get("Items", [])]
         enum_lines.append(clean(enum["Name"]) + "|" + ",".join(items))
-    return class_lines, member_lines, enum_lines, deprecated_lines, hidden_lines
+        deprecated_items = [
+            clean(item["Name"])
+            for item in enum.get("Items", [])
+            if "Deprecated" in (item.get("Tags") or [])
+        ]
+        if deprecated_items:
+            deprecated_enum_lines.append(
+                clean(enum["Name"]) + "|" + ",".join(deprecated_items)
+            )
+    return (
+        class_lines,
+        member_lines,
+        enum_lines,
+        deprecated_lines,
+        hidden_lines,
+        readonly_lines,
+        deprecated_enum_lines,
+    )
 
 
 def chunks_from(lines):
@@ -148,7 +170,15 @@ def main():
     source = Path(sys.argv[1])
     target = Path(sys.argv[2])
     dump = json.loads(source.read_text(encoding="utf-8"))
-    class_lines, member_lines, enum_lines, deprecated_lines, hidden_lines = build(dump)
+    (
+        class_lines,
+        member_lines,
+        enum_lines,
+        deprecated_lines,
+        hidden_lines,
+        readonly_lines,
+        deprecated_enum_lines,
+    ) = build(dump)
     body = (
         ["#classes"]
         + class_lines
@@ -160,6 +190,10 @@ def main():
         + deprecated_lines
         + ["#hidden"]
         + hidden_lines
+        + ["#readonly"]
+        + readonly_lines
+        + ["#deprecated_enums"]
+        + deprecated_enum_lines
     )
     chunks = chunks_from(body)
     out = []
@@ -168,13 +202,16 @@ def main():
     out.append("//")
     out.append("// Source: MaximumADHD/Roblox-Client-Tracker API-Dump.json")
     out.append(
-        "// %d classes, %d members, %d enums, %d deprecated members, %d hidden members."
+        "// %d classes, %d members, %d enums, %d deprecated members, %d hidden members, "
+        "%d read-only members, %d deprecated enum items."
         % (
             len(class_lines),
             len(member_lines),
             len(enum_lines),
             len(deprecated_lines),
             len(hidden_lines),
+            len(readonly_lines),
+            sum(line.count(",") + 1 for line in deprecated_enum_lines),
         )
     )
     out.append("")
@@ -195,7 +232,8 @@ def main():
     target.write_text("\n".join(out), encoding="utf-8", newline="\n")
     sys.stdout.write(
         "wrote %s: %d classes, %d members, %d enums, %d deprecated members, "
-        "%d hidden members, %d chunks\n"
+        "%d hidden members, %d read-only members, %d deprecated enum items, "
+        "%d chunks\n"
         % (
             target,
             len(class_lines),
@@ -203,6 +241,8 @@ def main():
             len(enum_lines),
             len(deprecated_lines),
             len(hidden_lines),
+            len(readonly_lines),
+            sum(line.count(",") + 1 for line in deprecated_enum_lines),
             len(chunks),
         )
     )

@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.126.0](https://img.shields.io/badge/Download-Caesium%200.126.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.126.0-setup.exe)
+[![Download Caesium 0.127.0](https://img.shields.io/badge/Download-Caesium%200.127.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.127.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.126.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.127.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.126.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.127.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -97,13 +97,23 @@ same release.
   unknown enum or enum item (`Enum.Material.plstic`), a method called with `.`
   instead of `:` (`part.Destroy()`), an event or property called with `:`
   (`part:Touched()`), a bad property name in
-  `GetPropertyChangedSignal("Colr")`, and a deprecated member
-  (`part:Remove()`, `humanoid:LoadAnimation(...)`). Receivers come from
+  `GetPropertyChangedSignal("Colr")`, a deprecated member
+  (`part:Remove()`, `humanoid:LoadAnimation(...)`), a deprecated enum item
+  (`Enum.Technology.Legacy`, `Enum.SortOrder.Custom`,
+  `Enum.Technology:FromName("Unified")`), and a write to a read-only property
+  (`part.ClassName = "Part"`, `part.Mass = 10`,
+  `workspace.Terrain = nil`). Receivers come from
   `game`, `workspace`, `Instance.new("X")`, `game:GetService("X")`, typed
   locals and parameters and property or method return types; reads stay quiet
   unless the name is a near miss, `:` calls and writes are strict. The
   Problems view has a `fix` button for case-only API names and for a dot
   method call, and `fix all` applies both.
+- API hover: hover a Roblox API member, enum, enum item or class name
+  (`part.Mass`, `Enum.Technology.Legacy`, `Instance.new("Part")`) to see its
+  kind, owner, type or signature, and a `read-only` or `deprecated` note
+  (`property 'Mass' on Part · float` / `read-only`,
+  `enum item 'Legacy' on Enum.Technology` / `deprecated`). It uses the same
+  receiver resolution as the API lints and works offline from the API dump.
 - Symbol navigation: `F12` or Ctrl+Click jumps to the declaration of a local,
   a function, a method or a parameter; `Shift+F12` lists every use of the
   symbol under the cursor with line, column and a preview; `Ctrl+F12` renames
@@ -149,7 +159,7 @@ same release.
   Advanced mode shows every panel, chip and option. 9 dark and light themes
   checked for WCAG AA contrast, an RGB accent option, 120-220 ms motion with
   reduced-motion support, an always-on-top window toggle, and layouts checked
-  from 390 px to 1920 px (570 renders).
+  from 390 px to 1920 px (576 renders).
 - Clear inputs and copy: modal text fields sit on a darker well so they read
   as fields even when unfocused, toasts measure their text so the first frame
   never clips, the disconnected status segment is a button that attaches,
@@ -263,6 +273,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the VM hooks: hash scan, inline detour and the luau_load log.
 - [docs/research/round-0.126.0.md](docs/research/round-0.126.0.md) - sources and
   changes for the Roblox API lints round.
+- [docs/research/round-0.127.0.md](docs/research/round-0.127.0.md) - sources and
+  changes for the API hover, read-only writes and deprecated enum items round.
 
 ## License
 

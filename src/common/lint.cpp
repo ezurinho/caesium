@@ -2,6 +2,7 @@
 
 #include "common/symbols.hpp"
 #include "common/roblox_api.hpp"
+#include "common/api_hover.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1704,6 +1705,7 @@ struct ApiScan {
     LintResult& result;
     std::vector<ApiBinding> bindings;
     int n = 0;
+    bool quiet = false; // hover mode: resolve receivers without lint findings
 
     ApiScan(const std::vector<symbols::Token>& t, std::string_view s, LintResult& r)
         : tokens(t), source(s), result(r), n(static_cast<int>(t.size())) {}
@@ -2139,6 +2141,13 @@ struct ApiScan {
                             LintKind::DeprecatedApi, t.column, static_cast<int>(name.size()), name);
                 return;
             }
+            if (write && exact->read_only) {
+                result.read_only_write += 1;
+                add_finding(result, t.line,
+                            "property '" + name + "' on " + recv.cls + " is read-only",
+                            LintKind::ReadOnlyWrite, t.column, static_cast<int>(name.size()), name);
+                return;
+            }
             if (op == ":" && called && exact->kind != 'F') {
                 const char* kind_name = exact->kind == 'E' ? "an event" : "a property";
                 result.unknown_member += 1;
@@ -2242,6 +2251,12 @@ struct ApiScan {
                     result.unknown_enum += 1;
                     add_finding(result, item_tok.line, message, LintKind::UnknownEnum, item_tok.column,
                                 static_cast<int>(item.size()), item, suggestion);
+                } else if (roblox_api::is_deprecated_enum_item(enum_name, item)) {
+                    result.deprecated_api += 1;
+                    add_finding(result, item_tok.line,
+                                "item '" + item + "' on Enum." + enum_name + " is deprecated",
+                                LintKind::DeprecatedApi, item_tok.column,
+                                static_cast<int>(item.size()), item);
                 }
             }
             return;
@@ -2261,7 +2276,17 @@ struct ApiScan {
                     break;
                 }
             }
-            if (found) return;
+            if (found) {
+                if (roblox_api::is_deprecated_enum_item(enum_name, item)) {
+                    const size_t len = string_literal_length(source, arg_tok.start);
+                    result.deprecated_api += 1;
+                    add_finding(result, arg_tok.line,
+                                "item '" + item + "' on Enum." + enum_name + " is deprecated",
+                                LintKind::DeprecatedApi, arg_tok.column,
+                                static_cast<int>(len == 0 ? 1 : len), item);
+                }
+                return;
+            }
             const std::string suggestion = suggest_from(item, items);
             std::string message = "unknown item '" + item + "' on Enum." + enum_name;
             if (!suggestion.empty()) message += "; did you mean '" + suggestion + "'?";
@@ -2272,9 +2297,12 @@ struct ApiScan {
         }
     }
 
-    void run() {
+    // Walks the tokens before `stop` to keep the local bindings current. When
+    // `quiet` is set the API checks stay off, so hover can reuse the same
+    // receiver resolution without producing findings.
+    void advance(int stop) {
         int i = 0;
-        while (i < n) {
+        while (i < n && i < stop) {
             pop_bindings(tokens[static_cast<size_t>(i)].depth);
             const symbols::Token& t = tokens[static_cast<size_t>(i)];
             if (t.text == "local") {
@@ -2298,15 +2326,17 @@ struct ApiScan {
                     ++i;
                     continue;
                 }
-                if (t.text == "Enum" && !find_binding("Enum")) check_enum(i);
+                if (!quiet && t.text == "Enum" && !find_binding("Enum")) check_enum(i);
             }
-            if (t.ident && t.member && i >= 2) {
+            if (!quiet && t.ident && t.member && i >= 2) {
                 const std::string& op = tokens[static_cast<size_t>(i - 1)].text;
                 if (op == "." || op == ":") check_member(i);
             }
             ++i;
         }
     }
+
+    void run() { advance(n); }
 };
 
 void add_api_lints(const std::vector<symbols::Token>& tokens, std::string_view source,
@@ -3224,7 +3254,7 @@ void add_comment_directives(std::string_view source, LintResult& result) {
         "FormatString", "TableLiteral", "UninitializedLocal", "DuplicateFunction",
         "DeprecatedApi", "TableOperations", "DuplicateCondition", "MisleadingAndOr",
         "CommentDirective", "IntegerParsing", "ComparisonPrecedence", "RedundantNativeAttribute",
-        "UnknownMember", "UnknownEnum", "DotMethodCall"};
+        "UnknownMember", "UnknownEnum", "DotMethodCall", "ReadOnlyWrite"};
     static const char* const kDirectives[] = {"nolint", "nocheck", "nonstrict", "strict",
                                               "optimize", "native"};
     const size_t n = source.size();
@@ -4546,6 +4576,134 @@ void add_format_strings(const std::vector<symbols::Token>& tokens, std::string_v
 }
 
 } // namespace
+
+namespace {
+
+const char* api_member_kind_word(char kind) {
+    if (kind == 'F') return "function";
+    if (kind == 'E') return "event";
+    return "property";
+}
+
+std::string api_member_hover(const std::string& owner, const roblox_api::Member& member,
+                             bool dot_call) {
+    std::string out =
+        std::string(api_member_kind_word(member.kind)) + " '" + member.name + "' on " + owner;
+    if (!member.detail.empty() && !(member.kind == 'E' && member.detail == "event")) {
+        out += " \xc2\xb7 " + member.detail;
+    }
+    std::string notes;
+    auto note = [&](const std::string& text) {
+        if (!notes.empty()) notes += " \xc2\xb7 ";
+        notes += text;
+    };
+    if (member.read_only) note("read-only");
+    if (member.deprecated) note("deprecated");
+    if (member.kind == 'F' && dot_call) note("call with ':'");
+    if (!notes.empty()) out += "\n" + notes;
+    return out;
+}
+
+std::string api_class_hover(const std::string& name, bool service_call) {
+    if (!roblox_api::is_class(name)) return {};
+    std::string out = std::string(service_call ? "service" : "class") + " '" + name + "'";
+    const std::string& super = roblox_api::superclass_of(name);
+    if (!super.empty()) out += " \xc2\xb7 inherits " + super;
+    if (service_call) {
+        if (!roblox_api::is_service(name)) out += "\nnot a service";
+    } else if (roblox_api::is_creatable(name)) {
+        out += "\ncreatable with Instance.new";
+    } else {
+        out += "\nnot creatable with Instance.new";
+    }
+    return out;
+}
+
+std::string api_enum_item_hover(const std::string& enum_name, const std::string& item) {
+    if (!roblox_api::is_enum(enum_name)) return {};
+    const auto& items = roblox_api::enum_items(enum_name);
+    if (std::find(items.begin(), items.end(), item) == items.end()) return {};
+    std::string out = "enum item '" + item + "' on Enum." + enum_name;
+    if (roblox_api::is_deprecated_enum_item(enum_name, item)) out += "\ndeprecated";
+    return out;
+}
+
+} // namespace
+
+std::string api_hover_text(std::string_view source, size_t offset) {
+    if (source.empty() || offset > source.size()) return {};
+    const std::string masked = mask_strings(source);
+    const std::vector<symbols::Token> tokens = symbols::tokenize(masked);
+    const int n = static_cast<int>(tokens.size());
+    if (n == 0) return {};
+    int idx = symbols::token_index_at(tokens, offset);
+    if (idx < 0) {
+        for (int k = 0; k < n; ++k) {
+            const symbols::Token& tok = tokens[static_cast<size_t>(k)];
+            if (!is_string_token(tok)) continue;
+            const size_t len = string_literal_length(source, tok.start);
+            if (len > 0 && offset >= tok.start && offset < tok.start + len) {
+                idx = k;
+                break;
+            }
+        }
+    }
+    if (idx < 0) return {};
+    LintResult scratch;
+    ApiScan scan(tokens, source, scratch);
+    scan.quiet = true;
+    scan.advance(idx);
+    const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+
+    if (t.ident && t.member && idx >= 2) {
+        const std::string& op = tokens[static_cast<size_t>(idx - 1)].text;
+        if (op == "." || op == ":") {
+            const ApiType recv = scan.type_of_end(idx - 2, 0);
+            if (recv.valid()) {
+                if (const roblox_api::Member* member = scan.find_member(recv, t.text)) {
+                    return api_member_hover(recv.cls, *member, op == ".");
+                }
+            }
+        }
+    }
+    if (is_string_token(t)) {
+        const std::string value = scan.string_at(idx);
+        if (value.empty()) return {};
+        if (idx >= 4 && tokens[static_cast<size_t>(idx - 1)].text == "(" &&
+            tokens[static_cast<size_t>(idx - 2)].text == "new" &&
+            tokens[static_cast<size_t>(idx - 3)].text == "." &&
+            tokens[static_cast<size_t>(idx - 4)].text == "Instance") {
+            return api_class_hover(value, false);
+        }
+        if (idx >= 3 && tokens[static_cast<size_t>(idx - 1)].text == "(" &&
+            tokens[static_cast<size_t>(idx - 2)].text == "GetService" &&
+            (tokens[static_cast<size_t>(idx - 3)].text == ":" ||
+             tokens[static_cast<size_t>(idx - 3)].text == ".")) {
+            return api_class_hover(value, true);
+        }
+        if (idx >= 6 && tokens[static_cast<size_t>(idx - 1)].text == "(" &&
+            tokens[static_cast<size_t>(idx - 2)].text == "FromName" &&
+            tokens[static_cast<size_t>(idx - 3)].text == ":" &&
+            tokens[static_cast<size_t>(idx - 4)].ident &&
+            tokens[static_cast<size_t>(idx - 5)].text == "." &&
+            tokens[static_cast<size_t>(idx - 6)].text == "Enum") {
+            return api_enum_item_hover(tokens[static_cast<size_t>(idx - 4)].text, value);
+        }
+        return {};
+    }
+    if (t.ident && idx >= 4 && tokens[static_cast<size_t>(idx - 1)].text == "." &&
+        tokens[static_cast<size_t>(idx - 2)].ident &&
+        tokens[static_cast<size_t>(idx - 3)].text == "." &&
+        tokens[static_cast<size_t>(idx - 4)].text == "Enum") {
+        return api_enum_item_hover(tokens[static_cast<size_t>(idx - 2)].text, t.text);
+    }
+    if (t.ident && idx >= 2 && tokens[static_cast<size_t>(idx - 1)].text == "." &&
+        tokens[static_cast<size_t>(idx - 2)].text == "Enum" && roblox_api::is_enum(t.text)) {
+        const size_t count = roblox_api::enum_items(t.text).size();
+        return "enum '" + t.text + "' \xc2\xb7 " + std::to_string(count) + " items";
+    }
+    return {};
+}
 
 std::string lint_message(const LintFinding& finding) {
     return "line " + std::to_string(finding.line) + ": " + finding.text;

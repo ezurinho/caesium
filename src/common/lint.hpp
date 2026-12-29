@@ -16,7 +16,7 @@ enum class LintKind {
     DeprecatedGlobal, GlobalUsedAsLocal, UnknownType, TableLiteral, UninitializedLocal,
     UnknownGlobal, SameLineStatement, MultiLineStatement, DuplicateFunction,
     CommentDirective, IntegerParsing, ImplicitReturn, TableOperations, FormatString,
-    UnknownMember, UnknownEnum, DotMethodCall, DeprecatedApi
+    UnknownMember, UnknownEnum, DotMethodCall, DeprecatedApi, ReadOnlyWrite
 };
 
 // Small static checks over a Luau script, run before F5 sends it. They are
@@ -73,6 +73,7 @@ struct LintResult {
     int unknown_enum = 0;
     int dot_method_call = 0;
     int deprecated_api = 0;
+    int read_only_write = 0;
 };
 
 constexpr int kLintMaxLineLength = 120;
@@ -93,9 +94,9 @@ constexpr size_t kLintMaxFindings = 20;
 // Also checks the script against the bundled Roblox API dump: an unknown
 // member on a known class (strict for `:` calls and property writes, near
 // misses only for reads because `inst.Foo` may be a child), an unknown enum
-// or enum item, a method called with `.` instead of `:`, and deprecated
-// members. Suggestions name the closest API name; a case-only match gets a
-// quick fix.
+// or enum item, a method called with `.` instead of `:`, deprecated members
+// and enum items, and writes to read-only properties (`part.Mass = 10`).
+// Suggestions name the closest API name; a case-only match gets a quick fix.
 // Findings are capped at kLintMaxFindings, in source order.
 LintResult lint_luau(std::string_view source);
 

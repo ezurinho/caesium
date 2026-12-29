@@ -1,5 +1,6 @@
 #include "harness.hpp"
 
+#include "common/api_hover.hpp"
 #include "common/bookmarks.hpp"
 #include "common/breadcrumb.hpp"
 #include "common/caseops.hpp"
@@ -1860,4 +1861,43 @@ TEST(api_lints_check_members_enums_and_deprecated) {
     CHECK(cls != nullptr && cls->suggestion == "Part");
     const FixResult fixed = fix_replace_span(source, 2, 5, 7, "Anchored");
     CHECK(fixed.changed && fixed.text.find("part.Anchored = true") != std::string::npos);
+}
+
+TEST(api_hover_readonly_and_deprecated_enum_items) {
+    using namespace cae::roblox_api;
+    CHECK(superclass_of("Part") == "FormFactorPart");
+    CHECK(superclass_of("Object").empty());
+    CHECK(superclass_of("Nope").empty());
+    CHECK(is_deprecated_enum_item("Technology", "Legacy"));
+    CHECK(!is_deprecated_enum_item("Technology", "Voxel"));
+    CHECK(!is_deprecated_enum_item("Technology", "Nope"));
+    CHECK(!is_deprecated_enum_item("Nope", "Legacy"));
+    bool mass_readonly = false;
+    bool anchored_readonly = true;
+    bool classname_readonly = false;
+    for (const Member& m : all_members_of("Part")) {
+        if (m.name == "Mass") mass_readonly = m.read_only;
+        if (m.name == "Anchored") anchored_readonly = m.read_only;
+        if (m.name == "ClassName") classname_readonly = m.read_only;
+    }
+    CHECK(mass_readonly && !anchored_readonly && classname_readonly);
+    const std::string source =
+        "local part = Instance.new(\"Part\")\n"
+        "part.Mass = 10\n"
+        "part.Anchored = true\n"
+        "local old = Enum.Technology.Legacy\n"
+        "print(part, old)\n";
+    const LintResult result = lint_luau(source);
+    CHECK(result.read_only_write == 1);
+    CHECK(result.deprecated_api == 1);
+    CHECK(result.unknown_member == 0 && result.unknown_enum == 0);
+    const size_t mass = source.find("Mass");
+    CHECK(api_hover_text(source, mass + 1) ==
+          "property 'Mass' on Part \xc2\xb7 float\nread-only");
+    const size_t legacy = source.find("Legacy");
+    CHECK(api_hover_text(source, legacy + 1) ==
+          "enum item 'Legacy' on Enum.Technology\ndeprecated");
+    const size_t part_str = source.find("\"Part\"");
+    CHECK(api_hover_text(source, part_str + 1) ==
+          "class 'Part' \xc2\xb7 inherits FormFactorPart\ncreatable with Instance.new");
 }

@@ -5,6 +5,7 @@
 
 #include "harness.hpp"
 
+#include "common/api_hover.hpp"
 #include "common/autoexec.hpp"
 #include "common/brackets.hpp"
 #include "common/color.hpp"
@@ -2921,6 +2922,165 @@ TEST(lint_flags_not_method_and_bad_property_signal) {
                            "print(part)\n",
                            f) == "\"Anchored\"");
     }
+}
+
+TEST(lint_flags_read_only_writes_and_deprecated_enum_items) {
+    const std::string script =
+        "local part = Instance.new(\"Part\")\n"
+        "part.Anchored = true\n"
+        "part.Size = Vector3.new(4, 1, 2)\n"
+        "part.Size.X = 5\n"
+        "part.Parent = workspace\n"
+        "part.ClassName = \"Part\"\n"
+        "part.Mass = 10\n"
+        "part.Mass += 1\n"
+        "part.Mass == 10\n"
+        "local base: BasePart = part\n"
+        "base.Mass = 2\n"
+        "workspace.Terrain = nil\n"
+        "local p = game:GetService(\"Players\").LocalPlayer\n"
+        "p.AccountAge = 1\n"
+        "Instance.new(\"Part\").ClassName = \"Part\"\n"
+        "local ok = Enum.Technology.Voxel\n"
+        "local old = Enum.Technology.Legacy\n"
+        "local old2 = Enum.Technology:FromName(\"Unified\")\n"
+        "local bad = Enum.Technology.Legcy\n"
+        "local sort = Enum.SortOrder.Custom\n"
+        "print(part, base, p, ok, old, old2, bad, sort)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.read_only_write == 7);
+    CHECK(result.deprecated_api == 3);
+    CHECK(result.unknown_enum == 1);
+    CHECK(result.unknown_member == 0);
+    auto find = [&](LintKind kind, int line) -> const LintFinding* {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind && f.line == line) return &f;
+        }
+        return nullptr;
+    };
+    CHECK(find(LintKind::ReadOnlyWrite, 2) == nullptr);
+    CHECK(find(LintKind::ReadOnlyWrite, 3) == nullptr);
+    CHECK(find(LintKind::ReadOnlyWrite, 4) == nullptr);
+    CHECK(find(LintKind::ReadOnlyWrite, 5) == nullptr);
+    const LintFinding* cls = find(LintKind::ReadOnlyWrite, 6);
+    CHECK(cls != nullptr);
+    if (cls) {
+        CHECK(cls->text == "property 'ClassName' on Part is read-only");
+        CHECK(cls->column == 5 && cls->length == 9 && cls->token == "ClassName");
+        CHECK(cls->suggestion.empty());
+    }
+    const LintFinding* mass = find(LintKind::ReadOnlyWrite, 7);
+    CHECK(mass != nullptr);
+    if (mass) {
+        CHECK(mass->text == "property 'Mass' on Part is read-only");
+        CHECK(mass->column == 5 && mass->length == 4 && mass->token == "Mass");
+    }
+    const LintFinding* compound = find(LintKind::ReadOnlyWrite, 8);
+    CHECK(compound != nullptr);
+    if (compound) CHECK(compound->text == "property 'Mass' on Part is read-only");
+    CHECK(find(LintKind::ReadOnlyWrite, 9) == nullptr);
+    const LintFinding* base = find(LintKind::ReadOnlyWrite, 11);
+    CHECK(base != nullptr);
+    if (base) CHECK(base->text == "property 'Mass' on BasePart is read-only");
+    const LintFinding* terrain = find(LintKind::ReadOnlyWrite, 12);
+    CHECK(terrain != nullptr);
+    if (terrain) {
+        CHECK(terrain->text == "property 'Terrain' on Workspace is read-only");
+        CHECK(terrain->column == 10 && terrain->length == 7 && terrain->token == "Terrain");
+    }
+    const LintFinding* age = find(LintKind::ReadOnlyWrite, 14);
+    CHECK(age != nullptr);
+    if (age) CHECK(age->text == "property 'AccountAge' on Player is read-only");
+    const LintFinding* chain = find(LintKind::ReadOnlyWrite, 15);
+    CHECK(chain != nullptr);
+    if (chain) {
+        CHECK(chain->text == "property 'ClassName' on Part is read-only");
+        CHECK(chain->column == 21 && chain->length == 9);
+    }
+    CHECK(find(LintKind::DeprecatedApi, 16) == nullptr);
+    const LintFinding* legacy = find(LintKind::DeprecatedApi, 17);
+    CHECK(legacy != nullptr);
+    if (legacy) {
+        CHECK(legacy->text == "item 'Legacy' on Enum.Technology is deprecated");
+        CHECK(legacy->column == 28 && legacy->length == 6 && legacy->token == "Legacy");
+    }
+    const LintFinding* unified = find(LintKind::DeprecatedApi, 18);
+    CHECK(unified != nullptr);
+    if (unified) {
+        CHECK(unified->text == "item 'Unified' on Enum.Technology is deprecated");
+        CHECK(unified->column == 38 && unified->length == 9 && unified->token == "Unified");
+    }
+    const LintFinding* unknown = find(LintKind::UnknownEnum, 19);
+    CHECK(unknown != nullptr);
+    if (unknown) {
+        CHECK(unknown->text == "unknown item 'Legcy' on Enum.Technology; did you mean 'Legacy'?");
+        CHECK(unknown->suggestion == "Legacy");
+    }
+    const LintFinding* custom = find(LintKind::DeprecatedApi, 20);
+    CHECK(custom != nullptr);
+    if (custom) CHECK(custom->text == "item 'Custom' on Enum.SortOrder is deprecated");
+    // The new lint name is a valid --!nolint rule.
+    const LintResult silenced = lint_luau(
+        "--!nolint ReadOnlyWrite\n"
+        "local part = Instance.new(\"Part\")\n"
+        "part.Mass = 1\n"
+        "print(part)\n");
+    CHECK(silenced.comment_directive == 0);
+    CHECK(silenced.read_only_write == 1);
+}
+
+TEST(api_hover_shows_members_enums_and_classes) {
+    const std::string script =
+        "local part = Instance.new(\"Part\")\n"
+        "local a = part.Anchored\n"
+        "local m = part.Mass\n"
+        "part:Destroy()\n"
+        "part:Remove()\n"
+        "local f = part:FindFirstChild(\"Humanoid\")\n"
+        "local d = part.Destroy()\n"
+        "local t = Enum.Technology.Legacy\n"
+        "local v = Enum.Technology.Voxel\n"
+        "local n = Enum.Technology:FromName(\"Unified\")\n"
+        "local c = Instance.new(\"DataModel\")\n"
+        "local s = game:GetService(\"Players\")\n"
+        "local x = part.Nope\n"
+        "local y = foo.Bar\n"
+        "print(a, m, f, d, t, v, n, c, s, x, y)\n";
+    auto at = [&](const std::string& needle, size_t plus = 1) -> size_t {
+        const size_t pos = script.find(needle);
+        CHECK(pos != std::string::npos);
+        return pos + plus;
+    };
+    CHECK(api_hover_text(script, at("Anchored")) ==
+          "property 'Anchored' on Part \xc2\xb7 bool");
+    CHECK(api_hover_text(script, at("Mass")) ==
+          "property 'Mass' on Part \xc2\xb7 float\nread-only");
+    CHECK(api_hover_text(script, at("FindFirstChild")) ==
+          "function 'FindFirstChild' on Part \xc2\xb7 (name, recursive?) -> Instance");
+    CHECK(api_hover_text(script, at("part:Destroy()", 6)) ==
+          "function 'Destroy' on Part \xc2\xb7 ()");
+    CHECK(api_hover_text(script, at("part.Destroy()", 6)) ==
+          "function 'Destroy' on Part \xc2\xb7 ()\ncall with ':'");
+    CHECK(api_hover_text(script, at("Remove")) ==
+          "function 'Remove' on Part \xc2\xb7 ()\ndeprecated");
+    CHECK(api_hover_text(script, at("Technology")) ==
+          "enum 'Technology' \xc2\xb7 6 items");
+    CHECK(api_hover_text(script, at("Legacy")) ==
+          "enum item 'Legacy' on Enum.Technology\ndeprecated");
+    CHECK(api_hover_text(script, at("Voxel")) ==
+          "enum item 'Voxel' on Enum.Technology");
+    CHECK(api_hover_text(script, at("Unified")) ==
+          "enum item 'Unified' on Enum.Technology\ndeprecated");
+    CHECK(api_hover_text(script, at("\"Part\"", 1)) ==
+          "class 'Part' \xc2\xb7 inherits FormFactorPart\ncreatable with Instance.new");
+    CHECK(api_hover_text(script, at("\"DataModel\"", 1)) ==
+          "class 'DataModel' \xc2\xb7 inherits ServiceProvider\nnot creatable with Instance.new");
+    CHECK(api_hover_text(script, at("\"Players\"", 1)) ==
+          "service 'Players' \xc2\xb7 inherits Instance");
+    CHECK(api_hover_text(script, at("Nope")).empty());
+    CHECK(api_hover_text(script, at("Bar")).empty());
+    CHECK(api_hover_text(script, at("part =")).empty());
+    CHECK(api_hover_text(script, script.size() + 10).empty());
 }
 
 TEST(fix_replace_span_and_api_suggestions) {

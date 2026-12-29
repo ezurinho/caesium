@@ -549,6 +549,11 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_hover();
             draw(3);
             if (!capture(L"-hover")) ++failures;
+            // API hover (0.127.0): the tooltip over a Roblox API member with
+            // its type and read-only note, over the new API lint underlines.
+            app.preview_api_hover();
+            draw(3);
+            if (!capture(L"-apihover")) ++failures;
             // Full sticky scroll (0.116.0): the enclosing block headers
             // stacked at the top of the editor while the cursor is deep inside.
             app.preview_sticky();

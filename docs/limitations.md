@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.126.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.127.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -17,23 +17,36 @@ The token file lives in the user's profile folder, so AppContainer clients can o
 ## Roblox API lints
 
 The linter checks scripts against the bundled Roblox API dump snapshot (978
-classes, 7,335 public members, 682 enums, 576 deprecated members and 443
-hidden non-deprecated members; 73 members that are both hidden and deprecated
-sit in the deprecated section). It flags an unknown member on a known class, an
-unknown enum or enum item, a method called with `.` instead of `:`, an event
-or property called with `:`, a bad property name in
-`GetPropertyChangedSignal`, and a deprecated member. Receivers are resolved
-from syntax only: `game`, `workspace`, `Instance.new("X")`,
-`game:GetService("X")`, `FindFirstChildOfClass("X")`, typed locals and
-parameters, `:Clone()` and property or method return types. An untyped
-parameter or a table field is never flagged, and there is no type checker.
-Reads are only flagged when the name is a near miss for a real member, because
-`inst.Foo` may be a child; `:` calls and property writes are strict. A
-lower-bound class (a type annotation or a `FindFirstChild` result) accepts a
-member declared by any subclass. Hidden members such as `BasePart.Position`
-and `TextLabel.Font` are kept valid, and `NotScriptable` members are dropped.
-The snapshot is fixed at build time; a newer Roblox release needs a
-regenerated `src/common/roblox_api_data.cpp` (see `docs/BUILD.md`).
+classes, 7,335 public members, 682 enums, 576 deprecated members, 443 hidden
+non-deprecated members, 543 read-only members and 171 deprecated enum items;
+73 members that are both hidden and deprecated sit in the deprecated section).
+It flags an unknown member on a known class, an unknown enum or enum item, a
+method called with `.` instead of `:`, an event or property called with `:`, a
+bad property name in `GetPropertyChangedSignal`, a deprecated member, a
+deprecated enum item (`Enum.Technology.Legacy`,
+`Enum.Technology:FromName("Unified")`), and a write to a read-only property
+(`part.ClassName = "Part"`, `part.Mass = 10`, `workspace.Terrain = nil`).
+Receivers are resolved from syntax only: `game`, `workspace`,
+`Instance.new("X")`, `game:GetService("X")`, `FindFirstChildOfClass("X")`,
+typed locals and parameters, `:Clone()` and property or method return types.
+An untyped parameter or a table field is never flagged, and there is no type
+checker. Reads are only flagged when the name is a near miss for a real
+member, because `inst.Foo` may be a child; `:` calls and property writes are
+strict. A lower-bound class (a type annotation or a `FindFirstChild` result)
+accepts a member declared by any subclass. Hidden members such as
+`BasePart.Position` and `TextLabel.Font` are kept valid, and `NotScriptable`
+members are dropped. A read-only write and a deprecated enum item have no
+quick fix, because the dump gives no replacement. The snapshot is fixed at
+build time; a newer Roblox release needs a regenerated
+`src/common/roblox_api_data.cpp` (see `docs/BUILD.md`).
+
+API hover (`api_hover_text` in `src/common/lint.cpp`) shows a tooltip for a
+Roblox API member, enum, enum item or class name in the editor. It uses the
+same syntax-only receiver resolution as the lints, so a receiver the linter
+cannot resolve shows no tooltip. Member names must match exactly: a lowercase
+read like `part.anchored` shows nothing, although the linter accepts it. The
+dump has no descriptions, so the tooltip shows the kind, owner, type or
+signature and the read-only and deprecated notes only.
 
 ## Instance explorer
 

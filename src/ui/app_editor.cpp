@@ -5,6 +5,7 @@
 #include "ui/fonts.hpp"
 #include "ui/search_scope.hpp"
 
+#include "common/api_hover.hpp"
 #include "common/bookmarks.hpp"
 #include "common/caseops.hpp"
 #include "common/color.hpp"
@@ -3050,6 +3051,7 @@ void App::draw_editor_diags(TextEditor& editor, const std::string& text) {
                 hover_hash_ = hash;
                 hover_offset_ = offset;
                 hover_cache_ = symbols::hover_text(text, offset);
+                if (hover_cache_.empty()) hover_cache_ = api_hover_text(text, offset);
             }
             hover_text = hover_cache_;
         }

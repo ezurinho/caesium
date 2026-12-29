@@ -22,6 +22,8 @@ struct Database {
     std::unordered_map<std::string, std::vector<Member>> own;
     std::unordered_map<std::string, std::vector<Member>> own_deprecated;
     std::unordered_map<std::string, std::vector<Member>> own_hidden;
+    std::unordered_set<std::string> readonly_members;
+    std::unordered_map<std::string, std::unordered_set<std::string>> deprecated_enum_items;
     std::unordered_map<std::string, std::vector<std::string>> enum_items;
     std::vector<std::string> class_list;
     std::vector<std::string> services;
@@ -49,7 +51,7 @@ std::vector<std::string_view> split(std::string_view line, char sep) {
 
 Database build() {
     Database db;
-    int section = 0; // 1 classes, 2 members, 3 enums, 4 deprecated, 5 hidden
+    int section = 0; // 1 classes, 2 members, 3 enums, 4 deprecated, 5 hidden, 6 read-only, 7 deprecated enums
     for (int chunk = 0; chunk < data::kChunkCount; ++chunk) {
         std::string_view text(data::kChunks[chunk]);
         size_t start = 0;
@@ -79,10 +81,19 @@ Database build() {
                 section = 5;
                 continue;
             }
+            if (line == "#readonly") {
+                section = 6;
+                continue;
+            }
+            if (line == "#deprecated_enums") {
+                section = 7;
+                continue;
+            }
             const auto parts = split(line, '|');
             if (section == 1 && parts.size() >= 3) {
                 ClassInfo info;
                 info.superclass = std::string(parts[1]);
+                if (info.superclass == "<<<ROOT>>>") info.superclass.clear();
                 const std::string_view flags = parts[2];
                 info.service = flags.find('s') != std::string_view::npos;
                 info.creatable = flags.find('c') != std::string_view::npos;
@@ -113,9 +124,28 @@ Database build() {
                 const std::string name(parts[0]);
                 db.enums.push_back(name);
                 db.enum_items[name] = std::move(items);
+            } else if (section == 6 && parts.size() >= 2) {
+                db.readonly_members.insert(std::string(parts[0]) + "|" + std::string(parts[1]));
+            } else if (section == 7 && parts.size() >= 2) {
+                auto& items = db.deprecated_enum_items[std::string(parts[0])];
+                for (const std::string_view item : split(parts[1], ',')) {
+                    if (!item.empty()) items.insert(std::string(item));
+                }
             }
         }
     }
+    auto apply_readonly = [&](std::unordered_map<std::string, std::vector<Member>>& table) {
+        for (auto& entry : table) {
+            for (Member& member : entry.second) {
+                if (db.readonly_members.count(entry.first + "|" + member.name)) {
+                    member.read_only = true;
+                }
+            }
+        }
+    };
+    apply_readonly(db.own);
+    apply_readonly(db.own_deprecated);
+    apply_readonly(db.own_hidden);
     std::sort(db.class_list.begin(), db.class_list.end());
     std::sort(db.services.begin(), db.services.end());
     std::sort(db.creatable.begin(), db.creatable.end());
@@ -169,6 +199,19 @@ bool is_creatable(const std::string& class_name) {
 bool is_enum(const std::string& enum_name) {
     const auto& items = database().enum_items;
     return items.find(enum_name) != items.end();
+}
+
+const std::string& superclass_of(const std::string& class_name) {
+    static const std::string empty;
+    const auto& classes = database().classes;
+    const auto it = classes.find(class_name);
+    return it == classes.end() ? empty : it->second.superclass;
+}
+
+bool is_deprecated_enum_item(const std::string& enum_name, const std::string& item) {
+    const auto& table = database().deprecated_enum_items;
+    const auto it = table.find(enum_name);
+    return it != table.end() && it->second.count(item) != 0;
 }
 
 bool is_a(const std::string& class_name, const std::string& base) {

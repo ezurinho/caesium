@@ -3013,6 +3013,32 @@ TEST(problems_api_rows_get_name_and_dot_fixes) {
     }
 }
 
+TEST(problems_readonly_and_deprecated_enum_rows) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua",
+         "local part = Instance.new(\"Part\")\n"
+         "part.Mass = 10\n"
+         "part.Anchored = true\n"
+         "local style = Enum.Technology.Legacy\n"
+         "print(part, style)\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    CHECK(rows.size() == 2);
+    if (rows.size() != 2) return;
+    CHECK(rows[0].line == 2 && rows[0].fix == ProblemFix::None);
+    CHECK(rows[0].text == "property 'Mass' on Part is read-only");
+    CHECK(rows[0].token == "Mass" && rows[0].suggestion.empty());
+    CHECK(rows[0].column == 5 && rows[0].length == 4);
+    CHECK(rows[1].line == 4 && rows[1].fix == ProblemFix::None);
+    CHECK(rows[1].text == "item 'Legacy' on Enum.Technology is deprecated");
+    CHECK(rows[1].token == "Legacy" && rows[1].suggestion.empty());
+    const ProblemCounts counts = count_problems(rows);
+    CHECK(counts.warnings == 2 && counts.errors == 0 && counts.fixable == 0);
+    CHECK(filter_problems(rows, ProblemFilter::Warnings, "read-only").size() == 1);
+    CHECK(filter_problems(rows, ProblemFilter::Warnings, "deprecated").size() == 1);
+}
+
 TEST(search_scope_labels_cover_both_scopes) {
     using namespace cae::ui::scope;
     const SearchLabels tabs = labels_for(false);

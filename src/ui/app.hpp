@@ -597,6 +597,9 @@ public:
     void preview_lints();
     // --render: the hover tooltip over a documented function (0.116.0).
     void preview_hover();
+    // --render: the hover tooltip over a Roblox API member with its type and
+    // read-only note, plus the new API lints in the editor (0.127.0).
+    void preview_api_hover();
     // --render: the stacked sticky headers over a deep nested block (0.116.0).
     void preview_sticky();
     // --render: the references list of the local under the cursor (0.114.0).

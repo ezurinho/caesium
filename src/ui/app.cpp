@@ -5635,6 +5635,51 @@ void App::preview_hover() {
     toasts_.clear();
 }
 
+void App::preview_api_hover() {
+    format_preview_open_ = false;
+    clear_session_banner();
+    close_confirm_active_ = false;
+    env_open_ = false;
+    diag_open_ = false;
+    hub_open_ = false;
+    explorer_open_ = false;
+    problems_open_ = false;
+    problems_filter_ = 0;
+    problems_query_[0] = '\0';
+    problems_cursor_ = -1;
+    const int index = tabs_.active_index();
+    if (index >= 0 && index < static_cast<int>(editors_.size())) {
+        TextEditor& editor = editor_at(index);
+        const std::string script =
+            "local part = Instance.new(\"Part\")\n"
+            "part.Anchored = true\n"
+            "part.Mass = 10\n"
+            "local mass = part.Mass\n"
+            "local style = Enum.Technology.Legacy\n"
+            "print(mass, style)\n";
+        editor.SetText(script);
+        editor.SetCursorPosition(TextEditor::Coordinates(3, 19));
+        editor.SetSelection(TextEditor::Coordinates(), TextEditor::Coordinates());
+        tabs_.items()[static_cast<size_t>(index)].name = "script.lua";
+        sync_active_tab();
+        const size_t at = script.find("part.Mass\n");
+        hover_force_offset_ = at == std::string::npos ? -1 : static_cast<int>(at + 6);
+    }
+    {
+        std::lock_guard lock(console_mutex_);
+        std::deque<ConsoleLine> kept;
+        for (const auto& line : console_)
+            if (line.level != "error" && line.level != "warn") kept.push_back(line);
+        console_.swap(kept);
+        warn_count_ = 0;
+        error_count_ = 0;
+    }
+    problems_sig_ = 0;
+    problems_hash_tab_ = -2;
+    rebuild_problems();
+    toasts_.clear();
+}
+
 void App::preview_sticky() {
     format_preview_open_ = false;
     clear_session_banner();
