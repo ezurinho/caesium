@@ -33,10 +33,13 @@ Outputs land in `build\bin\Release`:
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+`tests.bat` at the repo root runs the same configure, build and ctest steps for
+a quick local check.
+
 - `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped, the Roblox API lints for unknown members, enum items, dot calls, deprecated members and enum items and read-only writes, and the API hover tooltip), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`) and tab cycling (`nav::cycle_index`), recent files (`recent::push`/`drop`/`label`, capped at eight and deduplicated by key), output snapshot formatting (`outfmt::format_lines`, `outfmt::snapshot_name`), the edit operations (`editops`: duplicate line, toggle comment, line sorting alphabetically and by length, duplicate-line removal, trailing-whitespace trimming, line moving, indent and outdent, typing helpers), matching bracket lookup (`brackets::match` across nesting, strings, long strings, comments, unmatched and mismatched input), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
 - `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`) and the instance helpers (`FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `IsAncestorOf`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA`, `GetAttributeChangedSignal`, `GetAttributes`, `ClearAllChildren`).
 - `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
-- `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, the find-in-all-tabs scan (`search::find_all`, `search::summarize`), `update_feed` (GitHub release JSON, SHA256SUMS parsing and the fail-closed update plan), `update_apply` (installer script text, backup, verify and rollback), workspace presets (`workspace_presets`), the edit history (`transform_history`), the script run queue (`runqueue`), line bookmarks (`bookmarks`), the function outline (`outline`), case conversion (`caseops`), document statistics (`docstats`), encoding/BOM detection (`encoding`), replace preview (`replace::preview`), the run queue history (`queue_history`) and the Luau formatter (`luau_format::format`/`preview`, block indentation, selection, strings/comments skipped, settings and preview rows).
+- `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, the find-in-all-tabs scan (`search::find_all`, `search::summarize`), `update_feed` (GitHub release JSON, SHA256SUMS parsing and the fail-closed update plan), `update_apply` (installer script text, backup, verify and rollback), workspace presets (`workspace_presets`), the edit history (`transform_history`), the script run queue (`runqueue`), line bookmarks (`bookmarks`), the function outline (`outline`), case conversion (`caseops`), document statistics (`docstats`), encoding/BOM detection (`encoding`), replace preview (`replace::preview`), the run queue history (`queue_history`), the Luau formatter (`luau_format::format`/`preview`, block indentation, selection, strings/comments skipped, settings and preview rows) and the repo agent (`agent`: observe, decide, act, learn, `run_cycle`, status, memory schema, Laplace rate, block after two failures, dry run, real repo cycle on a copy of the checkout, JSON output and memory reset).
 - `update-apply` — runs the generated installer script against a temp folder: install with the ok marker, rollback on a checksum mismatch and rollback when the new build never starts (`update-helper.exe` stands in for `caesium.exe`).
 - `ui-fx` — the window-free UI helpers behind the workspace: theme cycling, font zoom,
   focus mode, command palette, hub search/sort/transfer, settings search/transfer,
@@ -46,7 +49,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
-`build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 576 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-apihover` API tooltip, the `-format` preview, the `-scriptfilter` and `-scriptfilter-none` rail search captures, the `-shortcuts` sheet and the first-run `-tips` captures.
+`build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 588 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-apihover` API tooltip, the `-agent` and `-agentlight` repo agent panel captures, the `-format` preview, the `-scriptfilter` and `-scriptfilter-none` rail search captures, the `-shortcuts` sheet and the first-run `-tips` captures.
 
 ## Roblox API data
 
@@ -69,6 +72,23 @@ members in `#deprecated`, hidden scriptable members (such as
 build\bin\Release\caesium-sandbox.exe scripts\hello.lua
 build\bin\Release\caesium-sandbox.exe --diagnose
 ```
+
+The repo agent has its own headless commands (run them from the repo root or a
+build folder inside it; `--agent-root <dir>` points at another checkout):
+
+```bat
+build\bin\Release\caesium.exe --agent-run
+build\bin\Release\caesium.exe --agent-status
+build\bin\Release\caesium.exe --agent-run --agent-dry-run
+build\bin\Release\caesium.exe --agent-run --agent-json
+build\bin\Release\caesium.exe --agent-status --agent-json
+build\bin\Release\caesium.exe --agent-reset
+```
+
+`--agent-run` runs one observe -> decide -> act -> learn cycle and writes
+`agent-memory.json` at the repo root. `--agent-dry-run` reports what would
+change without writing files or memory. `--agent-reset` archives the memory to
+`agent-memory.archive-<ts>.json` and writes a fresh one.
 
 The runner loads `caesium-core.dll` from its own folder, prints every `print`/`warn` line and exits non-zero when the script fails. Keep `caesium.exe` and `caesium-core.dll` in the same folder.
 
@@ -162,4 +182,4 @@ It accepts `--api-url` for a local fixture server and `--expected-version`.
 
 ## Headless renders
 
-`caesium.exe --render docs\renders` draws 576 real workspace frames into PNG files (1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window. It uses its own temporary data folder, so `%APPDATA%\Caesium` is not read or written.
+`caesium.exe --render docs\renders` draws 588 real workspace frames into PNG files (1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844) without calling `ShowWindow`, then exits. Build Release first; the command needs a desktop session for DX11 but opens no visible window. It uses its own temporary data folder, so `%APPDATA%\Caesium` is not read or written.

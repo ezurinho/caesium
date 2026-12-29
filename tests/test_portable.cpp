@@ -1,5 +1,6 @@
 #include "harness.hpp"
 
+#include "agent.hpp"
 #include "common/api_hover.hpp"
 #include "common/bookmarks.hpp"
 #include "common/breadcrumb.hpp"
@@ -50,6 +51,11 @@
 #include "common/version.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 using namespace cae;
@@ -1900,4 +1906,512 @@ TEST(api_hover_readonly_and_deprecated_enum_items) {
     const size_t part_str = source.find("\"Part\"");
     CHECK(api_hover_text(source, part_str + 1) ==
           "class 'Part' \xc2\xb7 inherits FormFactorPart\ncreatable with Instance.new");
+}
+
+namespace {
+
+namespace agent_fs = std::filesystem;
+
+struct AgentTempRepo {
+    agent_fs::path root;
+
+    AgentTempRepo() {
+        static int counter = 0;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = agent_fs::temp_directory_path() /
+               ("caesium-agent-test-" + std::to_string(stamp) + "-" + std::to_string(++counter));
+        agent_fs::create_directories(root);
+        const agent_fs::path source = agent_fs::path(CAESIUM_SOURCE_DIR);
+        for (const char* name : {"CMakeLists.txt", "README.md", "CHANGELOG.md",
+                                 "caesium-signatures.json", "SECURITY.md", "LICENSE"}) {
+            std::error_code ec;
+            if (agent_fs::is_regular_file(source / name, ec)) {
+                agent_fs::copy_file(source / name, root / name,
+                                    agent_fs::copy_options::overwrite_existing, ec);
+            }
+        }
+        copy_tree(source / "docs", root / "docs", true);
+        copy_tree(source / "src", root / "src", false);
+        copy_tree(source / "scripts", root / "scripts", false);
+        copy_tree(source / "tests" / "fixtures", root / "tests" / "fixtures", false);
+        copy_tree(source / ".github", root / ".github", false);
+    }
+
+    ~AgentTempRepo() {
+        std::error_code ec;
+        agent_fs::remove_all(root, ec);
+    }
+
+    std::string root_text() const { return root.string(); }
+    std::string memory_text() const { return (root / "agent-memory.json").string(); }
+
+    static void copy_tree(const agent_fs::path& from, const agent_fs::path& to, bool skip_renders) {
+        std::error_code ec;
+        if (!agent_fs::is_directory(from, ec)) return;
+        for (agent_fs::recursive_directory_iterator it(from, ec), end; !ec && it != end;
+             it.increment(ec)) {
+            const agent_fs::path rel = agent_fs::relative(it->path(), from, ec);
+            if (ec || rel.empty()) break;
+            const std::string first = rel.begin()->string();
+            if (skip_renders && first == "renders") {
+                if (it->is_directory()) it.disable_recursion_pending();
+                continue;
+            }
+            const agent_fs::path target = to / rel;
+            if (it->is_directory()) {
+                agent_fs::create_directories(target, ec);
+            } else if (it->is_regular_file()) {
+                agent_fs::create_directories(target.parent_path(), ec);
+                agent_fs::copy_file(it->path(), target,
+                                    agent_fs::copy_options::overwrite_existing, ec);
+            }
+        }
+        if (skip_renders) {
+            const agent_fs::path source_renders = from / "renders";
+            const agent_fs::path target_renders = to / "renders";
+            agent_fs::create_directories(target_renders, ec);
+            for (agent_fs::directory_iterator it(source_renders, ec), end; !ec && it != end;
+                 it.increment(ec)) {
+                if (!it->is_regular_file()) continue;
+                std::ofstream placeholder(target_renders / it->path().filename(), std::ios::binary);
+            }
+        }
+    }
+};
+
+std::string agent_read(const agent_fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+void agent_write(const agent_fs::path& path, const std::string& text) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+std::string agent_replace(std::string text, const std::string& from, const std::string& to) {
+    const size_t pos = text.find(from);
+    if (pos != std::string::npos) text.replace(pos, from.size(), to);
+    return text;
+}
+
+const cae::agent::Check* agent_check(const cae::agent::Observation& obs, const std::string& name) {
+    for (const auto& check : obs.checks) {
+        if (check.name == name) return &check;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST(agent_observe_reports_real_repo_checks) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+    const Observation obs = observe(options);
+    CHECK(obs.version == version());
+    CHECK(obs.checks.size() == 11);
+    CHECK(obs.tests.total == 11 && obs.tests.passed == 11 && obs.tests.failed == 0);
+    CHECK(obs.tests.skipped == 0 && obs.tests.command == "repo checks");
+    for (const auto& check : obs.checks) {
+        if (!check.ok) std::cerr << "  check " << check.name << ": " << check.detail << "\n";
+        CHECK(check.ok);
+    }
+    CHECK(obs.deps.pinned == 3 && obs.deps.missing == 0 && obs.deps.outdated == 0);
+    CHECK(obs.ci.find("workflows present") != std::string::npos);
+    CHECK(obs.timestamp.size() == 20 && obs.timestamp.back() == 'Z');
+    CHECK(obs.errors.empty());
+    CHECK(agent_check(obs, "version_consistency") != nullptr);
+    CHECK(agent_check(obs, "readme_truth") != nullptr);
+    CHECK(agent_check(obs, "render_count") != nullptr);
+    CHECK(agent_check(obs, "docs_index") != nullptr);
+    CHECK(agent_check(obs, "english") != nullptr);
+    CHECK(agent_check(obs, "signatures") != nullptr);
+    CHECK(agent_check(obs, "fixtures") != nullptr);
+    CHECK(agent_check(obs, "settings") != nullptr);
+    CHECK(agent_check(obs, "memory") != nullptr);
+    CHECK(agent_check(obs, "ci_workflows") != nullptr);
+    CHECK(agent_check(obs, "deps_pinned") != nullptr);
+}
+
+TEST(agent_learning_rate_and_ranking) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    Memory empty;
+    CHECK(kind_rate(empty, "fix_docs_index") == 0.5);
+    empty.stats["fix_docs_index"] = Stat{2, 0, 2, "2026-12-29T20:00:00Z"};
+    CHECK(std::fabs(kind_rate(empty, "fix_docs_index") - 0.75) < 1e-9);
+    std::string error;
+    CHECK(save_memory(options.memory_path, empty, error));
+
+    Observation obs;
+    obs.version = version();
+    obs.checks = {{"render_count", false, "README says 570"},
+                  {"docs_index", false, "missing from README: 0.128.0"}};
+    const auto learned = decide(obs, options);
+    CHECK(learned.size() == 2);
+    if (learned.size() == 2) {
+        CHECK(learned[0].kind == "fix_docs_index");
+        CHECK(std::fabs(learned[0].score - 0.80 * (0.25 + 0.75 * 0.75)) < 1e-9);
+        CHECK(learned[1].kind == "fix_readme_render_count");
+        CHECK(std::fabs(learned[1].score - 0.85 * 0.625) < 1e-9);
+    }
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+    const auto fresh = decide(obs, options);
+    CHECK(fresh.size() == 2);
+    if (fresh.size() == 2) {
+        CHECK(fresh[0].kind == "fix_readme_render_count");
+        CHECK(std::fabs(fresh[0].score - 0.53125) < 1e-9);
+        CHECK(fresh[1].kind == "fix_docs_index");
+        CHECK(std::fabs(fresh[1].score - 0.5) < 1e-9);
+    }
+}
+
+TEST(agent_blocks_after_two_failures_and_success_clears) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    Candidate candidate;
+    candidate.id = "fix_docs_index:README docs";
+    candidate.kind = "fix_docs_index";
+    candidate.context = "README docs";
+    candidate.title = "add missing round docs to the README index";
+    candidate.base = 0.80;
+    candidate.score = 0.50;
+
+    const MemorySummary first = learn(candidate, {false, false, "could not write"}, options);
+    CHECK(first.blocked.empty());
+    CHECK(first.wins == 0 && first.tries == 1);
+    const MemorySummary second = learn(candidate, {false, false, "could not write"}, options);
+    CHECK(second.blocked.size() == 1);
+    if (second.blocked.size() == 1) {
+        CHECK(second.blocked[0].kind == "fix_docs_index");
+        CHECK(second.blocked[0].context == "README docs");
+        CHECK(second.blocked[0].failures == 2);
+    }
+    CHECK(is_blocked(load_memory(options.memory_path), "fix_docs_index", "README docs"));
+    Observation obs;
+    obs.checks = {{"docs_index", false, "missing from README: 0.128.0"}};
+    CHECK(decide(obs, options).empty());
+
+    const MemorySummary third = learn(candidate, {true, true, "added 0.128.0"}, options);
+    CHECK(third.blocked.empty());
+    CHECK(third.wins == 1 && third.tries == 3);
+    CHECK(std::fabs(kind_rate(load_memory(options.memory_path), "fix_docs_index") - 0.4) < 1e-9);
+    CHECK(decide(obs, options).size() == 1);
+
+    Candidate other = candidate;
+    other.context = "other context";
+    learn(other, {false, false, "nope"}, options);
+    learn(other, {false, false, "nope"}, options);
+    CHECK(is_blocked(load_memory(options.memory_path), "fix_docs_index", "other context"));
+    CHECK(!is_blocked(load_memory(options.memory_path), "fix_docs_index", "README docs"));
+    const auto after = decide(obs, options);
+    CHECK(after.size() == 1);
+    if (after.size() == 1) CHECK(after[0].context == "README docs");
+}
+
+TEST(agent_memory_persists_and_caps_history) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    Memory memory;
+    for (int i = 0; i < 200; ++i) {
+        HistoryEntry entry;
+        entry.ts = "2026-12-29T00:00:00Z";
+        entry.kind = "verify_repo";
+        entry.context = "repo";
+        entry.score = 0.3;
+        entry.ok = true;
+        entry.detail = "old " + std::to_string(i);
+        memory.history.push_back(entry);
+    }
+    memory.stats["verify_repo"] = Stat{200, 0, 200, "2026-12-29T00:00:00Z"};
+    std::string error;
+    CHECK(save_memory(options.memory_path, memory, error));
+    CHECK(error.empty());
+
+    Candidate candidate;
+    candidate.kind = "verify_repo";
+    candidate.context = "repo";
+    candidate.title = "verify repo checks";
+    candidate.score = 0.3;
+    const MemorySummary summary = learn(candidate, {true, false, "11 checks passed"}, options);
+    CHECK(summary.tries == 201 && summary.wins == 201);
+    const Memory loaded = load_memory(options.memory_path);
+    CHECK(loaded.history.size() == 200);
+    if (loaded.history.size() == 200) {
+        CHECK(loaded.history.back().detail == "11 checks passed");
+        CHECK(loaded.history.front().detail == "old 1");
+    }
+    CHECK(loaded.stats.at("verify_repo").wins == 201 && loaded.stats.at("verify_repo").tries == 201);
+    const StatusSummary st = status(options);
+    CHECK(st.wins == 201 && st.tries == 201);
+    CHECK(std::fabs(st.hit_rate - 1.0) < 1e-9);
+    CHECK(st.last.has_value());
+    if (st.last) CHECK(st.last->detail == "11 checks passed");
+    CHECK(st.report_line ==
+          "agent: verify repo checks \xC2\xB7 hit rate 100% (201/201) \xC2\xB7 0 blocked");
+}
+
+TEST(agent_dry_run_does_not_write) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    int removed = 0;
+    for (const auto& entry : agent_fs::directory_iterator(repo.root / "docs" / "renders")) {
+        if (entry.is_regular_file() && entry.path().extension() == ".png" && removed < 2) {
+            std::error_code ec;
+            agent_fs::remove(entry.path(), ec);
+            ++removed;
+        }
+    }
+    CHECK(removed == 2);
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+    const std::string readme_before = agent_read(repo.root / "README.md");
+    const std::string build_before = agent_read(repo.root / "docs" / "BUILD.md");
+    const std::string memory_before = agent_read(repo.root / "agent-memory.json");
+
+    ActionOptions dry = options;
+    dry.dry_run = true;
+    const CycleReport report = run_cycle(dry);
+    CHECK(report.dry_run);
+    CHECK(report.chosen.has_value());
+    if (report.chosen) CHECK(report.chosen->kind == "fix_readme_render_count");
+    CHECK(report.result.ok && report.result.changed);
+    CHECK(report.result.detail.find("dry run") == 0);
+    CHECK(agent_read(repo.root / "README.md") == readme_before);
+    CHECK(agent_read(repo.root / "docs" / "BUILD.md") == build_before);
+    CHECK(agent_read(repo.root / "agent-memory.json") == memory_before);
+    CHECK(report.memory.wins == 0 && report.memory.tries == 0);
+    CHECK(report.report_line.find("agent: update the render count in README and BUILD") == 0);
+    CHECK(report.report_line.find("hit rate 0% (0/0)") != std::string::npos);
+
+    const CycleReport real = run_cycle(options);
+    CHECK(real.chosen.has_value());
+    if (real.chosen) CHECK(real.chosen->kind == "fix_readme_render_count");
+    CHECK(real.result.ok && real.result.changed);
+    const Observation after = observe(options);
+    const Check* render_check = agent_check(after, "render_count");
+    CHECK(render_check && render_check->ok);
+    CHECK(agent_read(repo.root / "README.md") != readme_before);
+    const StatusSummary st = status(options);
+    CHECK(st.tries == 1 && st.wins == 1);
+}
+
+TEST(agent_actions_fix_version_docs_and_memory) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    const std::string cur = version();
+    const std::string old = "0.127.0";
+    {
+        std::string readme = agent_read(repo.root / "README.md");
+        readme = agent_replace(readme, "Download Caesium " + cur, "Download Caesium " + old);
+        readme = agent_replace(readme, "caesium-" + cur + "-setup.exe", "caesium-" + old + "-setup.exe");
+        readme = agent_replace(readme, "caesium-" + cur + ".zip", "caesium-" + old + ".zip");
+        agent_write(repo.root / "README.md", readme);
+        std::string notes = agent_read(repo.root / "docs" / "RELEASE_NOTES.md");
+        notes = agent_replace(notes, cur, old);
+        agent_write(repo.root / "docs" / "RELEASE_NOTES.md", notes);
+        std::string changelog = agent_read(repo.root / "CHANGELOG.md");
+        changelog = agent_replace(changelog, "## " + cur, "## " + old);
+        agent_write(repo.root / "CHANGELOG.md", changelog);
+        std::string limits = agent_read(repo.root / "docs" / "limitations.md");
+        limits = agent_replace(limits, "Caesium " + cur, "Caesium " + old);
+        agent_write(repo.root / "docs" / "limitations.md", limits);
+        std::string features = agent_read(repo.root / "docs" / "FEATURES.md");
+        features = agent_replace(features, "## " + cur, "## " + old);
+        agent_write(repo.root / "docs" / "FEATURES.md", features);
+    }
+    Observation obs = observe(options);
+    const Check* version_check = agent_check(obs, "version_consistency");
+    CHECK(version_check && !version_check->ok);
+    const Check* memory_check = agent_check(obs, "memory");
+    CHECK(memory_check && !memory_check->ok);
+    auto candidates = decide(obs, options);
+    CHECK(candidates.size() >= 2);
+    if (candidates.size() >= 2) {
+        CHECK(candidates[0].kind == "bump_version_consistency");
+        CHECK(candidates[1].kind == "init_memory");
+    }
+    ActionResult result = act(candidates[0], options);
+    CHECK(result.ok && result.changed);
+    obs = observe(options);
+    version_check = agent_check(obs, "version_consistency");
+    CHECK(version_check && version_check->ok);
+    result = act(candidates[0], options);
+    CHECK(result.ok && !result.changed);
+    CHECK(result.detail.find("already name " + cur) != std::string::npos);
+
+    result = act(candidates[1], options);
+    CHECK(result.ok && result.changed);
+    CHECK(agent_fs::exists(repo.root / "agent-memory.json"));
+    obs = observe(options);
+    memory_check = agent_check(obs, "memory");
+    CHECK(memory_check && memory_check->ok);
+    result = act(candidates[1], options);
+    CHECK(result.ok && !result.changed);
+
+    agent_write(repo.root / "docs" / "research" / "round-0.129.0.md",
+                "# Round 0.129.0 - Test round\n\nTest notes.\n");
+    obs = observe(options);
+    const Check* docs_check = agent_check(obs, "docs_index");
+    CHECK(docs_check && !docs_check->ok);
+    candidates = decide(obs, options);
+    bool has_docs = false;
+    Candidate docs_candidate;
+    for (const auto& item : candidates) {
+        if (item.kind == "fix_docs_index") {
+            has_docs = true;
+            docs_candidate = item;
+        }
+    }
+    CHECK(has_docs);
+    result = act(docs_candidate, options);
+    CHECK(result.ok && result.changed);
+    const std::string readme = agent_read(repo.root / "README.md");
+    CHECK(readme.find("[docs/research/round-0.129.0.md](docs/research/round-0.129.0.md)") !=
+          std::string::npos);
+    CHECK(readme.find("Test round") != std::string::npos);
+    CHECK(readme.find("round-0.129.0.md") < readme.find("## License"));
+    obs = observe(options);
+    docs_check = agent_check(obs, "docs_index");
+    CHECK(docs_check && docs_check->ok);
+    result = act(docs_candidate, options);
+    CHECK(result.ok && !result.changed);
+}
+
+TEST(agent_real_repo_cycle_writes_memory) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+    const CycleReport report = run_cycle(options);
+    for (const auto& check : report.observation.checks) {
+        if (!check.ok) std::cerr << "  check " << check.name << ": " << check.detail << "\n";
+        CHECK(check.ok);
+    }
+    CHECK(report.chosen.has_value());
+    if (report.chosen) CHECK(report.chosen->kind == "verify_repo");
+    CHECK(report.result.ok && !report.result.changed);
+    CHECK(report.report_line ==
+          "agent: verify repo checks \xC2\xB7 hit rate 100% (1/1) \xC2\xB7 0 blocked");
+    CHECK(agent_fs::exists(repo.root / "agent-memory.json"));
+    const StatusSummary st = status(options);
+    CHECK(st.tries == 1 && st.wins == 1);
+    CHECK(st.per_kind.count("verify_repo") == 1);
+    const auto parsed = json::parse(cycle_json(report), error);
+    CHECK(parsed.has_value());
+    if (parsed) {
+        CHECK(parsed->find("report_line") &&
+              parsed->find("report_line")->as_string() == report.report_line);
+        CHECK(parsed->find("chosen") && parsed->find("chosen")->find("kind") &&
+              parsed->find("chosen")->find("kind")->as_string() == "verify_repo");
+        CHECK(parsed->find("observation") && parsed->find("observation")->find("checks") &&
+              parsed->find("observation")->find("checks")->items().size() == 11);
+        CHECK(parsed->find("memory") && parsed->find("memory")->find("hit_rate"));
+    }
+}
+
+TEST(agent_json_status_and_reset) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    Candidate candidate;
+    candidate.kind = "verify_repo";
+    candidate.context = "repo";
+    candidate.title = "verify repo checks";
+    candidate.score = 0.3;
+    learn(candidate, {true, false, "11 checks passed"}, options);
+    const StatusSummary st = status(options);
+    std::string error;
+    const auto sj = json::parse(status_json(st), error);
+    CHECK(sj.has_value());
+    if (sj) {
+        CHECK(sj->find("hit_rate") && sj->find("wins") && sj->find("tries"));
+        CHECK(sj->find("per_kind") && sj->find("blocked") && sj->find("last"));
+        CHECK(sj->find("report_line") &&
+              sj->find("report_line")->as_string() == st.report_line);
+        CHECK(sj->find("last")->find("kind") &&
+              sj->find("last")->find("kind")->as_string() == "verify_repo");
+    }
+    const auto oj = json::parse(observation_json(observe(options)), error);
+    CHECK(oj.has_value());
+    if (oj) {
+        CHECK(oj->find("version") && oj->find("tests") && oj->find("checks") && oj->find("ci") &&
+              oj->find("errors") && oj->find("deps") && oj->find("timestamp"));
+    }
+    std::string detail;
+    CHECK(reset_memory(options, detail));
+    CHECK(detail.find("archived memory to agent-memory.archive-") != std::string::npos);
+    bool archive_found = false;
+    for (const auto& entry : agent_fs::directory_iterator(repo.root)) {
+        if (entry.path().filename().string().rfind("agent-memory.archive-", 0) == 0) {
+            archive_found = true;
+        }
+    }
+    CHECK(archive_found);
+    const Memory fresh = load_memory(options.memory_path);
+    CHECK(fresh.history.empty() && fresh.stats.empty() && fresh.blocked.empty());
+}
+
+TEST(agent_checks_catch_spanish_bad_signatures_and_fixtures) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+
+    const std::string original_readme = agent_read(repo.root / "README.md");
+    agent_write(repo.root / "README.md",
+                original_readme + "\nhola, gracias por la ayuda\n");
+    Observation obs = observe(options);
+    const Check* english = agent_check(obs, "english");
+    CHECK(english && !english->ok);
+    if (english) CHECK(english->detail.find("README.md") != std::string::npos);
+    agent_write(repo.root / "README.md", original_readme);
+
+    agent_write(repo.root / "caesium-signatures.json",
+                R"({"schema":1,"module":"RobloxPlayerBeta.dll","symbols":[{"name":"bad","pattern":"zz"}]})");
+    obs = observe(options);
+    const Check* signatures = agent_check(obs, "signatures");
+    CHECK(signatures && !signatures->ok);
+    if (signatures) CHECK(signatures->detail.find("bad token 'zz'") != std::string::npos);
+    agent_write(repo.root / "caesium-signatures.json",
+                R"({"schema":1,"module":"RobloxPlayerBeta.dll","symbols":[{"name":"good","pattern":"48 8B 05 ?? ??"}]})");
+    obs = observe(options);
+    signatures = agent_check(obs, "signatures");
+    CHECK(signatures && signatures->ok);
+
+    agent_write(repo.root / "tests" / "fixtures" / "offsets_live_sample.json", "{oops");
+    obs = observe(options);
+    const Check* fixtures = agent_check(obs, "fixtures");
+    CHECK(fixtures && !fixtures->ok);
+    if (fixtures) CHECK(fixtures->detail.find("offsets_live_sample.json") != std::string::npos);
 }

@@ -5,6 +5,7 @@ add_executable(caesium WIN32
     app_util.cpp
     app_hub.cpp
     app_palette.cpp
+    app_agent.cpp
     app_editor.cpp
     look.cpp
     theme.cpp

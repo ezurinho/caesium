@@ -27,6 +27,10 @@ Editor helpers: `common/breadcrumb.hpp` scans the script for block openers and c
 All pipe I/O on the client side is serialized by `io_mutex_`: the reader thread polls `pipe::available` (a `PeekNamedPipe`) and only issues a `ReadFile` when bytes are waiting, so the UI thread's `write_frame` never stalls behind a blocking read on the same synchronous handle.
 
 
+## Repo agent
+
+`src/agent.hpp` and `src/agent.cpp` implement a rule-based self-learning agent in `cae::agent` (`observe`, `decide`, `act`, `learn`, `run_cycle`, `status`). It reads the checkout from the current folder, the executable folder or `CAESIUM_REPO_ROOT`, runs the light checks (version strings, README links, render count, round docs index, simple English, signatures, fixtures, settings, memory, workflows and pinned deps), ranks safe actions with `base * (0.25 + 0.75 * rate(kind))`, applies the best one and saves the outcome to `agent-memory.json`. Two failures for the same `(kind, context)` block that action until a success clears it. The UI row lives in `src/ui/look.cpp`, the panel in `src/ui/app_agent.cpp`, and the CLI flags (`--agent-run`, `--agent-status`, `--agent-json`, `--agent-dry-run`, `--agent-reset`, `--agent-root`) in `src/ui/main.cpp`.
+
 ## Protocol
 
 Every frame is `uint32 little-endian payload length | uint8 type | body`. The length includes the type byte. `kMaxFrameBytes` is 8 MiB and scripts are capped at 1 MiB. Types are `Hello`, `Execute`, `Log`, `Result`, `Error`, `Ping`, `Pong`, `Diagnose`, `Diagnostics`, `Shutdown` and `Drain` (`11`). `Reader` accepts any chunk boundary and fails closed on a zero or oversized length or an unknown type.

@@ -1,4 +1,5 @@
 add_library(caesium-common STATIC
+    ${PROJECT_SOURCE_DIR}/src/agent.cpp
     json.cpp
     frame.cpp
     pipe.cpp

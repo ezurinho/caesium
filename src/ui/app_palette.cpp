@@ -180,6 +180,8 @@ void App::palette_refresh() {
     palette_entries_.push_back({"script hub...", "RoScripts and ScriptBlox", {}, "open_hub"});
     palette_entries_.push_back({"instance explorer...", "live tree of the game from the core", {}, "open_explorer"});
     palette_entries_.push_back({"problems...", "warnings in open tabs and errors from the output", {}, "open_problems"});
+    palette_entries_.push_back({"repo agent...", "observe, decide, act, learn · checks, hit rate and memory", {}, "open_agent"});
+    palette_entries_.push_back({"run repo agent cycle", "fix one failing repo check and learn from the outcome", {}, "run_agent"});
     palette_entries_.push_back({"environment...", "executor functions the core provides", {}, "open_env"});
     palette_entries_.push_back({"diagnostics...", "core pid, uptime, init state, pipe", {}, "open_diag"});
     palette_entries_.push_back({"check updates...", "current version and the newest release", {}, "open_updates"});
@@ -482,6 +484,10 @@ void App::palette_activate_more(const PaletteEntry& chosen) {
         open_explorer();
     } else if (chosen.command == "open_problems") {
         open_problems();
+    } else if (chosen.command == "open_agent") {
+        open_agent();
+    } else if (chosen.command == "run_agent") {
+        run_agent_cycle(false);
     } else if (chosen.command == "open_env") {
         env_open_ = true;
     } else if (chosen.command == "open_diag") {
@@ -669,6 +675,10 @@ void App::command_refresh() {
     command_entries_.push_back(
         {"open problems...", "warnings in open tabs and errors from the output", "open_problems"});
     command_entries_.push_back(
+        {"repo agent...", "observe, decide, act, learn · checks, hit rate and memory", "open_agent"});
+    command_entries_.push_back(
+        {"run repo agent cycle", "fix one failing repo check and learn from the outcome", "run_agent"});
+    command_entries_.push_back(
         {"open activity log...", "last 200 events, filter and copy", "open_log"});
     command_entries_.push_back({"save settings", "writes settings.json now", "save_settings"});
     command_entries_.push_back(
@@ -770,6 +780,10 @@ void App::command_activate(int match_index) {
         open_explorer();
     } else if (chosen.command == "open_problems") {
         open_problems();
+    } else if (chosen.command == "open_agent") {
+        open_agent();
+    } else if (chosen.command == "run_agent") {
+        run_agent_cycle(false);
     } else if (chosen.command == "open_log") {
         log_open_ = true;
     } else if (chosen.command == "save_settings") {

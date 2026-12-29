@@ -2,6 +2,7 @@
 # Linux/macOS CI builds and tests these; the UI, Luau sandbox DLL, injector and
 # WinHTTP updater are Windows-only (see docs/BUILD.md).
 add_library(caesium-portable STATIC
+    ../src/agent.cpp
     ../src/common/json.cpp
     ../src/common/frame.cpp
     ../src/common/version.cpp
@@ -61,6 +62,7 @@ endif()
 if(CAESIUM_BUILD_TESTS)
     add_executable(test-portable ../tests/main.cpp ../tests/test_portable.cpp)
     target_link_libraries(test-portable PRIVATE caesium-portable)
+    target_compile_definitions(test-portable PRIVATE CAESIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     if(NOT MSVC)
         target_compile_options(test-portable PRIVATE -Wall -Wextra -Wpedantic)
     endif()

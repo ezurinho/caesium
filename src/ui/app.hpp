@@ -1,5 +1,6 @@
 #pragma once
 
+#include "agent.hpp"
 #include "common/autoexec.hpp"
 #include "common/bookmarks.hpp"
 #include "common/brackets.hpp"
@@ -257,7 +258,7 @@ public:
                references_open_ || symbol_rename_open_ || encoding_open_ ||
                format_preview_open_ || replace_preview_open_ || queue_history_open_ ||
                workspace_symbols_open_ || call_hierarchy_open_ ||
-               type_defs_open_ || require_links_open_ || todos_open_ ||
+               type_defs_open_ || require_links_open_ || todos_open_ || agent_open_ ||
                shortcuts_open_ || tips_open_ || settings_open_ || find_open_;
     }
     void draw_tab_diff_modal();
@@ -647,6 +648,9 @@ public:
     void preview_occurrences();
     // --render: the todos modal with TODO and FIXME comments (0.123.0).
     void preview_todos();
+    // --render: the repo agent modal with its real checks, learned stats and
+    // one-line report (0.128.0).
+    void preview_agent();
     // --render: show the attach handshake while the core pipe is still being
     // retried (amber strip) and the result toasts in the same frame.
     void preview_attach_wait(unsigned seconds);
@@ -711,6 +715,14 @@ private:
     // and the modal lists every require in the active tab.
     void open_require_links();
     void draw_require_links_modal();
+    // Repo agent (0.128.0): one-line sidebar status, modal with checks and
+    // learned stats, and the real observe/decide/act/learn cycle.
+    cae::agent::ActionOptions agent_options() const;
+    void refresh_agent_status();
+    void refresh_agent();
+    void open_agent();
+    void run_agent_cycle(bool dry_run);
+    void draw_agent_modal();
     // TODOs (0.123.0): TODO, FIXME, HACK, NOTE, BUG and XXX comments in the
     // open tabs or the workspace files.
     void open_todos();
@@ -1279,6 +1291,19 @@ private:
     size_t require_links_hash_ = 0;
     std::string require_links_cache_file_;
     std::vector<cae::reqlinks::Link> require_links_cache_;
+
+    // 0.128.0: repo agent modal, sidebar one-line status and last cycle.
+    bool agent_open_ = false;
+    bool agent_has_repo_ = false;
+    std::string agent_line_;
+    cae::agent::StatusSummary agent_status_;
+    cae::agent::Observation agent_observation_;
+    std::vector<cae::agent::Candidate> agent_candidates_;
+    bool agent_has_chosen_ = false;
+    cae::agent::Candidate agent_chosen_;
+    cae::agent::ActionResult agent_result_;
+    std::string agent_result_note_;
+    bool agent_dry_run_ = false;
 
     // 0.123.0: TODO, FIXME, HACK, NOTE, BUG and XXX comments modal.
     bool todos_open_ = false;

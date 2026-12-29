@@ -135,6 +135,7 @@ bool App::initialize(HWND window, std::string& error) {
     apply_always_on_top();
     refresh_workspace_scripts();
 
+    refresh_agent_status();
     push("app", "workspace ready; F5 runs, Ctrl+N opens a tab");
     finish_update_marker();
     poll_targets();
@@ -2324,6 +2325,34 @@ void App::draw_settings_modal() {
         }
     }
     ImGui::Dummy(ImVec2(row_w, 6.0f));
+
+    // ---- repo agent -------------------------------------------------------
+    if (advanced && shown({"repo agent", "agent", "memory", "checks"})) {
+        ui_section(theme, "Repo agent");
+        const ImVec2 ap = ImGui::GetCursorScreenPos();
+        ImDrawList* adl = ImGui::GetWindowDrawList();
+        adl->AddRectFilled(ap, ImVec2(ap.x + row_w, ap.y + 34.0f),
+                           with_alpha(theme.color(ThemeField::SurfaceRaised), 0.8f), 8.0f);
+        adl->AddRect(ap, ImVec2(ap.x + row_w, ap.y + 34.0f),
+                     with_alpha(theme.color(ThemeField::Border), 0.9f), 8.0f, 0, 1.0f);
+        adl->AddCircle(ImVec2(ap.x + 15.0f, ap.y + 17.0f), 5.5f, theme.color(ThemeField::Accent),
+                       16, 1.4f);
+        adl->AddCircleFilled(ImVec2(ap.x + 15.0f, ap.y + 17.0f), 2.0f,
+                             theme.color(ThemeField::Accent), 10);
+        const std::string line = ellipsize_text(
+            agent_line_.empty() ? std::string("agent: no repo checkout") : agent_line_,
+            std::max(80.0f, row_w - 130.0f), false);
+        adl->AddText(ImVec2(ap.x + 28.0f, ap.y + 9.0f), theme.color(ThemeField::Text), line.c_str());
+        ImGui::SetCursorScreenPos(ImVec2(ap.x + row_w - 92.0f, ap.y + 4.0f));
+        if (ui_button(theme, "##set-agent-open", "open agent", 86.0f, 26.0f, 4, false,
+                      reduce_motion_)) {
+            open_agent();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(ap.x, ap.y + 38.0f));
+        ImGui::Dummy(ImVec2(row_w, 2.0f));
+        ImGui::Dummy(ImVec2(row_w, 6.0f));
+    }
 
     // ---- session ----------------------------------------------------------
     if (shown({"session", "attach", "disconnect", "sandbox", "wait", "game"})) {
@@ -4854,7 +4883,7 @@ void App::frame() {
                            references_open_ || symbol_rename_open_ || encoding_open_ ||
                            format_preview_open_ || replace_preview_open_ ||
                            queue_history_open_ || workspace_symbols_open_ || call_hierarchy_open_ ||
-                           type_defs_open_ || require_links_open_ || todos_open_ ||
+                           type_defs_open_ || require_links_open_ || todos_open_ || agent_open_ ||
                            shortcuts_open_ || tips_open_;
     if (any_modal) {
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -4899,6 +4928,7 @@ void App::frame() {
     draw_type_defs_modal();
     draw_require_links_modal();
     draw_todos_modal();
+    draw_agent_modal();
     draw_encoding_modal();
     draw_format_modal();
     draw_replace_preview_modal();
@@ -4972,6 +5002,11 @@ void App::frame() {
     }
     if (todos_open_) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) todos_open_ = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
+        return;
+    }
+    if (agent_open_) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) agent_open_ = false;
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) execute();
         return;
     }

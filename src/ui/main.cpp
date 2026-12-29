@@ -1,6 +1,7 @@
 #include "ui/app.hpp"
 #include "ui/fonts.hpp"
 #include "inject/inject.hpp"
+#include "agent.hpp"
 
 #include <d3d11.h>
 #include <dwmapi.h>
@@ -818,6 +819,18 @@ int render_frames(HINSTANCE instance, const std::wstring& directory) {
             app.preview_todos();
             draw(3);
             if (!capture(L"-todos")) ++failures;
+            // Repo agent (0.128.0): the agent panel with the real one-line
+            // report, the light repo checks and the learned stats; then the
+            // same panel in the daylight theme to check light mode.
+            app.preview_mode(false);
+            app.preview_agent();
+            draw(3);
+            if (!capture(L"-agent")) ++failures;
+            app.preview_theme("light");
+            app.preview_agent();
+            draw(3);
+            if (!capture(L"-agentlight")) ++failures;
+            app.preview_theme("carbon");
             g_app = nullptr;
             app.shutdown();
         }
@@ -858,21 +871,122 @@ int probe_state() {
 
 } // namespace
 
+// A GUI build has no console of its own. When stdout is not redirected,
+// borrow the parent terminal so --agent-run and --agent-status can print.
+void ensure_console_output() {
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out != nullptr && out != INVALID_HANDLE_VALUE) return;
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* stream = nullptr;
+        freopen_s(&stream, "CONOUT$", "w", stdout);
+        freopen_s(&stream, "CONOUT$", "w", stderr);
+    }
+}
+
+int run_agent_cli(const cae::agent::ActionOptions& base, bool run, bool status, bool json,
+                  bool dry_run, bool reset, const std::string& root_override) {
+    cae::agent::ActionOptions options = base;
+    if (!root_override.empty()) options.repo_root = root_override;
+    options.dry_run = dry_run;
+    if (reset) {
+        std::string detail;
+        const bool ok = cae::agent::reset_memory(options, detail);
+        if (json) {
+            const cae::agent::StatusSummary summary = cae::agent::status(options);
+            std::printf("%s\n", cae::agent::status_json(summary).c_str());
+        } else {
+            std::printf("agent reset: %s\n", detail.c_str());
+        }
+        std::fflush(stdout);
+        return ok ? 0 : 1;
+    }
+    if (status || !run) {
+        const cae::agent::StatusSummary summary = cae::agent::status(options);
+        if (json) {
+            std::printf("%s\n", cae::agent::status_json(summary).c_str());
+        } else {
+            std::printf("%s\n", summary.report_line.c_str());
+            for (const auto& [kind, stat] : summary.per_kind) {
+                std::printf("  %s: %d/%d wins\n", kind.c_str(), stat.wins, stat.tries);
+            }
+            for (const auto& entry : summary.blocked) {
+                std::printf("  blocked %s (%s): %d failures\n", entry.kind.c_str(),
+                            entry.context.c_str(), entry.failures);
+            }
+            if (summary.last) {
+                std::printf("  last: %s %s: %s\n", summary.last->ts.c_str(),
+                            summary.last->kind.c_str(), summary.last->detail.c_str());
+            }
+        }
+        std::fflush(stdout);
+        return 0;
+    }
+    const cae::agent::CycleReport report = cae::agent::run_cycle(options);
+    if (json) {
+        std::printf("%s\n", cae::agent::cycle_json(report).c_str());
+    } else {
+        std::printf("%s\n", report.report_line.c_str());
+        if (report.chosen) {
+            std::printf("chosen: %s (%s) %s\n", report.chosen->kind.c_str(),
+                        report.chosen->context.c_str(), report.result.ok ? "ok" : "failed");
+            std::printf("detail: %s\n", report.result.detail.c_str());
+        }
+    }
+    std::fflush(stdout);
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     std::wstring render_directory;
+    bool agent_run = false;
+    bool agent_status = false;
+    bool agent_json = false;
+    bool agent_dry_run = false;
+    bool agent_reset = false;
+    std::string agent_root;
     // Headless state dump for support: prints every Roblox copy the injector
     // sees (pid, kind, home, game window, log state) and exits. No window.
     if (int count = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count)) {
         for (int i = 1; i < count; ++i) {
-            if (std::wstring(argv[i]) == L"--render" && i + 1 < count) render_directory = argv[++i];
-            if (std::wstring(argv[i]) == L"--probe-state") {
+            const std::wstring arg = argv[i];
+            if (arg == L"--render" && i + 1 < count) render_directory = argv[++i];
+            else if (arg == L"--probe-state") {
                 LocalFree(argv);
                 return probe_state();
+            } else if (arg == L"--agent-run") {
+                agent_run = true;
+            } else if (arg == L"--agent-status") {
+                agent_status = true;
+            } else if (arg == L"--agent-json") {
+                agent_json = true;
+            } else if (arg == L"--agent-dry-run") {
+                agent_dry_run = true;
+                if (!agent_run && !agent_status) agent_run = true;
+            } else if (arg == L"--agent-reset") {
+                agent_reset = true;
+            } else if (arg == L"--agent-root" && i + 1 < count) {
+                agent_root = utf8_path(argv[++i]);
             }
         }
         LocalFree(argv);
+    }
+    if (agent_run || agent_status || agent_reset || agent_json) {
+        ensure_console_output();
+        cae::agent::ActionOptions options;
+        std::error_code ec;
+        const std::filesystem::path cwd = std::filesystem::current_path(ec);
+        if (!ec) options.start_dir = utf8_path(cwd.wstring());
+        wchar_t exe_buffer[MAX_PATH * 2] = {};
+        const DWORD exe_size =
+            GetModuleFileNameW(nullptr, exe_buffer, static_cast<DWORD>(std::size(exe_buffer)));
+        if (exe_size > 0) {
+            const std::filesystem::path exe_path(std::wstring(exe_buffer, exe_size));
+            options.extra_dir = utf8_path(exe_path.parent_path().wstring());
+        }
+        return run_agent_cli(options, agent_run, agent_status, agent_json, agent_dry_run,
+                             agent_reset, agent_root);
     }
     if (!render_directory.empty()) return render_frames(instance, render_directory);
 

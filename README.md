@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.127.0](https://img.shields.io/badge/Download-Caesium%200.127.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.127.0-setup.exe)
+[![Download Caesium 0.128.0](https://img.shields.io/badge/Download-Caesium%200.128.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.128.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.127.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.128.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.127.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.128.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -159,7 +159,7 @@ same release.
   Advanced mode shows every panel, chip and option. 9 dark and light themes
   checked for WCAG AA contrast, an RGB accent option, 120-220 ms motion with
   reduced-motion support, an always-on-top window toggle, and layouts checked
-  from 390 px to 1920 px (576 renders).
+  from 390 px to 1920 px (588 renders).
 - Clear inputs and copy: modal text fields sit on a darker well so they read
   as fields even when unfocused, toasts measure their text so the first frame
   never clips, the disconnected status segment is a button that attaches,
@@ -195,6 +195,11 @@ same release.
   targets. A network-stack module that is not already in the target is never
   manual-mapped; WinHTTP resolves at first use. See
   [docs/limitations.md](docs/limitations.md) for what is and is not proven.
+- Repo agent: a self-learning repo agent with no LLM (observe, decide, act,
+  learn) that runs the repo's light checks (version strings, README truth,
+  render count, docs index, simple English, signatures, fixtures, settings,
+  memory, workflows and pinned dependencies), fixes the safe failures and
+  saves every outcome in `agent-memory.json`. See [Repo agent](#repo-agent).
 - Updates only appear when a newer release exists, with a short changelog.
   The updater checks `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`
   and `caesium-signatures.json` against `SHA256SUMS.txt` before install and
@@ -203,6 +208,49 @@ same release.
   pipe DACL gives the current user and AppContainer clients only read/write
   data and attribute rights, so no client can create pipe instances. See
   [docs/limitations.md](docs/limitations.md).
+
+## Repo agent
+
+Caesium ships its own self-learning repo agent (no LLM, not a chatbot). It runs
+the same loop as the ezur-bot research agent:
+
+- **OBSERVE** - light repo checks: version strings across README, release notes,
+  changelog, limitations and features; README links; render count; docs index;
+  simple English; signatures; fixtures; settings; memory; workflows and pinned
+  dependencies. No native build runs inside a cycle.
+- **DECIDE** - rules rank safe actions with
+  `score = base * (0.25 + 0.75 * rate(kind))`, where `rate(kind)` is the learned
+  success rate with a Laplace prior (starts at 0.5).
+- **ACT** - fixes one thing for real: sync version strings, update the render
+  count, add missing round docs to the README index, write fresh memory, or
+  verify the repo checks. An action that fails twice for the same kind and
+  context is left alone.
+- **LEARN** - every outcome lands in `agent-memory.json` with wins, losses,
+  tries, blocked entries and the last 200 history rows; a success clears a
+  block.
+
+The workspace shows one line in the sidebar and the Settings panel
+(`agent: verify repo checks · hit rate 100% (5/5) · 0 blocked`). Click it, or
+run `repo agent...` from Ctrl+P / Ctrl+K, to open the panel with the checks,
+the learned stats and the `run cycle` / `dry run` buttons.
+
+Command line (run from the repo root or a build folder inside it):
+
+```bat
+caesium.exe --agent-run              rem observe, decide, act the best action, learn
+caesium.exe --agent-run --agent-dry-run
+caesium.exe --agent-run --agent-json
+caesium.exe --agent-status           rem hit rate, per-kind stats, blocked list, last outcome
+caesium.exe --agent-status --agent-json
+caesium.exe --agent-reset            rem archive memory and start fresh
+caesium.exe --agent-root <dir>       rem point at another checkout
+```
+
+Memory lives in `agent-memory.json` at the repo root. One-line report:
+
+```
+agent: verify repo checks · hit rate 100% (5/5) · 0 blocked
+```
 
 ## Build
 
@@ -221,8 +269,13 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   checksums and short release notes.
 - [docs/limitations.md](docs/limitations.md) - honest scope of the injector and
   the sandbox.
+- [docs/research/round-0.87.0.md](docs/research/round-0.87.0.md) - research
+  note for round 0.87.0.
 - [docs/research/round-0.95.0.md](docs/research/round-0.95.0.md) - sources and
   changes for the thread hijack path.
+- [docs/research/round-0.100.0.md](docs/research/round-0.100.0.md) - sources
+  and changes for the Hyperion thread kill (0xC000071C) and hijack thread
+  selection round.
 - [docs/research/round-0.103.0.md](docs/research/round-0.103.0.md) - sources and
   changes for the sandbox scheduler, datatypes and API completion.
 - [docs/research/round-0.104.0.md](docs/research/round-0.104.0.md) - sources and
@@ -275,6 +328,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the Roblox API lints round.
 - [docs/research/round-0.127.0.md](docs/research/round-0.127.0.md) - sources and
   changes for the API hover, read-only writes and deprecated enum items round.
+- [docs/research/round-0.128.0.md](docs/research/round-0.128.0.md) - sources
+  and changes for the Repo agent round.
 
 ## License
 

@@ -1256,6 +1256,49 @@ void App::draw_sidebar() {
     }
     y += card_h + 18.0f;
 
+    // ---- repo agent one-line row (0.128.0) --------------------------------
+    // Last decision, hit rate and blocked count; a click opens the agent
+    // panel with the real checks and the learned per-kind stats.
+    {
+        const float agent_h = 34.0f;
+        const ImVec2 p(org.x + x, org.y + y);
+        ImGui::PushID("##rail-agent");
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("##agent-row", ImVec2(inner, agent_h));
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) open_agent();
+        const float e = hover_weight(hovered, reduce_motion_);
+        draw->AddRectFilled(p, ImVec2(p.x + inner, p.y + agent_h),
+                            mix(theme.color(ThemeField::SurfaceRaised),
+                                theme.color(ThemeField::SurfaceHover), e),
+                            9.0f);
+        draw->AddRect(p, ImVec2(p.x + inner, p.y + agent_h),
+                      fade(theme.color(ThemeField::Accent), 0.22f + 0.35f * e), 9.0f, 0, 1.0f);
+        // Orbit mark: a ring with an accent core and a status dot.
+        const ImVec2 c(p.x + 17.0f, p.y + agent_h * 0.5f);
+        draw->AddCircle(c, 7.0f, fade(theme.color(ThemeField::Accent), 0.9f), 20, 1.4f);
+        draw->AddCircleFilled(c, 2.4f, theme.color(ThemeField::Accent), 12);
+        const ImU32 dot = !agent_status_.blocked.empty()
+                              ? theme.color(ThemeField::Warning)
+                              : (agent_status_.last && !agent_status_.last->ok
+                                     ? theme.color(ThemeField::Danger)
+                                     : theme.color(ThemeField::Success));
+        draw->AddCircleFilled(ImVec2(c.x + 6.4f, c.y - 4.6f), 2.0f, dot, 10);
+        const std::string line =
+            agent_line_.empty() ? std::string("agent: loading...") : agent_line_;
+        draw->PushClipRect(ImVec2(p.x + 28.0f, p.y), ImVec2(p.x + inner - 6.0f, p.y + agent_h),
+                           true);
+        draw->AddText(ImVec2(p.x + 30.0f, p.y + (agent_h - ImGui::GetFontSize()) * 0.5f - 1.0f),
+                      theme.color(ThemeField::TextDim), line.c_str());
+        draw->PopClipRect();
+        if (hovered) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("repo agent Â· observe, decide, act, learn");
+        }
+        ImGui::PopID();
+        y += agent_h + 14.0f;
+    }
+
     // ---- scripts ----------------------------------------------------------
     rail_label(theme, x, y, inner, "Scripts", nullptr);
     y += 26.0f;
