@@ -33,7 +33,7 @@ Outputs land in `build\bin\Release`:
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-- `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`) and tab cycling (`nav::cycle_index`), recent files (`recent::push`/`drop`/`label`, capped at eight and deduplicated by key), output snapshot formatting (`outfmt::format_lines`, `outfmt::snapshot_name`), the edit operations (`editops`: duplicate line, toggle comment, line sorting alphabetically and by length, duplicate-line removal, trailing-whitespace trimming, line moving, indent and outdent, typing helpers), matching bracket lookup (`brackets::match` across nesting, strings, long strings, comments, unmatched and mismatched input), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
+- `common` — JSON, framing across one-byte reads, versions, SHA-256 vectors, signature scanning, named pipes, the lint pass (`wait`/`spawn`/`delay`, long lines, comments and strings skipped, the Roblox API lints for unknown members, enum items, dot calls and deprecated members), the completion catalog, find/replace matching (`replace::count_matches`, `replace_all`, `replace_next`) and go-to-line parsing (`nav::goto_line`) and tab cycling (`nav::cycle_index`), recent files (`recent::push`/`drop`/`label`, capped at eight and deduplicated by key), output snapshot formatting (`outfmt::format_lines`, `outfmt::snapshot_name`), the edit operations (`editops`: duplicate line, toggle comment, line sorting alphabetically and by length, duplicate-line removal, trailing-whitespace trimming, line moving, indent and outdent, typing helpers), matching bracket lookup (`brackets::match` across nesting, strings, long strings, comments, unmatched and mismatched input), and the `--profile` helpers (`profile_slug`, `arg_value`, the per-profile folder).
 - `core-e2e` — loads the real `caesium-core.dll`, connects to its pipe, runs Luau: `print`, `task.*`, `Instance`, the file API with its path guards, `rconsole*`, the `request`/`HttpGet` identity gates, diagnostics, the executor helpers (`cloneref`, `compareinstances`, `getinstances`, `getnilinstances`, `isreadonly`/`setreadonly`, `gethui`, `queue_on_teleport`, `setfpscap`, `firetouchinterest`) the instance signals (`Changed`, `GetPropertyChangedSignal`, `ChildAdded`/`ChildRemoved`, `Destroyed`, `BindableEvent`) and the instance helpers (`FindFirstChildOfClass`, `FindFirstChildWhichIsA`, `IsDescendantOf`, `IsAncestorOf`, `FindFirstAncestor`, `FindFirstAncestorOfClass`, `FindFirstAncestorWhichIsA`, `GetAttributeChangedSignal`, `GetAttributes`, `ClearAllChildren`).
 - `inject` — starts a helper process, injects the core, refuses a second injection, runs a script over the pipe and reads the output.
 - `portable` — builds and runs on Linux/macOS and Windows: version/JSON/frames/lint, completion, replace, navigation, recent files, output snapshots, settings files, signatures, the new line-ending and final-newline edits, the find-in-all-tabs scan (`search::find_all`, `search::summarize`), `update_feed` (GitHub release JSON, SHA256SUMS parsing and the fail-closed update plan), `update_apply` (installer script text, backup, verify and rollback), workspace presets (`workspace_presets`), the edit history (`transform_history`), the script run queue (`runqueue`), line bookmarks (`bookmarks`), the function outline (`outline`), case conversion (`caseops`), document statistics (`docstats`), encoding/BOM detection (`encoding`), replace preview (`replace::preview`), the run queue history (`queue_history`) and the Luau formatter (`luau_format::format`/`preview`, block indentation, selection, strings/comments skipped, settings and preview rows).
@@ -47,6 +47,20 @@ ctest --test-dir build -C Release --output-on-failure
 Run one suite directly when you need its output: `build\bin\Release\test-core-e2e.exe`.
 
 `build\bin\Release\caesium.exe --render docs\renders` writes the headless screenshot set: 366 frames across 1920x1080, 1440x900, 1366x768, 1280x720, 1024x768 and 390x844, including the `-format` preview, the `-scriptfilter` and `-scriptfilter-none` rail search captures, the `-shortcuts` sheet and the first-run `-tips` captures.
+
+## Roblox API data
+
+`src/common/roblox_api_data.cpp` is generated from the public Roblox API dump
+(MaximumADHD/Roblox-Client-Tracker `API-Dump.json`):
+
+```bash
+python scripts/gen-api-data.py API-Dump.json src/common/roblox_api_data.cpp
+```
+
+The generator keeps public members in `#members`, deprecated scriptable
+members in `#deprecated` and hidden scriptable members (such as
+`BasePart.Position` and `TextLabel.Font`) in `#hidden`; `NotScriptable`
+members and callbacks are dropped.
 
 ## Run without the window
 

@@ -7,9 +7,13 @@ Usage:
 The dump is the public Roblox API-Dump.json, for example:
 https://github.com/MaximumADHD/Roblox-Client-Tracker/blob/roblox/API-Dump.json
 
-Only public script data is kept: hidden, deprecated and not-scriptable members
-are dropped, and callbacks are skipped. Services are classes tagged Service;
-creatable classes are the classes Instance.new accepts.
+Only script data is kept: not-scriptable members are dropped and callbacks are
+skipped. Deprecated members go in their own `#deprecated` section and hidden
+members (real scriptable properties such as BasePart.Position and
+TextLabel.Font) in `#hidden`, so the linter accepts them and warns about the
+deprecated ones while completion keeps listing only the current public API.
+Services are classes tagged Service; creatable classes are the classes
+Instance.new accepts.
 """
 
 import json
@@ -65,6 +69,8 @@ def build(dump: dict):
     classes = dump["Classes"]
     class_lines = []
     member_lines = []
+    deprecated_lines = []
+    hidden_lines = []
     for cls in sorted(classes, key=lambda item: item["Name"]):
         tags = set(cls.get("Tags") or [])
         flags = ""
@@ -90,27 +96,31 @@ def build(dump: dict):
         )
         for member in sorted(cls.get("Members", []), key=lambda item: item["Name"]):
             tags = set(member.get("Tags") or [])
-            if tags & {"Hidden", "Deprecated", "NotScriptable"}:
+            if "NotScriptable" in tags:
                 continue
             kind = member.get("MemberType")
             if kind not in ("Function", "Property", "Event"):
                 continue
             code = {"Function": "F", "Property": "P", "Event": "E"}[kind]
-            member_lines.append(
-                "|".join(
-                    [
-                        clean(cls["Name"]),
-                        clean(member["Name"]),
-                        code,
-                        clean(member_detail(member)),
-                    ]
-                )
+            line = "|".join(
+                [
+                    clean(cls["Name"]),
+                    clean(member["Name"]),
+                    code,
+                    clean(member_detail(member)),
+                ]
             )
+            if "Deprecated" in tags:
+                deprecated_lines.append(line)
+            elif "Hidden" in tags:
+                hidden_lines.append(line)
+            else:
+                member_lines.append(line)
     enum_lines = []
     for enum in sorted(dump["Enums"], key=lambda item: item["Name"]):
         items = [clean(item["Name"]) for item in enum.get("Items", [])]
         enum_lines.append(clean(enum["Name"]) + "|" + ",".join(items))
-    return class_lines, member_lines, enum_lines
+    return class_lines, member_lines, enum_lines, deprecated_lines, hidden_lines
 
 
 def chunks_from(lines):
@@ -138,7 +148,7 @@ def main():
     source = Path(sys.argv[1])
     target = Path(sys.argv[2])
     dump = json.loads(source.read_text(encoding="utf-8"))
-    class_lines, member_lines, enum_lines = build(dump)
+    class_lines, member_lines, enum_lines, deprecated_lines, hidden_lines = build(dump)
     body = (
         ["#classes"]
         + class_lines
@@ -146,6 +156,10 @@ def main():
         + member_lines
         + ["#enums"]
         + enum_lines
+        + ["#deprecated"]
+        + deprecated_lines
+        + ["#hidden"]
+        + hidden_lines
     )
     chunks = chunks_from(body)
     out = []
@@ -154,8 +168,14 @@ def main():
     out.append("//")
     out.append("// Source: MaximumADHD/Roblox-Client-Tracker API-Dump.json")
     out.append(
-        "// %d classes, %d members, %d enums."
-        % (len(class_lines), len(member_lines), len(enum_lines))
+        "// %d classes, %d members, %d enums, %d deprecated members, %d hidden members."
+        % (
+            len(class_lines),
+            len(member_lines),
+            len(enum_lines),
+            len(deprecated_lines),
+            len(hidden_lines),
+        )
     )
     out.append("")
     out.append('#include "common/roblox_api_data.hpp"')
@@ -174,8 +194,17 @@ def main():
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(out), encoding="utf-8", newline="\n")
     sys.stdout.write(
-        "wrote %s: %d classes, %d members, %d enums, %d chunks\n"
-        % (target, len(class_lines), len(member_lines), len(enum_lines), len(chunks))
+        "wrote %s: %d classes, %d members, %d enums, %d deprecated members, "
+        "%d hidden members, %d chunks\n"
+        % (
+            target,
+            len(class_lines),
+            len(member_lines),
+            len(enum_lines),
+            len(deprecated_lines),
+            len(hidden_lines),
+            len(chunks),
+        )
     )
     return 0
 

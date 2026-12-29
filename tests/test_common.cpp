@@ -2683,6 +2683,310 @@ TEST(lint_flags_table_operations_and_format_strings) {
           "line 10: invalid format string: invalid format specifier: must be a string format specifier or %");
 }
 
+TEST(lint_flags_unknown_members_and_dot_method_calls) {
+    const std::string script =
+        "local part = Instance.new(\"Part\")\n"
+        "part.Anchored = true\n"
+        "part.Anchord = true\n"
+        "part.Anchord\n"
+        "part.Foo = 1\n"
+        "part.Foo\n"
+        "part:Destroy()\n"
+        "part.Destroy()\n"
+        "part:Destory()\n"
+        "part.anchored = true\n"
+        "local ok = part.anchored\n"
+        "local model = Instance.new(\"Model\")\n"
+        "model.PrimaryPart = part\n"
+        "local base: BasePart = part\n"
+        "base.Anchored = true\n"
+        "base.Shape = Enum.PartType.Ball\n"
+        "local cam = workspace.CurrentCamera\n"
+        "cam.FieldOfView = 70\n"
+        "cam.FeildOfView = 70\n"
+        "workspace.Gravity = 196\n"
+        "workspace.Gravty = 196\n"
+        "local player = game:GetService(\"Players\").LocalPlayer\n"
+        "player.Character = nil\n"
+        "player.Charcter = nil\n"
+        "local function touch(p: Part)\n"
+        "    p.Anchord = true\n"
+        "end\n"
+        "local function loose(inst: Instance)\n"
+        "    inst.PrimaryPart = nil\n"
+        "end\n"
+        "local changed = Instance.new(\"Part\")\n"
+        "changed = 5\n"
+        "changed.Anchord = true\n"
+        "print(ok, model, base, cam, player, touch, loose, changed)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.unknown_member == 9);
+    CHECK(result.dot_method_call == 1);
+    CHECK(result.deprecated_api == 0);
+    CHECK(result.unknown_enum == 0);
+    auto find = [&](LintKind kind, int line) -> const LintFinding* {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind && f.line == line) return &f;
+        }
+        return nullptr;
+    };
+    const LintFinding* write = find(LintKind::UnknownMember, 3);
+    CHECK(write != nullptr);
+    if (write) {
+        CHECK(write->text == "unknown member 'Anchord' on Part; did you mean 'Anchored'?");
+        CHECK(write->column == 5 && write->length == 7);
+        CHECK(write->token == "Anchord" && write->suggestion == "Anchored");
+    }
+    const LintFinding* read = find(LintKind::UnknownMember, 4);
+    CHECK(read != nullptr);
+    if (read) CHECK(read->text == "unknown member 'Anchord' on Part; did you mean 'Anchored'?");
+    const LintFinding* plain = find(LintKind::UnknownMember, 5);
+    CHECK(plain != nullptr);
+    if (plain) {
+        CHECK(plain->text == "unknown member 'Foo' on Part");
+        CHECK(plain->suggestion.empty());
+    }
+    CHECK(find(LintKind::UnknownMember, 6) == nullptr);
+    CHECK(find(LintKind::UnknownMember, 7) == nullptr);
+    const LintFinding* dot = find(LintKind::DotMethodCall, 8);
+    CHECK(dot != nullptr);
+    if (dot) {
+        CHECK(dot->text == "method 'Destroy' is called with '.'; use ':' instead");
+        CHECK(dot->column == 4 && dot->length == 1);
+        CHECK(dot->token == "Destroy" && dot->suggestion == ":");
+    }
+    const LintFinding* typo_call = find(LintKind::UnknownMember, 9);
+    CHECK(typo_call != nullptr);
+    if (typo_call) {
+        CHECK(typo_call->text == "unknown member 'Destory' on Part; did you mean 'Destroy'?");
+    }
+    const LintFinding* lower_write = find(LintKind::UnknownMember, 10);
+    CHECK(lower_write != nullptr);
+    if (lower_write) {
+        CHECK(lower_write->text == "unknown member 'anchored' on Part; did you mean 'Anchored'?");
+    }
+    CHECK(find(LintKind::UnknownMember, 11) == nullptr);
+    CHECK(find(LintKind::UnknownMember, 13) == nullptr);
+    CHECK(find(LintKind::UnknownMember, 15) == nullptr);
+    CHECK(find(LintKind::UnknownMember, 16) == nullptr);
+    CHECK(find(LintKind::UnknownMember, 18) == nullptr);
+    const LintFinding* cam_typo = find(LintKind::UnknownMember, 19);
+    CHECK(cam_typo != nullptr);
+    if (cam_typo) {
+        CHECK(cam_typo->text == "unknown member 'FeildOfView' on Camera; did you mean 'FieldOfView'?");
+    }
+    CHECK(find(LintKind::UnknownMember, 20) == nullptr);
+    const LintFinding* gravity = find(LintKind::UnknownMember, 21);
+    CHECK(gravity != nullptr);
+    if (gravity) {
+        CHECK(gravity->text == "unknown member 'Gravty' on Workspace; did you mean 'Gravity'?");
+    }
+    CHECK(find(LintKind::UnknownMember, 23) == nullptr);
+    const LintFinding* player_typo = find(LintKind::UnknownMember, 24);
+    CHECK(player_typo != nullptr);
+    if (player_typo) {
+        CHECK(player_typo->text == "unknown member 'Charcter' on Player; did you mean 'Character'?");
+    }
+    const LintFinding* param = find(LintKind::UnknownMember, 26);
+    CHECK(param != nullptr);
+    if (param) CHECK(param->text == "unknown member 'Anchord' on Part; did you mean 'Anchored'?");
+    CHECK(find(LintKind::UnknownMember, 29) == nullptr);
+    CHECK(find(LintKind::UnknownMember, 33) == nullptr);
+}
+
+TEST(lint_flags_unknown_enums_and_deprecated_api) {
+    const std::string script =
+        "local a = Enum.Material.Plastic\n"
+        "local b = Enum.Material.plstic\n"
+        "local c = Enum.Materail.Plastic\n"
+        "local d = Enum.Material:GetEnumItems()\n"
+        "local e = Enum.Material:FromName(\"Plastic\")\n"
+        "local f = Enum.Material:FromName(\"plstic\")\n"
+        "local part = Instance.new(\"Part\")\n"
+        "part:Remove()\n"
+        "part:Destroy()\n"
+        "part.destroy()\n"
+        "local humanoid = Instance.new(\"Humanoid\")\n"
+        "humanoid:LoadAnimation(nil)\n"
+        "local model = Instance.new(\"Model\")\n"
+        "model:SetPrimaryPartCFrame(CFrame.new())\n"
+        "print(a, b, c, d, e, f, part, humanoid, model)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.unknown_enum == 3);
+    CHECK(result.deprecated_api == 4);
+    CHECK(result.unknown_member == 0);
+    CHECK(result.dot_method_call == 0);
+    auto find = [&](LintKind kind, int line) -> const LintFinding* {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind && f.line == line) return &f;
+        }
+        return nullptr;
+    };
+    CHECK(find(LintKind::UnknownEnum, 1) == nullptr);
+    const LintFinding* item = find(LintKind::UnknownEnum, 2);
+    CHECK(item != nullptr);
+    if (item) {
+        CHECK(item->text == "unknown item 'plstic' on Enum.Material; did you mean 'Plastic'?");
+        CHECK(item->column == 24 && item->length == 6);
+        CHECK(item->token == "plstic" && item->suggestion == "Plastic");
+    }
+    const LintFinding* en = find(LintKind::UnknownEnum, 3);
+    CHECK(en != nullptr);
+    if (en) {
+        CHECK(en->text == "unknown enum 'Materail'; did you mean 'Material'?");
+        CHECK(en->column == 15 && en->length == 8);
+        CHECK(en->token == "Materail" && en->suggestion == "Material");
+    }
+    CHECK(find(LintKind::UnknownEnum, 4) == nullptr);
+    CHECK(find(LintKind::UnknownEnum, 5) == nullptr);
+    const LintFinding* from_name = find(LintKind::UnknownEnum, 6);
+    CHECK(from_name != nullptr);
+    if (from_name) {
+        CHECK(from_name->text == "unknown item 'plstic' on Enum.Material; did you mean 'Plastic'?");
+        CHECK(from_name->column == 33 && from_name->length == 8);
+        CHECK(from_name->token == "plstic" && from_name->suggestion == "Plastic");
+    }
+    const LintFinding* remove = find(LintKind::DeprecatedApi, 8);
+    CHECK(remove != nullptr);
+    if (remove) {
+        CHECK(remove->text == "member 'Remove' on Part is deprecated");
+        CHECK(remove->column == 5 && remove->length == 6 && remove->token == "Remove");
+    }
+    CHECK(find(LintKind::DeprecatedApi, 9) == nullptr);
+    const LintFinding* lower = find(LintKind::DeprecatedApi, 10);
+    CHECK(lower != nullptr);
+    if (lower) CHECK(lower->text == "member 'destroy' on Part is deprecated");
+    const LintFinding* load = find(LintKind::DeprecatedApi, 12);
+    CHECK(load != nullptr);
+    if (load) CHECK(load->text == "member 'LoadAnimation' on Humanoid is deprecated");
+    const LintFinding* primary = find(LintKind::DeprecatedApi, 14);
+    CHECK(primary != nullptr);
+    if (primary) CHECK(primary->text == "member 'SetPrimaryPartCFrame' on Model is deprecated");
+}
+
+TEST(lint_flags_not_method_and_bad_property_signal) {
+    const std::string script =
+        "local part = Instance.new(\"Part\")\n"
+        "part:Touched()\n"
+        "part:Anchored()\n"
+        "part:GetPropertyChangedSignal(\"Colr\")\n"
+        "part:GetPropertyChangedSignal(\"Anchored\")\n"
+        "part.FindFirstChild(part, \"x\")\n"
+        "part:FindFirstChild(\"x\")\n"
+        "print(part)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.unknown_member == 3);
+    CHECK(result.dot_method_call == 0);
+    auto find = [&](int line) -> const LintFinding* {
+        for (const LintFinding& f : result.findings) {
+            if (f.line == line) return &f;
+        }
+        return nullptr;
+    };
+    const LintFinding* event_call = find(2);
+    CHECK(event_call != nullptr);
+    if (event_call) {
+        CHECK(event_call->kind == LintKind::UnknownMember);
+        CHECK(event_call->text == "'Touched' on Part is an event, not a method");
+        CHECK(event_call->column == 5 && event_call->length == 7 && event_call->token == "Touched");
+    }
+    const LintFinding* prop_call = find(3);
+    CHECK(prop_call != nullptr);
+    if (prop_call) {
+        CHECK(prop_call->kind == LintKind::UnknownMember);
+        CHECK(prop_call->text == "'Anchored' on Part is a property, not a method");
+    }
+    const LintFinding* signal = find(4);
+    CHECK(signal != nullptr);
+    if (signal) {
+        CHECK(signal->kind == LintKind::UnknownMember);
+        CHECK(signal->text == "unknown property 'Colr' on Part; did you mean 'Color'?");
+        CHECK(signal->column == 30 && signal->length == 6);
+        CHECK(signal->token == "Colr" && signal->suggestion == "Color");
+    }
+    CHECK(find(5) == nullptr);
+    CHECK(find(6) == nullptr);
+    CHECK(find(7) == nullptr);
+    // A case-only property name in the string gets a quoted quick fix.
+    const LintResult lower = lint_luau(
+        "local part = Instance.new(\"Part\")\n"
+        "part:GetPropertyChangedSignal(\"anchored\")\n"
+        "print(part)\n");
+    CHECK(lower.unknown_member == 1);
+    if (!lower.findings.empty()) {
+        const LintFinding& f = lower.findings[0];
+        CHECK(f.suggestion == "Anchored");
+        CHECK(api_fix_text("local part = Instance.new(\"Part\")\n"
+                           "part:GetPropertyChangedSignal(\"anchored\")\n"
+                           "print(part)\n",
+                           f) == "\"Anchored\"");
+    }
+}
+
+TEST(fix_replace_span_and_api_suggestions) {
+    const std::string script =
+        "local part = Instance.new(\"Part\")\n"
+        "part.anchored = true\n"
+        "part.Destroy()\n"
+        "local m = Enum.Material.plastic\n"
+        "local bad = Instance.new(\"part\")\n"
+        "print(part, m, bad)\n";
+    const LintResult result = lint_luau(script);
+    CHECK(result.unknown_member == 1);
+    CHECK(result.dot_method_call == 1);
+    CHECK(result.unknown_enum == 1);
+    CHECK(result.unknown_type == 1);
+    CHECK(result.findings.size() == 4);
+    auto find = [&](LintKind kind) -> const LintFinding* {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind) return &f;
+        }
+        return nullptr;
+    };
+    const LintFinding* member = find(LintKind::UnknownMember);
+    CHECK(member != nullptr && member->line == 2 && member->column == 5 && member->length == 8);
+    CHECK(member != nullptr && member->suggestion == "Anchored");
+    const LintFinding* dot = find(LintKind::DotMethodCall);
+    CHECK(dot != nullptr && dot->line == 3 && dot->column == 4 && dot->length == 1);
+    CHECK(dot != nullptr && dot->suggestion == ":");
+    const LintFinding* item = find(LintKind::UnknownEnum);
+    CHECK(item != nullptr && item->line == 4 && item->column == 24 && item->length == 7);
+    CHECK(item != nullptr && item->suggestion == "Plastic");
+    const LintFinding* cls = find(LintKind::UnknownType);
+    CHECK(cls != nullptr && cls->line == 5 && cls->column == 25 && cls->length == 6);
+    CHECK(cls != nullptr && cls->suggestion == "Part");
+    CHECK(cls != nullptr && cls->text == "unknown class 'part'; did you mean 'Part'?");
+
+    std::string fixed = script;
+    const FixResult r1 = fix_replace_span(fixed, 2, 5, 8, "Anchored");
+    CHECK(r1.changed && r1.count == 1);
+    fixed = r1.text;
+    const FixResult r2 = fix_replace_span(fixed, 3, 4, 1, ":");
+    CHECK(r2.changed && r2.count == 1);
+    fixed = r2.text;
+    const FixResult r3 = fix_replace_span(fixed, 4, 24, 7, "Plastic");
+    CHECK(r3.changed && r3.count == 1);
+    fixed = r3.text;
+    const FixResult r4 = fix_replace_span(fixed, 5, 25, 6, "\"Part\"");
+    CHECK(r4.changed && r4.count == 1);
+    fixed = r4.text;
+    CHECK(fixed ==
+          "local part = Instance.new(\"Part\")\n"
+          "part.Anchored = true\n"
+          "part:Destroy()\n"
+          "local m = Enum.Material.Plastic\n"
+          "local bad = Instance.new(\"Part\")\n"
+          "print(part, m, bad)\n");
+    const LintResult after = lint_luau(fixed);
+    CHECK(after.unknown_member == 0 && after.dot_method_call == 0 && after.unknown_enum == 0 &&
+          after.unknown_type == 0);
+    // No-op cases: same text, wrong line, out of range.
+    CHECK(!fix_replace_span(fixed, 2, 5, 8, "Anchored").changed);
+    CHECK(!fix_replace_span(fixed, 99, 0, 1, "x").changed);
+    CHECK(!fix_replace_span(fixed, 1, 0, 999, "x").changed);
+    CHECK(!fix_replace_span(fixed, 1, 0, 0, "x").changed);
+}
+
 TEST(fix_same_line_statement_and_table_operations) {
     const std::string same = "print(1) print(2)\n";
     const FixResult moved = fix_same_line_statement(same, 1, 9);

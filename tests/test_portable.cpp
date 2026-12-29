@@ -1799,3 +1799,65 @@ TEST(regex_occurrences_and_todos_portable) {
     CHECK(filter(items, "fix").size() == 1);
     CHECK(summarize(items, 1) == "2 todos in 1 file");
 }
+
+TEST(api_lints_check_members_enums_and_deprecated) {
+    using namespace cae::roblox_api;
+    CHECK(is_a("Part", "BasePart"));
+    CHECK(is_a("Part", "Instance"));
+    CHECK(!is_a("Part", "Model"));
+    CHECK(is_class("Part") && !is_class("Partt"));
+    bool position_public = false;
+    bool position_all = false;
+    bool remove_public = false;
+    bool remove_all = false;
+    bool remove_deprecated = false;
+    for (const Member& m : members_of("Part")) {
+        if (m.name == "Position") position_public = true;
+        if (m.name == "Remove") remove_public = true;
+    }
+    for (const Member& m : all_members_of("Part")) {
+        if (m.name == "Position") position_all = true;
+        if (m.name == "Remove") {
+            remove_all = true;
+            remove_deprecated = m.deprecated;
+        }
+    }
+    CHECK(!position_public && position_all);
+    CHECK(!remove_public && remove_all && remove_deprecated);
+    bool shape_sub = false;
+    for (const Member& m : all_members_with_subclasses("BasePart")) {
+        if (m.name == "Shape") shape_sub = true;
+    }
+    CHECK(shape_sub);
+
+    const std::string source =
+        "local part = Instance.new(\"Part\")\n"
+        "part.Anchord = true\n"
+        "part.Destroy()\n"
+        "local m = Enum.Material.plstic\n"
+        "local bad = Instance.new(\"part\")\n"
+        "part:Remove()\n"
+        "print(part, m, bad)\n";
+    const LintResult result = lint_luau(source);
+    CHECK(result.unknown_member == 1);
+    CHECK(result.dot_method_call == 1);
+    CHECK(result.unknown_enum == 1);
+    CHECK(result.unknown_type == 1);
+    CHECK(result.deprecated_api == 1);
+    auto find = [&](LintKind kind) -> const LintFinding* {
+        for (const LintFinding& f : result.findings) {
+            if (f.kind == kind) return &f;
+        }
+        return nullptr;
+    };
+    const LintFinding* member = find(LintKind::UnknownMember);
+    CHECK(member != nullptr && member->suggestion == "Anchored");
+    const LintFinding* dot = find(LintKind::DotMethodCall);
+    CHECK(dot != nullptr && dot->suggestion == ":");
+    const LintFinding* item = find(LintKind::UnknownEnum);
+    CHECK(item != nullptr && item->suggestion == "Plastic");
+    const LintFinding* cls = find(LintKind::UnknownType);
+    CHECK(cls != nullptr && cls->suggestion == "Part");
+    const FixResult fixed = fix_replace_span(source, 2, 5, 7, "Anchored");
+    CHECK(fixed.changed && fixed.text.find("part.Anchored = true") != std::string::npos);
+}

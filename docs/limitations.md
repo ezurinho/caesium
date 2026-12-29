@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.125.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.126.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -13,6 +13,27 @@ The token file lives in the user's profile folder, so AppContainer clients can o
 `PlayerBridge::execute` resolves every signature in `caesium-signatures.json`, checks the required ones and returns a clear error instead of running anything. Calling Roblox's script context requires a signature set for the current client build and a call into its VM; that work is not in this version. The workspace still injects, connects and reports diagnostics, so the transport and the UI are ready for that step.
 
 0.125.0 adds the first step of the exec path (`src/core/vm_hook.{hpp,cpp}`): in Player mode the core scans `RobloxPlayerBeta.dll` for `luau_load`, `lua_resume` and `luaD_throw` by byte pattern and hash (no hardcoded RVA), checks the hash at the hit, installs an inline detour with a trampoline and logs every `luau_load` chunk name and script size to the core log. The hooks disarm when the engine stops. The fingerprints come from public executor sources and the Luau 0.750 source build; when the live client differs the scanner reports the target as `pattern not found` instead of guessing, and the diagnostics JSON carries `vm_hooks` with each target and the call counts. Nothing runs inside Roblox yet: the sandboxed `lua_State`, the `caesium_exec` export and the `Exec` message are the next step, and they still need a live client to verify.
+
+## Roblox API lints
+
+The linter checks scripts against the bundled Roblox API dump snapshot (978
+classes, 7,335 public members, 682 enums, 576 deprecated members and 443
+hidden non-deprecated members; 73 members that are both hidden and deprecated
+sit in the deprecated section). It flags an unknown member on a known class, an
+unknown enum or enum item, a method called with `.` instead of `:`, an event
+or property called with `:`, a bad property name in
+`GetPropertyChangedSignal`, and a deprecated member. Receivers are resolved
+from syntax only: `game`, `workspace`, `Instance.new("X")`,
+`game:GetService("X")`, `FindFirstChildOfClass("X")`, typed locals and
+parameters, `:Clone()` and property or method return types. An untyped
+parameter or a table field is never flagged, and there is no type checker.
+Reads are only flagged when the name is a near miss for a real member, because
+`inst.Foo` may be a child; `:` calls and property writes are strict. A
+lower-bound class (a type annotation or a `FindFirstChild` result) accepts a
+member declared by any subclass. Hidden members such as `BasePart.Position`
+and `TextLabel.Font` are kept valid, and `NotScriptable` members are dropped.
+The snapshot is fixed at build time; a newer Roblox release needs a
+regenerated `src/common/roblox_api_data.cpp` (see `docs/BUILD.md`).
 
 ## Instance explorer
 

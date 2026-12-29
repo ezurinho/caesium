@@ -1732,6 +1732,60 @@ void App::fix_table_operation_tab(int index, int line, int column, const std::st
     record_transform("fix_table_op", "fix table operation", {}, before, now_ms() - t0);
 }
 
+void App::fix_api_name_tab(int index, int line, int column, int length, const std::string& replacement) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_replace_span(text, line, column, length, replacement);
+    if (!result.changed) {
+        toast("could not fix the API name");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "fixed the API name";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_api_name", "fix API name", {}, before, now_ms() - t0);
+}
+
+void App::fix_dot_method_tab(int index, int line, int column) {
+    if (index < 0 || index >= static_cast<int>(tabs_.count()) ||
+        index >= static_cast<int>(editors_.size())) {
+        return;
+    }
+    select_tab(index);
+    TextEditor& editor = editor_at(index);
+    const std::string text = editor.GetText();
+    const double t0 = now_ms();
+    const size_t before = text.size();
+    const FixResult result = fix_replace_span(text, line, column, 1, ":");
+    if (!result.changed) {
+        toast("could not fix the method call");
+        return;
+    }
+    const size_t cursor = offset_for_coordinates(text, editor.GetCursorPosition());
+    editor.SetText(result.text);
+    editor.SetCursorPosition(
+        coordinates_for_offset(result.text, std::min(cursor, result.text.size())));
+    sync_active_tab();
+    touch_state();
+    const std::string message = "changed '.' to ':'";
+    push("app", message);
+    toast(message, fx::ToastKind::Success);
+    record_transform("fix_dot_method", "call method with ':'", {}, before, now_ms() - t0);
+}
+
 void App::fix_all_problems() {
     const int count = std::min<int>(static_cast<int>(tabs_.items().size()),
                                     static_cast<int>(editors_.size()));
@@ -1772,6 +1826,12 @@ void App::fix_all_problems() {
                 r = fix_same_line_statement(text, f.line, f.column);
             } else if (f.kind == LintKind::TableOperations) {
                 r = fix_table_operation(text, f.line, f.column, f.token);
+            } else if (f.kind == LintKind::DotMethodCall) {
+                r = fix_replace_span(text, f.line, f.column, f.length, ":");
+            } else if ((f.kind == LintKind::UnknownMember || f.kind == LintKind::UnknownEnum ||
+                        f.kind == LintKind::UnknownType) &&
+                       !f.suggestion.empty() && lower_ascii(f.suggestion) == lower_ascii(f.token)) {
+                r = fix_replace_span(text, f.line, f.column, f.length, api_fix_text(text, f));
             }
             if (r.changed) {
                 text = r.text;

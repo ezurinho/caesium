@@ -2958,6 +2958,61 @@ TEST(problems_same_line_and_table_operation_fixes) {
     }
 }
 
+TEST(problems_api_rows_get_name_and_dot_fixes) {
+    using namespace cae::ui::fx;
+    const std::vector<ProblemTab> tabs = {
+        {"script.lua",
+         "local part = Instance.new(\"Part\")\n"
+         "part.anchored = true\n"
+         "part.Destroy()\n"
+         "local m = Enum.Material.plastic\n"
+         "local bad = Instance.new(\"part\")\n"
+         "print(part, m, bad)\n"},
+    };
+    const auto rows = editor_problems(tabs);
+    CHECK(rows.size() == 4);
+    if (rows.size() != 4) return;
+    CHECK(rows[0].line == 2 && rows[0].fix == ProblemFix::ApiName);
+    CHECK(rows[0].token == "anchored" && rows[0].suggestion == "Anchored");
+    CHECK(rows[0].column == 5 && rows[0].length == 8);
+    CHECK(rows[1].line == 3 && rows[1].fix == ProblemFix::DotMethod);
+    CHECK(rows[1].token == "Destroy" && rows[1].suggestion == ":");
+    CHECK(rows[1].column == 4 && rows[1].length == 1);
+    CHECK(rows[2].line == 4 && rows[2].fix == ProblemFix::ApiName);
+    CHECK(rows[2].token == "plastic" && rows[2].suggestion == "Plastic");
+    CHECK(rows[2].column == 24 && rows[2].length == 7);
+    CHECK(rows[3].line == 5 && rows[3].fix == ProblemFix::ApiName);
+    CHECK(rows[3].token == "part" && rows[3].suggestion == "\"Part\"");
+    CHECK(rows[3].column == 25 && rows[3].length == 6);
+    const ProblemCounts counts = count_problems(rows);
+    CHECK(counts.fixable == 4 && counts.warnings == 4 && counts.errors == 0);
+    std::string text = tabs[0].text;
+    for (const ProblemRow& row : rows) {
+        const std::string replacement =
+            row.fix == ProblemFix::DotMethod ? ":" : row.suggestion;
+        const cae::FixResult fixed =
+            cae::fix_replace_span(text, row.line, row.column, row.length, replacement);
+        CHECK(fixed.changed && fixed.count == 1);
+        text = fixed.text;
+    }
+    CHECK(text ==
+          "local part = Instance.new(\"Part\")\n"
+          "part.Anchored = true\n"
+          "part:Destroy()\n"
+          "local m = Enum.Material.Plastic\n"
+          "local bad = Instance.new(\"Part\")\n"
+          "print(part, m, bad)\n");
+    CHECK(editor_problems({{"script.lua", text}}).empty());
+    // A typo that is not a case-only match gets the hint but no fix button.
+    const auto typo = editor_problems({{"typo.lua", "local part = Instance.new(\"Part\")\npart.Anchord = true\nprint(part)\n"}});
+    CHECK(typo.size() == 1);
+    if (!typo.empty()) {
+        CHECK(typo[0].fix == ProblemFix::None);
+        CHECK(typo[0].suggestion == "Anchored");
+        CHECK(typo[0].text == "unknown member 'Anchord' on Part; did you mean 'Anchored'?");
+    }
+}
+
 TEST(search_scope_labels_cover_both_scopes) {
     using namespace cae::ui::scope;
     const SearchLabels tabs = labels_for(false);

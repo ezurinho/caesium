@@ -690,6 +690,10 @@ private:
     void fix_duplicate_condition_tab(int index, int line, int column);
     void fix_same_line_tab(int index, int line, int column);
     void fix_table_operation_tab(int index, int line, int column, const std::string& token);
+    // API lints (0.126.0): replace a case-only API name and turn a method
+    // call's '.' into ':'.
+    void fix_api_name_tab(int index, int line, int column, int length, const std::string& replacement);
+    void fix_dot_method_tab(int index, int line, int column);
     void fix_all_problems();
     // Symbol navigation (0.114.0): go to declaration (F12 / Ctrl+Click), find
     // references (Shift+F12) and rename symbol (Ctrl+F12).

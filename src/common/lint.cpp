@@ -449,9 +449,104 @@ bool is_string_token(const symbols::Token& token) {
 }
 
 void add_finding(LintResult& result, int line, std::string text, LintKind kind, int column, int length,
-                 std::string token) {
+                 std::string token, std::string suggestion = {}) {
     if (result.findings.size() >= kLintMaxFindings) return;
-    result.findings.push_back({line, std::move(text), kind, column, length, std::move(token)});
+    result.findings.push_back(
+        {line, std::move(text), kind, column, length, std::move(token), std::move(suggestion)});
+}
+
+std::string lower_text(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string upper_first(std::string s) {
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
+// Edit distance with adjacent swaps, so `Playres` is one step from `Players`.
+int typo_distance(const std::string& a, const std::string& b) {
+    const int na = static_cast<int>(a.size());
+    const int nb = static_cast<int>(b.size());
+    std::vector<int> prev2(static_cast<size_t>(nb + 1), 0);
+    std::vector<int> prev(static_cast<size_t>(nb + 1), 0);
+    std::vector<int> cur(static_cast<size_t>(nb + 1), 0);
+    for (int j = 0; j <= nb; ++j) prev[static_cast<size_t>(j)] = j;
+    for (int i = 1; i <= na; ++i) {
+        cur[0] = i;
+        for (int j = 1; j <= nb; ++j) {
+            const int cost = a[static_cast<size_t>(i - 1)] == b[static_cast<size_t>(j - 1)] ? 0 : 1;
+            int best = prev[static_cast<size_t>(j)] + 1;
+            if (cur[static_cast<size_t>(j - 1)] + 1 < best) best = cur[static_cast<size_t>(j - 1)] + 1;
+            if (prev[static_cast<size_t>(j - 1)] + cost < best) best = prev[static_cast<size_t>(j - 1)] + cost;
+            if (i > 1 && j > 1 &&
+                a[static_cast<size_t>(i - 1)] == b[static_cast<size_t>(j - 2)] &&
+                a[static_cast<size_t>(i - 2)] == b[static_cast<size_t>(j - 1)] &&
+                prev2[static_cast<size_t>(j - 2)] + 1 < best) {
+                best = prev2[static_cast<size_t>(j - 2)] + 1;
+            }
+            cur[static_cast<size_t>(j)] = best;
+        }
+        prev2.swap(prev);
+        prev.swap(cur);
+    }
+    return prev[static_cast<size_t>(nb)];
+}
+
+// Closest name from a list: a case-insensitive exact match first, then a
+// small typo distance. Empty when nothing is close.
+std::string suggest_from(const std::string& name, const std::vector<std::string>& candidates) {
+    if (name.empty() || candidates.empty()) return {};
+    const std::string lower = lower_text(name);
+    for (const std::string& candidate : candidates) {
+        if (lower_text(candidate) == lower) return candidate;
+    }
+    const int limit = name.size() >= 5 ? 2 : 1;
+    int best = limit + 1;
+    bool best_same_first = false;
+    std::string match;
+    for (const std::string& candidate : candidates) {
+        const int d = typo_distance(name, candidate);
+        if (d > limit) continue;
+        const bool same_first = !name.empty() && !candidate.empty() &&
+                                std::tolower(static_cast<unsigned char>(name[0])) ==
+                                    std::tolower(static_cast<unsigned char>(candidate[0]));
+        if (d < best || (d == best && same_first && !best_same_first)) {
+            best = d;
+            best_same_first = same_first;
+            match = candidate;
+        }
+    }
+    return match;
+}
+
+std::string suggest_member(const std::vector<roblox_api::Member>& members, const std::string& name,
+                           char kind = 0) {
+    if (name.empty() || members.empty()) return {};
+    const std::string lower = lower_text(name);
+    for (const roblox_api::Member& member : members) {
+        if (member.deprecated || (kind != 0 && member.kind != kind)) continue;
+        if (lower_text(member.name) == lower) return member.name;
+    }
+    const int limit = name.size() >= 5 ? 2 : 1;
+    int best = limit + 1;
+    bool best_same_first = false;
+    std::string match;
+    for (const roblox_api::Member& member : members) {
+        if (member.deprecated || (kind != 0 && member.kind != kind)) continue;
+        const int d = typo_distance(name, member.name);
+        if (d > limit) continue;
+        const bool same_first = !name.empty() && !member.name.empty() &&
+                                std::tolower(static_cast<unsigned char>(name[0])) ==
+                                    std::tolower(static_cast<unsigned char>(member.name[0]));
+        if (d < best || (d == best && same_first && !best_same_first)) {
+            best = d;
+            best_same_first = same_first;
+            match = member.name;
+        }
+    }
+    return match;
 }
 
 std::string count_label(int count, const char* one, const char* many) {
@@ -1447,25 +1542,40 @@ bool is_primitive_type_name(const std::string& name) {
     return false;
 }
 
+const std::vector<std::string>& roblox_type_names() {
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> out = {
+            "Vector3", "Vector2", "Vector3int16", "Vector2int16", "CFrame", "Color3", "BrickColor",
+            "UDim", "UDim2", "Enum", "EnumItem", "TweenInfo", "NumberRange", "NumberSequence",
+            "ColorSequence", "ColorSequenceKeypoint", "NumberSequenceKeypoint", "Ray", "Region3",
+            "Region3int16", "Rect", "Random", "PhysicalProperties", "Font", "Axes", "Faces", "Instance",
+            "RBXScriptSignal", "RBXScriptConnection", "DateTime", "OverlapParams", "RaycastParams",
+            "RaycastResult", "PathWaypoint", "DockWidgetPluginGuiInfo", "SharedTable", "Secret",
+            "Content", "CatalogSearchParams", "FloatCurve", "RotationCurve", "Path2DControlPoint",
+            "SecurityCapabilities", "OpenCloudModel", "AudioPlayer", "AudioEmitter", "AudioListener",
+            "AudioDeviceOutput", "AudioDeviceInput", "AudioFader", "AudioEqualizer", "AudioReverb",
+            "AudioPitchShifter", "AudioChorus", "AudioFlanger", "AudioEcho", "AudioDistortion",
+            "AudioLimiter", "AudioCompressor", "AudioFilter", "AudioAnalyzer", "AudioSearchParams",
+            "AudioMetadata", "AudioTextToSpeech", "AudioSpeechToText",
+        };
+        for (const std::string& name : roblox_api::classes()) out.push_back(name);
+        for (const std::string& name : roblox_api::enums()) out.push_back(name);
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }();
+    return names;
+}
+
 bool is_roblox_type_name(const std::string& name) {
-    static const char* const kList[] = {
-        "Vector3", "Vector2", "Vector3int16", "Vector2int16", "CFrame", "Color3", "BrickColor",
-        "UDim", "UDim2", "Enum", "EnumItem", "TweenInfo", "NumberRange", "NumberSequence",
-        "ColorSequence", "ColorSequenceKeypoint", "NumberSequenceKeypoint", "Ray", "Region3",
-        "Region3int16", "Rect", "Random", "PhysicalProperties", "Font", "Axes", "Faces", "Instance",
-        "RBXScriptSignal", "RBXScriptConnection", "DateTime", "OverlapParams", "RaycastParams",
-        "RaycastResult", "PathWaypoint", "DockWidgetPluginGuiInfo", "SharedTable", "Secret",
-        "Content", "CatalogSearchParams", "FloatCurve", "RotationCurve", "Path2DControlPoint",
-        "SecurityCapabilities", "OpenCloudModel", "AudioPlayer", "AudioEmitter", "AudioListener",
-        "AudioDeviceOutput", "AudioDeviceInput", "AudioFader", "AudioEqualizer", "AudioReverb",
-        "AudioPitchShifter", "AudioChorus", "AudioFlanger", "AudioEcho", "AudioDistortion",
-        "AudioLimiter", "AudioCompressor", "AudioFilter", "AudioAnalyzer", "AudioSearchParams",
-        "AudioMetadata", "AudioTextToSpeech", "AudioSpeechToText",
-    };
-    for (const char* item : kList) {
-        if (name == item) return true;
-    }
-    return roblox_api::is_class(name) || roblox_api::is_enum(name);
+    const auto& names = roblox_type_names();
+    return std::binary_search(names.begin(), names.end(), name);
+}
+
+const std::vector<std::string>& primitive_type_names() {
+    static const std::vector<std::string> names = {"nil", "boolean", "userdata", "number", "string",
+                                                   "table", "function", "thread", "buffer", "vector"};
+    return names;
 }
 
 // String literals that name a type or a class: type(x) == "number",
@@ -1481,12 +1591,15 @@ void add_unknown_types(const std::vector<symbols::Token>& tokens, std::string_vi
         if (len == 0) return {};
         return unquote_string(std::string(source.substr(t.start, len)));
     };
-    auto flag = [&](int idx, const std::string& message, const std::string& token) {
+    auto flag = [&](int idx, const std::string& message, const std::string& token,
+                    const std::string& suggestion = {}) {
         const symbols::Token& t = tokens[static_cast<size_t>(idx)];
         const size_t len = string_literal_length(source, t.start);
         result.unknown_type += 1;
-        add_finding(result, t.line, message, LintKind::UnknownType, t.column,
-                    static_cast<int>(len == 0 ? 1 : len), token);
+        std::string text = message;
+        if (!suggestion.empty()) text += "; did you mean '" + suggestion + "'?";
+        add_finding(result, t.line, text, LintKind::UnknownType, t.column,
+                    static_cast<int>(len == 0 ? 1 : len), token, suggestion);
     };
     for (int i = 0; i < n; ++i) {
         const symbols::Token& t = tokens[static_cast<size_t>(i)];
@@ -1521,10 +1634,12 @@ void add_unknown_types(const std::vector<symbols::Token>& tokens, std::string_vi
             const bool is_typeof = tokens[call_name].text == "typeof";
             if (is_typeof) {
                 if (!is_primitive_type_name(value) && !is_roblox_type_name(value)) {
-                    flag(i, "unknown type '" + value + "'", value);
+                    flag(i, "unknown type '" + value + "'", value,
+                         suggest_from(value, roblox_type_names()));
                 }
             } else if (!is_primitive_type_name(value)) {
-                flag(i, "unknown type '" + value + "' (expected a primitive type)", value);
+                flag(i, "unknown type '" + value + "' (expected a primitive type)", value,
+                     suggest_from(value, primitive_type_names()));
             }
             continue;
         }
@@ -1534,21 +1649,670 @@ void add_unknown_types(const std::vector<symbols::Token>& tokens, std::string_vi
                 i >= 3 && (tokens[i - 3].text == "." || tokens[i - 3].text == ":");
             if (fn == "new" && member_call && i >= 4 && tokens[i - 4].text == "Instance") {
                 if (!roblox_api::is_class(value)) {
-                    flag(i, "unknown class '" + value + "'", value);
+                    flag(i, "unknown class '" + value + "'", value,
+                         suggest_from(value, roblox_api::creatable_classes()));
                 } else if (!roblox_api::is_creatable(value)) {
                     flag(i, "class '" + value + "' cannot be created with Instance.new", value);
                 }
             } else if (fn == "IsA" && member_call) {
-                if (!roblox_api::is_class(value)) flag(i, "unknown class '" + value + "'", value);
+                if (!roblox_api::is_class(value)) {
+                    flag(i, "unknown class '" + value + "'", value,
+                         suggest_from(value, roblox_api::classes()));
+                }
             } else if (fn == "GetService" && member_call) {
                 if (!roblox_api::is_class(value)) {
-                    flag(i, "unknown service '" + value + "'", value);
+                    flag(i, "unknown service '" + value + "'", value,
+                         suggest_from(value, roblox_api::services()));
                 } else if (!roblox_api::is_service(value)) {
                     flag(i, "'" + value + "' is not a service", value);
                 }
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Roblox API lints (0.126.0): unknown members, unknown enum items, methods
+// called with '.' and deprecated members, checked against the API dump.
+
+struct ApiType {
+    std::string cls;
+    bool lower_bound = false;
+    bool valid() const { return !cls.empty(); }
+};
+
+struct ApiBinding {
+    std::string name;
+    std::string cls;
+    bool lower_bound = false;
+    int depth = 0;
+};
+
+bool is_assign_op(const std::string& s) {
+    return s == "=" || s == "+=" || s == "-=" || s == "*=" || s == "/=" || s == "%=" ||
+           s == "^=" || s == "..=" || s == "//=";
+}
+
+// Walks a script once, tracks the Roblox class of locals and parameters, and
+// checks member access, enum items and deprecated members against the dump.
+// Reads stay quiet unless the name is a near miss, because `inst.Foo` may be
+// a child; `:` calls and property writes are strict, because children are not
+// callable and Instances reject unknown keys on write.
+struct ApiScan {
+    const std::vector<symbols::Token>& tokens;
+    std::string_view source;
+    LintResult& result;
+    std::vector<ApiBinding> bindings;
+    int n = 0;
+
+    ApiScan(const std::vector<symbols::Token>& t, std::string_view s, LintResult& r)
+        : tokens(t), source(s), result(r), n(static_cast<int>(t.size())) {}
+
+    std::string string_at(int idx) const {
+        if (idx < 0 || idx >= n) return {};
+        const symbols::Token& t = tokens[static_cast<size_t>(idx)];
+        if (!is_string_token(t)) return {};
+        const size_t len = string_literal_length(source, t.start);
+        if (len == 0) return {};
+        return unquote_string(std::string(source.substr(t.start, len)));
+    }
+
+    int matching_close(int open) const {
+        int depth = 0;
+        for (int j = open; j < n; ++j) {
+            const std::string& s = tokens[static_cast<size_t>(j)].text;
+            if (s == "(" || s == "{" || s == "[") {
+                ++depth;
+            } else if (s == ")" || s == "}" || s == "]") {
+                --depth;
+                if (depth == 0) return j;
+            }
+        }
+        return -1;
+    }
+
+    int matching_open(int close) const {
+        int depth = 0;
+        for (int j = close; j >= 0; --j) {
+            const std::string& s = tokens[static_cast<size_t>(j)].text;
+            if (s == ")" || s == "}" || s == "]") {
+                ++depth;
+            } else if (s == "(" || s == "{" || s == "[") {
+                --depth;
+                if (depth == 0) return j;
+            }
+        }
+        return -1;
+    }
+
+    const ApiBinding* find_binding(const std::string& name) const {
+        for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+            if (it->name == name) return &*it;
+        }
+        return nullptr;
+    }
+
+    void pop_bindings(int depth) {
+        while (!bindings.empty() && bindings.back().depth > depth) bindings.pop_back();
+    }
+
+    void set_binding(const std::string& name, const std::string& cls, bool lower_bound, int depth) {
+        for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+            if (it->depth < depth) break;
+            if (it->name == name && it->depth == depth) {
+                it->cls = cls;
+                it->lower_bound = lower_bound;
+                return;
+            }
+        }
+        bindings.push_back({name, cls, lower_bound, depth});
+    }
+
+    void clear_binding(const std::string& name) {
+        for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+            if (it->name == name) {
+                it->cls.clear();
+                it->lower_bound = false;
+                return;
+            }
+        }
+    }
+
+    const std::vector<roblox_api::Member>& members_for(const ApiType& type) const {
+        return type.lower_bound ? roblox_api::all_members_with_subclasses(type.cls)
+                                : roblox_api::all_members_of(type.cls);
+    }
+
+    const roblox_api::Member* find_member(const ApiType& type, const std::string& name) const {
+        if (!type.valid()) return nullptr;
+        for (const roblox_api::Member& member : members_for(type)) {
+            if (member.name == name) return &member;
+        }
+        return nullptr;
+    }
+
+    ApiType type_from_name(const std::string& name, bool lower_bound) const {
+        if (name.empty() || !roblox_api::is_class(name)) return {};
+        return {name, lower_bound};
+    }
+
+    std::string first_string_arg(int open) const {
+        if (open < 0 || open + 1 >= n) return {};
+        return string_at(open + 1);
+    }
+
+    ApiType return_type_of(const roblox_api::Member& member) const {
+        const size_t arrow = member.detail.find("-> ");
+        if (arrow == std::string::npos) return {};
+        std::string ret = member.detail.substr(arrow + 3);
+        while (!ret.empty() && (ret.back() == ' ' || ret.back() == '?')) ret.pop_back();
+        return type_from_name(ret, true);
+    }
+
+    // Class of the expression that ends at token `j`, or empty when unknown.
+    ApiType type_of_end(int j, int depth) const {
+        if (j < 0 || j >= n || depth > 16) return {};
+        const symbols::Token& t = tokens[static_cast<size_t>(j)];
+        if (t.ident) {
+            if (t.member) {
+                if (j < 2) return {};
+                const std::string& op = tokens[static_cast<size_t>(j - 1)].text;
+                if (op != "." && op != ":") return {};
+                const ApiType recv = type_of_end(j - 2, depth + 1);
+                if (!recv.valid()) return {};
+                const bool called = j + 1 < n && tokens[static_cast<size_t>(j + 1)].text == "(";
+                if (op == ":" && called && t.text == "Clone") return recv;
+                const roblox_api::Member* member = find_member(recv, t.text);
+                if (!member) return {};
+                if (member->kind == 'P') return type_from_name(member->detail, true);
+                if (member->kind == 'F' && called) {
+                    if (t.text == "GetService" || t.text == "FindFirstChildOfClass") {
+                        const std::string arg = first_string_arg(j + 1);
+                        if (roblox_api::is_class(arg)) return {arg, false};
+                        return {};
+                    }
+                    if (t.text == "FindFirstChildWhichIsA") {
+                        const std::string arg = first_string_arg(j + 1);
+                        if (roblox_api::is_class(arg)) return {arg, true};
+                        return {};
+                    }
+                    if (t.text == "FindFirstChild" || t.text == "WaitForChild" ||
+                        t.text == "FindFirstDescendant" || t.text == "FindFirstAncestor" ||
+                        t.text == "FindFirstAncestorOfClass" || t.text == "FindFirstAncestorWhichIsA") {
+                        return {};
+                    }
+                    return return_type_of(*member);
+                }
+                return {};
+            }
+            if (t.text == "game" && !find_binding("game")) return {"DataModel", false};
+            if ((t.text == "workspace" || t.text == "Workspace") && !find_binding(t.text)) {
+                return {"Workspace", false};
+            }
+            if (const ApiBinding* binding = find_binding(t.text)) {
+                if (!binding->cls.empty()) return {binding->cls, binding->lower_bound};
+            }
+            return {};
+        }
+        if (t.text == ")") {
+            const int open = matching_open(j);
+            if (open < 0) return {};
+            if (open >= 2 && tokens[static_cast<size_t>(open - 1)].ident &&
+                (tokens[static_cast<size_t>(open - 2)].text == "." ||
+                 tokens[static_cast<size_t>(open - 2)].text == ":")) {
+                const std::string& method = tokens[static_cast<size_t>(open - 1)].text;
+                if (method == "new" && open >= 3 &&
+                    tokens[static_cast<size_t>(open - 3)].text == "Instance" &&
+                    tokens[static_cast<size_t>(open - 2)].text == ".") {
+                    const std::string arg = first_string_arg(open);
+                    if (roblox_api::is_class(arg)) return {arg, false};
+                    return {};
+                }
+                const ApiType recv = type_of_end(open - 3, depth + 1);
+                if (!recv.valid()) return {};
+                if (method == "Clone") return recv;
+                if (method == "GetService" || method == "FindFirstChildOfClass") {
+                    const std::string arg = first_string_arg(open);
+                    if (roblox_api::is_class(arg)) return {arg, false};
+                    return {};
+                }
+                if (method == "FindFirstChildWhichIsA") {
+                    const std::string arg = first_string_arg(open);
+                    if (roblox_api::is_class(arg)) return {arg, true};
+                    return {};
+                }
+                if (method == "FindFirstChild" || method == "WaitForChild" ||
+                    method == "FindFirstDescendant" || method == "FindFirstAncestor") {
+                    return {};
+                }
+                const roblox_api::Member* member = find_member(recv, method);
+                if (member && member->kind == 'F') return return_type_of(*member);
+            }
+            return {};
+        }
+        return {};
+    }
+
+    // Last token of the expression that starts at `start` (a simple chain of
+    // names, member accesses and calls).
+    int expr_end_from(int start) const {
+        if (start < 0 || start >= n) return -1;
+        int end = start;
+        if (tokens[static_cast<size_t>(end)].text == "(" || tokens[static_cast<size_t>(end)].text == "{") {
+            const int close = matching_close(end);
+            return close >= 0 ? close : end;
+        }
+        if (!tokens[static_cast<size_t>(end)].ident) return end;
+        while (end + 1 < n) {
+            const std::string& next = tokens[static_cast<size_t>(end + 1)].text;
+            if (next == "(") {
+                const int close = matching_close(end + 1);
+                if (close < 0) break;
+                end = close;
+                continue;
+            }
+            if ((next == "." || next == ":") && end + 2 < n &&
+                tokens[static_cast<size_t>(end + 2)].ident) {
+                end += 2;
+                continue;
+            }
+            break;
+        }
+        return end;
+    }
+
+    void skip_type(int& k, int close) const {
+        int nest = 0;
+        while (k < close) {
+            const std::string& s = tokens[static_cast<size_t>(k)].text;
+            if (s == "<" || s == "(" || s == "{" || s == "[") {
+                ++nest;
+                ++k;
+                continue;
+            }
+            if (s == ">" || s == ")" || s == "}" || s == "]") {
+                if (nest == 0) break;
+                --nest;
+                ++k;
+                continue;
+            }
+            if (nest == 0 && (s == "," || s == "=")) break;
+            ++k;
+        }
+    }
+
+    void handle_local(int& i) {
+        const int local_depth = tokens[static_cast<size_t>(i)].depth;
+        int j = i + 1;
+        if (j >= n) return;
+        if (tokens[static_cast<size_t>(j)].text == "function") {
+            if (j + 1 < n && tokens[static_cast<size_t>(j + 1)].ident) {
+                set_binding(tokens[static_cast<size_t>(j + 1)].text, {}, false, local_depth);
+            }
+            i = j - 1;
+            return;
+        }
+        struct NameInfo {
+            std::string name;
+            std::string type;
+        };
+        std::vector<NameInfo> names;
+        while (j < n) {
+            if (!tokens[static_cast<size_t>(j)].ident) break;
+            NameInfo info;
+            info.name = tokens[static_cast<size_t>(j)].text;
+            ++j;
+            if (j < n && tokens[static_cast<size_t>(j)].text == "<") {
+                int nest = 1;
+                ++j;
+                while (j < n && nest > 0) {
+                    if (tokens[static_cast<size_t>(j)].text == "<") ++nest;
+                    else if (tokens[static_cast<size_t>(j)].text == ">") --nest;
+                    ++j;
+                }
+            }
+            if (j < n && tokens[static_cast<size_t>(j)].text == ":") {
+                ++j;
+                if (j < n && tokens[static_cast<size_t>(j)].ident) {
+                    info.type = tokens[static_cast<size_t>(j)].text;
+                    ++j;
+                }
+                skip_type(j, n);
+            }
+            names.push_back(std::move(info));
+            if (j < n && tokens[static_cast<size_t>(j)].text == ",") {
+                ++j;
+                continue;
+            }
+            break;
+        }
+        const int eq = (j < n && tokens[static_cast<size_t>(j)].text == "=") ? j : -1;
+        for (const NameInfo& info : names) {
+            std::string cls;
+            bool lower = false;
+            if (!info.type.empty()) {
+                if (roblox_api::is_class(info.type)) {
+                    cls = info.type;
+                    lower = true;
+                }
+            } else if (names.size() == 1 && eq >= 0) {
+                const int end = expr_end_from(eq + 1);
+                if (end >= 0) {
+                    const ApiType type = type_of_end(end, 0);
+                    cls = type.cls;
+                    lower = type.lower_bound;
+                }
+            }
+            set_binding(info.name, cls, lower, local_depth);
+        }
+        i = j - 1;
+    }
+
+    void handle_for(int i) {
+        int j = i + 1;
+        const int depth = tokens[static_cast<size_t>(i)].depth + 1;
+        while (j < n) {
+            if (tokens[static_cast<size_t>(j)].ident) {
+                set_binding(tokens[static_cast<size_t>(j)].text, {}, false, depth);
+                ++j;
+                continue;
+            }
+            if (tokens[static_cast<size_t>(j)].text == ",") {
+                ++j;
+                continue;
+            }
+            break;
+        }
+    }
+
+    void handle_function(int i) {
+        int j = i + 1;
+        while (j < n) {
+            const std::string& s = tokens[static_cast<size_t>(j)].text;
+            if (s == "(") break;
+            if (tokens[static_cast<size_t>(j)].ident || s == "." || s == ":") {
+                ++j;
+                continue;
+            }
+            if (s == "<") {
+                int nest = 1;
+                ++j;
+                while (j < n && nest > 0) {
+                    if (tokens[static_cast<size_t>(j)].text == "<") ++nest;
+                    else if (tokens[static_cast<size_t>(j)].text == ">") --nest;
+                    ++j;
+                }
+                continue;
+            }
+            return;
+        }
+        if (j >= n) return;
+        const int open = j;
+        const int close = matching_close(open);
+        if (close < 0) return;
+        int k = open + 1;
+        while (k < close) {
+            if (tokens[static_cast<size_t>(k)].text == ",") {
+                ++k;
+                continue;
+            }
+            if (tokens[static_cast<size_t>(k)].text == "...") {
+                ++k;
+                if (k < close && tokens[static_cast<size_t>(k)].text == ":") {
+                    ++k;
+                    skip_type(k, close);
+                }
+                continue;
+            }
+            if (tokens[static_cast<size_t>(k)].ident) {
+                const std::string name = tokens[static_cast<size_t>(k)].text;
+                const int depth = tokens[static_cast<size_t>(k)].depth;
+                std::string cls;
+                bool lower = false;
+                ++k;
+                if (k < close && tokens[static_cast<size_t>(k)].text == ":") {
+                    ++k;
+                    if (k < close && tokens[static_cast<size_t>(k)].ident) {
+                        const std::string type = tokens[static_cast<size_t>(k)].text;
+                        if (roblox_api::is_class(type)) {
+                            cls = type;
+                            lower = true;
+                        }
+                        ++k;
+                    }
+                    skip_type(k, close);
+                }
+                set_binding(name, cls, lower, depth);
+                continue;
+            }
+            ++k;
+        }
+    }
+
+    bool is_assignment_at(int i) const {
+        if (i < 0 || i >= n) return false;
+        if (i > 0) {
+            const std::string& prev = tokens[static_cast<size_t>(i - 1)].text;
+            if (prev == "local" || prev == "." || prev == ":" || prev == "function" || prev == "for") {
+                return false;
+            }
+        }
+        if (i + 1 < n && is_assign_op(tokens[static_cast<size_t>(i + 1)].text)) return true;
+        int j = i;
+        while (j + 2 < n && tokens[static_cast<size_t>(j + 1)].text == "," &&
+               tokens[static_cast<size_t>(j + 2)].ident) {
+            j += 2;
+        }
+        return j > i && j + 1 < n && tokens[static_cast<size_t>(j + 1)].text == "=";
+    }
+
+    void clear_assigned(int i) {
+        clear_binding(tokens[static_cast<size_t>(i)].text);
+        int j = i;
+        while (j + 2 < n && tokens[static_cast<size_t>(j + 1)].text == "," &&
+               tokens[static_cast<size_t>(j + 2)].ident) {
+            j += 2;
+            clear_binding(tokens[static_cast<size_t>(j)].text);
+        }
+    }
+
+    void check_member(int i) {
+        const symbols::Token& t = tokens[static_cast<size_t>(i)];
+        const std::string& op = tokens[static_cast<size_t>(i - 1)].text;
+        const std::string& name = t.text;
+        const ApiType recv = type_of_end(i - 2, 0);
+        if (!recv.valid()) return;
+        const bool called = i + 1 < n && tokens[static_cast<size_t>(i + 1)].text == "(";
+        const bool write = op == "." && i + 1 < n && is_assign_op(tokens[static_cast<size_t>(i + 1)].text);
+        const auto& members = members_for(recv);
+        const roblox_api::Member* exact = nullptr;
+        for (const roblox_api::Member& member : members) {
+            if (member.name == name) {
+                exact = &member;
+                break;
+            }
+        }
+        if (exact) {
+            if (exact->deprecated) {
+                result.deprecated_api += 1;
+                add_finding(result, t.line, "member '" + name + "' on " + recv.cls + " is deprecated",
+                            LintKind::DeprecatedApi, t.column, static_cast<int>(name.size()), name);
+                return;
+            }
+            if (op == ":" && called && exact->kind != 'F') {
+                const char* kind_name = exact->kind == 'E' ? "an event" : "a property";
+                result.unknown_member += 1;
+                add_finding(result, t.line,
+                            "'" + name + "' on " + recv.cls + " is " + kind_name + ", not a method",
+                            LintKind::UnknownMember, t.column, static_cast<int>(name.size()), name);
+                return;
+            }
+            if (op == "." && called && exact->kind == 'F') {
+                const bool explicit_self = i >= 2 && tokens[static_cast<size_t>(i - 2)].ident &&
+                                           !tokens[static_cast<size_t>(i - 2)].member && i + 2 < n &&
+                                           tokens[static_cast<size_t>(i + 2)].text ==
+                                               tokens[static_cast<size_t>(i - 2)].text;
+                if (!explicit_self) {
+                    result.dot_method_call += 1;
+                    add_finding(result, t.line,
+                                "method '" + name + "' is called with '.'; use ':' instead",
+                                LintKind::DotMethodCall, tokens[static_cast<size_t>(i - 1)].column, 1,
+                                name, ":");
+                }
+                return;
+            }
+            if (op == ":" && called && name == "GetPropertyChangedSignal" && i + 2 < n &&
+                is_string_token(tokens[static_cast<size_t>(i + 2)])) {
+                const symbols::Token& arg_tok = tokens[static_cast<size_t>(i + 2)];
+                const std::string prop = string_at(i + 2);
+                if (!prop.empty()) {
+                    bool found = false;
+                    for (const roblox_api::Member& member : members) {
+                        if (member.kind == 'P' && member.name == prop) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        const std::string suggestion = suggest_member(members, prop, 'P');
+                        std::string message = "unknown property '" + prop + "' on " + recv.cls;
+                        if (!suggestion.empty()) message += "; did you mean '" + suggestion + "'?";
+                        const size_t len = string_literal_length(source, arg_tok.start);
+                        result.unknown_member += 1;
+                        add_finding(result, arg_tok.line, message, LintKind::UnknownMember,
+                                    arg_tok.column, static_cast<int>(len == 0 ? 1 : len), prop,
+                                    suggestion);
+                    }
+                }
+                return;
+            }
+            return;
+        }
+        if (!write && !name.empty() && std::islower(static_cast<unsigned char>(name[0]))) {
+            const std::string upper = upper_first(name);
+            for (const roblox_api::Member& member : members) {
+                if (member.name == upper) return;
+            }
+        }
+        const std::string suggestion = suggest_member(members, name);
+        const bool strict = write || called;
+        if (!strict && suggestion.empty()) return;
+        std::string message = "unknown member '" + name + "' on " + recv.cls;
+        if (!suggestion.empty()) message += "; did you mean '" + suggestion + "'?";
+        result.unknown_member += 1;
+        add_finding(result, t.line, message, LintKind::UnknownMember, t.column,
+                    static_cast<int>(name.size()), name, suggestion);
+    }
+
+    void check_enum(int i) {
+        if (i + 2 >= n || tokens[static_cast<size_t>(i + 1)].text != "." ||
+            !tokens[static_cast<size_t>(i + 2)].ident) {
+            return;
+        }
+        const symbols::Token& enum_tok = tokens[static_cast<size_t>(i + 2)];
+        const std::string& enum_name = enum_tok.text;
+        if (!roblox_api::is_enum(enum_name)) {
+            const std::string suggestion = suggest_from(enum_name, roblox_api::enums());
+            std::string message = "unknown enum '" + enum_name + "'";
+            if (!suggestion.empty()) message += "; did you mean '" + suggestion + "'?";
+            result.unknown_enum += 1;
+            add_finding(result, enum_tok.line, message, LintKind::UnknownEnum, enum_tok.column,
+                        static_cast<int>(enum_name.size()), enum_name, suggestion);
+            return;
+        }
+        if (i + 4 < n && tokens[static_cast<size_t>(i + 3)].text == "." &&
+            tokens[static_cast<size_t>(i + 4)].ident) {
+            const symbols::Token& item_tok = tokens[static_cast<size_t>(i + 4)];
+            const std::string& item = item_tok.text;
+            const bool method = item == "GetEnumItems" || item == "FromName" || item == "FromValue";
+            const bool called = i + 5 < n && tokens[static_cast<size_t>(i + 5)].text == "(";
+            if (!method && !called) {
+                const auto& items = roblox_api::enum_items(enum_name);
+                bool found = false;
+                for (const std::string& known : items) {
+                    if (known == item) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    const std::string suggestion = suggest_from(item, items);
+                    std::string message = "unknown item '" + item + "' on Enum." + enum_name;
+                    if (!suggestion.empty()) message += "; did you mean '" + suggestion + "'?";
+                    result.unknown_enum += 1;
+                    add_finding(result, item_tok.line, message, LintKind::UnknownEnum, item_tok.column,
+                                static_cast<int>(item.size()), item, suggestion);
+                }
+            }
+            return;
+        }
+        if (i + 6 < n && tokens[static_cast<size_t>(i + 3)].text == ":" &&
+            tokens[static_cast<size_t>(i + 4)].text == "FromName" &&
+            tokens[static_cast<size_t>(i + 5)].text == "(" &&
+            is_string_token(tokens[static_cast<size_t>(i + 6)])) {
+            const symbols::Token& arg_tok = tokens[static_cast<size_t>(i + 6)];
+            const std::string item = string_at(i + 6);
+            if (item.empty()) return;
+            const auto& items = roblox_api::enum_items(enum_name);
+            bool found = false;
+            for (const std::string& known : items) {
+                if (known == item) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found) return;
+            const std::string suggestion = suggest_from(item, items);
+            std::string message = "unknown item '" + item + "' on Enum." + enum_name;
+            if (!suggestion.empty()) message += "; did you mean '" + suggestion + "'?";
+            const size_t len = string_literal_length(source, arg_tok.start);
+            result.unknown_enum += 1;
+            add_finding(result, arg_tok.line, message, LintKind::UnknownEnum, arg_tok.column,
+                        static_cast<int>(len == 0 ? 1 : len), item, suggestion);
+        }
+    }
+
+    void run() {
+        int i = 0;
+        while (i < n) {
+            pop_bindings(tokens[static_cast<size_t>(i)].depth);
+            const symbols::Token& t = tokens[static_cast<size_t>(i)];
+            if (t.text == "local") {
+                handle_local(i);
+                ++i;
+                continue;
+            }
+            if (t.text == "function") {
+                handle_function(i);
+                ++i;
+                continue;
+            }
+            if (t.text == "for") {
+                handle_for(i);
+                ++i;
+                continue;
+            }
+            if (t.ident && !t.member) {
+                if (is_assignment_at(i)) {
+                    clear_assigned(i);
+                    ++i;
+                    continue;
+                }
+                if (t.text == "Enum" && !find_binding("Enum")) check_enum(i);
+            }
+            if (t.ident && t.member && i >= 2) {
+                const std::string& op = tokens[static_cast<size_t>(i - 1)].text;
+                if (op == "." || op == ":") check_member(i);
+            }
+            ++i;
+        }
+    }
+};
+
+void add_api_lints(const std::vector<symbols::Token>& tokens, std::string_view source,
+                   LintResult& result) {
+    ApiScan scan(tokens, source, result);
+    scan.run();
 }
 
 // Table literals with a duplicate field or an index that a list entry already
@@ -2459,7 +3223,8 @@ void add_comment_directives(std::string_view source, LintResult& result) {
         "UnknownType", "ForRange", "UnbalancedAssignment", "ImplicitReturn", "DuplicateLocal",
         "FormatString", "TableLiteral", "UninitializedLocal", "DuplicateFunction",
         "DeprecatedApi", "TableOperations", "DuplicateCondition", "MisleadingAndOr",
-        "CommentDirective", "IntegerParsing", "ComparisonPrecedence", "RedundantNativeAttribute"};
+        "CommentDirective", "IntegerParsing", "ComparisonPrecedence", "RedundantNativeAttribute",
+        "UnknownMember", "UnknownEnum", "DotMethodCall"};
     static const char* const kDirectives[] = {"nolint", "nocheck", "nonstrict", "strict",
                                               "optimize", "native"};
     const size_t n = source.size();
@@ -3852,6 +4617,7 @@ LintResult lint_luau(std::string_view source) {
     add_implicit_returns(rich, result);
     add_table_operations(rich, result);
     add_format_strings(rich, source, result);
+    add_api_lints(rich, source, result);
 
     std::stable_sort(result.findings.begin(), result.findings.end(),
                      [](const LintFinding& a, const LintFinding& b) { return a.line < b.line; });
@@ -4319,6 +5085,53 @@ FixResult fix_table_operation(std::string_view source, int line, int column,
         return result;
     }
     return result;
+}
+
+FixResult fix_replace_span(std::string_view source, int line, int column, int length,
+                           std::string_view replacement) {
+    FixResult result;
+    result.text = std::string(source);
+    if (line <= 0 || column < 0 || length <= 0 || replacement.empty()) return result;
+    size_t start = 0;
+    int current = 1;
+    while (current < line && start < source.size()) {
+        const size_t nl = source.find('\n', start);
+        if (nl == std::string_view::npos) return result;
+        start = nl + 1;
+        ++current;
+    }
+    if (current != line) return result;
+    const size_t at = start + static_cast<size_t>(column);
+    const size_t line_end = source.find('\n', start);
+    const size_t limit = line_end == std::string_view::npos ? source.size() : line_end;
+    if (at + static_cast<size_t>(length) > limit) return result;
+    if (source.substr(at, static_cast<size_t>(length)) == replacement) return result;
+    result.text.replace(at, static_cast<size_t>(length), replacement);
+    result.changed = true;
+    result.count = 1;
+    return result;
+}
+
+std::string api_fix_text(std::string_view source, const LintFinding& finding) {
+    if (finding.suggestion.empty()) return {};
+    if (finding.line <= 0 || finding.column < 0 || finding.length <= 1) return finding.suggestion;
+    size_t start = 0;
+    int current = 1;
+    while (current < finding.line && start < source.size()) {
+        const size_t nl = source.find('\n', start);
+        if (nl == std::string_view::npos) return finding.suggestion;
+        start = nl + 1;
+        ++current;
+    }
+    if (current != finding.line) return finding.suggestion;
+    const size_t at = start + static_cast<size_t>(finding.column);
+    const size_t length = static_cast<size_t>(finding.length);
+    if (at + length > source.size()) return finding.suggestion;
+    const char quote = source[at];
+    if ((quote == '"' || quote == '\'') && source[at + length - 1] == quote) {
+        return std::string(1, quote) + finding.suggestion + std::string(1, quote);
+    }
+    return finding.suggestion;
 }
 
 } // namespace cae

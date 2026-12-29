@@ -15,7 +15,8 @@ enum class LintKind {
     ForRange, Unbalanced, ComparisonPrecedence, ImportUnused, PlaceholderRead,
     DeprecatedGlobal, GlobalUsedAsLocal, UnknownType, TableLiteral, UninitializedLocal,
     UnknownGlobal, SameLineStatement, MultiLineStatement, DuplicateFunction,
-    CommentDirective, IntegerParsing, ImplicitReturn, TableOperations, FormatString
+    CommentDirective, IntegerParsing, ImplicitReturn, TableOperations, FormatString,
+    UnknownMember, UnknownEnum, DotMethodCall, DeprecatedApi
 };
 
 // Small static checks over a Luau script, run before F5 sends it. They are
@@ -31,6 +32,9 @@ struct LintFinding {
     // The name the check points at (wait, spare, math); empty when there is
     // none. Quick fixes and the underline use it.
     std::string token;
+    // Closest API name for an unknown member, enum, item or class; empty when
+    // there is none. A case-only match gets a quick fix.
+    std::string suggestion;
 };
 
 struct LintResult {
@@ -65,6 +69,10 @@ struct LintResult {
     int implicit_return = 0;
     int table_operations = 0;
     int format_string = 0;
+    int unknown_member = 0;
+    int unknown_enum = 0;
+    int dot_method_call = 0;
+    int deprecated_api = 0;
 };
 
 constexpr int kLintMaxLineLength = 120;
@@ -82,6 +90,12 @@ constexpr size_t kLintMaxFindings = 20;
 // that never runs or runs once, a local or plain assignment with a different
 // number of names and values (calls and `...` on the right stay quiet), and
 // `not X == Y` or a chained comparison without parentheses.
+// Also checks the script against the bundled Roblox API dump: an unknown
+// member on a known class (strict for `:` calls and property writes, near
+// misses only for reads because `inst.Foo` may be a child), an unknown enum
+// or enum item, a method called with `.` instead of `:`, and deprecated
+// members. Suggestions name the closest API name; a case-only match gets a
+// quick fix.
 // Findings are capped at kLintMaxFindings, in source order.
 LintResult lint_luau(std::string_view source);
 
@@ -145,5 +159,20 @@ FixResult fix_same_line_statement(std::string_view source, int line, int column)
 // insert-zero, remove-zero, move-zero, move-zero-to).
 FixResult fix_table_operation(std::string_view source, int line, int column,
                               std::string_view token);
+
+// Quick fix for the API lints: replaces the byte span at `line` (1-based),
+// `column` (0-based) and `length` with `replacement`. Used for a case-only
+// API name (`part.anchored` -> `part.Anchored`, `Enum.Material.plastic` ->
+// `Enum.Material.Plastic`, `Instance.new("part")` -> `Instance.new("Part")`)
+// and for a method called with `.` instead of `:` (`.` -> `:`). Nothing
+// happens when the span is out of range or already holds `replacement`.
+FixResult fix_replace_span(std::string_view source, int line, int column, int length,
+                           std::string_view replacement);
+
+// Replacement text for an API quick fix: the suggestion itself, or the
+// suggestion inside the same quote when the finding points at a string
+// literal (`Instance.new("part")`, `Enum.Material:FromName("plstic")`,
+// `GetPropertyChangedSignal("anchored")`). Empty when there is no suggestion.
+std::string api_fix_text(std::string_view source, const LintFinding& finding);
 
 } // namespace cae

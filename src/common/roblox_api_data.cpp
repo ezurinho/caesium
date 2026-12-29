@@ -2,7 +2,7 @@
 // Do not edit by hand. Regenerate when the Roblox API changes.
 //
 // Source: MaximumADHD/Roblox-Client-Tracker API-Dump.json
-// 978 classes, 7335 members, 682 enums.
+// 978 classes, 7335 members, 682 enums, 576 deprecated members, 443 hidden members.
 
 #include "common/roblox_api_data.hpp"
 
@@ -9044,9 +9044,1033 @@ WrapLayerAutoSkin|Disabled,EnabledPreserve,EnabledOverride
 WrapLayerDebugMode|None,BoundCage,LayerCage,BoundCageAndLinks,Reference,Rbf,OuterCage,ReferenceMeshAfterMorph,HSROuterDetail,HSROuter,HSRInner,HSRInnerReverse,LayerCageFittedToBase,LayerCageFittedToPrev,PreWrapDeformerOuterCage,SkinningTransfer
 WrapTargetDebugMode|None,TargetCageOriginal,TargetCageCompressed,TargetCageInterface,TargetLayerCageOriginal,TargetLayerCageCompressed,TargetLayerInterface,Rbf,OuterCageDetail,PreWrapDeformerCage
 ZIndexBehavior|Global,Sibling
+#deprecated
+AccessoryDescription|Puffiness|P|float
+AdService|ShowVideoAd|F|()
+AdService|VideoAdClosed|E|(adShown)
+AnalyticsService|ApiKey|P|string
+AnalyticsService|FireCustomEvent|F|(player, eventCategory, customData)
+AnalyticsService|FireEvent|F|(category, value)
+AnalyticsService|FireInGameEconomyEvent|F|(player, itemName, economyAction, itemCategory, amount, currency, location, customData)
+AnalyticsService|FireLogEvent|F|(player, logLevel, message, debugInfo, customData)
+AnalyticsService|FirePlayerProgressionEvent|F|(player, category, progressionStatus, location, statistics, customData)
+AnimationClipProvider|GetAnimationClip|F|(assetId) -> AnimationClip
+AnimationClipProvider|GetAnimationClipById|F|(assetId, useCache) -> AnimationClip
+AnimationClipProvider|GetAnimations|F|(userId) -> Instance
+AnimationConstraint|C0|P|CFrame
+AnimationConstraint|C1|P|CFrame
+AnimationConstraint|Part0|P|BasePart
+AnimationConstraint|Part1|P|BasePart
+AnimationController|AnimationPlayed|E|(animationTrack)
+AnimationController|GetPlayingAnimationTracks|F|() -> Array
+AnimationController|LoadAnimation|F|(animation) -> AnimationTrack
+AnnotationsService|LoadResolvedAnnotations|F|(count)
+AssetImportService|UploadAssetFromContentAsync|F|(content, createAssetRequest) -> Tuple
+AssetImportService|UploadAssetFromPathAsync|F|(filepath, createAssetRequest, progressCallback?) -> Tuple
+AssetService|GetAssetIdsForPackage|F|(packageAssetId) -> Array
+AssetService|GetCreatorAssetID|F|(creationID) -> int64
+AssetService|SearchAudio|F|(searchParameters) -> AudioPages
+Attachment|GetAxis|F|() -> Vector3
+Attachment|GetSecondaryAxis|F|() -> Vector3
+Attachment|Rotation|P|Vector3
+Attachment|SetAxis|F|(axis)
+Attachment|SetSecondaryAxis|F|(axis)
+Attachment|WorldRotation|P|Vector3
+AudioEmitter|SimulationFidelity|P|Enum.AudioSimulationFidelity
+AudioListener|SimulationFidelity|P|Enum.AudioSimulationFidelity
+AudioPlayer|AssetId|P|string
+AudioSearchParams|AudioSubtype|P|Enum.AudioSubType
+AvatarAccessoryRules|CustomAccessoryMode|P|Enum.AvatarSettingsCustomAccessoryMode
+AvatarAccessoryRules|CustomBackAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomBackAccessoryId|P|int64
+AvatarAccessoryRules|CustomFaceAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomFaceAccessoryId|P|int64
+AvatarAccessoryRules|CustomFrontAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomFrontAccessoryId|P|int64
+AvatarAccessoryRules|CustomHairAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomHairAccessoryId|P|int64
+AvatarAccessoryRules|CustomHeadAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomHeadAccessoryId|P|int64
+AvatarAccessoryRules|CustomNeckAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomNeckAccessoryId|P|int64
+AvatarAccessoryRules|CustomShoulderAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomShoulderAccessoryId|P|int64
+AvatarAccessoryRules|CustomWaistAccessoryEnabled|P|bool
+AvatarAccessoryRules|CustomWaistAccessoryId|P|int64
+AvatarAnimationRules|AnimationClipsMode|P|Enum.AvatarSettingsAnimationClipsMode
+AvatarAnimationRules|CustomClimbAnimationEnabled|P|bool
+AvatarAnimationRules|CustomClimbAnimationId|P|int64
+AvatarAnimationRules|CustomFallAnimationEnabled|P|bool
+AvatarAnimationRules|CustomFallAnimationId|P|int64
+AvatarAnimationRules|CustomIdleAlt1AnimationEnabled|P|bool
+AvatarAnimationRules|CustomIdleAlt1AnimationId|P|int64
+AvatarAnimationRules|CustomIdleAlt2AnimationEnabled|P|bool
+AvatarAnimationRules|CustomIdleAlt2AnimationId|P|int64
+AvatarAnimationRules|CustomIdleAnimationEnabled|P|bool
+AvatarAnimationRules|CustomIdleAnimationId|P|int64
+AvatarAnimationRules|CustomJumpAnimationEnabled|P|bool
+AvatarAnimationRules|CustomJumpAnimationId|P|int64
+AvatarAnimationRules|CustomRunAnimationEnabled|P|bool
+AvatarAnimationRules|CustomRunAnimationId|P|int64
+AvatarAnimationRules|CustomSwimAnimationEnabled|P|bool
+AvatarAnimationRules|CustomSwimAnimationId|P|int64
+AvatarAnimationRules|CustomSwimIdleAnimationEnabled|P|bool
+AvatarAnimationRules|CustomSwimIdleAnimationId|P|int64
+AvatarAnimationRules|CustomWalkAnimationEnabled|P|bool
+AvatarAnimationRules|CustomWalkAnimationId|P|int64
+AvatarBodyRules|AppearanceMode|P|Enum.AvatarSettingsAppearanceMode
+AvatarBodyRules|CustomBodyBundleId|P|int64
+AvatarBodyRules|CustomBodyType|P|Enum.AvatarSettingsCustomBodyType
+AvatarBodyRules|CustomBodyTypeScale|P|NumberRange
+AvatarBodyRules|CustomEyebrowEnabled|P|bool
+AvatarBodyRules|CustomEyebrowId|P|int64
+AvatarBodyRules|CustomEyelashEnabled|P|bool
+AvatarBodyRules|CustomEyelashId|P|int64
+AvatarBodyRules|CustomFaceEnabled|P|bool
+AvatarBodyRules|CustomFaceId|P|int64
+AvatarBodyRules|CustomHeadEnabled|P|bool
+AvatarBodyRules|CustomHeadId|P|int64
+AvatarBodyRules|CustomHeadScale|P|NumberRange
+AvatarBodyRules|CustomHeight|P|NumberRange
+AvatarBodyRules|CustomHeightScale|P|NumberRange
+AvatarBodyRules|CustomLeftArmEnabled|P|bool
+AvatarBodyRules|CustomLeftArmId|P|int64
+AvatarBodyRules|CustomLeftLegEnabled|P|bool
+AvatarBodyRules|CustomLeftLegId|P|int64
+AvatarBodyRules|CustomMoodEnabled|P|bool
+AvatarBodyRules|CustomMoodId|P|int64
+AvatarBodyRules|CustomProportionsScale|P|NumberRange
+AvatarBodyRules|CustomRightArmEnabled|P|bool
+AvatarBodyRules|CustomRightArmId|P|int64
+AvatarBodyRules|CustomRightLegEnabled|P|bool
+AvatarBodyRules|CustomRightLegId|P|int64
+AvatarBodyRules|CustomTorsoEnabled|P|bool
+AvatarBodyRules|CustomTorsoId|P|int64
+AvatarBodyRules|CustomWidthScale|P|NumberRange
+AvatarBodyRules|KeepPlayerHead|P|bool
+AvatarClothingRules|CustomClassicPantsAccessoryEnabled|P|bool
+AvatarClothingRules|CustomClassicPantsAccessoryId|P|int64
+AvatarClothingRules|CustomClassicShirtsAccessoryEnabled|P|bool
+AvatarClothingRules|CustomClassicShirtsAccessoryId|P|int64
+AvatarClothingRules|CustomClassicTShirtsAccessoryEnabled|P|bool
+AvatarClothingRules|CustomClassicTShirtsAccessoryId|P|int64
+AvatarClothingRules|CustomClothingMode|P|Enum.AvatarSettingsCustomClothingMode
+AvatarClothingRules|CustomDressSkirtAccessoryEnabled|P|bool
+AvatarClothingRules|CustomDressSkirtAccessoryId|P|int64
+AvatarClothingRules|CustomJacketAccessoryEnabled|P|bool
+AvatarClothingRules|CustomJacketAccessoryId|P|int64
+AvatarClothingRules|CustomLeftShoesAccessoryEnabled|P|bool
+AvatarClothingRules|CustomLeftShoesAccessoryId|P|int64
+AvatarClothingRules|CustomPantsAccessoryEnabled|P|bool
+AvatarClothingRules|CustomPantsAccessoryId|P|int64
+AvatarClothingRules|CustomRightShoesAccessoryEnabled|P|bool
+AvatarClothingRules|CustomRightShoesAccessoryId|P|int64
+AvatarClothingRules|CustomShirtAccessoryEnabled|P|bool
+AvatarClothingRules|CustomShirtAccessoryId|P|int64
+AvatarClothingRules|CustomShortsAccessoryEnabled|P|bool
+AvatarClothingRules|CustomShortsAccessoryId|P|int64
+AvatarClothingRules|CustomSweaterAccessoryEnabled|P|bool
+AvatarClothingRules|CustomSweaterAccessoryId|P|int64
+AvatarClothingRules|CustomTShirtAccessoryEnabled|P|bool
+AvatarClothingRules|CustomTShirtAccessoryId|P|int64
+AvatarCollisionRules|HitAndTouchDetectionMode|P|Enum.AvatarSettingsHitAndTouchDetectionMode
+AvatarCollisionRules|LegacyCollisionMode|P|Enum.AvatarSettingsLegacyCollisionMode
+AvatarEditorService|CheckApplyDefaultClothing|F|(humanoidDescription) -> HumanoidDescription
+AvatarEditorService|ConformToAvatarRules|F|(humanoidDescription) -> HumanoidDescription
+AvatarEditorService|GetAvatarRules|F|() -> Dictionary
+AvatarEditorService|GetBatchItemDetails|F|(itemIds, itemType) -> Array
+AvatarEditorService|GetFavorite|F|(itemId, itemType) -> bool
+AvatarEditorService|GetInventory|F|(assetTypes) -> InventoryPages
+AvatarEditorService|GetItemDetails|F|(itemId, itemType) -> Dictionary
+AvatarEditorService|GetOutfitDetails|F|(outfitId) -> Dictionary
+AvatarEditorService|GetOutfits|F|(outfitSource?, outfitType?) -> OutfitPages
+AvatarEditorService|GetRecommendedAssets|F|(assetType, contextAssetId?) -> Array
+AvatarEditorService|GetRecommendedBundles|F|(bundleId) -> Array
+AvatarEditorService|SearchCatalog|F|(searchParameters) -> CatalogPages
+AvatarRules|AvatarType|P|Enum.GameAvatarType
+BadgeService|AwardBadge|F|(userId, badgeId) -> bool
+BadgeService|CheckUserBadgesAsync|F|(userId, badgeIds) -> Array
+BadgeService|IsDisabled|F|(badgeId) -> bool
+BadgeService|IsLegal|F|(badgeId) -> bool
+BadgeService|UserHasBadge|F|(userId, badgeId) -> bool
+BasePart|BackParamA|P|float
+BasePart|BackParamB|P|float
+BasePart|BackSurfaceInput|P|Enum.InputType
+BasePart|BottomParamA|P|float
+BasePart|BottomParamB|P|float
+BasePart|BottomSurfaceInput|P|Enum.InputType
+BasePart|BreakJoints|F|()
+BasePart|CollisionGroupId|P|int
+BasePart|Elasticity|P|float
+BasePart|Friction|P|float
+BasePart|FrontParamA|P|float
+BasePart|FrontParamB|P|float
+BasePart|FrontSurfaceInput|P|Enum.InputType
+BasePart|GetRenderCFrame|F|() -> CFrame
+BasePart|GetRootPart|F|() -> Instance
+BasePart|LeftParamA|P|float
+BasePart|LeftParamB|P|float
+BasePart|LeftSurfaceInput|P|Enum.InputType
+BasePart|LocalSimulationTouched|E|(part)
+BasePart|MakeJoints|F|()
+BasePart|OutfitChanged|E|event
+BasePart|RightParamA|P|float
+BasePart|RightParamB|P|float
+BasePart|RightSurfaceInput|P|Enum.InputType
+BasePart|RotVelocity|P|Vector3
+BasePart|SpecificGravity|P|float
+BasePart|StoppedTouching|E|(otherPart)
+BasePart|TopParamA|P|float
+BasePart|TopParamB|P|float
+BasePart|TopSurfaceInput|P|Enum.InputType
+BasePart|Velocity|P|Vector3
+BasePart|breakJoints|F|()
+BasePart|brickColor|P|BrickColor
+BasePart|getMass|F|() -> float
+BasePart|makeJoints|F|()
+BasePart|resize|F|(normalId, deltaAmount) -> bool
+BaseScript|LinkedSource|P|ContentId
+BillboardGui|DistanceLowerLimit|P|float
+BillboardGui|DistanceUpperLimit|P|float
+BodyAngularVelocity|angularvelocity|P|Vector3
+BodyAngularVelocity|maxTorque|P|Vector3
+BodyForce|force|P|Vector3
+BodyGyro|cframe|P|CFrame
+BodyGyro|maxTorque|P|Vector3
+BodyPosition|lastForce|F|() -> Vector3
+BodyPosition|maxForce|P|Vector3
+BodyPosition|position|P|Vector3
+BodyThrust|force|P|Vector3
+BodyThrust|location|P|Vector3
+BodyVelocity|maxForce|P|Vector3
+BodyVelocity|velocity|P|Vector3
+BoolValue|changed|E|(value)
+BrickColorValue|changed|E|(value)
+CFrameValue|changed|E|(value)
+Camera|CoordinateFrame|P|CFrame
+Camera|GetLargestCutoffDistance|F|(ignoreList) -> float
+Camera|GetPanSpeed|F|() -> float
+Camera|GetTiltSpeed|F|() -> float
+Camera|Interpolate|F|(endPos, endFocus, duration)
+Camera|PanUnits|F|(units)
+Camera|SetCameraPanMode|F|(mode?)
+Camera|TiltUnits|F|(units) -> bool
+Camera|focus|P|CFrame
+CaptureService|CaptureSaved|E|(captureInfo)
+Chat|FilterStringForPlayerAsync|F|(stringToFilter, playerToFilterFor) -> string
+ClickDetector|mouseClick|E|(playerWhoClicked)
+Collaborator|CollaboratorColor|P|int
+CollectionService|GetCollection|F|(class) -> Instances
+CollectionService|ItemAdded|E|(instance)
+)API",
+R"API(CollectionService|ItemRemoved|E|(instance)
+Color3Value|changed|E|(value)
+Constraint|GetDebugAppliedForce|F|(bodyId) -> Vector3
+Constraint|GetDebugAppliedTorque|F|(bodyId) -> Vector3
+ContentProvider|Preload|F|(contentId)
+ContextActionService|BindActionToInputTypes|F|(actionName, functionToBind, createTouchButton, inputTypes)
+Controller|bindButton|F|(button, caption)
+Controller|getButton|F|(button) -> bool
+CylindricalConstraint|SoftlockAngularServoUponReachingTarget|P|bool
+DataModel|AllowedGearTypeChanged|E|event
+DataModel|GearGenreSetting|P|Enum.GearGenreSetting
+DataModel|GetMessage|F|() -> string
+DataModel|GetRemoteBuildMode|F|() -> bool
+DataModel|IsGearTypeAllowed|F|(gearType) -> bool
+DataModel|IsPioneerBuild|P|bool
+DataModel|ItemChanged|E|(object, descriptor)
+DataModel|PioneerSource|P|Enum.PioneerSource
+DataModel|SavePlace|F|(saveFilter?) -> bool
+DataModel|VIPServerId|P|string
+DataModel|VIPServerOwnerId|P|int64
+DataModel|lighting|P|Instance
+DataModel|workspace|P|Workspace
+DataStore|RemoveVersionAsync|F|(key, version)
+DataStoreService|LegacyNamingScheme|P|bool
+Debris|MaxItems|P|int
+Debris|addItem|F|(item, lifetime?)
+DebuggerManager|StepIn|F|()
+DebuggerManager|StepOut|F|()
+DebuggerManager|StepOver|F|()
+Decal|Shiny|P|float
+Decal|Specular|P|float
+DoubleConstrainedValue|changed|E|(value)
+EditableMesh|GetFacesWithAttribute|F|(id) -> Array
+EditableMesh|GetVerticesWithAttribute|F|(id) -> Array
+Fire|size|P|float
+FormFactorPart|FormFactor|P|Enum.FormFactor
+FormFactorPart|formFactor|P|Enum.FormFactor
+GamePassService|PlayerHasPass|F|(player, gamePassId) -> bool
+GameSettings|VideoCaptureEnabled|P|bool
+GlobalDataStore|OnUpdate|F|(key, callback) -> RBXScriptConnection
+GuiBase2d|Localize|P|bool
+GuiBase3d|Color|P|BrickColor
+GuiObject|BackgroundColor|P|BrickColor
+GuiObject|BorderColor|P|BrickColor
+GuiObject|DragBegin|E|(initialPosition)
+GuiObject|DragStopped|E|(x, y)
+GuiObject|Draggable|P|bool
+GuiObject|Transparency|P|float
+GuiObject|TweenPosition|F|(endPosition, easingDirection?, easingStyle?, time?, override?, callback?) -> bool
+GuiObject|TweenSize|F|(endSize, easingDirection?, easingStyle?, time?, override?, callback?) -> bool
+GuiObject|TweenSizeAndPosition|F|(endSize, endPosition, easingDirection?, easingStyle?, time?, override?, callback?) -> bool
+GuiService|AddSelectionParent|F|(selectionName, selectionParent)
+GuiService|AddSelectionTuple|F|(selectionName, selections)
+GuiService|BrowserWindowClosed|E|event
+GuiService|ErrorMessageChanged|E|(newErrorMessage)
+GuiService|GetErrorMessage|F|() -> string
+GuiService|IsModalDialog|P|bool
+GuiService|IsWindows|P|bool
+GuiService|OpenBrowserWindow|F|(url)
+GuiService|OpenNativeOverlay|F|(title, url)
+GuiService|RemoveSelectionGroup|F|(selectionName)
+HingeConstraint|SoftlockServoUponReachingTarget|P|bool
+Humanoid|AddCustomStatus|F|(status) -> bool
+Humanoid|AddStatus|F|(status?) -> bool
+Humanoid|AnimationPlayed|E|(animationTrack)
+Humanoid|ApplyAvatarRules|F|(avatarRules)
+Humanoid|ApplyDescription|F|(humanoidDescription, assetTypeVerification?)
+Humanoid|ApplyDescriptionReset|F|(humanoidDescription, assetTypeVerification?)
+Humanoid|CollisionType|P|Enum.HumanoidCollisionType
+Humanoid|CustomStatusAdded|E|(status)
+Humanoid|CustomStatusRemoved|E|(status)
+Humanoid|GetPlayingAnimationTracks|F|() -> Array
+Humanoid|GetStatuses|F|() -> Array
+Humanoid|HasCustomStatus|F|(status) -> bool
+Humanoid|HasStatus|F|(status?) -> bool
+Humanoid|LeftLeg|P|BasePart
+Humanoid|LoadAnimation|F|(animation) -> AnimationTrack
+Humanoid|PlayEmote|F|(emoteName) -> bool
+Humanoid|RemoveCustomStatus|F|(status) -> bool
+Humanoid|RemoveStatus|F|(status?) -> bool
+Humanoid|RightLeg|P|BasePart
+Humanoid|StatusAdded|E|(status)
+Humanoid|StatusRemoved|E|(status)
+Humanoid|Torso|P|BasePart
+Humanoid|loadAnimation|F|(animation) -> AnimationTrack
+Humanoid|maxHealth|P|float
+Humanoid|takeDamage|F|(amount)
+InputAction|Fire|F|(state)
+InsertService|AllowInsertFreeModels|P|bool
+InsertService|ApproveAssetId|F|(assetId)
+InsertService|ApproveAssetVersionId|F|(assetVersionId)
+InsertService|GetBaseCategories|F|() -> Array
+InsertService|GetBaseSets|F|() -> Array
+InsertService|GetCollection|F|(categoryId) -> Array
+InsertService|GetFreeDecals|F|(searchText, pageNum) -> Array
+InsertService|GetFreeModels|F|(searchText, pageNum) -> Array
+InsertService|GetUserCategories|F|(userId) -> Array
+InsertService|GetUserSets|F|(userId) -> Array
+InsertService|Insert|F|(instance)
+InsertService|loadAsset|F|(assetId) -> Instance
+Instance|DataCost|P|int
+Instance|Remove|F|()
+Instance|archivable|P|bool
+Instance|childAdded|E|(child)
+Instance|children|F|() -> Instances
+Instance|clone|F|() -> Instance
+Instance|destroy|F|()
+Instance|findFirstChild|F|(name, recursive?) -> Instance
+Instance|getChildren|F|() -> Instances
+Instance|isDescendantOf|F|(ancestor) -> bool
+Instance|remove|F|()
+IntConstrainedValue|changed|E|(value)
+IntValue|changed|E|(value)
+JointInstance|part1|P|BasePart
+KeyframeSequenceProvider|GetAnimations|F|(userId) -> Instance
+KeyframeSequenceProvider|GetKeyframeSequence|F|(assetId) -> Instance
+KeyframeSequenceProvider|GetKeyframeSequenceById|F|(assetId, useCache) -> Instance
+LayerCollector|GetLayoutNodeTree|F|() -> Dictionary
+Lighting|Outlines|P|bool
+Lighting|ShadowColor|P|Color3
+Lighting|Technology|P|Enum.Technology
+Lighting|getMinutesAfterMidnight|F|() -> double
+Lighting|setMinutesAfterMidnight|F|(minutes)
+LocalizationService|GetTranslatorForPlayer|F|(player) -> Instance
+LocalizationTable|DevelopmentLanguage|P|string
+LocalizationTable|GetContents|F|() -> string
+LocalizationTable|GetString|F|(targetLocaleId, key) -> string
+LocalizationTable|RemoveKey|F|(key)
+LocalizationTable|Root|P|Instance
+LocalizationTable|SetContents|F|(contents)
+LocalizationTable|SetEntry|F|(key, targetLocaleId, text)
+MarketplaceService|GetProductInfo|F|(assetId, infoType?) -> Dictionary
+MarketplaceService|PlayerOwnsAsset|F|(player, assetId) -> bool
+MarketplaceService|PlayerOwnsBundle|F|(player, bundleId) -> bool
+MarketplaceService|PromptPremiumPurchase|F|(player)
+MeshPart|HasJointOffset|P|bool
+MeshPart|JointOffset|P|Vector3
+Model|BreakJoints|F|()
+Model|GetModelCFrame|F|() -> CFrame
+Model|GetModelSize|F|() -> Vector3
+Model|GetPrimaryPartCFrame|F|() -> CFrame
+Model|MakeJoints|F|()
+Model|ResetOrientationToIdentity|F|()
+Model|SetIdentityOrientation|F|()
+Model|SetPrimaryPartCFrame|F|(cframe)
+Model|breakJoints|F|()
+Model|makeJoints|F|()
+Model|move|F|(location)
+Model|moveTo|F|(location)
+ModuleScript|LinkedSource|P|ContentId
+Mouse|KeyDown|E|(key)
+Mouse|KeyUp|E|(key)
+Mouse|hit|P|CFrame
+Mouse|keyDown|E|(key)
+Mouse|target|P|BasePart
+NumberValue|changed|E|(value)
+Object|className|P|string
+Object|isA|F|(className) -> bool
+ObjectValue|changed|E|(value)
+OpenCloudApiV1|CreateModel|F|(name) -> OpenCloudModel
+OpenCloudApiV1|CreateUserNotificationAsync|F|(user, userNotification) -> OpenCloudModel
+OpenCloudService|GetApiV1|F|() -> OpenCloudApiV1
+OpenCloudService|InvokeAsync|F|(version, methodName, arguments, headers?) -> Dictionary
+ParticleEmitter|VelocitySpread|P|float
+Path|GetPointCoordinates|F|() -> Array
+PathfindingService|ComputeRawPathAsync|F|(start, finish, maxDistance) -> Path
+PathfindingService|ComputeSmoothPathAsync|F|(start, finish, maxDistance) -> Path
+PathfindingService|EmptyCutoff|P|float
+PhysicsService|CollisionGroupContainsPart|F|(name, part) -> bool
+PhysicsService|CreateCollisionGroup|F|(name) -> int
+PhysicsService|GetCollisionGroupId|F|(name) -> int
+PhysicsService|GetCollisionGroupName|F|(name) -> string
+PhysicsService|GetCollisionGroups|F|() -> Array
+PhysicsService|RemoveCollisionGroup|F|(name)
+PhysicsService|SetPartCollisionGroup|F|(part, name)
+Player|AppearanceDidLoad|P|bool
+Player|CharacterAppearance|P|string
+Player|DataComplexity|P|int
+Player|DataComplexityLimit|P|int
+Player|DataReady|P|bool
+Player|GetFriendsOnline|F|(maxFriends?) -> Array
+Player|GetRankInGroup|F|(groupId) -> int
+Player|GetRankInGroupAsync|F|(groupId) -> int
+Player|GetRoleInGroup|F|(groupId) -> string
+Player|GetRoleInGroupAsync|F|(groupId) -> string
+Player|IsBestFriendsWith|F|(userId) -> bool
+Player|IsFriendsWith|F|(userId) -> bool
+Player|IsInGroup|F|(groupId) -> bool
+Player|LoadBoolean|F|(key) -> bool
+Player|LoadCharacter|F|()
+Player|LoadCharacterAppearance|F|(assetInstance)
+Player|LoadCharacterBlocking|F|()
+Player|LoadCharacterWithHumanoidDescription|F|(humanoidDescription, assetTypeVerification?)
+Player|LoadData|F|()
+Player|LoadInstance|F|(key) -> Instance
+Player|LoadNumber|F|(key) -> double
+Player|LoadString|F|(key) -> string
+Player|SaveBoolean|F|(key, value)
+Player|SaveData|F|()
+Player|SaveInstance|F|(key, value)
+Player|SaveNumber|F|(key, value)
+Player|SaveString|F|(key, value)
+Player|SetUnder13|F|(value)
+Player|WaitForDataReady|F|() -> bool
+Player|isFriendsWith|F|(userId) -> bool
+Player|loadBoolean|F|(key) -> bool
+Player|loadInstance|F|(key) -> Instance
+Player|loadNumber|F|(key) -> double
+Player|loadString|F|(key) -> string
+Player|saveBoolean|F|(key, value)
+Player|saveInstance|F|(key, value)
+Player|saveNumber|F|(key, value)
+Player|saveString|F|(key, value)
+Player|userId|P|int64
+Player|waitForDataReady|F|() -> bool
+PlayerGui|GetTopbarTransparency|F|() -> float
+PlayerGui|SetTopbarTransparency|F|(transparency)
+PlayerGui|TopbarTransparencyChangedSignal|E|(transparency)
+Players|CreateHumanoidModelFromDescription|F|(description, rigType, assetTypeVerification?) -> Model
+Players|CreateHumanoidModelFromUserId|F|(userId) -> Model
+Players|GetCharacterAppearanceAsync|F|(userId) -> Model
+Players|GetHumanoidDescriptionFromOutfitId|F|(outfitId) -> HumanoidDescription
+Players|GetHumanoidDescriptionFromUserId|F|(userId) -> HumanoidDescription
+Players|NumPlayers|P|int
+Players|getPlayers|F|() -> Instances
+Players|localPlayer|P|Player
+Players|numPlayers|P|int
+Players|playerFromCharacter|F|(character) -> Player
+Players|players|F|() -> Instances
+Plugin|CreateDockWidgetPluginGui|F|(pluginGuiId, dockWidgetPluginGuiInfo) -> DockWidgetPluginGui
+Plugin|GetStudioUserId|F|() -> int64
+Plugin|ImportFbxAnimation|F|(rigModel, isR15?) -> Instance
+Plugin|ImportFbxRig|F|(isR15?) -> Instance
+Plugin|OpenScript|F|(script, lineNumber?)
+Plugin|PromptSaveSelection|F|(suggestedFileName?) -> bool
+PluginManager|CreatePlugin|F|() -> Instance
+PluginManagerInterface|CreatePlugin|F|() -> Instance
+PointsService|AwardPoints|F|(userId, amount) -> Tuple
+PointsService|GetAwardablePoints|F|() -> int
+PointsService|GetGamePointBalance|F|(userId) -> int
+PointsService|GetPointBalance|F|(userId) -> int
+Pose|MaskWeight|P|float
+RayValue|changed|E|(value)
+RocketPropulsion|fire|F|()
+RunService|Reset|F|()
+ScreenshotHud|ExperienceNameOverlayEnabled|P|bool
+ScreenshotHud|OverlayFont|P|Enum.Font
+ScreenshotHud|UsernameOverlayEnabled|P|bool
+SelectionBox|SurfaceColor|P|BrickColor
+SelectionSphere|SurfaceColor|P|BrickColor
+SensorBase|Sense|F|()
+ServiceProvider|getService|F|(className) -> Instance
+ServiceProvider|service|F|(className) -> Instance
+SkateboardPlatform|equipped|E|(humanoid, skateboardController)
+SkateboardPlatform|unequipped|E|(humanoid)
+SlidingBallConstraint|SoftlockServoUponReachingTarget|P|bool
+SocialService|CallInviteStateChanged|E|(player, inviteState)
+SocialService|CanSendCallInviteAsync|F|(player) -> bool
+SocialService|PhoneBookPromptClosed|E|(player)
+SocialService|PromptLinkSharing|F|(player, options?) -> Tuple
+SocialService|PromptPhoneBook|F|(player, tag)
+Sound|EmitterSize|P|float
+Sound|MaxDistance|P|float
+Sound|MinDistance|P|float
+Sound|Pitch|P|float
+Sound|isPlaying|P|bool
+Sound|pause|F|()
+Sound|play|F|()
+Sound|stop|F|()
+StarterGui|ResetPlayerGuiOnSpawn|P|bool
+Stats|HeartbeatTimeMs|P|float
+Stats|PhysicsStepTimeMs|P|float
+StringValue|changed|E|(value)
+Studio|UI Theme|P|Enum.UITheme
+StudioService|DrawConstraintsOnTop|P|bool
+StudioService|PromptImportFile|F|(fileTypeFilter?) -> Instance
+StudioService|PromptImportFiles|F|(fileTypeFilter?) -> Instances
+SyncScriptBuilder|RawBytecode|P|bool
+Team|AutoColorCharacters|P|bool
+Team|Score|P|int
+Teams|RebalanceTeams|F|()
+TeleportOptions|ReservedServerAccessCode|P|string
+)API",
+R"API(TeleportOptions|ShouldReserveServer|P|bool
+TeleportService|CustomizedTeleportUI|P|bool
+TeleportService|ReserveServer|F|(placeId) -> Tuple
+TeleportService|ReserveServerAsync|F|(placeId) -> Tuple
+TeleportService|TeleportPartyAsync|F|(placeId, players, teleportData, customLoadingScreen?) -> string
+TeleportService|TeleportToPlaceInstance|F|(placeId, instanceId, player?, spawnName?, teleportData, customLoadingScreen?)
+TeleportService|TeleportToPrivateServer|F|(placeId, reservedServerAccessCode, players, spawnName?, teleportData, customLoadingScreen?)
+TeleportService|TeleportToSpawnByName|F|(placeId, spawnName, player?, teleportData, customLoadingScreen?)
+Terrain|AutowedgeCell|F|(x, y, z) -> bool
+Terrain|AutowedgeCells|F|(region)
+Terrain|ConvertToSmooth|F|()
+Terrain|GetCell|F|(x, y, z) -> Tuple
+Terrain|GetWaterCell|F|(x, y, z) -> Tuple
+Terrain|IsSmooth|P|bool
+Terrain|SetCell|F|(x, y, z, material, block, orientation)
+Terrain|SetCells|F|(region, material, block, orientation)
+Terrain|SetWaterCell|F|(x, y, z, force, direction)
+TerrainRegion|ConvertToSmooth|F|()
+TerrainRegion|IsSmooth|P|bool
+TestService|Is30FpsThrottleEnabled|P|bool
+TestService|RegisterTestLegacy|F|(testOptions) -> TestCase
+TestService|Run|F|()
+TextBox|FontSize|P|Enum.FontSize
+TextBox|TextColor|P|BrickColor
+TextBox|TextWrap|P|bool
+TextButton|FontSize|P|Enum.FontSize
+TextButton|TextColor|P|BrickColor
+TextButton|TextWrap|P|bool
+TextFilterResult|GetChatForUserAsync|F|(toUserId) -> string
+TextLabel|FontSize|P|Enum.FontSize
+TextLabel|TextColor|P|BrickColor
+TextLabel|TextWrap|P|bool
+TorsionSpringConstraint|LimitEnabled|P|bool
+UIGridStyleLayout|ApplyLayout|F|()
+UIGridStyleLayout|SetCustomSortFunction|F|(function?)
+UserInputService|GetUserCFrame|F|(type) -> CFrame
+UserInputService|LegacyInputEventsEnabled|P|bool
+UserInputService|ModalEnabled|P|bool
+UserInputService|UserCFrameChanged|E|(type, value)
+UserInputService|UserHeadCFrame|P|CFrame
+Vector3Value|changed|E|(value)
+VoiceChatInternal|GetAndClearCallFailureMessage|F|() -> string
+VoiceChatInternal|GetAudioProcessingSettings|F|() -> Tuple
+VoiceChatInternal|GetMicDevices|F|() -> Tuple
+VoiceChatInternal|GetParticipants|F|() -> Array
+VoiceChatInternal|GetVoiceChatApiVersion|F|() -> int
+VoiceChatInternal|GetVoiceChatAvailable|F|() -> int
+VoiceChatInternal|IsPublishPaused|F|() -> bool
+VoiceChatInternal|IsSubscribePaused|F|(userId) -> bool
+VoiceChatInternal|JoinByGroupId|F|(groupId, isMicMuted?) -> bool
+VoiceChatInternal|JoinByGroupIdToken|F|(groupId, isMicMuted, isRetry?) -> bool
+VoiceChatInternal|Leave|F|()
+VoiceChatInternal|ParticipantsStateChanged|E|(participantsLeft, participantsJoined, updatedStates)
+VoiceChatInternal|PlayerMicActivitySignalChange|E|(activityInfo)
+VoiceChatInternal|PublishPause|F|(paused) -> bool
+VoiceChatInternal|SetMicDevice|F|(micDeviceName, micDeviceGuid)
+VoiceChatInternal|StateChanged|E|(old, new)
+VoiceChatInternal|SubscribePause|F|(userId, paused) -> bool
+VoiceChatInternal|SubscribePauseAll|F|(paused) -> bool
+VoiceChatInternal|VoiceChatState|P|Enum.VoiceChatState
+Workspace|BreakJoints|F|(objects)
+Workspace|FilteringEnabled|P|bool
+Workspace|InterpolationThrottling|P|Enum.InterpolationThrottlingMode
+Workspace|MakeJoints|F|(objects)
+WorldRoot|FindPartOnRay|F|(ray, ignoreDescendantsInstance?, terrainCellsAreCubes?, ignoreWater?) -> Tuple
+WorldRoot|FindPartOnRayWithIgnoreList|F|(ray, ignoreDescendantsTable, terrainCellsAreCubes?, ignoreWater?) -> Tuple
+WorldRoot|FindPartOnRayWithWhitelist|F|(ray, whitelistDescendantsTable, ignoreWater?) -> Tuple
+WorldRoot|FindPartsInRegion3|F|(region, ignoreDescendantsInstance?, maxParts?) -> Instances
+WorldRoot|FindPartsInRegion3WithIgnoreList|F|(region, ignoreDescendantsTable, maxParts?) -> Instances
+WorldRoot|FindPartsInRegion3WithWhiteList|F|(region, whitelistDescendantsTable, maxParts?) -> Instances
+WorldRoot|IsRegion3Empty|F|(region, ignoreDescendentsInstance?) -> bool
+WorldRoot|IsRegion3EmptyWithIgnoreList|F|(region, ignoreDescendentsTable) -> bool
+WorldRoot|findPartOnRay|F|(ray, ignoreDescendantsInstance?, terrainCellsAreCubes?, ignoreWater?) -> Tuple
+WorldRoot|findPartsInRegion3|F|(region, ignoreDescendantsInstance?, maxParts?) -> Instances
+WrapLayer|Puffiness|P|float
+WrapLayer|ShrinkFactor|P|float
+WrapTarget|Stiffness|P|float
+#hidden
+Accoutrement|AttachmentForward|P|Vector3
+Accoutrement|AttachmentPos|P|Vector3
+Accoutrement|AttachmentRight|P|Vector3
+Accoutrement|AttachmentUp|P|Vector3
+AdPortal|PortalVersion|P|int64
+AirController|LinearImpulse|P|Vector3
+AnimationClip|Guid|P|string
+AnimationConstraint|EnableSkinning|P|bool
+AnimationPlayer|IsActive|P|bool
+AnimationStreamTrack|Animation|P|TrackerStreamAnimation
+AnimationStreamTrack|FACSDataLod|P|Enum.FACSDataLod
+AnimationStreamTrack|IsPlaying|P|bool
+AnimationStreamTrack|Priority|P|Enum.AnimationPriority
+AnimationStreamTrack|WeightCurrent|P|float
+AnimationStreamTrack|WeightTarget|P|float
+Annotation|AuthorColor3|P|Color3
+Annotation|AuthorId|P|int64
+Annotation|ChannelId|P|string
+Annotation|Contents|P|string
+Annotation|CreationTimeUnix|P|int64
+Annotation|LastModifiedTimeUnix|P|int64
+Annotation|LoadingReplies|P|bool
+Annotation|ReplyCount|P|int64
+Annotation|Resolved|P|bool
+Annotation|TaggedUsers|P|string
+AnnotationsService|AnnotationsLoadingStatus|P|Enum.AnnotationRequestStatus
+AnnotationsService|AnnotationsVisible|P|bool
+AnnotationsService|Hovered|P|Annotation
+AnnotationsService|Mode|P|Enum.AnnotationEditingMode
+AnnotationsService|ResolvedLoadingStatus|P|Enum.AnnotationRequestStatus
+AnnotationsService|Selected|P|Annotation
+Attachment|Orientation|P|Vector3
+Attachment|Position|P|Vector3
+Attachment|WorldOrientation|P|Vector3
+Attachment|WorldPosition|P|Vector3
+AudioDeviceInput|DictationEnabled|P|bool
+AudioDeviceInput|EchoCancellation|P|bool
+AudioDeviceInput|GainControl|P|bool
+AudioDeviceInput|MutedByLocalUser|P|bool
+AudioDeviceInput|NoiseSuppression|P|bool
+AudioDeviceInput|Streaming|P|bool
+AudioPlayer|AssetRepresentation|P|Enum.AssetRepresentation
+AudioSpeechToText|DictationEnabled|P|bool
+AudioSpeechToText|DisableVoiceDetection|P|bool
+AudioSpeechToText|EnableVolumeCheck|P|bool
+AudioSpeechToText|Locale|P|string
+AudioSpeechToText|Streaming|P|bool
+AudioSpeechToText|UsageType|P|string
+AudioSpeechToText|VoiceDetectedOverride|P|bool
+AvatarChatService|ClientFeatures|P|int
+AvatarChatService|ClientFeaturesInitialized|P|bool
+AvatarChatService|ServerFeatures|P|int
+BallSocketConstraint|EnableSkinning|P|bool
+BasePart|LocalTransparencyModifier|P|float
+BasePart|Orientation|P|Vector3
+BasePart|Position|P|Vector3
+BasePart|ReceiveAge|P|float
+Beam|LocalTransparencyModifier|P|float
+Bone|TransformedCFrame|P|CFrame
+BranchService|MergeProtocolVersion|P|int
+Breakpoint|Condition|P|string
+Breakpoint|ContinueExecution|P|bool
+Breakpoint|Enabled|P|bool
+Breakpoint|Id|P|int
+Breakpoint|Line|P|int
+Breakpoint|LogMessage|P|string
+Breakpoint|MetaBreakpointId|P|int
+Breakpoint|RemoveOnHit|P|bool
+Breakpoint|Script|P|string
+Breakpoint|Valid|P|bool
+Breakpoint|Verified|P|bool
+BubbleChatConfiguration|Font|P|Enum.Font
+CanvasGroup|ResolutionScale|P|float
+Chat|IsAutoMigrated|P|bool
+Chat|ModerationMode|P|string
+ChatInputBarConfiguration|AbsolutePositionWrite|P|Vector2
+ChatInputBarConfiguration|AbsoluteSizeWrite|P|Vector2
+ChatInputBarConfiguration|IsFocusedWrite|P|bool
+ChatWindowConfiguration|AbsolutePositionWrite|P|Vector2
+ChatWindowConfiguration|AbsoluteSizeWrite|P|Vector2
+Collaborator|CFrame|P|CFrame
+Collaborator|CollaboratorColor3|P|Color3
+Collaborator|CurDocGUID|P|string
+Collaborator|CurScriptLineNumber|P|int
+Collaborator|IsIdle|P|bool
+Collaborator|Status|P|Enum.CollaboratorStatus
+Collaborator|UserId|P|int64
+Collaborator|Username|P|string
+DataModel|IsSFFlagsLoaded|P|bool
+DataModelSession|CurrentDataModelType|P|Enum.StudioDataModelType
+DataModelSession|SessionId|P|string
+DebuggerConnection|ErrorMessage|P|string
+DebuggerConnection|HasError|P|bool
+DebuggerConnection|Id|P|int
+DebuggerConnection|IsPaused|P|bool
+DebuggerConnectionManager|Timeout|P|double
+DebuggerLuaResponse|IsError|P|bool
+DebuggerLuaResponse|IsSuccess|P|bool
+DebuggerLuaResponse|Message|P|string
+DebuggerLuaResponse|RequestId|P|int
+DebuggerLuaResponse|Status|P|Enum.DebuggerStatus
+DebuggerVariable|Name|P|string
+DebuggerVariable|Populated|P|bool
+DebuggerVariable|Type|P|string
+DebuggerVariable|Value|P|string
+DebuggerVariable|VariableId|P|int
+DebuggerVariable|VariablesCount|P|int
+Decal|LocalTransparencyModifier|P|float
+Decal|MetalnessMap|P|ContentId
+Decal|NormalMap|P|ContentId
+Decal|RoughnessMap|P|ContentId
+DoubleConstrainedValue|ConstrainedValue|P|double
+DraggerService|HoverLineThickness|P|int
+ExperienceStateCaptureService|AnimatedImageLabelSelectionEnabled|P|bool
+ExperienceStateCaptureService|HiddenSelectionEnabled|P|bool
+ExperienceStateCaptureService|IsInBackground|P|bool
+ExperienceStateCaptureService|IsInCaptureMode|P|bool
+ExperienceStateCaptureService|SelectionMode|P|Enum.ExperienceStateCaptureSelectionMode
+Explosion|LocalTransparencyModifier|P|float
+FaceAnimatorService|AudioAnimationEnabled|P|bool
+FaceAnimatorService|FaceTrackingStatusEnum|P|Enum.TrackerFaceTrackingStatus
+FaceAnimatorService|FlipHeadOrientation|P|bool
+FaceAnimatorService|VideoAnimationEnabled|P|bool
+FacialAnimationRecordingService|BiometricDataConsent|P|bool
+FacialAnimationStreamingServiceV2|ServiceState|P|int
+File|Size|P|int64
+Fire|LocalTransparencyModifier|P|float
+GuiBase2d|ClippedRect|P|Rect
+GuiBase2d|IsNotOccluded|P|bool
+GuiBase2d|RawRect2D|P|Rect
+GuiBase2d|TotalGroupScale|P|float
+GuiObject|SelectionRect2D|P|Rect
+GuiService|CoreEffectFolder|P|Folder
+GuiService|CoreGuiFolder|P|Folder
+GuiService|CoreGuiNavigationEnabled|P|bool
+GuiService|DisplayScalingMode|P|Enum.DisplayScalingMode
+GuiService|PreferredTransparency|P|float
+GuiService|ReducedMotionEnabled|P|bool
+GuiService|SelectedCoreObject|P|GuiObject
+HandleAdornment|GizmoReference|P|Instance
+Highlight|LineThickness|P|int
+Highlight|ReservedId|P|Enum.ReservedHighlightId
+Humanoid|InternalDisplayName|P|string
+Humanoid|UsesAvatarCollider|P|bool
+HumanoidDescription|NumberEmotesLoaded|P|int
+HumanoidDescription|ResetIncludesBodyParts|P|bool
+ImageButton|ContentImageSize|P|Vector2
+ImageLabel|ContentImageSize|P|Vector2
+ImportSession|UploadSource|P|string
+Instance|RobloxLocked|P|bool
+Instance|SourceAssetId|P|int64
+IntConstrainedValue|ConstrainedValue|P|int64
+KeyframeSequence|AuthoredHipHeight|P|float
+LayerCollector|TabKeyboardNavigation|P|bool
+LocalizationService|ForcePlayModeGameLocaleId|P|string
+LocalizationService|ForcePlayModeRobloxLocaleId|P|string
+LocalizationService|IsTextScraperRunning|P|bool
+LocalizationService|RobloxForcePlayModeGameLocaleId|P|string
+LocalizationService|RobloxForcePlayModeRobloxLocaleId|P|string
+LodDataEntity|EntityLodEnabled|P|bool
+MeshPart|HasSkinnedMesh|P|bool
+MetaBreakpoint|Condition|P|string
+MetaBreakpoint|ContinueExecution|P|bool
+MetaBreakpoint|Enabled|P|bool
+MetaBreakpoint|Id|P|int
+MetaBreakpoint|IsLogpoint|P|bool
+MetaBreakpoint|Line|P|int
+MetaBreakpoint|LogMessage|P|string
+MetaBreakpoint|RemoveOnHit|P|bool
+MetaBreakpoint|Script|P|string
+MetaBreakpoint|Valid|P|bool
+Motor6D|EnableSkinning|P|bool
+Motor6D|Transform|P|CFrame
+MultipleDocumentInterfaceInstance|FocusedDataModelSession|P|DataModelSession
+NetworkSettings|EmulatedTotalMemoryInMB|P|int
+NetworkSettings|FreeMemoryMBytes|P|float
+NotificationService|IsConnected|P|bool
+NotificationService|IsLuaChatEnabled|P|bool
+PackageLink|HasNewVersion|P|bool
+PackageLink|ModifiedState|P|int
+Packages|IsDehydrated|P|bool
+Packages|OverridesRecalculated|P|bool
+Packages|ShellPackagesCount|P|int
+Packages|SkippedInstancesCount|P|int
+ParabolaAdornment|A|P|float
+ParabolaAdornment|B|P|float
+ParabolaAdornment|C|P|float
+ParabolaAdornment|Range|P|float
+ParabolaAdornment|Thickness|P|float
+ParticleEmitter|LocalTransparencyModifier|P|float
+PausedState|AllThreadsPaused|P|bool
+PausedState|Reason|P|Enum.DebuggerPauseReason
+PausedState|ThreadId|P|int
+PausedStateBreakpoint|Breakpoint|P|Breakpoint
+PausedStateException|ExceptionText|P|string
+PhysicsSettings|ForceCSGv2|P|bool
+)API",
+R"API(Player|ChatAvailabilityStatus|P|string
+Player|ChatMode|P|Enum.ChatMode
+Player|GameplayPaused|P|bool
+Player|Guest|P|bool
+Player|LocaleId|P|string
+Player|MaximumSimulationRadius|P|float
+Player|OsPlatform|P|string
+Player|PartyId|P|string
+Player|PlatformName|P|string
+Player|SimulationRadius|P|float
+Player|Teleported|P|bool
+Player|TeleportedIn|P|bool
+Player|UnfilteredChat|P|bool
+Player|VRDevice|P|string
+Player|VREnabled|P|bool
+Player|VoiceChatVolume|P|float
+PlayerEmulatorService|CustomPoliciesEnabled|P|bool
+PlayerEmulatorService|EmulatedCountryCode|P|string
+PlayerEmulatorService|EmulatedGameLocale|P|string
+PlayerEmulatorService|PlayerEmulationEnabled|P|bool
+PlayerEmulatorService|PrerollAdEnabled|P|bool
+PlayerEmulatorService|PseudolocalizationEnabled|P|bool
+PlayerEmulatorService|SerializedEmulatedPolicyInfo|P|BinaryString
+PlayerEmulatorService|TextElongationFactor|P|int
+Players|MaxPlayersInternal|P|int
+Players|PreferredPlayersInternal|P|int
+Plugin|HostDataModelType|P|Enum.StudioDataModelType
+Plugin|HostDataModelTypeIsCurrent|P|bool
+Plugin|MultipleDocumentInterfaceInstance|P|MultipleDocumentInterfaceInstance
+Plugin|UsesAssetInsertionDrag|P|bool
+PluginAction|Checked|P|bool
+PluginAction|DefaultShortcut|P|string
+PluginAction|Enabled|P|bool
+PluginAction|Visible|P|bool
+PluginGui|Plugin|P|Plugin
+PolicyService|IsLuobuServer|P|Enum.TriStateBoolean
+PolicyService|LuobuWhitelisted|P|Enum.TriStateBoolean
+QWidgetPluginGui|CloseButtonEnabled|P|bool
+RTAnimationTracker|Active|P|bool
+RTAnimationTracker|EnableFallbackAudioInput|P|bool
+RTAnimationTracker|SessionName|P|string
+RTAnimationTracker|TrackerMode|P|Enum.TrackerMode
+RTAnimationTracker|TrackerType|P|Enum.TrackerType
+ReflectionMetadataClass|ServiceVisibility|P|Enum.ServiceVisibility
+RenderSettings|EnableFRM|P|bool
+RenderingTest|Orientation|P|Vector3
+RenderingTest|Position|P|Vector3
+RigidConstraint|EnableSkinning|P|bool
+ScreenGui|IgnoresTitleBarReservation|P|bool
+ScreenGui|OnTopOfCoreBlur|P|bool
+ScriptContext|ScriptsDisabled|P|bool
+ScrollingFrame|DraggingScrollBar|P|Enum.DraggingScrollBar
+ScrollingFrame|HorizontalBarRect|P|Rect
+ScrollingFrame|MaxCanvasPosition|P|Vector2
+ScrollingFrame|ScrollRate|P|float
+ScrollingFrame|ScrollVelocity|P|Vector2
+ScrollingFrame|SmoothScroll|P|bool
+ScrollingFrame|VerticalBarRect|P|Rect
+Selection|ActiveInstance|P|Instance
+Selection|RenderMode|P|Enum.SelectionRenderMode
+Selection|SelectionBoxThickness|P|float
+Selection|SelectionLineThickness|P|int
+Selection|ShowActiveInstanceHighlight|P|bool
+SelectionBox|StudioSelectionBox|P|bool
+Smoke|LocalTransparencyModifier|P|float
+Sound|AssetRepresentation|P|Enum.AssetRepresentation
+Sound|ChannelCount|P|int
+Sound|IsPaused|P|bool
+Sound|IsPlaying|P|bool
+Sound|IsSpatial|P|bool
+Sound|RollOffGain|P|float
+Sound|UsageContextPermission|P|Enum.UsageContext
+SoundService|AudioApiByDefault|P|Enum.RolloutState
+SoundService|IsNewExpForAudioApiByDefault|P|bool
+Sparkles|Color|P|Color3
+Sparkles|LocalTransparencyModifier|P|float
+StackFrame|FrameId|P|int
+StackFrame|FrameName|P|string
+StackFrame|FrameType|P|Enum.DebuggerFrameType
+StackFrame|Globals|P|DebuggerVariable
+StackFrame|Line|P|int
+StackFrame|Locals|P|DebuggerVariable
+StackFrame|Populated|P|bool
+StackFrame|Script|P|string
+StackFrame|Upvalues|P|DebuggerVariable
+StarterGui|ProcessUserInput|P|bool
+StarterGui|StudioDefaultStyleSheet|P|StyleSheet
+StarterGui|StudioInsertWidgetLayerCollectorAutoLinkStyleSheet|P|StyleSheet
+StarterPlayer|AllowCustomAnimations|P|bool
+StarterPlayer|GameSettingsAvatar|P|Enum.GameAvatarType
+StarterPlayer|GameSettingsR15Collision|P|Enum.R15CollisionType
+StarterPlayer|PlayerModuleStatus|P|int
+StatsItem|DisplayName|P|string
+Studio|AutoPlayAnimatedImages|P|bool
+Studio|Doc View Code Background Color|P|Color3
+Studio|EnableOnTypeAutocomplete|P|bool
+Studio|LuaDebuggerEnabledAtStartup|P|bool
+Studio|ReviewableChangeAddedTextColor|P|Color3
+Studio|ReviewableChangeRemovedTextColor|P|Color3
+Studio|ScriptEditorMenuBorderColor|P|Color3
+Studio|ScriptEditorShouldShowPluginMethods|P|bool
+StudioCallout|AnchorPoint|P|Vector2
+StudioCallout|IsArrowVisible|P|bool
+StudioCallout|IsNextVisible|P|bool
+StudioCallout|RowName|P|string
+StudioCallout|Text|P|string
+StudioCallout|Title|P|string
+StudioCameraService|LockCameraSpeed|P|bool
+StudioData|EnableScriptCollabByDefaultOnLoad|P|bool
+StudioService|AlignDraggedObjects|P|bool
+StudioService|HoverInstance|P|Instance
+StudioService|InstalledPluginData|P|string
+StudioService|PivotSnapToGeometry|P|bool
+SurfaceGui|HorizontalCurvature|P|float
+SurfaceGui|Shape|P|Enum.SurfaceGuiShape
+Team|ChildOrder|P|int
+Terrain|ExpandedTerrainResolved|P|bool
+Terrain|LastUsedModificationMethod|P|Enum.TerrainAcquisitionMethod
+Terrain|SmoothVoxelsUpgraded|P|bool
+TextBox|Font|P|Enum.Font
+TextBox|LocalizationMatchIdentifier|P|string
+TextBox|LocalizationMatchedSourceText|P|string
+TextBox|ManualFocusRelease|P|bool
+TextBox|OverlayNativeInput|P|bool
+TextBox|ReturnKeyType|P|Enum.ReturnKeyType
+TextBox|ShouldEmitReturnEvents|P|bool
+TextBox|ShouldEmitTabEvents|P|bool
+TextBox|ShouldEmitUpAndDownArrowEvents|P|bool
+TextBox|TextInputType|P|Enum.TextInputType
+TextButton|Font|P|Enum.Font
+TextButton|LocalizationMatchIdentifier|P|string
+TextButton|LocalizationMatchedSourceText|P|string
+TextButton|LocalizedText|P|string
+TextChannel|IsDefaultTextChannel|P|bool
+TextChannelWindow|IsRendering|P|bool
+TextChatMessage|ChatActionType|P|string
+TextChatMessage|ForModeration|P|bool
+TextChatMessage|IsHiddenMessage|P|bool
+TextChatMessage|IsHistorical|P|bool
+TextChatMessage|OriginalText|P|string
+TextChatMessage|PrefixTextInternal|P|string
+TextChatMessage|PresetChatVersion|P|string
+TextChatMessage|PresetId|P|string
+TextChatMessage|RewrittenText|P|string
+TextChatMessage|RewrittenTranslation|P|string
+TextChatMessage|TextInternal|P|string
+TextChatMessage|TranslationInternal|P|string
+TextChatMessage|WasRewritten|P|bool
+TextChatService|ChatTranslationFTUXShown|P|bool
+TextChatService|ChatTranslationToggleEnabled|P|bool
+TextChatService|HasSeenDeprecationDialog|P|bool
+TextChatService|IsLegacyChatDisabled|P|bool
+TextLabel|Font|P|Enum.Font
+TextLabel|LocalizationMatchIdentifier|P|string
+TextLabel|LocalizationMatchedSourceText|P|string
+TextLabel|LocalizedText|P|string
+TextSource|DisplayName|P|string
+TextSource|Username|P|string
+ThreadState|FrameCount|P|int
+ThreadState|Populated|P|bool
+ThreadState|ThreadId|P|int
+ThreadState|ThreadName|P|string
+Tool|GripForward|P|Vector3
+Tool|GripPos|P|Vector3
+Tool|GripRight|P|Vector3
+Tool|GripUp|P|Vector3
+Trail|LocalTransparencyModifier|P|float
+TriangleMeshPart|UnscaledCofm|P|Vector3
+TriangleMeshPart|UnscaledVolInertiaDiags|P|Vector3
+TriangleMeshPart|UnscaledVolInertiaOffDiags|P|Vector3
+TriangleMeshPart|UnscaledVolume|P|float
+UserGameSettings|CameraYInverted|P|bool
+UserGameSettings|ChatTranslationEnabled|P|bool
+UserGameSettings|ChatTranslationFTUXShown|P|bool
+UserGameSettings|ChatTranslationLocale|P|string
+UserGameSettings|ChatTranslationToggleEnabled|P|bool
+UserGameSettings|DefaultCameraID|P|string
+UserGameSettings|FramerateCap|P|int
+UserGameSettings|HapticStrength|P|float
+UserGameSettings|IsUsingCameraYInverted|P|bool
+UserGameSettings|IsUsingGamepadCameraSensitivity|P|bool
+UserGameSettings|MicroProfilerWebServerEnabled|P|bool
+UserGameSettings|MicroProfilerWebServerIP|P|string
+UserGameSettings|MicroProfilerWebServerPort|P|int
+UserGameSettings|MouseSensitivityFirstPerson|P|Vector2
+UserGameSettings|MouseSensitivityThirdPerson|P|Vector2
+UserGameSettings|OnScreenProfilerEnabled|P|bool
+UserGameSettings|PerformanceStatsVisible|P|bool
+UserGameSettings|PlayerHeight|P|float
+UserGameSettings|PreferredTextSize|P|Enum.PreferredTextSize
+UserGameSettings|PreferredTransparency|P|float
+UserGameSettings|QualityResetLevel|P|int
+UserGameSettings|ReadAloud|P|bool
+UserGameSettings|ReducedMotion|P|bool
+UserGameSettings|StudioPreferredTextSize|P|Enum.PreferredTextSize
+UserGameSettings|UIScaleMultiplierHundredths|P|int
+UserGameSettings|UiNavigationKeyBindEnabled|P|bool
+UserGameSettings|VRComfortSetting|P|Enum.VRComfortSetting
+UserGameSettings|VRSafetyBubbleMode|P|Enum.VRSafetyBubbleMode
+UserGameSettings|VRSmoothRotationEnabledCustomOption|P|bool
+UserGameSettings|VRThirdPersonFollowCamEnabled|P|bool
+UserGameSettings|VRThirdPersonFollowCamEnabledCustomOption|P|bool
+UserGameSettings|VignetteEnabledCustomOption|P|bool
+UserInputService|BottomBarSize|P|Vector2
+UserInputService|NavBarSize|P|Vector2
+UserInputService|OnScreenKeyboardAnimationDuration|P|double
+UserInputService|OverrideMouseIconBehavior|P|Enum.OverrideMouseIconBehavior
+UserInputService|RightBarSize|P|Vector2
+UserInputService|StatusBarSize|P|Vector2
+VRService|DidPointerHit|P|bool
+VRService|LaserDistance|P|float
+VRService|PointerHitCFrame|P|CFrame
+VRService|PresentationMode|P|Enum.VRPresentationMode
+VRService|QuestASWState|P|bool
+VRService|QuestDisplayRefreshRate|P|float
+VRService|VRDeviceAvailable|P|bool
+VRService|VRDeviceName|P|string
+VRService|VRSessionActive|P|bool
+VRService|VRSessionState|P|Enum.VRSessionState
+VersionControlService|ScriptCollabEnabled|P|bool
+VideoCaptureService|Active|P|bool
+VideoCaptureService|CameraID|P|string
+VideoFrame|InternalVideoUsage|P|Enum.InternalVideoUsage
+VideoFrame|InternalVideoUsageLabel|P|string
+VideoFrame|MaximumResolution|P|Enum.VideoSampleSize
+VideoPlayer|InternalVideoUsage|P|Enum.InternalVideoUsage
+VideoPlayer|InternalVideoUsageLabel|P|string
+VideoPlayer|MaximumResolution|P|Enum.VideoSampleSize
+ViewportFrame|IsMirrored|P|bool
+VirtualInputManager|AdditionalLuaState|P|string
+VoiceChatService|UseNewAudioApi|P|bool
+VoiceChatService|UseNewControlPaths|P|bool
+VoiceChatService|UseNewJoinFlow|P|bool
+VoiceChatService|UseStreamSwitching|P|bool
+VoiceChatService|VoiceChatEnabledForPlaceOnRcc|P|bool
+VoiceChatService|VoiceChatEnabledForUniverseOnRcc|P|bool
+Weld|EnableSkinning|P|bool
+WorkspaceAnnotation|Adornee|P|PVInstance
+WorkspaceAnnotation|AdorneeOffset|P|Vector3
+WorldRoot|AutoSimulate|P|bool
+WorldRoot|GravityDirection|P|Vector3
+WorldRoot|PhysicsStepTime|P|float
+WorldRoot|SimulationRate|P|float
+WorldRoot|Wind|P|float
+WorldRoot|WindDirection|P|Vector3
+WrapLayer|MaxSize|P|Vector3
+WrapLayer|Offset|P|Vector3
 )API",
 };
 
-const int kChunkCount = 38;
+const int kChunkCount = 41;
 
 } // namespace cae::roblox_api::data

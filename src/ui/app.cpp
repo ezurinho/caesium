@@ -6241,6 +6241,10 @@ void App::draw_problems_modal() {
                         fix_same_line_tab(tab_index, row.line, row.column);
                     } else if (row.fix == fx::ProblemFix::TableOp) {
                         fix_table_operation_tab(tab_index, row.line, row.column, row.token);
+                    } else if (row.fix == fx::ProblemFix::ApiName) {
+                        fix_api_name_tab(tab_index, row.line, row.column, row.length, row.suggestion);
+                    } else if (row.fix == fx::ProblemFix::DotMethod) {
+                        fix_dot_method_tab(tab_index, row.line, row.column);
                     } else {
                         fix_deprecated_tab(tab_index);
                     }
@@ -6262,6 +6266,10 @@ void App::draw_problems_modal() {
                     ImGui::SetTooltip("move the statement to its own line in %s", row.file.c_str());
                 } else if (row.fix == fx::ProblemFix::TableOp) {
                     ImGui::SetTooltip("fix the table operation in %s", row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::ApiName) {
+                    ImGui::SetTooltip("rename to '%s' in %s", row.suggestion.c_str(), row.file.c_str());
+                } else if (row.fix == fx::ProblemFix::DotMethod) {
+                    ImGui::SetTooltip("call the method with ':' in %s", row.file.c_str());
                 } else {
                     ImGui::SetTooltip("rewrite every wait, spawn and delay call in %s", row.file.c_str());
                 }

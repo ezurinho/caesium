@@ -17,7 +17,8 @@ namespace cae::ui::fx {
 enum class ProblemSource { Editor, Output };
 enum class ProblemSeverity { Error, Warn };
 // What the fix button on a row does. None hides the button.
-enum class ProblemFix { None, Deprecated, Underscore, Parens, Chain, DeadAndOr, DropBranch, SameLine, TableOp };
+enum class ProblemFix { None, Deprecated, Underscore, Parens, Chain, DeadAndOr, DropBranch, SameLine, TableOp,
+                        ApiName, DotMethod };
 
 struct ProblemRow {
     ProblemSource source = ProblemSource::Editor;
@@ -33,6 +34,10 @@ struct ProblemRow {
     int length = 0;
     // Name the check points at (wait, spare, math); empty when there is none.
     std::string token;
+    // Replacement text for an API fix (Anchored, Plastic, "Part"), already
+    // quoted when the finding points at a string literal; empty when the row
+    // has no suggestion.
+    std::string suggestion;
 };
 
 struct ProblemTab {
@@ -54,6 +59,10 @@ struct ProblemRef {
 inline std::string problem_lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+inline bool problem_same_letters(const std::string& a, const std::string& b) {
+    return problem_lower(a) == problem_lower(b);
 }
 
 inline std::string problem_trim(std::string s) {
@@ -131,6 +140,10 @@ inline std::vector<ProblemRow> editor_problems(const std::vector<ProblemTab>& ta
             row.file = tab.title;
             row.line = finding.line;
             row.text = finding.text;
+            const bool api_name_fix =
+                (finding.kind == LintKind::UnknownMember || finding.kind == LintKind::UnknownEnum ||
+                 finding.kind == LintKind::UnknownType) &&
+                !finding.suggestion.empty() && problem_same_letters(finding.suggestion, finding.token);
             row.fix = finding.kind == LintKind::Deprecated ? ProblemFix::Deprecated
                       : (finding.kind == LintKind::UnusedLocal || finding.kind == LintKind::ImportUnused)
                           ? ProblemFix::Underscore
@@ -149,10 +162,13 @@ inline std::vector<ProblemRow> editor_problems(const std::vector<ProblemTab>& ta
                           finding.token == "remove-zero" || finding.token == "move-zero" ||
                           finding.token == "move-zero-to"))
                           ? ProblemFix::TableOp
+                      : finding.kind == LintKind::DotMethodCall ? ProblemFix::DotMethod
+                      : api_name_fix ? ProblemFix::ApiName
                                                                      : ProblemFix::None;
             row.column = finding.column;
             row.length = finding.length;
             row.token = finding.token;
+            row.suggestion = api_fix_text(tab.text, finding);
             rows.push_back(std::move(row));
         }
     }
