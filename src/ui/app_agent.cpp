@@ -1,7 +1,8 @@
-// Repo agent panel (0.128.0): the modal behind the sidebar row, the palette
-// entry and the Ctrl+K command. It shows the real observation checks, the
-// learned per-kind stats, blocked actions and the last outcome, and can run
-// one real cycle or a dry run.
+// Repo agent panel (0.128.0, learning rows 0.129.0): the modal behind the
+// sidebar row, the palette entry and the Ctrl+K command. It shows the real
+// observation checks, the learned per-kind stats with confidence and streak,
+// the per-context rates, blocked actions with their retry time and the last
+// outcome, and can run one real cycle or a dry run.
 
 #include "ui/app.hpp"
 #include "ui/agent_panel.hpp"
@@ -102,6 +103,9 @@ void App::run_agent_cycle(bool dry_run) {
     agent_result_ = report.result;
     agent_dry_run_ = dry_run;
     agent_result_note_ = report.chosen ? report.result.detail : std::string("no action available");
+    if (report.chosen && report.chosen->explore) {
+        agent_result_note_ = "retry after cooldown: " + agent_result_note_;
+    }
     agent_status_ = cae::agent::status(options);
     agent_line_ = agent_has_repo_ ? report.report_line : "agent: no repo checkout";
     const bool ok = report.chosen && report.result.ok;
@@ -206,6 +210,13 @@ void App::draw_agent_modal() {
             const std::string line = agent_panel::stat_line(kind, stat);
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
             ImGui::TextUnformatted(line.c_str());
+            ImGui::PopStyleColor();
+        }
+        const auto context_rows = agent_panel::context_lines(agent_status_.contexts);
+        for (const auto& row : context_rows) {
+            const std::string line = "  " + row;
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+            ImGui::TextUnformatted(ellipsize_text(line, std::max(60.0f, row_w - 12.0f), false).c_str());
             ImGui::PopStyleColor();
         }
     }

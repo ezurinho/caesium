@@ -2,6 +2,8 @@
 
 // Pure text helpers for the repo agent row and panel. Header-only so the
 // window-free UI tests can check the labels without ImGui or Windows.
+// 0.129.0 adds per-kind confidence and failure streak, context rows and the
+// blocked retry time.
 
 #include "agent.hpp"
 
@@ -17,16 +19,30 @@ inline std::string percent_text(double rate) {
     return std::to_string(percent) + "%";
 }
 
+inline double stat_rate(const cae::agent::Stat& stat) {
+    return (static_cast<double>(stat.wins) + 1.0) /
+           (static_cast<double>(stat.wins + stat.losses) + 2.0);
+}
+
 inline std::string stat_line(const std::string& kind, const cae::agent::Stat& stat) {
-    const double rate =
-        (static_cast<double>(stat.wins) + 1.0) / (static_cast<double>(stat.wins + stat.losses) + 2.0);
     return kind + " \xC2\xB7 " + std::to_string(stat.wins) + "/" + std::to_string(stat.tries) +
-           " wins \xC2\xB7 rate " + percent_text(rate);
+           " wins \xC2\xB7 rate " + percent_text(stat_rate(stat)) + " \xC2\xB7 confidence " +
+           percent_text(cae::agent::stat_confidence(stat)) + " \xC2\xB7 streak " +
+           std::to_string(stat.streak);
+}
+
+inline std::string context_line(const std::string& kind, const std::string& context,
+                                const cae::agent::Stat& stat) {
+    return kind + " / " + context + " \xC2\xB7 " + std::to_string(stat.wins) + "/" +
+           std::to_string(stat.tries) + " wins \xC2\xB7 rate " + percent_text(stat_rate(stat)) +
+           " \xC2\xB7 confidence " + percent_text(cae::agent::stat_confidence(stat));
 }
 
 inline std::string blocked_line(const cae::agent::Blocked& entry) {
-    return entry.kind + " \xC2\xB7 " + entry.context + " \xC2\xB7 " + std::to_string(entry.failures) +
-           " failures";
+    std::string line = entry.kind + " \xC2\xB7 " + entry.context + " \xC2\xB7 " +
+                       std::to_string(entry.failures) + " failures";
+    if (!entry.retry_after.empty()) line += " \xC2\xB7 retry after " + entry.retry_after;
+    return line;
 }
 
 inline std::string check_badge(bool ok) { return ok ? "ok" : "fail"; }
@@ -43,6 +59,17 @@ inline std::string history_line(const cae::agent::HistoryEntry& entry) {
 inline std::vector<std::string> stat_lines(const std::map<std::string, cae::agent::Stat>& stats) {
     std::vector<std::string> out;
     for (const auto& [kind, stat] : stats) out.push_back(stat_line(kind, stat));
+    return out;
+}
+
+inline std::vector<std::string> context_lines(
+    const std::map<std::string, std::map<std::string, cae::agent::Stat>>& contexts) {
+    std::vector<std::string> out;
+    for (const auto& [kind, by_context] : contexts) {
+        for (const auto& [context, stat] : by_context) {
+            if (stat.tries > 0) out.push_back(context_line(kind, context, stat));
+        }
+    }
     return out;
 }
 

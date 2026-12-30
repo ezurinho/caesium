@@ -15,6 +15,7 @@
 #include <shellapi.h>
 #include <wincodec.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -907,11 +908,25 @@ int run_agent_cli(const cae::agent::ActionOptions& base, bool run, bool status, 
         } else {
             std::printf("%s\n", summary.report_line.c_str());
             for (const auto& [kind, stat] : summary.per_kind) {
-                std::printf("  %s: %d/%d wins\n", kind.c_str(), stat.wins, stat.tries);
+                const long rate = std::lround(
+                    (stat.wins + 1.0) / (stat.wins + stat.losses + 2.0) * 100.0);
+                const long confidence = std::lround(cae::agent::stat_confidence(stat) * 100.0);
+                std::printf("  %s: %d/%d wins, rate %ld%%, confidence %ld%%, streak %d\n",
+                            kind.c_str(), stat.wins, stat.tries, rate, confidence, stat.streak);
+            }
+            for (const auto& [kind, by_context] : summary.contexts) {
+                for (const auto& [context, stat] : by_context) {
+                    if (stat.tries <= 0) continue;
+                    const long confidence =
+                        std::lround(cae::agent::stat_confidence(stat) * 100.0);
+                    std::printf("    context %s / %s: %d/%d wins, confidence %ld%%\n",
+                                kind.c_str(), context.c_str(), stat.wins, stat.tries, confidence);
+                }
             }
             for (const auto& entry : summary.blocked) {
-                std::printf("  blocked %s (%s): %d failures\n", entry.kind.c_str(),
-                            entry.context.c_str(), entry.failures);
+                std::printf("  blocked %s (%s): %d failures, retry after %s\n",
+                            entry.kind.c_str(), entry.context.c_str(), entry.failures,
+                            entry.retry_after.empty() ? "next cycle" : entry.retry_after.c_str());
             }
             if (summary.last) {
                 std::printf("  last: %s %s: %s\n", summary.last->ts.c_str(),

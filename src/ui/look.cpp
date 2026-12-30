@@ -1293,7 +1293,7 @@ void App::draw_sidebar() {
         draw->PopClipRect();
         if (hovered) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("repo agent Â· observe, decide, act, learn");
+            ImGui::SetTooltip("repo agent \xC2\xB7 observe, decide, act, learn");
         }
         ImGui::PopID();
         y += agent_h + 14.0f;

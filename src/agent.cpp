@@ -9,6 +9,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -23,6 +24,8 @@ namespace cae::agent {
 namespace fs = std::filesystem;
 
 namespace {
+
+std::string lower_ascii(std::string text);
 
 fs::path to_path(const std::string& text) {
     return fs::path(std::u8string(text.begin(), text.end()));
@@ -176,6 +179,21 @@ bool write_file_atomic(const fs::path& path, const std::string& text, std::strin
     return true;
 }
 
+long long now_epoch_seconds() {
+    return static_cast<long long>(std::time(nullptr));
+}
+
+struct FileCache {
+    std::map<std::string, std::optional<std::string>> files;
+
+    const std::optional<std::string>& read(const fs::path& path) {
+        const std::string key = path_text(path);
+        const auto it = files.find(key);
+        if (it != files.end()) return it->second;
+        return files.emplace(key, read_file(path)).first->second;
+    }
+};
+
 std::string compact_timestamp() {
     const std::string now = iso_utc_now();
     std::string out;
@@ -190,6 +208,25 @@ std::string join_list(const std::vector<std::string>& items, const std::string& 
     for (size_t i = 0; i < items.size(); ++i) {
         if (i > 0) out += separator;
         out += items[i];
+    }
+    return out;
+}
+
+std::vector<std::string> split_by(const std::string& text, const std::string& separator) {
+    std::vector<std::string> out;
+    if (separator.empty()) {
+        out.push_back(text);
+        return out;
+    }
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t pos = text.find(separator, start);
+        if (pos == std::string::npos) {
+            out.push_back(text.substr(start));
+            break;
+        }
+        out.push_back(text.substr(start, pos - start));
+        start = pos + separator.size();
     }
     return out;
 }
@@ -429,23 +466,38 @@ Memory parse_memory(const std::string& text) {
     if (const auto* version = root->find("version"); version && version->is_number()) {
         memory.version = static_cast<int>(version->as_number());
     }
+    auto parse_stat = [](const json::Value& value) {
+        Stat stat;
+        if (const auto* field = value.find("wins"); field && field->is_number()) {
+            stat.wins = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = value.find("losses"); field && field->is_number()) {
+            stat.losses = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = value.find("tries"); field && field->is_number()) {
+            stat.tries = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = value.find("streak"); field && field->is_number()) {
+            stat.streak = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = value.find("last"); field && field->is_string()) {
+            stat.last = field->as_string();
+        }
+        return stat;
+    };
     if (const auto* stats = root->find("stats"); stats && stats->is_object()) {
         for (const auto& [kind, value] : stats->fields()) {
             if (!value.is_object()) continue;
-            Stat stat;
-            if (const auto* field = value.find("wins"); field && field->is_number()) {
-                stat.wins = static_cast<int>(field->as_number());
+            memory.stats[kind] = parse_stat(value);
+        }
+    }
+    if (const auto* contexts = root->find("contexts"); contexts && contexts->is_object()) {
+        for (const auto& [kind, by_context] : contexts->fields()) {
+            if (!by_context.is_object()) continue;
+            for (const auto& [context, value] : by_context.fields()) {
+                if (!value.is_object()) continue;
+                memory.contexts[kind][context] = parse_stat(value);
             }
-            if (const auto* field = value.find("losses"); field && field->is_number()) {
-                stat.losses = static_cast<int>(field->as_number());
-            }
-            if (const auto* field = value.find("tries"); field && field->is_number()) {
-                stat.tries = static_cast<int>(field->as_number());
-            }
-            if (const auto* field = value.find("last"); field && field->is_string()) {
-                stat.last = field->as_string();
-            }
-            memory.stats[kind] = stat;
         }
     }
     if (const auto* blocked = root->find("blocked"); blocked && blocked->is_array()) {
@@ -463,6 +515,9 @@ Memory parse_memory(const std::string& text) {
             }
             if (const auto* field = item.find("since"); field && field->is_string()) {
                 entry.since = field->as_string();
+            }
+            if (const auto* field = item.find("retry_after"); field && field->is_string()) {
+                entry.retry_after = field->as_string();
             }
             if (!entry.kind.empty()) memory.blocked.push_back(entry);
         }
@@ -544,6 +599,18 @@ MemoryFileState read_memory_file(const std::string& path) {
     return state;
 }
 
+json::Value stat_json(const Stat& stat) {
+    json::Value item = json::Value::object();
+    item.set("wins", json::Value(stat.wins));
+    item.set("losses", json::Value(stat.losses));
+    item.set("tries", json::Value(stat.tries));
+    item.set("streak", json::Value(stat.streak));
+    item.set("rate", json::Value((stat.wins + 1.0) / (stat.wins + stat.losses + 2.0)));
+    item.set("confidence", json::Value(stat_confidence(stat)));
+    item.set("last", json::Value(stat.last));
+    return item;
+}
+
 json::Value memory_summary_json(const MemorySummary& summary) {
     json::Value root = json::Value::object();
     root.set("hit_rate", json::Value(summary.hit_rate));
@@ -552,15 +619,18 @@ json::Value memory_summary_json(const MemorySummary& summary) {
     root.set("report_line", json::Value(summary.report_line));
     json::Value per_kind = json::Value::object();
     for (const auto& [kind, stat] : summary.per_kind) {
-        json::Value item = json::Value::object();
-        item.set("wins", json::Value(stat.wins));
-        item.set("losses", json::Value(stat.losses));
-        item.set("tries", json::Value(stat.tries));
-        item.set("rate", json::Value((stat.wins + 1.0) / (stat.wins + stat.losses + 2.0)));
-        item.set("last", json::Value(stat.last));
-        per_kind.set(kind, item);
+        per_kind.set(kind, stat_json(stat));
     }
     root.set("per_kind", per_kind);
+    json::Value contexts = json::Value::object();
+    for (const auto& [kind, by_context] : summary.contexts) {
+        json::Value kind_item = json::Value::object();
+        for (const auto& [context, stat] : by_context) {
+            kind_item.set(context, stat_json(stat));
+        }
+        contexts.set(kind, kind_item);
+    }
+    root.set("contexts", contexts);
     json::Value blocked = json::Value::array();
     for (const Blocked& entry : summary.blocked) {
         json::Value item = json::Value::object();
@@ -568,6 +638,7 @@ json::Value memory_summary_json(const MemorySummary& summary) {
         item.set("context", json::Value(entry.context));
         item.set("failures", json::Value(entry.failures));
         item.set("since", json::Value(entry.since));
+        item.set("retry_after", json::Value(entry.retry_after));
         blocked.push_back(item);
     }
     root.set("blocked", blocked);
@@ -576,12 +647,13 @@ json::Value memory_summary_json(const MemorySummary& summary) {
 
 // ---- checks ---------------------------------------------------------------
 
-Check check_version_consistency(const fs::path& root, const std::string& built_version) {
+Check check_version_consistency(const fs::path& root, const std::string& built_version,
+                                FileCache& cache) {
     Check check;
     check.name = "version_consistency";
     std::vector<std::string> problems;
 
-    const auto cmake = read_file(root / "CMakeLists.txt");
+    const auto& cmake = cache.read(root / "CMakeLists.txt");
     const std::string cmake_version = cmake ? extract_cmake_version(*cmake) : std::string();
     if (cmake_version.empty()) {
         check.ok = false;
@@ -592,7 +664,7 @@ Check check_version_consistency(const fs::path& root, const std::string& built_v
         problems.push_back("build is " + built_version + ", CMakeLists says " + cmake_version);
     }
 
-    const auto readme = read_file(root / "README.md");
+    const auto& readme = cache.read(root / "README.md");
     if (!readme) {
         problems.push_back("README.md missing");
     } else {
@@ -611,7 +683,7 @@ Check check_version_consistency(const fs::path& root, const std::string& built_v
         }
     }
 
-    const auto notes = read_file(root / "docs" / "RELEASE_NOTES.md");
+    const auto& notes = cache.read(root / "docs" / "RELEASE_NOTES.md");
     if (!notes) {
         problems.push_back("docs/RELEASE_NOTES.md missing");
     } else {
@@ -622,7 +694,7 @@ Check check_version_consistency(const fs::path& root, const std::string& built_v
         else if (version != cmake_version) problems.push_back("release notes say " + version);
     }
 
-    const auto changelog = read_file(root / "CHANGELOG.md");
+    const auto& changelog = cache.read(root / "CHANGELOG.md");
     if (!changelog) {
         problems.push_back("CHANGELOG.md missing");
     } else {
@@ -631,7 +703,7 @@ Check check_version_consistency(const fs::path& root, const std::string& built_v
         else if (version != cmake_version) problems.push_back("changelog says " + version);
     }
 
-    const auto limits = read_file(root / "docs" / "limitations.md");
+    const auto& limits = cache.read(root / "docs" / "limitations.md");
     if (!limits) {
         problems.push_back("docs/limitations.md missing");
     } else {
@@ -640,7 +712,7 @@ Check check_version_consistency(const fs::path& root, const std::string& built_v
         else if (version != cmake_version) problems.push_back("limitations say " + version);
     }
 
-    const auto features = read_file(root / "docs" / "FEATURES.md");
+    const auto& features = cache.read(root / "docs" / "FEATURES.md");
     if (!features) {
         problems.push_back("docs/FEATURES.md missing");
     } else {
@@ -659,10 +731,10 @@ Check check_version_consistency(const fs::path& root, const std::string& built_v
     return check;
 }
 
-Check check_readme_truth(const fs::path& root) {
+Check check_readme_truth(const fs::path& root, FileCache& cache) {
     Check check;
     check.name = "readme_truth";
-    const auto readme = read_file(root / "README.md");
+    const auto& readme = cache.read(root / "README.md");
     if (!readme) {
         check.ok = false;
         check.detail = "README.md missing";
@@ -699,7 +771,7 @@ Check check_readme_truth(const fs::path& root) {
     return check;
 }
 
-Check check_render_count(const fs::path& root) {
+Check check_render_count(const fs::path& root, FileCache& cache) {
     Check check;
     check.name = "render_count";
     int actual = 0;
@@ -712,14 +784,14 @@ Check check_render_count(const fs::path& root) {
     }
     std::vector<std::string> mismatches;
     int claims = 0;
-    const auto readme = read_file(root / "README.md");
+    const auto& readme = cache.read(root / "README.md");
     if (readme) {
         if (const auto claim = find_readme_render_claim(*readme)) {
             ++claims;
             if (*claim != actual) mismatches.push_back("README says " + std::to_string(*claim));
         }
     }
-    const auto build = read_file(root / "docs" / "BUILD.md");
+    const auto& build = cache.read(root / "docs" / "BUILD.md");
     if (build) {
         if (const auto claim = find_number_after(*build, ": ", " frames across")) {
             ++claims;
@@ -743,7 +815,82 @@ Check check_render_count(const fs::path& root) {
     return check;
 }
 
-Check check_docs_index(const fs::path& root) {
+struct RoundEntry {
+    std::string version;
+    size_t start_line = 0;
+    size_t end_line = 0;
+    std::string description;
+};
+
+std::vector<RoundEntry> parse_readme_round_entries(const std::string& readme) {
+    std::vector<RoundEntry> out;
+    std::vector<std::string> lines = split_lines(readme);
+    for (std::string& line : lines) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+    }
+    const std::string head = "- [docs/research/round-";
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string& line = lines[i];
+        if (!starts_with(line, head)) continue;
+        const std::string version = parse_semver_at(line, head.size());
+        if (version.empty()) continue;
+        const std::string suffix = ".md](docs/research/round-" + version + ".md)";
+        if (line.compare(head.size() + version.size(), suffix.size(), suffix) != 0) continue;
+        RoundEntry entry;
+        entry.version = version;
+        entry.start_line = i;
+        entry.end_line = i;
+        const size_t desc_at = head.size() + version.size() + suffix.size();
+        if (line.compare(desc_at, 3, " - ") == 0) {
+            entry.description = trim(line.substr(desc_at + 3));
+        }
+        size_t j = i + 1;
+        while (j < lines.size() && starts_with(lines[j], "  ")) {
+            const std::string more = trim(lines[j]);
+            if (!more.empty()) {
+                if (!entry.description.empty()) entry.description += " ";
+                entry.description += more;
+            }
+            entry.end_line = j;
+            ++j;
+        }
+        out.push_back(std::move(entry));
+        i = j - 1;
+    }
+    return out;
+}
+
+std::vector<std::string> wrap_round_entry_lines(const std::string& version,
+                                                const std::string& description,
+                                                const std::string& eol) {
+    const std::string prefix = "- [docs/research/round-" + version + ".md](docs/research/round-" +
+                               version + ".md) - ";
+    const size_t width = 80;
+    std::vector<std::string> out;
+    std::string line = prefix;
+    size_t words_on_line = 0;
+    size_t pos = 0;
+    while (pos < description.size()) {
+        while (pos < description.size() && description[pos] == ' ') ++pos;
+        if (pos >= description.size()) break;
+        size_t end = description.find(' ', pos);
+        if (end == std::string::npos) end = description.size();
+        const std::string word = description.substr(pos, end - pos);
+        pos = end;
+        if (words_on_line > 0 && line.size() + 1 + word.size() > width) {
+            out.push_back(line + eol);
+            line = "  " + word;
+        } else {
+            if (words_on_line > 0) line += " ";
+            line += word;
+        }
+        ++words_on_line;
+    }
+    out.push_back(line + eol);
+    return out;
+}
+
+Check check_docs_index(const fs::path& root, FileCache& cache) {
     Check check;
     check.name = "docs_index";
     const std::vector<std::string> docs = round_doc_versions(root);
@@ -752,25 +899,178 @@ Check check_docs_index(const fs::path& root) {
         check.detail = "docs/research has no round notes";
         return check;
     }
-    const auto readme = read_file(root / "README.md");
+    const auto& readme = cache.read(root / "README.md");
     if (!readme) {
         check.ok = false;
         check.detail = "README.md missing";
         return check;
     }
-    const std::vector<std::string> linked = linked_round_versions(*readme);
+    const std::vector<RoundEntry> entries = parse_readme_round_entries(*readme);
+    std::vector<std::string> present;
+    std::vector<std::string> duplicates;
+    std::vector<std::string> empty_desc;
+    for (const RoundEntry& entry : entries) {
+        if (std::find(present.begin(), present.end(), entry.version) != present.end()) {
+            if (std::find(duplicates.begin(), duplicates.end(), entry.version) == duplicates.end()) {
+                duplicates.push_back(entry.version);
+            }
+        } else {
+            present.push_back(entry.version);
+        }
+        if (entry.description.empty()) empty_desc.push_back(entry.version);
+    }
     std::vector<std::string> missing;
     for (const std::string& version : docs) {
-        if (std::find(linked.begin(), linked.end(), version) == linked.end()) {
+        if (std::find(present.begin(), present.end(), version) == present.end()) {
             missing.push_back(version);
         }
     }
-    if (missing.empty()) {
+    bool sorted = true;
+    for (size_t i = 1; i < entries.size(); ++i) {
+        const auto prev = parse_version(entries[i - 1].version);
+        const auto cur = parse_version(entries[i].version);
+        if (prev && cur && compare_versions(*prev, *cur) > 0) {
+            sorted = false;
+            break;
+        }
+    }
+    std::vector<std::string> problems;
+    if (!missing.empty()) problems.push_back("missing from README: " + join_list(missing, ", "));
+    if (!duplicates.empty()) problems.push_back("duplicate: " + join_list(duplicates, ", "));
+    if (!sorted) problems.push_back("round docs are out of order");
+    if (!empty_desc.empty()) {
+        problems.push_back("no description: " + join_list(empty_desc, ", "));
+    }
+    if (problems.empty()) {
         check.ok = true;
-        check.detail = std::to_string(docs.size()) + " round docs linked in README";
+        check.detail = std::to_string(docs.size()) + " round docs linked in README in order";
     } else {
         check.ok = false;
-        check.detail = "missing from README: " + join_list(missing, ", ");
+        check.detail = join_list(problems, "; ");
+    }
+    return check;
+}
+
+struct DocLink {
+    std::string target;
+    size_t start = 0;
+    size_t length = 0;
+};
+
+std::vector<fs::path> doc_link_files(const fs::path& root) {
+    std::vector<fs::path> files;
+    std::error_code ec;
+    const fs::path readme = root / "README.md";
+    if (fs::is_regular_file(readme, ec)) files.push_back(readme);
+    auto add_dir = [&](const fs::path& dir) {
+        std::error_code local;
+        if (!fs::is_directory(dir, local)) return;
+        for (fs::directory_iterator it(dir, local), end; !local && it != end; it.increment(local)) {
+            if (!it->is_regular_file(local)) continue;
+            if (lower_ascii(path_text(it->path().extension())) != ".md") continue;
+            files.push_back(it->path());
+        }
+    };
+    add_dir(root / "docs");
+    add_dir(root / "docs" / "research");
+    std::sort(files.begin(), files.end(), [&](const fs::path& a, const fs::path& b) {
+        std::error_code local;
+        return path_text(fs::relative(a, root, local)) < path_text(fs::relative(b, root, local));
+    });
+    return files;
+}
+
+std::vector<DocLink> scan_doc_links(const std::string& text) {
+    std::vector<DocLink> out;
+    bool in_fence = false;
+    size_t line_start = 0;
+    while (line_start <= text.size()) {
+        size_t line_end = text.find('\n', line_start);
+        if (line_end == std::string::npos) line_end = text.size();
+        std::string line = text.substr(line_start, line_end - line_start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string stripped = trim(line);
+        if (starts_with(stripped, "```") || starts_with(stripped, "~~~")) {
+            in_fence = !in_fence;
+            line_start = line_end + 1;
+            continue;
+        }
+        if (in_fence) {
+            line_start = line_end + 1;
+            continue;
+        }
+        size_t pos = 0;
+        while ((pos = line.find("](", pos)) != std::string::npos) {
+            const size_t close = line.find(')', pos + 2);
+            if (close == std::string::npos) break;
+            // Skip links inside inline code spans on this line.
+            size_t ticks = 0;
+            for (size_t k = 0; k < pos; ++k) {
+                if (line[k] == '`') ++ticks;
+            }
+            if (ticks % 2 == 0) {
+                const std::string field = line.substr(pos + 2, close - pos - 2);
+                const size_t lead_pos = field.find_first_not_of(" \t");
+                const size_t lead = lead_pos == std::string::npos ? 0 : lead_pos;
+                std::string raw = trim(field);
+                const bool angle = raw.size() >= 2 && raw.front() == '<' && raw.back() == '>';
+                if (angle) raw = raw.substr(1, raw.size() - 2);
+                const size_t hash = raw.find('#');
+                std::string target = hash == std::string::npos ? raw : raw.substr(0, hash);
+                target = trim(target);
+                const bool external = target.empty() || target.front() == '#' ||
+                                      starts_with(target, "http://") ||
+                                      starts_with(target, "https://") ||
+                                      starts_with(target, "mailto:") ||
+                                      starts_with(target, "data:");
+                if (!external) {
+                    DocLink link;
+                    link.target = target;
+                    link.start = line_start + pos + 2 + lead + (angle ? 1 : 0);
+                    link.length = target.size();
+                    out.push_back(link);
+                }
+            }
+            pos = close + 1;
+        }
+        if (line_end >= text.size()) break;
+        line_start = line_end + 1;
+    }
+    return out;
+}
+
+bool doc_link_broken(const fs::path& file, const std::string& target) {
+    if (target.find('\\') != std::string::npos) return true;
+    std::error_code ec;
+    return !fs::exists(file.parent_path() / to_path(target), ec);
+}
+
+Check check_docs_links(const fs::path& root, FileCache& cache) {
+    Check check;
+    check.name = "docs_links";
+    int files = 0;
+    int links = 0;
+    std::vector<std::string> broken;
+    for (const fs::path& file : doc_link_files(root)) {
+        const auto& text = cache.read(file);
+        if (!text) continue;
+        ++files;
+        std::error_code ec;
+        const std::string label = path_text(fs::relative(file, root, ec));
+        for (const DocLink& link : scan_doc_links(*text)) {
+            ++links;
+            if (doc_link_broken(file, link.target)) {
+                broken.push_back(label + " -> " + link.target);
+            }
+        }
+    }
+    if (broken.empty()) {
+        check.ok = true;
+        check.detail = std::to_string(links) + " relative links resolve in " +
+                       std::to_string(files) + " docs";
+    } else {
+        check.ok = false;
+        check.detail = "broken: " + join_list(broken, "; ");
     }
     return check;
 }
@@ -858,6 +1158,7 @@ Check check_english(const fs::path& root) {
             continue;
         }
         if (!it->is_regular_file(item_ec)) continue;
+        if (starts_with(name, "agent-memory.archive-")) continue;
         const std::string ext = lower_ascii(path_text(path.extension()));
         if (!english_scan_extension(ext)) continue;
         std::error_code rel_ec;
@@ -886,10 +1187,10 @@ Check check_english(const fs::path& root) {
     return check;
 }
 
-Check check_signatures(const fs::path& root) {
+Check check_signatures(const fs::path& root, FileCache& cache) {
     Check check;
     check.name = "signatures";
-    const auto text = read_file(root / "caesium-signatures.json");
+    const auto& text = cache.read(root / "caesium-signatures.json");
     if (!text) {
         check.ok = false;
         check.detail = "caesium-signatures.json missing";
@@ -1051,10 +1352,13 @@ Check check_settings() {
     return check;
 }
 
-Check check_memory(const std::string& memory_path) {
+bool stat_valid(const Stat& stat) {
+    return stat.tries == stat.wins + stat.losses && stat.streak >= 0 && stat.streak <= stat.losses;
+}
+
+Check check_memory(const MemoryFileState& state) {
     Check check;
     check.name = "memory";
-    const MemoryFileState state = read_memory_file(memory_path);
     if (!state.valid) {
         check.ok = false;
         check.detail = state.error.empty() ? "agent-memory.json is not valid" : state.error;
@@ -1068,10 +1372,21 @@ Check check_memory(const std::string& memory_path) {
         return check;
     }
     for (const auto& [kind, stat] : memory.stats) {
-        if (stat.tries != stat.wins + stat.losses) {
+        if (!stat_valid(stat)) {
             check.ok = false;
             check.detail = "stats for " + kind + " do not add up";
             return check;
+        }
+    }
+    size_t context_count = 0;
+    for (const auto& [kind, by_context] : memory.contexts) {
+        for (const auto& [context, stat] : by_context) {
+            ++context_count;
+            if (!stat_valid(stat)) {
+                check.ok = false;
+                check.detail = "context stats for " + kind + " / " + context + " do not add up";
+                return check;
+            }
         }
     }
     for (const Blocked& entry : memory.blocked) {
@@ -1083,7 +1398,8 @@ Check check_memory(const std::string& memory_path) {
     }
     check.ok = true;
     check.detail = "valid memory, " + std::to_string(memory.history.size()) + " history entries, " +
-                   std::to_string(memory.stats.size()) + " kinds";
+                   std::to_string(memory.stats.size()) + " kinds, " +
+                   std::to_string(context_count) + " contexts";
     return check;
 }
 
@@ -1103,11 +1419,11 @@ Check check_ci_workflows(const fs::path& root) {
     return check;
 }
 
-Check check_deps(const fs::path& root, DepsInfo& deps) {
+Check check_deps(const fs::path& root, DepsInfo& deps, FileCache& cache) {
     Check check;
     check.name = "deps_pinned";
     deps = DepsInfo{};
-    const auto cmake = read_file(root / "CMakeLists.txt");
+    const auto& cmake = cache.read(root / "CMakeLists.txt");
     if (!cmake) {
         check.ok = false;
         check.detail = "CMakeLists.txt missing";
@@ -1150,20 +1466,21 @@ Check check_deps(const fs::path& root, DepsInfo& deps) {
     return check;
 }
 
-std::vector<Check> run_checks(const fs::path& root, const std::string& memory_path,
-                              const std::string& built_version, DepsInfo& deps) {
+std::vector<Check> run_checks(const fs::path& root, const MemoryFileState& memory_state,
+                              const std::string& built_version, DepsInfo& deps, FileCache& cache) {
     std::vector<Check> checks;
-    checks.push_back(check_version_consistency(root, built_version));
-    checks.push_back(check_readme_truth(root));
-    checks.push_back(check_render_count(root));
-    checks.push_back(check_docs_index(root));
+    checks.push_back(check_version_consistency(root, built_version, cache));
+    checks.push_back(check_readme_truth(root, cache));
+    checks.push_back(check_render_count(root, cache));
+    checks.push_back(check_docs_index(root, cache));
+    checks.push_back(check_docs_links(root, cache));
     checks.push_back(check_english(root));
-    checks.push_back(check_signatures(root));
+    checks.push_back(check_signatures(root, cache));
     checks.push_back(check_fixtures(root));
     checks.push_back(check_settings());
-    checks.push_back(check_memory(memory_path));
+    checks.push_back(check_memory(memory_state));
     checks.push_back(check_ci_workflows(root));
-    checks.push_back(check_deps(root, deps));
+    checks.push_back(check_deps(root, deps, cache));
     return checks;
 }
 
@@ -1391,7 +1708,7 @@ bool sync_render_count(const fs::path& root, bool dry_run, ActionResult& result)
     return true;
 }
 
-bool add_missing_round_links(const fs::path& root, bool dry_run, ActionResult& result) {
+bool sync_docs_index(const fs::path& root, bool dry_run, ActionResult& result) {
     const std::vector<std::string> docs = round_doc_versions(root);
     if (docs.empty()) {
         result = {false, false, "docs/research has no round notes"};
@@ -1402,68 +1719,101 @@ bool add_missing_round_links(const fs::path& root, bool dry_run, ActionResult& r
         result = {false, false, "README.md missing"};
         return false;
     }
-    const std::vector<std::string> linked = linked_round_versions(*readme);
-    std::vector<std::string> missing;
-    for (const std::string& version : docs) {
-        if (std::find(linked.begin(), linked.end(), version) == linked.end()) missing.push_back(version);
-    }
-    if (missing.empty()) {
-        result = {true, false, "all " + std::to_string(docs.size()) + " round docs are linked in README"};
-        return true;
-    }
     std::vector<std::string> lines = split_lines(*readme);
     const bool trailing = !readme->empty() && readme->back() == '\n';
     const std::string eol = line_ending_of(lines);
-    auto line_version = [](const std::string& line) -> std::string {
-        const std::string marker = "](docs/research/round-";
-        const size_t pos = line.find(marker);
-        if (pos == std::string::npos) return {};
-        return parse_semver_at(line, pos + marker.size());
+    const std::vector<RoundEntry> entries = parse_readme_round_entries(*readme);
+
+    struct Entry {
+        std::string version;
+        std::vector<std::string> lines;
     };
-    for (const std::string& version : missing) {
-        const std::string link = "- [docs/research/round-" + version + ".md](docs/research/round-" +
-                                 version + ".md) - " + round_doc_description(root, version);
-        // Find the first existing round entry with a newer version.
+    std::vector<Entry> kept;
+    std::vector<std::string> changed;
+    std::vector<std::string> seen;
+    for (const RoundEntry& entry : entries) {
+        if (std::find(seen.begin(), seen.end(), entry.version) != seen.end()) {
+            changed.push_back("removed duplicate " + entry.version);
+            continue;
+        }
+        seen.push_back(entry.version);
+        Entry item;
+        item.version = entry.version;
+        if (entry.description.empty()) {
+            item.lines = wrap_round_entry_lines(entry.version, round_doc_description(root, entry.version), eol);
+            changed.push_back("filled description for " + entry.version);
+        } else {
+            for (size_t i = entry.start_line; i <= entry.end_line && i < lines.size(); ++i) {
+                item.lines.push_back(lines[i]);
+            }
+        }
+        kept.push_back(std::move(item));
+    }
+    for (const std::string& version : docs) {
+        if (std::find(seen.begin(), seen.end(), version) != seen.end()) continue;
+        seen.push_back(version);
+        Entry item;
+        item.version = version;
+        item.lines = wrap_round_entry_lines(version, round_doc_description(root, version), eol);
+        kept.push_back(std::move(item));
+        changed.push_back("added " + version);
+    }
+    std::stable_sort(kept.begin(), kept.end(), [](const Entry& a, const Entry& b) {
+        const auto va = parse_version(a.version);
+        const auto vb = parse_version(b.version);
+        if (!va || !vb) return a.version < b.version;
+        return compare_versions(*va, *vb) < 0;
+    });
+    std::vector<std::string> block;
+    for (const Entry& entry : kept) {
+        block.insert(block.end(), entry.lines.begin(), entry.lines.end());
+    }
+    if (changed.empty() && !entries.empty()) {
+        std::vector<std::string> current;
+        const size_t first = entries.front().start_line;
+        const size_t last = entries.back().end_line;
+        for (size_t i = first; i <= last && i < lines.size(); ++i) current.push_back(lines[i]);
+        if (current == block) {
+            result = {true, false, "all " + std::to_string(docs.size()) +
+                                       " round docs are linked in README in order"};
+            return true;
+        }
+    }
+    std::vector<std::string> next_lines;
+    if (entries.empty()) {
         size_t insert_at = lines.size();
         for (size_t i = 0; i < lines.size(); ++i) {
-            const std::string existing = line_version(lines[i]);
-            if (existing.empty()) continue;
-            const auto a = parse_version(existing);
-            const auto b = parse_version(version);
-            if (a && b && compare_versions(*a, *b) > 0) {
+            if (trim(lines[i]) == "## License") {
                 insert_at = i;
                 break;
             }
         }
-        if (insert_at == lines.size()) {
-            // Insert after the last round entry and its wrapped continuation lines.
-            size_t last = lines.size();
-            for (size_t i = 0; i < lines.size(); ++i) {
-                if (!line_version(lines[i]).empty()) last = i;
-            }
-            if (last < lines.size()) {
-                size_t after = last + 1;
-                while (after < lines.size() && starts_with(lines[after], "  ")) ++after;
-                insert_at = after;
-            } else {
-                // No round links yet: put the entry before the License heading.
-                for (size_t i = 0; i < lines.size(); ++i) {
-                    if (trim(lines[i]) == "## License") {
-                        insert_at = i;
-                        break;
-                    }
-                }
-            }
+        next_lines.insert(next_lines.end(), lines.begin(),
+                          lines.begin() + static_cast<std::ptrdiff_t>(insert_at));
+        next_lines.insert(next_lines.end(), block.begin(), block.end());
+        next_lines.insert(next_lines.end(),
+                          lines.begin() + static_cast<std::ptrdiff_t>(insert_at), lines.end());
+    } else {
+        const size_t first = entries.front().start_line;
+        const size_t last = entries.back().end_line;
+        next_lines.insert(next_lines.end(), lines.begin(),
+                          lines.begin() + static_cast<std::ptrdiff_t>(first));
+        next_lines.insert(next_lines.end(), block.begin(), block.end());
+        if (last + 1 < lines.size()) {
+            next_lines.insert(next_lines.end(),
+                              lines.begin() + static_cast<std::ptrdiff_t>(last + 1), lines.end());
         }
-        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at), link + eol);
     }
-    const std::string next = join_lines(lines, trailing);
+    const std::string next = join_lines(next_lines, trailing);
     if (next == *readme) {
-        result = {true, false, "all round docs are linked in README"};
+        result = {true, false, "all " + std::to_string(docs.size()) +
+                                   " round docs are linked in README in order"};
         return true;
     }
+    if (changed.empty()) changed.push_back("sorted by version");
     if (dry_run) {
-        result = {true, true, "dry run: would add " + join_list(missing, ", ") + " to the README docs index"};
+        result = {true, true, "dry run: would update the README docs index: " +
+                                  join_list(changed, ", ")};
         return true;
     }
     std::string error;
@@ -1471,7 +1821,154 @@ bool add_missing_round_links(const fs::path& root, bool dry_run, ActionResult& r
         result = {false, false, error};
         return false;
     }
-    result = {true, true, "added " + join_list(missing, ", ") + " to the README docs index"};
+    result = {true, true, "updated the README docs index: " + join_list(changed, ", ")};
+    return true;
+}
+
+std::string clean_doc_context(const std::string& context) {
+    if (context.empty()) return {};
+    if (context.find("..") != std::string::npos) return {};
+    if (context.size() >= 2 && context[1] == ':') return {};
+    if (context.front() == '/' || context.front() == '\\') return {};
+    return context;
+}
+
+std::optional<std::string> unique_repo_file(const fs::path& root, const std::string& basename) {
+    if (basename.empty()) return std::nullopt;
+    std::vector<fs::path> matches;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+    fs::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code item_ec;
+        if (it->is_directory(item_ec)) {
+            const std::string name = path_text(it->path().filename());
+            if (name == ".git" || name == "build" || name == "dist" || name == "out" ||
+                name == "node_modules" || name == ".vs" || name == "update_staging" ||
+                name == "__pycache__") {
+                it.disable_recursion_pending();
+            }
+            continue;
+        }
+        if (!it->is_regular_file(item_ec)) continue;
+        if (path_text(it->path().filename()) == basename) {
+            matches.push_back(it->path());
+            if (matches.size() > 1) return std::nullopt;
+        }
+    }
+    if (matches.size() == 1) return path_text(matches.front());
+    return std::nullopt;
+}
+
+bool fix_docs_links(const fs::path& root, const std::string& context, bool dry_run,
+                    ActionResult& result) {
+    std::vector<fs::path> files;
+    const std::string ctx = clean_doc_context(context);
+    if (!ctx.empty()) {
+        const fs::path file = root / to_path(ctx);
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec)) {
+            result = {false, false, "docs file not found: " + ctx};
+            return false;
+        }
+        files.push_back(file);
+    } else {
+        files = doc_link_files(root);
+    }
+    struct FileEdit {
+        fs::path path;
+        std::string label;
+        std::string text;
+    };
+    struct Fix {
+        size_t start = 0;
+        size_t length = 0;
+        std::string target;
+    };
+    std::vector<FileEdit> writes;
+    std::vector<std::string> fixed;
+    std::vector<std::string> unresolved;
+    for (const fs::path& file : files) {
+        const auto text = read_file(file);
+        std::error_code rel_ec;
+        const std::string label = path_text(fs::relative(file, root, rel_ec));
+        if (!text) {
+            unresolved.push_back(label + " -> could not read");
+            continue;
+        }
+        std::vector<Fix> fixes;
+        for (const DocLink& link : scan_doc_links(*text)) {
+            if (!doc_link_broken(file, link.target)) continue;
+            std::string next_target;
+            if (link.target.find('\\') != std::string::npos) {
+                const std::string normalized = replace_all(link.target, "\\", "/");
+                std::error_code exists_ec;
+                if (fs::exists(file.parent_path() / to_path(normalized), exists_ec)) {
+                    next_target = normalized;
+                }
+            }
+            if (next_target.empty()) {
+                const size_t slash = link.target.find_last_of("/\\");
+                const std::string base =
+                    slash == std::string::npos ? link.target : link.target.substr(slash + 1);
+                if (const auto match = unique_repo_file(root, base)) {
+                    std::error_code rel2_ec;
+                    const std::string rel =
+                        path_text(fs::relative(to_path(*match), file.parent_path(), rel2_ec));
+                    std::error_code exists_ec;
+                    if (!rel2_ec && !rel.empty() &&
+                        fs::exists(file.parent_path() / to_path(rel), exists_ec)) {
+                        next_target = rel;
+                    }
+                }
+            }
+            if (!next_target.empty() && next_target != link.target) {
+                fixes.push_back({link.start, link.length, next_target});
+                fixed.push_back(label + " -> " + next_target);
+            } else {
+                unresolved.push_back(label + " -> " + link.target);
+            }
+        }
+        if (fixes.empty()) continue;
+        std::string next = *text;
+        std::sort(fixes.begin(), fixes.end(),
+                  [](const Fix& a, const Fix& b) { return a.start > b.start; });
+        for (const Fix& fix : fixes) {
+            if (fix.start + fix.length <= next.size()) {
+                next.replace(fix.start, fix.length, fix.target);
+            }
+        }
+        writes.push_back({file, label, std::move(next)});
+    }
+    if (writes.empty() && unresolved.empty()) {
+        result = {true, false,
+                  ctx.empty() ? "docs links already resolve" : "links in " + ctx + " already resolve"};
+        return true;
+    }
+    if (dry_run) {
+        if (!unresolved.empty()) {
+            std::string detail = "dry run: cannot resolve " + join_list(unresolved, ", ");
+            if (!fixed.empty()) detail += "; would fix " + join_list(fixed, ", ");
+            result = {false, false, detail};
+            return false;
+        }
+        result = {true, true, "dry run: would fix " + join_list(fixed, ", ")};
+        return true;
+    }
+    std::string error;
+    for (const FileEdit& edit : writes) {
+        if (!write_file_atomic(edit.path, edit.text, error)) {
+            result = {false, false, error};
+            return false;
+        }
+    }
+    if (!unresolved.empty()) {
+        std::string detail = "cannot resolve " + join_list(unresolved, ", ");
+        if (!fixed.empty()) detail = "fixed " + join_list(fixed, ", ") + "; " + detail;
+        result = {false, !fixed.empty(), detail};
+        return false;
+    }
+    result = {true, true, "fixed " + join_list(fixed, ", ")};
     return true;
 }
 
@@ -1522,9 +2019,8 @@ bool ensure_memory_file(const ActionOptions& options, bool dry_run, ActionResult
 
 // ---- public helpers -------------------------------------------------------
 
-std::string iso_utc_now() {
-    const auto now = std::chrono::system_clock::now();
-    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+std::string iso_utc_from_epoch(long long epoch) {
+    const std::time_t seconds = static_cast<std::time_t>(epoch);
     std::tm tm{};
 #ifdef _WIN32
     gmtime_s(&tm, &seconds);
@@ -1536,11 +2032,41 @@ std::string iso_utc_now() {
     return buffer;
 }
 
+std::string iso_utc_now() {
+    return iso_utc_from_epoch(now_epoch_seconds());
+}
+
+long long epoch_from_iso(const std::string& ts) {
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    if (std::sscanf(ts.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute,
+                    &second) != 6) {
+        return 0;
+    }
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 ||
+        minute > 59 || second < 0 || second > 60) {
+        return 0;
+    }
+    std::tm tm{};
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month - 1;
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min = minute;
+    tm.tm_sec = second;
+#ifdef _WIN32
+    const std::time_t value = _mkgmtime(&tm);
+#else
+    const std::time_t value = timegm(&tm);
+#endif
+    return value > 0 ? static_cast<long long>(value) : 0;
+}
+
 std::string kind_title(const std::string& kind) {
     if (kind == "bump_version_consistency") return "sync version strings";
     if (kind == "init_memory") return "write fresh agent memory";
     if (kind == "fix_readme_render_count") return "update the render count in README and BUILD";
-    if (kind == "fix_docs_index") return "add missing round docs to the README index";
+    if (kind == "fix_docs_index") return "update the README round docs index";
+    if (kind == "fix_docs_links") return "fix broken docs links";
     if (kind == "verify_repo") return "verify repo checks";
     return kind.empty() ? "nothing to do" : kind;
 }
@@ -1588,9 +2114,82 @@ double kind_rate(const Memory& memory, const std::string& kind) {
            (static_cast<double>(stat.wins + stat.losses) + 2.0);
 }
 
+double context_rate(const Memory& memory, const std::string& kind, const std::string& context) {
+    const auto kind_it = memory.contexts.find(kind);
+    if (kind_it == memory.contexts.end()) return kind_rate(memory, kind);
+    const auto it = kind_it->second.find(context);
+    if (it == kind_it->second.end() || it->second.tries <= 0) return kind_rate(memory, kind);
+    const Stat& stat = it->second;
+    return (static_cast<double>(stat.wins) + 1.0) /
+           (static_cast<double>(stat.wins + stat.losses) + 2.0);
+}
+
+double recent_rate(const Memory& memory, const std::string& kind) {
+    double wins = 0.0;
+    double losses = 0.0;
+    int seen = 0;
+    double weight = 1.0;
+    for (auto it = memory.history.rbegin(); it != memory.history.rend() && seen < 12; ++it) {
+        if (it->kind != kind) continue;
+        if (it->ok) wins += weight;
+        else losses += weight;
+        weight *= 0.75;
+        ++seen;
+    }
+    if (seen == 0) return kind_rate(memory, kind);
+    return (wins + 1.0) / (wins + losses + 2.0);
+}
+
+double learned_rate(const Memory& memory, const std::string& kind, const std::string& context) {
+    return 0.40 * kind_rate(memory, kind) + 0.25 * recent_rate(memory, kind) +
+           0.35 * context_rate(memory, kind, context);
+}
+
+double stat_confidence(const Stat& stat) {
+    if (stat.tries <= 0) return 0.0;
+    return static_cast<double>(stat.tries) / (static_cast<double>(stat.tries) + 2.0);
+}
+
 bool is_blocked(const Memory& memory, const std::string& kind, const std::string& context) {
     for (const Blocked& entry : memory.blocked) {
         if (entry.kind == kind && entry.context == context && entry.failures >= 2) return true;
+    }
+    return false;
+}
+
+namespace {
+
+long long block_retry_epoch(const Blocked& entry, long long cooldown_seconds) {
+    if (!entry.retry_after.empty()) {
+        const long long parsed = epoch_from_iso(entry.retry_after);
+        if (parsed > 0) return parsed;
+    }
+    const long long since = epoch_from_iso(entry.since);
+    if (since > 0) return since + cooldown_seconds;
+    return 0;
+}
+
+} // namespace
+
+bool block_active(const Memory& memory, const std::string& kind, const std::string& context,
+                  long long now_epoch, long long cooldown_seconds) {
+    if (now_epoch <= 0) now_epoch = now_epoch_seconds();
+    for (const Blocked& entry : memory.blocked) {
+        if (entry.kind != kind || entry.context != context || entry.failures < 2) continue;
+        const long long retry = block_retry_epoch(entry, cooldown_seconds);
+        if (retry <= 0) return true;
+        return now_epoch < retry;
+    }
+    return false;
+}
+
+bool block_expired(const Memory& memory, const std::string& kind, const std::string& context,
+                   long long now_epoch, long long cooldown_seconds) {
+    if (now_epoch <= 0) now_epoch = now_epoch_seconds();
+    for (const Blocked& entry : memory.blocked) {
+        if (entry.kind != kind || entry.context != context || entry.failures < 2) continue;
+        const long long retry = block_retry_epoch(entry, cooldown_seconds);
+        return retry > 0 && now_epoch >= retry;
     }
     return false;
 }
@@ -1607,16 +2206,29 @@ bool save_memory(const std::string& path, const Memory& memory, std::string& err
     }
     json::Value root = json::Value::object();
     root.set("version", json::Value(1));
-    json::Value stats = json::Value::object();
-    for (const auto& [kind, stat] : memory.stats) {
+    auto stat_value = [](const Stat& stat) {
         json::Value item = json::Value::object();
         item.set("wins", json::Value(stat.wins));
         item.set("losses", json::Value(stat.losses));
         item.set("tries", json::Value(stat.tries));
+        item.set("streak", json::Value(stat.streak));
         item.set("last", json::Value(stat.last));
-        stats.set(kind, item);
+        return item;
+    };
+    json::Value stats = json::Value::object();
+    for (const auto& [kind, stat] : memory.stats) {
+        stats.set(kind, stat_value(stat));
     }
     root.set("stats", stats);
+    json::Value contexts = json::Value::object();
+    for (const auto& [kind, by_context] : memory.contexts) {
+        json::Value kind_item = json::Value::object();
+        for (const auto& [context, stat] : by_context) {
+            kind_item.set(context, stat_value(stat));
+        }
+        contexts.set(kind, kind_item);
+    }
+    root.set("contexts", contexts);
     json::Value blocked = json::Value::array();
     for (const Blocked& entry : memory.blocked) {
         json::Value item = json::Value::object();
@@ -1624,6 +2236,7 @@ bool save_memory(const std::string& path, const Memory& memory, std::string& err
         item.set("context", json::Value(entry.context));
         item.set("failures", json::Value(entry.failures));
         item.set("since", json::Value(entry.since));
+        item.set("retry_after", json::Value(entry.retry_after));
         blocked.push_back(item);
     }
     root.set("blocked", blocked);
@@ -1645,6 +2258,7 @@ bool save_memory(const std::string& path, const Memory& memory, std::string& err
 MemorySummary summarize_memory(const Memory& memory) {
     MemorySummary summary;
     summary.per_kind = memory.stats;
+    summary.contexts = memory.contexts;
     summary.blocked = memory.blocked;
     for (const auto& [kind, stat] : memory.stats) {
         (void)kind;
@@ -1669,6 +2283,7 @@ std::string format_report_line(const std::string& decision, const MemorySummary&
 // ---- observe / decide / act / learn / run_cycle / status ------------------
 
 Observation observe(const ActionOptions& options) {
+    const auto started = std::chrono::steady_clock::now();
     const ActionOptions resolved = resolve_options(options);
     Observation obs;
     obs.timestamp = iso_utc_now();
@@ -1687,11 +2302,13 @@ Observation observe(const ActionOptions& options) {
         return obs;
     }
     const fs::path root = to_path(resolved.repo_root);
-    const auto cmake = read_file(root / "CMakeLists.txt");
+    FileCache cache;
+    const auto& cmake = cache.read(root / "CMakeLists.txt");
     const std::string cmake_version = cmake ? extract_cmake_version(*cmake) : std::string();
     if (!cmake_version.empty()) obs.version = cmake_version;
     const std::string built = cae::version();
-    obs.checks = run_checks(root, resolved.memory_path, built, obs.deps);
+    const MemoryFileState mem_state = read_memory_file(resolved.memory_path);
+    obs.checks = run_checks(root, mem_state, built, obs.deps, cache);
     const bool ci_ok = [&] {
         for (const Check& check : obs.checks) {
             if (check.name == "ci_workflows") return check.ok;
@@ -1707,19 +2324,24 @@ Observation observe(const ActionOptions& options) {
             obs.errors.push_back(check.name + ": " + check.detail);
         }
     }
-    const Memory memory = load_memory(resolved.memory_path);
+    const Memory memory = mem_state.valid ? mem_state.memory : Memory{};
     for (auto it = memory.history.rbegin(); it != memory.history.rend() && obs.errors.size() < 10;
          ++it) {
         if (!it->ok) {
             obs.errors.push_back(it->kind + " (" + it->context + "): " + it->detail);
         }
     }
+    obs.duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - started)
+                          .count();
     return obs;
 }
 
-std::vector<Candidate> decide(const Observation& observation, const ActionOptions& options) {
-    const ActionOptions resolved = resolve_options(options);
-    const Memory memory = load_memory(resolved.memory_path);
+namespace {
+
+std::vector<Candidate> decide_with_memory(const Observation& observation, const Memory& memory,
+                                          const ActionOptions& resolved) {
+    const long long now = now_epoch_seconds();
     auto failed = [&](const std::string& name) -> const Check* {
         for (const Check& check : observation.checks) {
             if (check.name == name && !check.ok) return &check;
@@ -1729,7 +2351,8 @@ std::vector<Candidate> decide(const Observation& observation, const ActionOption
     std::vector<Candidate> out;
     auto add = [&](const std::string& kind, const std::string& context, const std::string& title,
                    const std::string& reason, double base, const std::string& expected) {
-        if (is_blocked(memory, kind, context)) return;
+        if (block_active(memory, kind, context, now, resolved.cooldown_seconds)) return;
+        const bool explore = block_expired(memory, kind, context, now, resolved.cooldown_seconds);
         Candidate candidate;
         candidate.id = kind + ":" + context;
         candidate.kind = kind;
@@ -1737,8 +2360,12 @@ std::vector<Candidate> decide(const Observation& observation, const ActionOption
         candidate.title = title;
         candidate.reason = reason;
         candidate.base = base;
-        candidate.score = base * (0.25 + 0.75 * kind_rate(memory, kind));
+        const double rate = learned_rate(memory, kind, context);
+        const double factor = explore ? kExploreFactor : 1.0;
+        candidate.score = base * factor * (0.25 + 0.75 * rate);
         candidate.expected = expected;
+        candidate.explore = explore;
+        if (explore) candidate.reason += "; cooldown passed, retry once to learn";
         out.push_back(std::move(candidate));
     };
     if (const Check* check = failed("version_consistency")) {
@@ -1756,8 +2383,29 @@ std::vector<Candidate> decide(const Observation& observation, const ActionOption
             "README and docs/BUILD.md name the real render count");
     }
     if (const Check* check = failed("docs_index")) {
-        add("fix_docs_index", "README docs", "add missing round docs to the README index",
-            check->detail, 0.80, "every docs/research/round-*.md is linked from README");
+        add("fix_docs_index", "README docs", "update the README round docs index", check->detail,
+            0.80, "every docs/research/round-*.md is linked from README in order with a description");
+    }
+    if (const Check* check = failed("docs_links")) {
+        std::map<std::string, std::vector<std::string>> by_file;
+        const std::string prefix = "broken: ";
+        if (starts_with(check->detail, prefix)) {
+            for (const std::string& item : split_by(check->detail.substr(prefix.size()), "; ")) {
+                const size_t pos = item.find(" -> ");
+                if (pos == std::string::npos) continue;
+                by_file[item.substr(0, pos)].push_back(item.substr(pos + 4));
+            }
+        }
+        if (by_file.empty()) {
+            add("fix_docs_links", "docs links", "fix broken docs links", check->detail, 0.78,
+                "every relative doc link resolves");
+        } else {
+            for (const auto& [file, targets] : by_file) {
+                add("fix_docs_links", file, "fix broken docs links in " + file,
+                    "broken link: " + join_list(targets, ", "), 0.78,
+                    "every relative link in " + file + " resolves");
+            }
+        }
     }
     bool all_ok = !observation.checks.empty();
     for (const Check& check : observation.checks) all_ok = all_ok && check.ok;
@@ -1776,6 +2424,14 @@ std::vector<Candidate> decide(const Observation& observation, const ActionOption
     return out;
 }
 
+} // namespace
+
+std::vector<Candidate> decide(const Observation& observation, const ActionOptions& options) {
+    const ActionOptions resolved = resolve_options(options);
+    const Memory memory = load_memory(resolved.memory_path);
+    return decide_with_memory(observation, memory, resolved);
+}
+
 ActionResult act(const Candidate& candidate, const ActionOptions& options) {
     const ActionOptions resolved = resolve_options(options);
     if (resolved.repo_root.empty()) {
@@ -1792,7 +2448,11 @@ ActionResult act(const Candidate& candidate, const ActionOptions& options) {
         return result;
     }
     if (candidate.kind == "fix_docs_index") {
-        add_missing_round_links(root, resolved.dry_run, result);
+        sync_docs_index(root, resolved.dry_run, result);
+        return result;
+    }
+    if (candidate.kind == "fix_docs_links") {
+        fix_docs_links(root, candidate.context, resolved.dry_run, result);
         return result;
     }
     if (candidate.kind == "init_memory") {
@@ -1801,8 +2461,10 @@ ActionResult act(const Candidate& candidate, const ActionOptions& options) {
     }
     if (candidate.kind == "verify_repo") {
         DepsInfo deps;
+        FileCache cache;
+        const MemoryFileState mem_state = read_memory_file(resolved.memory_path);
         const std::vector<Check> checks =
-            run_checks(root, resolved.memory_path, cae::version(), deps);
+            run_checks(root, mem_state, cae::version(), deps, cache);
         std::vector<std::string> failed_names;
         for (const Check& check : checks) {
             if (!check.ok) failed_names.push_back(check.name);
@@ -1838,6 +2500,24 @@ MemorySummary learn(const Candidate& candidate, const ActionResult& result,
         }
     }
     const std::string ts = iso_utc_now();
+    const bool had_context = memory.contexts.count(candidate.kind) > 0 &&
+                             memory.contexts[candidate.kind].count(candidate.context) > 0;
+    Stat& context_stat = memory.contexts[candidate.kind][candidate.context];
+    if (!had_context) {
+        // Older memory files have no context stats: rebuild them from history.
+        for (const HistoryEntry& old : memory.history) {
+            if (old.kind != candidate.kind || old.context != candidate.context) continue;
+            context_stat.tries += 1;
+            context_stat.last = old.ts;
+            if (old.ok) {
+                context_stat.wins += 1;
+                context_stat.streak = 0;
+            } else {
+                context_stat.losses += 1;
+                context_stat.streak += 1;
+            }
+        }
+    }
     HistoryEntry entry;
     entry.ts = ts;
     entry.kind = candidate.kind;
@@ -1853,10 +2533,14 @@ MemorySummary learn(const Candidate& candidate, const ActionResult& result,
     }
     Stat& stat = memory.stats[candidate.kind];
     stat.tries += 1;
-    if (result.ok) stat.wins += 1;
-    else stat.losses += 1;
     stat.last = ts;
+    context_stat.tries += 1;
+    context_stat.last = ts;
     if (result.ok) {
+        stat.wins += 1;
+        stat.streak = 0;
+        context_stat.wins += 1;
+        context_stat.streak = 0;
         memory.blocked.erase(
             std::remove_if(memory.blocked.begin(), memory.blocked.end(),
                            [&](const Blocked& item) {
@@ -1864,18 +2548,19 @@ MemorySummary learn(const Candidate& candidate, const ActionResult& result,
                            }),
             memory.blocked.end());
     } else {
-        int streak = 0;
-        for (auto it = memory.history.rbegin(); it != memory.history.rend(); ++it) {
-            if (it->kind == candidate.kind && it->context == candidate.context) {
-                if (it->ok) break;
-                ++streak;
-            }
-        }
-        if (streak >= 2) {
+        stat.losses += 1;
+        stat.streak += 1;
+        context_stat.losses += 1;
+        context_stat.streak += 1;
+        if (context_stat.streak >= 2) {
+            const long long retry_epoch = now_epoch_seconds() + resolved.cooldown_seconds;
+            const std::string retry_after = iso_utc_from_epoch(retry_epoch);
             bool found = false;
             for (Blocked& item : memory.blocked) {
                 if (item.kind == candidate.kind && item.context == candidate.context) {
-                    item.failures = streak;
+                    item.failures = context_stat.streak;
+                    item.since = ts;
+                    item.retry_after = retry_after;
                     found = true;
                     break;
                 }
@@ -1884,8 +2569,9 @@ MemorySummary learn(const Candidate& candidate, const ActionResult& result,
                 Blocked item;
                 item.kind = candidate.kind;
                 item.context = candidate.context;
-                item.failures = streak;
+                item.failures = context_stat.streak;
                 item.since = ts;
+                item.retry_after = retry_after;
                 memory.blocked.push_back(item);
             }
         }
@@ -1901,9 +2587,12 @@ CycleReport run_cycle(const ActionOptions& options) {
     report.dry_run = resolved.dry_run;
     report.observation = observe(resolved);
     const Memory memory = load_memory(resolved.memory_path);
-    report.candidates = decide(report.observation, resolved);
+    report.candidates = decide_with_memory(report.observation, memory, resolved);
+    const long long now = now_epoch_seconds();
     for (const Candidate& candidate : report.candidates) {
-        if (is_blocked(memory, candidate.kind, candidate.context)) continue;
+        if (block_active(memory, candidate.kind, candidate.context, now, resolved.cooldown_seconds)) {
+            continue;
+        }
         report.chosen = candidate;
         break;
     }
@@ -1932,6 +2621,7 @@ StatusSummary status(const ActionOptions& options) {
     const Memory memory = load_memory(resolved.memory_path);
     StatusSummary summary;
     summary.per_kind = memory.stats;
+    summary.contexts = memory.contexts;
     summary.blocked = memory.blocked;
     for (const auto& [kind, stat] : memory.stats) {
         (void)kind;
@@ -2012,6 +2702,7 @@ std::string observation_json(const Observation& observation) {
     deps.set("detail", json::Value(observation.deps.detail));
     root.set("deps", deps);
     root.set("timestamp", json::Value(observation.timestamp));
+    root.set("duration_ms", json::Value(static_cast<double>(observation.duration_ms)));
     return json::dump(root, true);
 }
 
@@ -2027,6 +2718,7 @@ json::Value candidate_json(const Candidate& candidate) {
     item.set("base", json::Value(candidate.base));
     item.set("score", json::Value(candidate.score));
     item.set("expected", json::Value(candidate.expected));
+    item.set("explore", json::Value(candidate.explore));
     return item;
 }
 
@@ -2071,10 +2763,12 @@ std::string status_json(const StatusSummary& summary) {
     temp.wins = summary.wins;
     temp.tries = summary.tries;
     temp.per_kind = summary.per_kind;
+    temp.contexts = summary.contexts;
     temp.blocked = summary.blocked;
     temp.report_line = summary.report_line;
     const json::Value memory = memory_summary_json(temp);
     root.set("per_kind", *memory.find("per_kind"));
+    root.set("contexts", *memory.find("contexts"));
     root.set("blocked", *memory.find("blocked"));
     if (summary.last) {
         json::Value last = json::Value::object();

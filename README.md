@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.128.0](https://img.shields.io/badge/Download-Caesium%200.128.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.128.0-setup.exe)
+[![Download Caesium 0.129.0](https://img.shields.io/badge/Download-Caesium%200.129.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.129.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.128.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.129.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.128.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.129.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -197,9 +197,11 @@ same release.
   [docs/limitations.md](docs/limitations.md) for what is and is not proven.
 - Repo agent: a self-learning repo agent with no LLM (observe, decide, act,
   learn) that runs the repo's light checks (version strings, README truth,
-  render count, docs index, simple English, signatures, fixtures, settings,
-  memory, workflows and pinned dependencies), fixes the safe failures and
-  saves every outcome in `agent-memory.json`. See [Repo agent](#repo-agent).
+  docs links, render count, docs index, simple English, signatures, fixtures,
+  settings, memory, workflows and pinned dependencies), fixes the safe
+  failures and learns from every outcome in `agent-memory.json` with
+  context-aware rates, recency weighting, a failure streak, a cooldown retry
+  and per-kind confidence. See [Repo agent](#repo-agent).
 - Updates only appear when a newer release exists, with a short changelog.
   The updater checks `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`
   and `caesium-signatures.json` against `SHA256SUMS.txt` before install and
@@ -214,25 +216,37 @@ same release.
 Caesium ships its own self-learning repo agent (no LLM, not a chatbot). It runs
 the same loop as the ezur-bot research agent:
 
-- **OBSERVE** - light repo checks: version strings across README, release notes,
-  changelog, limitations and features; README links; render count; docs index;
-  simple English; signatures; fixtures; settings; memory; workflows and pinned
-  dependencies. No native build runs inside a cycle.
+- **OBSERVE** - 12 light repo checks through one shared file cache: version
+  strings across README, release notes, changelog, limitations and features;
+  README links; relative links in README and docs; render count; docs index
+  (every round note linked, in order, without duplicates and with a
+  description); simple English; signatures; fixtures; settings; memory;
+  workflows and pinned dependencies. The observation also records
+  `duration_ms`. No native build runs inside a cycle.
 - **DECIDE** - rules rank safe actions with
-  `score = base * (0.25 + 0.75 * rate(kind))`, where `rate(kind)` is the learned
-  success rate with a Laplace prior (starts at 0.5).
+  `score = base * (0.25 + 0.75 * learned_rate)`. `learned_rate` blends the
+  Laplace kind rate `(wins + 1) / (wins + losses + 2)`, a recency-weighted
+  rate over the last 12 outcomes and a context rate for `(kind, context)`.
+  A blocked action is skipped while its six-hour cooldown runs; after the
+  cooldown it comes back once as an explore candidate with a 0.6 score factor,
+  and the lower-ranked action wins while the top one is blocked.
 - **ACT** - fixes one thing for real: sync version strings, update the render
-  count, add missing round docs to the README index, write fresh memory, or
-  verify the repo checks. An action that fails twice for the same kind and
-  context is left alone.
-- **LEARN** - every outcome lands in `agent-memory.json` with wins, losses,
-  tries, blocked entries and the last 200 history rows; a success clears a
-  block.
+  count, update the README round docs index (add missing notes, sort, drop
+  duplicates, fill empty descriptions), repair broken doc links that have a
+  unique basename match or a backslash separator, write fresh memory, or
+  verify the repo checks. Every action is idempotent and supports a dry run.
+- **LEARN** - every outcome lands in `agent-memory.json` with per-kind stats
+  (wins, losses, tries, failure streak, last), per-context stats, blocked
+  entries with a retry time and the last 200 history rows. Two failures in a
+  row for the same kind and context block the action; a success clears the
+  block and resets the streak. Status shows a confidence per kind
+  `tries / (tries + 2)`.
 
 The workspace shows one line in the sidebar and the Settings panel
-(`agent: verify repo checks · hit rate 100% (5/5) · 0 blocked`). Click it, or
+(`agent: verify repo checks · hit rate 100% (8/8) · 0 blocked`). Click it, or
 run `repo agent...` from Ctrl+P / Ctrl+K, to open the panel with the checks,
-the learned stats and the `run cycle` / `dry run` buttons.
+the learned stats with confidence and streak, the context rates, the blocked
+retry times and the `run cycle` / `dry run` buttons.
 
 Command line (run from the repo root or a build folder inside it):
 
@@ -249,7 +263,7 @@ caesium.exe --agent-root <dir>       rem point at another checkout
 Memory lives in `agent-memory.json` at the repo root. One-line report:
 
 ```
-agent: verify repo checks · hit rate 100% (5/5) · 0 blocked
+agent: verify repo checks · hit rate 100% (8/8) · 0 blocked
 ```
 
 ## Build
@@ -330,6 +344,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the API hover, read-only writes and deprecated enum items round.
 - [docs/research/round-0.128.0.md](docs/research/round-0.128.0.md) - sources
   and changes for the Repo agent round.
+- [docs/research/round-0.129.0.md](docs/research/round-0.129.0.md) - sources and
+  changes for the Faster learning repo agent round.
 
 ## License
 

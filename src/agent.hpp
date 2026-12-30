@@ -2,9 +2,12 @@
 
 // Caesium repo agent: observe, decide, act and learn with rules, no LLM.
 // The loop runs on the repository's own light checks (version strings, README
-// links, render count, docs index, English, signatures, fixtures, settings,
-// memory, workflows and pinned dependencies) and saves every outcome in
-// agent-memory.json so the next decision ranks better actions first.
+// links, docs links, render count, docs index, English, signatures, fixtures,
+// settings, memory, workflows and pinned dependencies) and saves every
+// outcome in agent-memory.json so the next decision ranks better actions
+// first. 0.129.0 adds context-aware rates, a recency-weighted rate, a failure
+// streak that resets on success, a cooldown before a blocked action is tried
+// again, and per-kind confidence in status.
 
 #include <cstddef>
 #include <map>
@@ -13,6 +16,10 @@
 #include <vector>
 
 namespace cae::agent {
+
+inline constexpr size_t kMaxHistory = 200;
+inline constexpr long long kDefaultCooldownSeconds = 6 * 3600;
+inline constexpr double kExploreFactor = 0.6;
 
 struct Check {
     std::string name;
@@ -43,6 +50,7 @@ struct Observation {
     std::vector<std::string> errors;
     DepsInfo deps;
     std::string timestamp;
+    long long duration_ms = 0;
 };
 
 struct Candidate {
@@ -54,6 +62,7 @@ struct Candidate {
     double base = 0.0;
     double score = 0.0;
     std::string expected;
+    bool explore = false;
 };
 
 struct ActionOptions {
@@ -62,6 +71,7 @@ struct ActionOptions {
     std::string memory_path;
     std::string start_dir;
     std::string extra_dir;
+    long long cooldown_seconds = kDefaultCooldownSeconds;
 };
 
 struct ActionResult {
@@ -74,6 +84,7 @@ struct Stat {
     int wins = 0;
     int losses = 0;
     int tries = 0;
+    int streak = 0;
     std::string last;
 };
 
@@ -82,6 +93,7 @@ struct Blocked {
     std::string context;
     int failures = 0;
     std::string since;
+    std::string retry_after;
 };
 
 struct HistoryEntry {
@@ -96,6 +108,7 @@ struct HistoryEntry {
 struct Memory {
     int version = 1;
     std::map<std::string, Stat> stats;
+    std::map<std::string, std::map<std::string, Stat>> contexts;
     std::vector<Blocked> blocked;
     std::vector<HistoryEntry> history;
 };
@@ -105,6 +118,7 @@ struct MemorySummary {
     int wins = 0;
     int tries = 0;
     std::map<std::string, Stat> per_kind;
+    std::map<std::string, std::map<std::string, Stat>> contexts;
     std::vector<Blocked> blocked;
     std::string report_line;
 };
@@ -114,6 +128,7 @@ struct StatusSummary {
     int wins = 0;
     int tries = 0;
     std::map<std::string, Stat> per_kind;
+    std::map<std::string, std::map<std::string, Stat>> contexts;
     std::vector<Blocked> blocked;
     std::optional<HistoryEntry> last;
     std::string report_line;
@@ -129,8 +144,6 @@ struct CycleReport {
     bool dry_run = false;
 };
 
-inline constexpr size_t kMaxHistory = 200;
-
 // ---- entry points (shared names across every repo) ------------------------
 Observation observe(const ActionOptions& options = {});
 std::vector<Candidate> decide(const Observation& observation, const ActionOptions& options = {});
@@ -142,12 +155,22 @@ StatusSummary status(const ActionOptions& options = {});
 
 // ---- memory helpers -------------------------------------------------------
 std::string iso_utc_now();
+std::string iso_utc_from_epoch(long long epoch);
+long long epoch_from_iso(const std::string& ts);
 std::string find_repo_root(const std::string& start_dir = {}, const std::string& extra_dir = {});
 std::string default_memory_path(const std::string& repo_root);
 Memory load_memory(const std::string& path);
 bool save_memory(const std::string& path, const Memory& memory, std::string& error);
 double kind_rate(const Memory& memory, const std::string& kind);
+double context_rate(const Memory& memory, const std::string& kind, const std::string& context);
+double recent_rate(const Memory& memory, const std::string& kind);
+double learned_rate(const Memory& memory, const std::string& kind, const std::string& context);
+double stat_confidence(const Stat& stat);
 bool is_blocked(const Memory& memory, const std::string& kind, const std::string& context);
+bool block_active(const Memory& memory, const std::string& kind, const std::string& context,
+                  long long now_epoch = 0, long long cooldown_seconds = kDefaultCooldownSeconds);
+bool block_expired(const Memory& memory, const std::string& kind, const std::string& context,
+                   long long now_epoch = 0, long long cooldown_seconds = kDefaultCooldownSeconds);
 MemorySummary summarize_memory(const Memory& memory);
 std::string format_report_line(const std::string& decision, const MemorySummary& memory);
 std::string kind_title(const std::string& kind);

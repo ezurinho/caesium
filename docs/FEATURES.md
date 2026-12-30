@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.129.0 - Repo agent learns faster
+
+- Observation (`observe`): 12 checks now, adding `docs_links` (relative markdown links in README, `docs/*.md` and `docs/research/*.md` resolve and use `/`). One shared file cache reads README, CMakeLists, BUILD and docs once per observation, memory is read once, and the observation and its JSON carry `duration_ms`.
+- Decision rules (`decide`): `score = base * (0.25 + 0.75 * learned_rate(kind, context))`. `learned_rate` blends the Laplace kind rate (0.40), a recency-weighted rate over the last 12 outcomes with 0.75 decay (0.25) and the context rate (0.35); with no history or context data it equals `kind_rate`, so the shared contract formula holds. `fix_docs_links` rules (base 0.78) emit one candidate per broken file, so context rates and blocks are per file.
+- Actions (`act`): new `fix_docs_links` repairs a broken relative link when its basename matches one file in the repo and turns `\` into `/`; it returns `cannot resolve` when no unique match exists. `fix_docs_index` now also sorts the README round list, drops duplicates and fills empty descriptions from the doc heading while keeping hand-written descriptions. Every action stays idempotent and supports `dry_run`.
+- Learning (`learn`, `agent-memory.json`): `stats` and `contexts` (kind -> context) store wins, losses, tries, `streak` and last; a failure raises the streak, a success resets it. Two failures in a row for `(kind, context)` add a blocked entry with `retry_after` (six-hour cooldown); a success clears the block. After the cooldown the blocked action comes back once as an explore candidate with a 0.6 score factor; a failed retry refreshes the block and raises failures. Old memory files without `contexts` rebuild context stats from history on the next outcome.
+- Status: `status()` and `status_json` include `contexts` and per-kind `confidence` (`tries / (tries + 2)`), `streak` and `rate`; `--agent-status` prints rate, confidence, streak, context rows and blocked retry times. The Repo agent panel shows confidence and streak per kind, context rows and the blocked retry time.
+- Tests: `test-portable` 74/74 adds `agent_docs_links_check_and_fix`, `agent_docs_index_order_duplicates_and_descriptions`, `agent_context_recency_and_confidence` and `agent_cooldown_explore_and_blocked_fallback`; `test-ui` 184/184 updates `agent_panel_formats_status_rows`; `test-common` 112/112, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, `test-vm-hook` 6/6, ctest 7/7.
+- Renders: refreshed the 588 hidden renders at six sizes, including `-agent` and `-agentlight` with the new learning rows.
+
 ## 0.128.0 - Repo agent
 
 - Repo agent core (`src/agent.hpp`, `src/agent.cpp`, `cae::agent`): `observe`, `decide`, `act`, `learn`, `run_cycle`, `status`, memory load/save, `reset_memory` and JSON output. No LLM and no network. The same shared interface as the other ezurinho repos, adapted to C++.

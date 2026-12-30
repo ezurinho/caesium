@@ -3066,20 +3066,29 @@ TEST(agent_panel_formats_status_rows) {
     stat.wins = 3;
     stat.losses = 1;
     stat.tries = 4;
+    stat.streak = 1;
     CHECK(stat_line("fix_docs_index", stat) ==
-          "fix_docs_index \xC2\xB7 3/4 wins \xC2\xB7 rate 67%");
-    cae::agent::Blocked blocked{"fix_docs_index", "README docs", 2, "2026-12-29T20:00:00Z"};
+          "fix_docs_index \xC2\xB7 3/4 wins \xC2\xB7 rate 67% \xC2\xB7 confidence 67% \xC2\xB7 streak 1");
+    CHECK(context_line("fix_docs_links", "README.md", stat) ==
+          "fix_docs_links / README.md \xC2\xB7 3/4 wins \xC2\xB7 rate 67% \xC2\xB7 confidence 67%");
+    cae::agent::Blocked blocked{"fix_docs_index", "README docs", 2, "2026-12-29T20:00:00Z", ""};
     CHECK(blocked_line(blocked) == "fix_docs_index \xC2\xB7 README docs \xC2\xB7 2 failures");
-    cae::agent::Check check{"version_consistency", true, "all files name 0.128.0"};
-    CHECK(check_line(check) == "ok \xC2\xB7 version_consistency \xC2\xB7 all files name 0.128.0");
+    blocked.retry_after = "2026-12-29T22:00:00Z";
+    CHECK(blocked_line(blocked) ==
+          "fix_docs_index \xC2\xB7 README docs \xC2\xB7 2 failures \xC2\xB7 retry after 2026-12-29T22:00:00Z");
+    cae::agent::Check check{"version_consistency", true, "all files name 0.129.0"};
+    CHECK(check_line(check) == "ok \xC2\xB7 version_consistency \xC2\xB7 all files name 0.129.0");
     CHECK(check_badge(false) == "fail");
     cae::agent::HistoryEntry entry{"2026-12-29T20:00:00Z", "verify_repo", "repo", 0.3, true,
-                                   "11 checks passed"};
-    CHECK(history_line(entry) == "ok \xC2\xB7 verify_repo \xC2\xB7 11 checks passed");
+                                   "12 checks passed"};
+    CHECK(history_line(entry) == "ok \xC2\xB7 verify_repo \xC2\xB7 12 checks passed");
     cae::agent::StatusSummary summary;
     summary.report_line = "agent: verify repo checks \xC2\xB7 hit rate 100% (1/1) \xC2\xB7 0 blocked";
     CHECK(panel_line(summary) == summary.report_line);
-    CHECK(checks_summary(11, 11) == "11/11 checks ok");
+    CHECK(checks_summary(12, 12) == "12/12 checks ok");
     const auto lines = stat_lines({{"verify_repo", stat}});
     CHECK(lines.size() == 1 && lines[0].find("verify_repo") == 0);
+    const auto ctx_lines =
+        context_lines({{"fix_docs_links", {{"README.md", stat}, {"empty.md", cae::agent::Stat{}}}}});
+    CHECK(ctx_lines.size() == 1 && ctx_lines[0].find("fix_docs_links / README.md") == 0);
 }

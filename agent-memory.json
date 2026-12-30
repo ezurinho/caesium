@@ -2,28 +2,52 @@
   "version": 1,
   "stats": {
     "fix_docs_index": {
-      "wins": 1,
+      "wins": 2,
       "losses": 0,
-      "tries": 1,
-      "last": "2026-12-29T21:27:30Z"
+      "tries": 2,
+      "streak": 0,
+      "last": "2026-12-29T23:24:22Z"
     },
     "fix_readme_render_count": {
       "wins": 1,
       "losses": 0,
       "tries": 1,
+      "streak": 0,
       "last": "2026-12-29T21:37:58Z"
     },
     "init_memory": {
       "wins": 1,
       "losses": 0,
       "tries": 1,
+      "streak": 0,
       "last": "2026-12-29T21:27:30Z"
     },
     "verify_repo": {
-      "wins": 2,
+      "wins": 4,
       "losses": 0,
-      "tries": 2,
-      "last": "2026-12-29T21:37:59Z"
+      "tries": 4,
+      "streak": 0,
+      "last": "2026-12-29T23:24:30Z"
+    }
+  },
+  "contexts": {
+    "fix_docs_index": {
+      "README docs": {
+        "wins": 2,
+        "losses": 0,
+        "tries": 2,
+        "streak": 0,
+        "last": "2026-12-29T23:24:22Z"
+      }
+    },
+    "verify_repo": {
+      "repo": {
+        "wins": 4,
+        "losses": 0,
+        "tries": 4,
+        "streak": 0,
+        "last": "2026-12-29T23:24:30Z"
+      }
     }
   },
   "blocked": [],
@@ -67,6 +91,30 @@
       "score": 0.1875,
       "ok": true,
       "detail": "11 checks passed"
+    },
+    {
+      "ts": "2026-12-29T23:24:22Z",
+      "kind": "fix_docs_index",
+      "context": "README docs",
+      "score": 0.6000000000000001,
+      "ok": true,
+      "detail": "updated the README docs index: added 0.129.0"
+    },
+    {
+      "ts": "2026-12-29T23:24:29Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.20234375,
+      "ok": true,
+      "detail": "12 checks passed"
+    },
+    {
+      "ts": "2026-12-29T23:24:30Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.2110054347826087,
+      "ok": true,
+      "detail": "12 checks passed"
     }
   ]
 }

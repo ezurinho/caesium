@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.128.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.129.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -120,9 +120,13 @@ only says that the workflow files exist (the last run is `unknown` because the
 agent does not call `gh`). The English check is a short Spanish word and
 punctuation heuristic, not a translator: it catches common leftovers and can
 miss unusual text. The agent fixes only safe, idempotent things (version
-strings, render count, round docs index, fresh memory) and reports every other
-failing check as an error without guessing. A `(kind, context)` pair that fails
-twice is blocked until a success clears it or `--agent-reset` archives the
-memory. History keeps the newest 200 rows. The sidebar row and panel need a
-repo checkout near the executable (for example `build\bin\Release` inside the
-repo); the installed app without a checkout shows `agent: no repo checkout`.
+strings, render count, round docs index, broken doc links that have a unique
+basename match, fresh memory) and reports every other failing check as an
+error without guessing. A `(kind, context)` pair that fails twice is blocked
+for six hours (the code constant `kDefaultCooldownSeconds`); after the cooldown
+the action comes back once as an explore candidate with a lower score, and a
+second failure blocks it again.
+A success clears the block and resets the failure streak. History keeps the
+newest 200 rows. The sidebar row and panel need a repo checkout near the
+executable (for example `build\bin\Release` inside the repo); the installed app
+without a checkout shows `agent: no repo checkout`.
