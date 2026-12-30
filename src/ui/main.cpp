@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -885,10 +886,12 @@ void ensure_console_output() {
 }
 
 int run_agent_cli(const cae::agent::ActionOptions& base, bool run, bool status, bool json,
-                  bool dry_run, bool reset, const std::string& root_override) {
+                  bool dry_run, bool reset, const std::string& root_override,
+                  long long cooldown_seconds) {
     cae::agent::ActionOptions options = base;
     if (!root_override.empty()) options.repo_root = root_override;
     options.dry_run = dry_run;
+    if (cooldown_seconds > 0) options.cooldown_seconds = cooldown_seconds;
     if (reset) {
         std::string detail;
         const bool ok = cae::agent::reset_memory(options, detail);
@@ -911,8 +914,13 @@ int run_agent_cli(const cae::agent::ActionOptions& base, bool run, bool status, 
                 const long rate = std::lround(
                     (stat.wins + 1.0) / (stat.wins + stat.losses + 2.0) * 100.0);
                 const long confidence = std::lround(cae::agent::stat_confidence(stat) * 100.0);
-                std::printf("  %s: %d/%d wins, rate %ld%%, confidence %ld%%, streak %d\n",
-                            kind.c_str(), stat.wins, stat.tries, rate, confidence, stat.streak);
+                const auto learned_it = summary.learned.find(kind);
+                const long learned = learned_it == summary.learned.end()
+                                         ? rate
+                                         : std::lround(learned_it->second * 100.0);
+                std::printf("  %s: %d/%d wins, rate %ld%%, learned %ld%%, confidence %ld%%, streak %d\n",
+                            kind.c_str(), stat.wins, stat.tries, rate, learned, confidence,
+                            stat.streak);
             }
             for (const auto& [kind, by_context] : summary.contexts) {
                 for (const auto& [context, stat] : by_context) {
@@ -927,6 +935,15 @@ int run_agent_cli(const cae::agent::ActionOptions& base, bool run, bool status, 
                 std::printf("  blocked %s (%s): %d failures, retry after %s\n",
                             entry.kind.c_str(), entry.context.c_str(), entry.failures,
                             entry.retry_after.empty() ? "next cycle" : entry.retry_after.c_str());
+            }
+            if (summary.last_observation.ts.empty()) {
+                std::printf("  cycles %d, no observation saved yet\n", summary.cycles);
+            } else {
+                const cae::agent::LastObservation& last = summary.last_observation;
+                std::printf("  cycles %d, last observe %d/%d checks in %lld ms on %s (%s) via %s\n",
+                            summary.cycles, last.passed, last.checks, last.duration_ms,
+                            last.version.c_str(), last.ts.c_str(),
+                            last.top.empty() ? "nothing to do" : last.top.c_str());
             }
             if (summary.last) {
                 std::printf("  last: %s %s: %s\n", summary.last->ts.c_str(),
@@ -960,6 +977,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     bool agent_json = false;
     bool agent_dry_run = false;
     bool agent_reset = false;
+    long long agent_cooldown = 0;
     std::string agent_root;
     // Headless state dump for support: prints every Roblox copy the injector
     // sees (pid, kind, home, game window, log state) and exits. No window.
@@ -983,6 +1001,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 agent_reset = true;
             } else if (arg == L"--agent-root" && i + 1 < count) {
                 agent_root = utf8_path(argv[++i]);
+            } else if (arg == L"--agent-cooldown" && i + 1 < count) {
+                agent_cooldown = std::wcstoll(argv[++i], nullptr, 10);
             }
         }
         LocalFree(argv);
@@ -1001,7 +1021,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             options.extra_dir = utf8_path(exe_path.parent_path().wstring());
         }
         return run_agent_cli(options, agent_run, agent_status, agent_json, agent_dry_run,
-                             agent_reset, agent_root);
+                             agent_reset, agent_root, agent_cooldown);
     }
     if (!render_directory.empty()) return render_frames(instance, render_directory);
 

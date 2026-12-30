@@ -1,5 +1,15 @@
 {
   "version": 1,
+  "cycles": 4,
+  "last_observation": {
+    "ts": "2026-12-30T07:43:22Z",
+    "version": "0.130.0",
+    "checks": 14,
+    "passed": 14,
+    "failed": 0,
+    "duration_ms": 424,
+    "top": "verify_repo:repo"
+  },
   "stats": {
     "fix_docs_index": {
       "wins": 2,
@@ -7,6 +17,13 @@
       "tries": 2,
       "streak": 0,
       "last": "2026-12-29T23:24:22Z"
+    },
+    "fix_readme_flags": {
+      "wins": 1,
+      "losses": 0,
+      "tries": 1,
+      "streak": 0,
+      "last": "2026-12-30T07:43:19Z"
     },
     "fix_readme_render_count": {
       "wins": 1,
@@ -23,11 +40,11 @@
       "last": "2026-12-29T21:27:30Z"
     },
     "verify_repo": {
-      "wins": 4,
+      "wins": 7,
       "losses": 0,
-      "tries": 4,
+      "tries": 7,
       "streak": 0,
-      "last": "2026-12-29T23:24:30Z"
+      "last": "2026-12-30T07:43:23Z"
     }
   },
   "contexts": {
@@ -40,13 +57,22 @@
         "last": "2026-12-29T23:24:22Z"
       }
     },
+    "fix_readme_flags": {
+      "README CLI": {
+        "wins": 1,
+        "losses": 0,
+        "tries": 1,
+        "streak": 0,
+        "last": "2026-12-30T07:43:19Z"
+      }
+    },
     "verify_repo": {
       "repo": {
-        "wins": 4,
+        "wins": 7,
         "losses": 0,
-        "tries": 4,
+        "tries": 7,
         "streak": 0,
-        "last": "2026-12-29T23:24:30Z"
+        "last": "2026-12-30T07:43:23Z"
       }
     }
   },
@@ -115,6 +141,38 @@
       "score": 0.2110054347826087,
       "ok": true,
       "detail": "12 checks passed"
+    },
+    {
+      "ts": "2026-12-30T07:43:19Z",
+      "kind": "fix_readme_flags",
+      "context": "README CLI",
+      "score": 0.44999999999999996,
+      "ok": true,
+      "detail": "added --agent-cooldown to the README command list"
+    },
+    {
+      "ts": "2026-12-30T07:43:20Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.21582611386138614,
+      "ok": true,
+      "detail": "14 checks passed"
+    },
+    {
+      "ts": "2026-12-30T07:43:21Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.21959624627113025,
+      "ok": true,
+      "detail": "14 checks passed"
+    },
+    {
+      "ts": "2026-12-30T07:43:23Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.22235565270083102,
+      "ok": true,
+      "detail": "14 checks passed"
     }
   ]
 }

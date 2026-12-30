@@ -3069,6 +3069,8 @@ TEST(agent_panel_formats_status_rows) {
     stat.streak = 1;
     CHECK(stat_line("fix_docs_index", stat) ==
           "fix_docs_index \xC2\xB7 3/4 wins \xC2\xB7 rate 67% \xC2\xB7 confidence 67% \xC2\xB7 streak 1");
+    CHECK(stat_line("fix_docs_index", stat, 0.72) ==
+          "fix_docs_index \xC2\xB7 3/4 wins \xC2\xB7 rate 67% \xC2\xB7 learned 72% \xC2\xB7 confidence 67% \xC2\xB7 streak 1");
     CHECK(context_line("fix_docs_links", "README.md", stat) ==
           "fix_docs_links / README.md \xC2\xB7 3/4 wins \xC2\xB7 rate 67% \xC2\xB7 confidence 67%");
     cae::agent::Blocked blocked{"fix_docs_index", "README docs", 2, "2026-12-29T20:00:00Z", ""};
@@ -3076,16 +3078,21 @@ TEST(agent_panel_formats_status_rows) {
     blocked.retry_after = "2026-12-29T22:00:00Z";
     CHECK(blocked_line(blocked) ==
           "fix_docs_index \xC2\xB7 README docs \xC2\xB7 2 failures \xC2\xB7 retry after 2026-12-29T22:00:00Z");
-    cae::agent::Check check{"version_consistency", true, "all files name 0.129.0"};
-    CHECK(check_line(check) == "ok \xC2\xB7 version_consistency \xC2\xB7 all files name 0.129.0");
+    cae::agent::Check check{"version_consistency", true, "all files name 0.130.0"};
+    CHECK(check_line(check) == "ok \xC2\xB7 version_consistency \xC2\xB7 all files name 0.130.0");
     CHECK(check_badge(false) == "fail");
     cae::agent::HistoryEntry entry{"2026-12-29T20:00:00Z", "verify_repo", "repo", 0.3, true,
-                                   "12 checks passed"};
-    CHECK(history_line(entry) == "ok \xC2\xB7 verify_repo \xC2\xB7 12 checks passed");
+                                   "14 checks passed"};
+    CHECK(history_line(entry) == "ok \xC2\xB7 verify_repo \xC2\xB7 14 checks passed");
+    cae::agent::LastObservation seen{"2026-12-29T20:00:00Z", "0.130.0", 14, 14, 0, 320,
+                                     "verify_repo:repo"};
+    CHECK(observation_line(seen) ==
+          "last cycle \xC2\xB7 14/14 checks in 320 ms \xC2\xB7 verify_repo:repo");
+    CHECK(observation_line(cae::agent::LastObservation{}) == "no cycle saved yet");
     cae::agent::StatusSummary summary;
     summary.report_line = "agent: verify repo checks \xC2\xB7 hit rate 100% (1/1) \xC2\xB7 0 blocked";
     CHECK(panel_line(summary) == summary.report_line);
-    CHECK(checks_summary(12, 12) == "12/12 checks ok");
+    CHECK(checks_summary(14, 14) == "14/14 checks ok");
     const auto lines = stat_lines({{"verify_repo", stat}});
     CHECK(lines.size() == 1 && lines[0].find("verify_repo") == 0);
     const auto ctx_lines =

@@ -1,8 +1,9 @@
-// Repo agent panel (0.128.0, learning rows 0.129.0): the modal behind the
-// sidebar row, the palette entry and the Ctrl+K command. It shows the real
-// observation checks, the learned per-kind stats with confidence and streak,
-// the per-context rates, blocked actions with their retry time and the last
-// outcome, and can run one real cycle or a dry run.
+// Repo agent panel (0.128.0, learning rows 0.129.0, cycles and learned rate
+// 0.130.0): the modal behind the sidebar row, the palette entry and the Ctrl+K
+// command. It shows the real observation checks, the learned per-kind stats
+// with the blended learned rate, confidence and streak, the per-context
+// rates, blocked actions with their retry time, the last outcome and the last
+// saved observation, and can run one real cycle or a dry run.
 
 #include "ui/app.hpp"
 #include "ui/agent_panel.hpp"
@@ -145,6 +146,7 @@ void App::draw_agent_modal() {
         const std::string meta =
             "memory: agent-memory.json \xC2\xB7 " +
             agent_panel::checks_summary(passed, static_cast<int>(agent_observation_.checks.size())) +
+            " \xC2\xB7 " + std::to_string(agent_status_.cycles) + " cycles" +
             (agent_dry_run_ ? " \xC2\xB7 dry run" : "");
         dl->AddText(ImVec2(strip.x + 14.0f, strip.y + 33.0f), theme.color(ThemeField::TextDim),
                     meta.c_str());
@@ -207,7 +209,9 @@ void App::draw_agent_modal() {
         ImGui::PopStyleColor();
     } else {
         for (const auto& [kind, stat] : agent_status_.per_kind) {
-            const std::string line = agent_panel::stat_line(kind, stat);
+            const auto learned_it = agent_status_.learned.find(kind);
+            const std::string line = agent_panel::stat_line(
+                kind, stat, learned_it == agent_status_.learned.end() ? -1.0 : learned_it->second);
             ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
             ImGui::TextUnformatted(line.c_str());
             ImGui::PopStyleColor();
@@ -238,6 +242,16 @@ void App::draw_agent_modal() {
                               color_of(theme, agent_status_.last->ok ? ThemeField::TextDim
                                                                      : ThemeField::Danger));
         ImGui::TextWrapped("%s", agent_panel::history_line(*agent_status_.last).c_str());
+        ImGui::PopStyleColor();
+    }
+    if (!agent_status_.last_observation.ts.empty()) {
+        ImGui::Dummy(ImVec2(row_w, 4.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextFaint));
+        ImGui::TextUnformatted("last observation");
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(theme, ThemeField::TextDim));
+        ImGui::TextWrapped("%s",
+                           agent_panel::observation_line(agent_status_.last_observation).c_str());
         ImGui::PopStyleColor();
     }
     ImGui::EndChild();

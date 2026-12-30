@@ -2016,10 +2016,11 @@ TEST(agent_observe_reports_real_repo_checks) {
     CHECK(save_memory(options.memory_path, Memory{}, error));
     const Observation obs = observe(options);
     CHECK(obs.version == version());
-    CHECK(obs.checks.size() == 12);
-    CHECK(obs.tests.total == 12 && obs.tests.passed == 12 && obs.tests.failed == 0);
+    CHECK(obs.checks.size() == 14);
+    CHECK(obs.tests.total == 14 && obs.tests.passed == 14 && obs.tests.failed == 0);
     CHECK(obs.tests.skipped == 0 && obs.tests.command == "repo checks");
     CHECK(obs.duration_ms >= 0);
+    CHECK(obs.git == "unknown");
     for (const auto& check : obs.checks) {
         if (!check.ok) std::cerr << "  check " << check.name << ": " << check.detail << "\n";
         CHECK(check.ok);
@@ -2033,12 +2034,14 @@ TEST(agent_observe_reports_real_repo_checks) {
     CHECK(agent_check(obs, "render_count") != nullptr);
     CHECK(agent_check(obs, "docs_index") != nullptr);
     CHECK(agent_check(obs, "docs_links") != nullptr);
+    CHECK(agent_check(obs, "readme_flags") != nullptr);
     CHECK(agent_check(obs, "english") != nullptr);
     CHECK(agent_check(obs, "signatures") != nullptr);
     CHECK(agent_check(obs, "fixtures") != nullptr);
     CHECK(agent_check(obs, "settings") != nullptr);
     CHECK(agent_check(obs, "memory") != nullptr);
     CHECK(agent_check(obs, "ci_workflows") != nullptr);
+    CHECK(agent_check(obs, "workflows_pinned") != nullptr);
     CHECK(agent_check(obs, "deps_pinned") != nullptr);
 }
 
@@ -2210,6 +2213,7 @@ TEST(agent_dry_run_does_not_write) {
     CHECK(agent_read(repo.root / "docs" / "BUILD.md") == build_before);
     CHECK(agent_read(repo.root / "agent-memory.json") == memory_before);
     CHECK(report.memory.wins == 0 && report.memory.tries == 0);
+    CHECK(report.memory.cycles == 0);
     CHECK(report.report_line.find("agent: update the render count in README and BUILD") == 0);
     CHECK(report.report_line.find("hit rate 0% (0/0)") != std::string::npos);
 
@@ -2223,6 +2227,9 @@ TEST(agent_dry_run_does_not_write) {
     CHECK(agent_read(repo.root / "README.md") != readme_before);
     const StatusSummary st = status(options);
     CHECK(st.tries == 1 && st.wins == 1);
+    CHECK(st.cycles == 1);
+    CHECK(st.last_observation.top == "fix_readme_render_count:docs/renders");
+    CHECK(st.last_observation.checks == 14 && st.last_observation.passed == 13);
 }
 
 TEST(agent_actions_fix_version_docs_and_memory) {
@@ -2281,8 +2288,8 @@ TEST(agent_actions_fix_version_docs_and_memory) {
     result = act(candidates[1], options);
     CHECK(result.ok && !result.changed);
 
-    agent_write(repo.root / "docs" / "research" / "round-0.130.0.md",
-                "# Round 0.130.0 - Test round\n\nTest notes.\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.131.0.md",
+                "# Round 0.131.0 - Test round\n\nTest notes.\n");
     obs = observe(options);
     const Check* docs_check = agent_check(obs, "docs_index");
     CHECK(docs_check && !docs_check->ok);
@@ -2299,10 +2306,10 @@ TEST(agent_actions_fix_version_docs_and_memory) {
     result = act(docs_candidate, options);
     CHECK(result.ok && result.changed);
     const std::string readme = agent_read(repo.root / "README.md");
-    CHECK(readme.find("[docs/research/round-0.130.0.md](docs/research/round-0.130.0.md)") !=
+    CHECK(readme.find("[docs/research/round-0.131.0.md](docs/research/round-0.131.0.md)") !=
           std::string::npos);
     CHECK(readme.find("Test round") != std::string::npos);
-    CHECK(readme.find("round-0.130.0.md") < readme.find("## License"));
+    CHECK(readme.find("round-0.131.0.md") < readme.find("## License"));
     obs = observe(options);
     docs_check = agent_check(obs, "docs_index");
     CHECK(docs_check && docs_check->ok);
@@ -2332,6 +2339,12 @@ TEST(agent_real_repo_cycle_writes_memory) {
     const StatusSummary st = status(options);
     CHECK(st.tries == 1 && st.wins == 1);
     CHECK(st.per_kind.count("verify_repo") == 1);
+    CHECK(st.cycles == 1);
+    CHECK(st.last_observation.top == "verify_repo:repo");
+    CHECK(st.last_observation.version == version());
+    CHECK(st.last_observation.checks == 14 && st.last_observation.passed == 14 &&
+          st.last_observation.failed == 0);
+    CHECK(st.learned.count("verify_repo") == 1);
     const auto parsed = json::parse(cycle_json(report), error);
     CHECK(parsed.has_value());
     if (parsed) {
@@ -2340,10 +2353,18 @@ TEST(agent_real_repo_cycle_writes_memory) {
         CHECK(parsed->find("chosen") && parsed->find("chosen")->find("kind") &&
               parsed->find("chosen")->find("kind")->as_string() == "verify_repo");
         CHECK(parsed->find("observation") && parsed->find("observation")->find("checks") &&
-              parsed->find("observation")->find("checks")->items().size() == 12);
+              parsed->find("observation")->find("checks")->items().size() == 14);
         CHECK(parsed->find("observation")->find("duration_ms"));
+        CHECK(parsed->find("observation")->find("git"));
         CHECK(parsed->find("memory") && parsed->find("memory")->find("hit_rate"));
         CHECK(parsed->find("memory")->find("contexts"));
+        CHECK(parsed->find("memory")->find("cycles") &&
+              parsed->find("memory")->find("cycles")->as_number() == 1);
+        CHECK(parsed->find("memory")->find("last_observation") &&
+              parsed->find("memory")->find("last_observation")->find("top")->as_string() ==
+                  "verify_repo:repo");
+        const auto* kind_item = parsed->find("memory")->find("per_kind")->find("verify_repo");
+        CHECK(kind_item && kind_item->find("learned") && kind_item->find("recent"));
     }
 }
 
@@ -2367,19 +2388,22 @@ TEST(agent_json_status_and_reset) {
         CHECK(sj->find("hit_rate") && sj->find("wins") && sj->find("tries"));
         CHECK(sj->find("per_kind") && sj->find("contexts") && sj->find("blocked") &&
               sj->find("last"));
+        CHECK(sj->find("cycles") && sj->find("cycles")->as_number() == 0);
+        CHECK(sj->find("last_observation") && sj->find("last_observation")->is_null());
         CHECK(sj->find("report_line") &&
               sj->find("report_line")->as_string() == st.report_line);
         CHECK(sj->find("last")->find("kind") &&
               sj->find("last")->find("kind")->as_string() == "verify_repo");
         const auto* kind_item = sj->find("per_kind")->find("verify_repo");
         CHECK(kind_item && kind_item->find("confidence") && kind_item->find("streak"));
+        CHECK(kind_item->find("learned") && kind_item->find("recent"));
     }
     const auto oj = json::parse(observation_json(observe(options)), error);
     CHECK(oj.has_value());
     if (oj) {
         CHECK(oj->find("version") && oj->find("tests") && oj->find("checks") && oj->find("ci") &&
               oj->find("errors") && oj->find("deps") && oj->find("timestamp") &&
-              oj->find("duration_ms"));
+              oj->find("duration_ms") && oj->find("git"));
     }
     std::string detail;
     CHECK(reset_memory(options, detail));
@@ -2623,6 +2647,8 @@ TEST(agent_context_recency_and_confidence) {
           kind_rate(memory, "fix_docs_links"));
     CHECK(learned_rate(memory, "fix_docs_links", "docs/BUILD.md") >
           learned_rate(memory, "fix_docs_links", "README.md"));
+    CHECK(context_recent_rate(memory, "fix_docs_links", "README.md") ==
+          context_rate(memory, "fix_docs_links", "README.md"));
 
     Memory old_wins;
     old_wins.stats["verify_repo"] = Stat{10, 1, 11, 1, "2026-12-29T20:00:00Z"};
@@ -2668,11 +2694,13 @@ TEST(agent_context_recency_and_confidence) {
         const double k = kind_rate(memory, "fix_docs_links");
         const double r = recent_rate(memory, "fix_docs_links");
         const double expected_build =
-            0.78 * (0.25 + 0.75 * (0.40 * k + 0.25 * r +
-                                   0.35 * context_rate(memory, "fix_docs_links", "docs/BUILD.md")));
+            0.78 * (0.25 + 0.75 * (0.35 * k + 0.20 * r +
+                                   0.30 * context_rate(memory, "fix_docs_links", "docs/BUILD.md") +
+                                   0.15 * context_recent_rate(memory, "fix_docs_links", "docs/BUILD.md")));
         const double expected_readme =
-            0.78 * (0.25 + 0.75 * (0.40 * k + 0.25 * r +
-                                   0.35 * context_rate(memory, "fix_docs_links", "README.md")));
+            0.78 * (0.25 + 0.75 * (0.35 * k + 0.20 * r +
+                                   0.30 * context_rate(memory, "fix_docs_links", "README.md") +
+                                   0.15 * context_recent_rate(memory, "fix_docs_links", "README.md")));
         CHECK(std::fabs(candidates[0].score - expected_build) < 1e-9);
         CHECK(std::fabs(candidates[1].score - expected_readme) < 1e-9);
     }
@@ -2683,9 +2711,12 @@ TEST(agent_context_recency_and_confidence) {
         CHECK(sj->find("per_kind") && sj->find("per_kind")->find("fix_docs_links"));
         const auto* item = sj->find("per_kind")->find("fix_docs_links");
         CHECK(item && item->find("confidence") && item->find("streak") && item->find("rate"));
+        CHECK(item->find("learned") && item->find("recent"));
         CHECK(sj->find("contexts") && sj->find("contexts")->find("fix_docs_links"));
     }
     CHECK(st.contexts.count("fix_docs_links") == 1);
+    CHECK(st.learned.count("fix_docs_links") == 1);
+    CHECK(st.recent.count("fix_docs_links") == 1);
 }
 
 TEST(agent_cooldown_explore_and_blocked_fallback) {
@@ -2699,8 +2730,8 @@ TEST(agent_cooldown_explore_and_blocked_fallback) {
     std::error_code remove_ec;
     agent_fs::remove(repo.root / "docs" / "renders" / "caesium-1024x768.png", remove_ec);
     CHECK(!remove_ec);
-    agent_write(repo.root / "docs" / "research" / "round-0.130.0.md",
-                "# Round 0.130.0 - Test round\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.131.0.md",
+                "# Round 0.131.0 - Test round\n");
 
     Memory memory;
     memory.stats["fix_readme_render_count"] = Stat{0, 2, 2, 2, "2026-12-29T20:00:00Z"};
@@ -2793,13 +2824,298 @@ TEST(agent_cooldown_explore_and_blocked_fallback) {
     if (mem3.blocked.size() == 1) {
         CHECK(mem3.blocked[0].failures == 3);
         CHECK(mem3.blocked[0].since != "2026-12-29T00:00:00Z");
-        CHECK(epoch_from_iso(mem3.blocked[0].retry_after) > now);
+        const long long retry = epoch_from_iso(mem3.blocked[0].retry_after);
+        const long long now3 = epoch_from_iso(iso_utc_now());
+        CHECK(retry - now3 > 12 * 3600 - 120 && retry - now3 <= 12 * 3600);
     }
     CHECK(block_active(mem3, "fix_docs_links", "README.md"));
+    CHECK(mem3.cycles == 3);
     obs = observe(options);
     CHECK(decide(obs, options).empty());
     const CycleReport idle = run_cycle(options);
     CHECK(!idle.chosen.has_value());
     CHECK(idle.report_line.find("agent: nothing to do") == 0);
     CHECK(idle.result.detail == "nothing to do");
+    const Memory idle_memory = load_memory(options.memory_path);
+    CHECK(idle_memory.cycles == 4);
+    CHECK(idle_memory.last_observation.top == "nothing to do");
+    CHECK(idle_memory.last_observation.checks == 14);
+    CHECK(idle_memory.last_observation.failed == 2);
+}
+
+TEST(agent_readme_flags_check_and_fix) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+
+    Observation obs = observe(options);
+    const Check* flags = agent_check(obs, "readme_flags");
+    CHECK(flags && flags->ok);
+    if (flags) CHECK(flags->detail.find("CLI flags in the README command block") != std::string::npos);
+
+    const std::string original = agent_read(repo.root / "README.md");
+    std::string readme = original;
+    const size_t line_start = readme.find("caesium.exe --agent-cooldown");
+    CHECK(line_start != std::string::npos);
+    if (line_start != std::string::npos) {
+        const size_t line_end = readme.find('\n', line_start);
+        CHECK(line_end != std::string::npos);
+        readme.erase(line_start, line_end - line_start + 1);
+    }
+    agent_write(repo.root / "README.md", readme);
+
+    obs = observe(options);
+    flags = agent_check(obs, "readme_flags");
+    CHECK(flags && !flags->ok);
+    if (flags) {
+        CHECK(flags->detail.find("missing from README command block: --agent-cooldown") !=
+              std::string::npos);
+    }
+    auto candidates = decide(obs, options);
+    CHECK(candidates.size() == 1);
+    if (candidates.size() == 1) {
+        CHECK(candidates[0].kind == "fix_readme_flags");
+        CHECK(candidates[0].context == "README CLI");
+        CHECK(std::fabs(candidates[0].score - 0.72 * 0.625) < 1e-9);
+    }
+    ActionOptions dry = options;
+    dry.dry_run = true;
+    ActionResult dry_result = act(candidates[0], dry);
+    CHECK(dry_result.ok && dry_result.changed);
+    CHECK(dry_result.detail.find("dry run") == 0);
+    CHECK(agent_read(repo.root / "README.md") == readme);
+
+    ActionResult result = act(candidates[0], options);
+    CHECK(result.ok && result.changed);
+    CHECK(result.detail.find("added --agent-cooldown") != std::string::npos);
+    CHECK(agent_read(repo.root / "README.md") == original);
+    result = act(candidates[0], options);
+    CHECK(result.ok && !result.changed);
+    obs = observe(options);
+    flags = agent_check(obs, "readme_flags");
+    CHECK(flags && flags->ok);
+}
+
+TEST(agent_workflows_pinned_and_sharper_memory_check) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+
+    Observation obs = observe(options);
+    const Check* pinned = agent_check(obs, "workflows_pinned");
+    CHECK(pinned && pinned->ok);
+    if (pinned) CHECK(pinned->detail.find("pinned actions") != std::string::npos);
+
+    const agent_fs::path ci_path = repo.root / ".github" / "workflows" / "ci.yml";
+    const std::string ci_original = agent_read(ci_path);
+    std::string ci = ci_original;
+    const size_t at = ci.find("@3d3c42e5aac5ba805825da76410c181273ba90b1");
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos) ci.replace(at + 1, 40, "v7");
+    agent_write(ci_path, ci);
+    obs = observe(options);
+    pinned = agent_check(obs, "workflows_pinned");
+    CHECK(pinned && !pinned->ok);
+    if (pinned) CHECK(pinned->detail.find("ci.yml uses actions/checkout@v7") != std::string::npos);
+    agent_write(ci_path, ci_original);
+    obs = observe(options);
+    pinned = agent_check(obs, "workflows_pinned");
+    CHECK(pinned && pinned->ok);
+
+    Memory memory;
+    memory.stats["verify_repo"] = Stat{2, 0, 2, 0, "2026-12-29T20:00:00Z"};
+    memory.contexts["verify_repo"]["repo"] = Stat{2, 0, 2, 0, "2026-12-29T20:00:00Z"};
+    Blocked bad_retry;
+    bad_retry.kind = "verify_repo";
+    bad_retry.context = "repo";
+    bad_retry.failures = 2;
+    bad_retry.since = "2026-12-29T20:00:00Z";
+    bad_retry.retry_after = "tomorrow";
+    memory.blocked.push_back(bad_retry);
+    CHECK(save_memory(options.memory_path, memory, error));
+    obs = observe(options);
+    const Check* mem_check = agent_check(obs, "memory");
+    CHECK(mem_check && !mem_check->ok);
+    if (mem_check) CHECK(mem_check->detail.find("invalid retry_after") != std::string::npos);
+
+    memory.blocked.clear();
+    memory.contexts["verify_repo"]["repo"] = Stat{5, 0, 5, 0, "2026-12-29T20:00:00Z"};
+    CHECK(save_memory(options.memory_path, memory, error));
+    obs = observe(options);
+    mem_check = agent_check(obs, "memory");
+    CHECK(mem_check && !mem_check->ok);
+    if (mem_check) CHECK(mem_check->detail.find("exceed kind tries") != std::string::npos);
+
+    memory.contexts.clear();
+    memory.contexts["fix_docs_index"]["README docs"] = Stat{0, 0, 0, 0, ""};
+    CHECK(save_memory(options.memory_path, memory, error));
+    obs = observe(options);
+    mem_check = agent_check(obs, "memory");
+    CHECK(mem_check && !mem_check->ok);
+    if (mem_check) CHECK(mem_check->detail.find("no kind stats") != std::string::npos);
+
+    memory.contexts.clear();
+    memory.history.push_back({"", "verify_repo", "repo", 0.2, true, "ok"});
+    CHECK(save_memory(options.memory_path, memory, error));
+    obs = observe(options);
+    mem_check = agent_check(obs, "memory");
+    CHECK(mem_check && !mem_check->ok);
+    if (mem_check) CHECK(mem_check->detail.find("history entry is missing") != std::string::npos);
+}
+
+TEST(agent_stale_blocks_and_idle_cycle) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    Memory memory;
+    memory.stats["fix_docs_index"] = Stat{0, 2, 2, 2, "2026-12-29T20:00:00Z"};
+    memory.contexts["fix_docs_index"]["README docs"] = Stat{0, 2, 2, 2, "2026-12-29T20:00:00Z"};
+    Blocked stale;
+    stale.kind = "fix_docs_index";
+    stale.context = "README docs";
+    stale.failures = 2;
+    stale.since = iso_utc_now();
+    stale.retry_after = iso_utc_from_epoch(epoch_from_iso(stale.since) + 6 * 3600);
+    memory.blocked.push_back(stale);
+    CHECK(save_memory(options.memory_path, memory, error));
+
+    Observation obs = observe(options);
+    for (const auto& check : obs.checks) {
+        if (!check.ok) std::cerr << "  check " << check.name << ": " << check.detail << "\n";
+        CHECK(check.ok);
+    }
+    auto candidates = decide(obs, options);
+    CHECK(candidates.size() == 2);
+    if (candidates.size() == 2) {
+        CHECK(candidates[0].kind == "clear_stale_blocks");
+        CHECK(candidates[0].context == "blocked");
+        CHECK(std::fabs(candidates[0].score - 0.45 * 0.625) < 1e-9);
+        CHECK(candidates[1].kind == "verify_repo");
+    }
+    ActionOptions dry = options;
+    dry.dry_run = true;
+    const CycleReport dry_report = run_cycle(dry);
+    CHECK(dry_report.chosen.has_value());
+    if (dry_report.chosen) CHECK(dry_report.chosen->kind == "clear_stale_blocks");
+    CHECK(dry_report.result.ok && dry_report.result.changed);
+    CHECK(dry_report.result.detail.find("dry run") == 0);
+    CHECK(load_memory(options.memory_path).blocked.size() == 1);
+    CHECK(load_memory(options.memory_path).cycles == 0);
+
+    const CycleReport report = run_cycle(options);
+    CHECK(report.chosen.has_value());
+    if (report.chosen) CHECK(report.chosen->kind == "clear_stale_blocks");
+    CHECK(report.result.ok && report.result.changed);
+    CHECK(report.result.detail.find("cleared 1 stale blocked action(s): fix_docs_index (README docs)") !=
+          std::string::npos);
+    Memory after = load_memory(options.memory_path);
+    CHECK(after.blocked.empty());
+    CHECK(after.cycles == 1);
+    CHECK(after.last_observation.top == "clear_stale_blocks:blocked");
+    CHECK(after.last_observation.checks == 14 && after.last_observation.passed == 14);
+    CHECK(after.stats["clear_stale_blocks"].wins == 1);
+
+    const CycleReport next = run_cycle(options);
+    CHECK(next.chosen.has_value());
+    if (next.chosen) CHECK(next.chosen->kind == "verify_repo");
+    after = load_memory(options.memory_path);
+    CHECK(after.cycles == 2);
+    CHECK(after.last_observation.top == "verify_repo:repo");
+    const StatusSummary st = status(options);
+    CHECK(st.cycles == 2);
+    CHECK(st.last_observation.top == "verify_repo:repo");
+    CHECK(st.last_observation.checks == 14 && st.last_observation.passed == 14);
+    CHECK(st.learned.count("verify_repo") == 1);
+    CHECK(st.recent.count("verify_repo") == 1);
+}
+
+TEST(agent_backoff_context_recency_and_git_head) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+
+    CHECK(cooldown_for_failures(2) == 6 * 3600);
+    CHECK(cooldown_for_failures(3) == 12 * 3600);
+    CHECK(cooldown_for_failures(4) == 24 * 3600);
+    CHECK(cooldown_for_failures(5) == 48 * 3600);
+    CHECK(cooldown_for_failures(9) == 48 * 3600);
+    CHECK(cooldown_for_failures(2, 60) == 60);
+    CHECK(cooldown_for_failures(4, 60) == 240);
+
+    Memory memory;
+    memory.stats["fix_docs_links"] = Stat{6, 4, 10, 4, "2026-12-29T20:00:00Z"};
+    memory.contexts["fix_docs_links"]["README.md"] = Stat{6, 4, 10, 4, "2026-12-29T20:00:00Z"};
+    for (int i = 0; i < 6; ++i) {
+        memory.history.push_back(
+            {"2026-12-29T10:00:00Z", "fix_docs_links", "README.md", 0.4, true, "fixed"});
+    }
+    for (int i = 0; i < 4; ++i) {
+        memory.history.push_back(
+            {"2026-12-29T20:00:00Z", "fix_docs_links", "README.md", 0.4, false, "cannot resolve"});
+    }
+    const double c_rate = context_rate(memory, "fix_docs_links", "README.md");
+    const double c_recent = context_recent_rate(memory, "fix_docs_links", "README.md");
+    CHECK(std::fabs(c_rate - 7.0 / 12.0) < 1e-9);
+    CHECK(c_recent < c_rate);
+    const double expected = 0.35 * kind_rate(memory, "fix_docs_links") +
+                            0.20 * recent_rate(memory, "fix_docs_links") +
+                            0.30 * c_rate + 0.15 * c_recent;
+    CHECK(std::fabs(learned_rate(memory, "fix_docs_links", "README.md") - expected) < 1e-9);
+    CHECK(context_recent_rate(memory, "fix_docs_links", "other.md") ==
+          context_rate(memory, "fix_docs_links", "other.md"));
+
+    ActionOptions fast = options;
+    fast.cooldown_seconds = 3600;
+    Candidate candidate;
+    candidate.kind = "fix_docs_links";
+    candidate.context = "README.md";
+    candidate.title = "fix broken docs links in README.md";
+    candidate.score = 0.4;
+    learn(candidate, {false, false, "nope"}, fast);
+    learn(candidate, {false, false, "nope"}, fast);
+    const Memory blocked = load_memory(options.memory_path);
+    CHECK(blocked.blocked.size() == 1);
+    if (blocked.blocked.size() == 1) {
+        const long long retry = epoch_from_iso(blocked.blocked[0].retry_after);
+        const long long now = epoch_from_iso(iso_utc_now());
+        CHECK(retry - now > 3500 && retry - now <= 3600);
+    }
+    learn(candidate, {false, false, "nope"}, fast);
+    const Memory blocked3 = load_memory(options.memory_path);
+    CHECK(blocked3.blocked.size() == 1);
+    if (blocked3.blocked.size() == 1) {
+        CHECK(blocked3.blocked[0].failures == 3);
+        const long long retry = epoch_from_iso(blocked3.blocked[0].retry_after);
+        const long long now = epoch_from_iso(iso_utc_now());
+        CHECK(retry - now > 7100 && retry - now <= 7200);
+    }
+
+    agent_fs::create_directories(repo.root / ".git" / "refs" / "heads");
+    agent_write(repo.root / ".git" / "HEAD", "ref: refs/heads/main\n");
+    agent_write(repo.root / ".git" / "refs" / "heads" / "main",
+                "447e7fb18927c75cd09e81d26d5a2ce39755bac9\n");
+    Observation obs = observe(options);
+    CHECK(obs.git == "main @ 447e7fb1");
+    const auto oj = json::parse(observation_json(obs), error);
+    CHECK(oj.has_value());
+    if (oj) CHECK(oj->find("git") && oj->find("git")->as_string() == "main @ 447e7fb1");
+    agent_write(repo.root / ".git" / "HEAD",
+                "abcdef1234567890abcdef1234567890abcdef12\n");
+    obs = observe(options);
+    CHECK(obs.git == "detached @ abcdef12");
+    agent_fs::remove_all(repo.root / ".git");
 }

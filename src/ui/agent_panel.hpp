@@ -2,8 +2,8 @@
 
 // Pure text helpers for the repo agent row and panel. Header-only so the
 // window-free UI tests can check the labels without ImGui or Windows.
-// 0.129.0 adds per-kind confidence and failure streak, context rows and the
-// blocked retry time.
+// 0.130.0 adds the learned rate on each kind row, the cycle count and the
+// last saved observation line.
 
 #include "agent.hpp"
 
@@ -24,11 +24,22 @@ inline double stat_rate(const cae::agent::Stat& stat) {
            (static_cast<double>(stat.wins + stat.losses) + 2.0);
 }
 
-inline std::string stat_line(const std::string& kind, const cae::agent::Stat& stat) {
-    return kind + " \xC2\xB7 " + std::to_string(stat.wins) + "/" + std::to_string(stat.tries) +
-           " wins \xC2\xB7 rate " + percent_text(stat_rate(stat)) + " \xC2\xB7 confidence " +
-           percent_text(cae::agent::stat_confidence(stat)) + " \xC2\xB7 streak " +
-           std::to_string(stat.streak);
+inline std::string stat_line(const std::string& kind, const cae::agent::Stat& stat,
+                             double learned = -1.0) {
+    std::string line = kind + " \xC2\xB7 " + std::to_string(stat.wins) + "/" +
+                       std::to_string(stat.tries) + " wins \xC2\xB7 rate " +
+                       percent_text(stat_rate(stat));
+    if (learned >= 0.0) line += " \xC2\xB7 learned " + percent_text(learned);
+    line += " \xC2\xB7 confidence " + percent_text(cae::agent::stat_confidence(stat)) +
+            " \xC2\xB7 streak " + std::to_string(stat.streak);
+    return line;
+}
+
+inline std::string observation_line(const cae::agent::LastObservation& seen) {
+    if (seen.ts.empty()) return "no cycle saved yet";
+    return "last cycle \xC2\xB7 " + std::to_string(seen.passed) + "/" +
+           std::to_string(seen.checks) + " checks in " + std::to_string(seen.duration_ms) +
+           " ms \xC2\xB7 " + (seen.top.empty() ? std::string("nothing to do") : seen.top);
 }
 
 inline std::string context_line(const std::string& kind, const std::string& context,

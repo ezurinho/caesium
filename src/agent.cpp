@@ -194,6 +194,64 @@ struct FileCache {
     }
 };
 
+std::optional<fs::path> git_dir_for(const fs::path& root) {
+    std::error_code ec;
+    const fs::path dot_git = root / ".git";
+    if (fs::is_directory(dot_git, ec)) return dot_git;
+    if (!fs::is_regular_file(dot_git, ec)) return std::nullopt;
+    const auto text = read_file(dot_git);
+    if (!text) return std::nullopt;
+    const std::string line = trim(*text);
+    if (!starts_with(line, "gitdir:")) return std::nullopt;
+    fs::path target = to_path(trim(line.substr(7)));
+    if (target.is_relative()) target = root / target;
+    return target;
+}
+
+std::string read_git_head(const fs::path& root) {
+    const auto git_dir = git_dir_for(root);
+    if (!git_dir) return "unknown";
+    const auto head = read_file(*git_dir / "HEAD");
+    if (!head) return "unknown";
+    const std::string text = trim(*head);
+    if (!starts_with(text, "ref: ")) {
+        return text.size() >= 8 ? "detached @ " + text.substr(0, 8) : "unknown";
+    }
+    const std::string ref = trim(text.substr(5));
+    fs::path common = *git_dir;
+    if (const auto common_text = read_file(*git_dir / "commondir")) {
+        fs::path dir = to_path(trim(*common_text));
+        if (dir.is_relative()) dir = *git_dir / dir;
+        common = dir;
+    }
+    std::string sha;
+    if (const auto ref_text = read_file(*git_dir / to_path(ref))) {
+        sha = trim(*ref_text);
+    } else if (const auto common_ref = read_file(common / to_path(ref))) {
+        sha = trim(*common_ref);
+    }
+    if (sha.empty()) {
+        const auto packed = read_file(common / "packed-refs");
+        if (packed) {
+            for (const std::string& raw : split_lines(*packed)) {
+                const std::string line = trim(raw);
+                if (line.empty() || line.front() == '#') continue;
+                const size_t space = line.find(' ');
+                if (space == std::string::npos) continue;
+                if (trim(line.substr(space + 1)) == ref) {
+                    sha = line.substr(0, space);
+                    break;
+                }
+            }
+        }
+    }
+    std::string branch = ref;
+    if (starts_with(branch, "refs/heads/")) branch = branch.substr(11);
+    if (sha.size() > 8) sha = sha.substr(0, 8);
+    if (sha.empty()) return branch;
+    return branch + " @ " + sha;
+}
+
 std::string compact_timestamp() {
     const std::string now = iso_utc_now();
     std::string out;
@@ -466,6 +524,34 @@ Memory parse_memory(const std::string& text) {
     if (const auto* version = root->find("version"); version && version->is_number()) {
         memory.version = static_cast<int>(version->as_number());
     }
+    if (const auto* cycles = root->find("cycles"); cycles && cycles->is_number()) {
+        memory.cycles = static_cast<int>(cycles->as_number());
+    }
+    if (const auto* last = root->find("last_observation"); last && last->is_object()) {
+        LastObservation seen;
+        if (const auto* field = last->find("ts"); field && field->is_string()) {
+            seen.ts = field->as_string();
+        }
+        if (const auto* field = last->find("version"); field && field->is_string()) {
+            seen.version = field->as_string();
+        }
+        if (const auto* field = last->find("checks"); field && field->is_number()) {
+            seen.checks = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = last->find("passed"); field && field->is_number()) {
+            seen.passed = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = last->find("failed"); field && field->is_number()) {
+            seen.failed = static_cast<int>(field->as_number());
+        }
+        if (const auto* field = last->find("duration_ms"); field && field->is_number()) {
+            seen.duration_ms = static_cast<long long>(field->as_number());
+        }
+        if (const auto* field = last->find("top"); field && field->is_string()) {
+            seen.top = field->as_string();
+        }
+        memory.last_observation = seen;
+    }
     auto parse_stat = [](const json::Value& value) {
         Stat stat;
         if (const auto* field = value.find("wins"); field && field->is_number()) {
@@ -599,15 +685,29 @@ MemoryFileState read_memory_file(const std::string& path) {
     return state;
 }
 
-json::Value stat_json(const Stat& stat) {
+json::Value stat_json(const Stat& stat, double recent = -1.0, double learned = -1.0) {
     json::Value item = json::Value::object();
     item.set("wins", json::Value(stat.wins));
     item.set("losses", json::Value(stat.losses));
     item.set("tries", json::Value(stat.tries));
     item.set("streak", json::Value(stat.streak));
     item.set("rate", json::Value((stat.wins + 1.0) / (stat.wins + stat.losses + 2.0)));
+    if (recent >= 0.0) item.set("recent", json::Value(recent));
+    if (learned >= 0.0) item.set("learned", json::Value(learned));
     item.set("confidence", json::Value(stat_confidence(stat)));
     item.set("last", json::Value(stat.last));
+    return item;
+}
+
+json::Value last_observation_json(const LastObservation& seen) {
+    json::Value item = json::Value::object();
+    item.set("ts", json::Value(seen.ts));
+    item.set("version", json::Value(seen.version));
+    item.set("checks", json::Value(seen.checks));
+    item.set("passed", json::Value(seen.passed));
+    item.set("failed", json::Value(seen.failed));
+    item.set("duration_ms", json::Value(static_cast<double>(seen.duration_ms)));
+    item.set("top", json::Value(seen.top));
     return item;
 }
 
@@ -616,10 +716,19 @@ json::Value memory_summary_json(const MemorySummary& summary) {
     root.set("hit_rate", json::Value(summary.hit_rate));
     root.set("wins", json::Value(summary.wins));
     root.set("tries", json::Value(summary.tries));
+    root.set("cycles", json::Value(summary.cycles));
+    if (!summary.last_observation.ts.empty()) {
+        root.set("last_observation", last_observation_json(summary.last_observation));
+    } else {
+        root.set("last_observation", json::Value(nullptr));
+    }
     root.set("report_line", json::Value(summary.report_line));
     json::Value per_kind = json::Value::object();
     for (const auto& [kind, stat] : summary.per_kind) {
-        per_kind.set(kind, stat_json(stat));
+        const auto recent_it = summary.recent.find(kind);
+        const auto learned_it = summary.learned.find(kind);
+        per_kind.set(kind, stat_json(stat, recent_it == summary.recent.end() ? -1.0 : recent_it->second,
+                                     learned_it == summary.learned.end() ? -1.0 : learned_it->second));
     }
     root.set("per_kind", per_kind);
     json::Value contexts = json::Value::object();
@@ -1075,6 +1184,75 @@ Check check_docs_links(const fs::path& root, FileCache& cache) {
     return check;
 }
 
+std::vector<std::string> agent_cli_flags_in_source(const std::string& source) {
+    std::vector<std::string> flags;
+    const std::string marker = "--agent-";
+    size_t pos = 0;
+    while ((pos = source.find(marker, pos)) != std::string::npos) {
+        size_t end = pos + marker.size();
+        while (end < source.size() &&
+               (std::isalnum(static_cast<unsigned char>(source[end])) || source[end] == '-')) {
+            ++end;
+        }
+        const std::string flag = source.substr(pos, end - pos);
+        if (flag.size() > marker.size() &&
+            std::find(flags.begin(), flags.end(), flag) == flags.end()) {
+            flags.push_back(flag);
+        }
+        pos = end;
+    }
+    std::sort(flags.begin(), flags.end());
+    return flags;
+}
+
+std::vector<std::string> readme_command_flags(const std::string& readme) {
+    std::vector<std::string> flags;
+    for (const std::string& raw : split_lines(readme)) {
+        const std::string line = trim(raw);
+        if (!starts_with(line, "caesium.exe --agent-")) continue;
+        for (const std::string& flag : agent_cli_flags_in_source(line)) {
+            if (std::find(flags.begin(), flags.end(), flag) == flags.end()) flags.push_back(flag);
+        }
+    }
+    return flags;
+}
+
+Check check_readme_flags(const fs::path& root, FileCache& cache) {
+    Check check;
+    check.name = "readme_flags";
+    const auto& main_cpp = cache.read(root / "src" / "ui" / "main.cpp");
+    if (!main_cpp) {
+        check.ok = false;
+        check.detail = "src/ui/main.cpp missing";
+        return check;
+    }
+    const std::vector<std::string> flags = agent_cli_flags_in_source(*main_cpp);
+    if (flags.empty()) {
+        check.ok = false;
+        check.detail = "no --agent-* flags found in src/ui/main.cpp";
+        return check;
+    }
+    const auto& readme = cache.read(root / "README.md");
+    if (!readme) {
+        check.ok = false;
+        check.detail = "README.md missing";
+        return check;
+    }
+    const std::vector<std::string> listed = readme_command_flags(*readme);
+    std::vector<std::string> missing;
+    for (const std::string& flag : flags) {
+        if (std::find(listed.begin(), listed.end(), flag) == listed.end()) missing.push_back(flag);
+    }
+    if (missing.empty()) {
+        check.ok = true;
+        check.detail = std::to_string(flags.size()) + " CLI flags in the README command block";
+    } else {
+        check.ok = false;
+        check.detail = "missing from README command block: " + join_list(missing, ", ");
+    }
+    return check;
+}
+
 const std::vector<std::string>& spanish_words() {
     static const std::vector<std::string> words = {
         "que",      "para",    "con",     "por",      "una",     "los",      "las",
@@ -1380,11 +1558,22 @@ Check check_memory(const MemoryFileState& state) {
     }
     size_t context_count = 0;
     for (const auto& [kind, by_context] : memory.contexts) {
+        const auto kind_it = memory.stats.find(kind);
         for (const auto& [context, stat] : by_context) {
             ++context_count;
             if (!stat_valid(stat)) {
                 check.ok = false;
                 check.detail = "context stats for " + kind + " / " + context + " do not add up";
+                return check;
+            }
+            if (kind_it == memory.stats.end()) {
+                check.ok = false;
+                check.detail = "context stats for " + kind + " have no kind stats";
+                return check;
+            }
+            if (stat.tries > kind_it->second.tries) {
+                check.ok = false;
+                check.detail = "context stats for " + kind + " / " + context + " exceed kind tries";
                 return check;
             }
         }
@@ -1395,11 +1584,29 @@ Check check_memory(const MemoryFileState& state) {
             check.detail = "blocked entry " + entry.kind + " has fewer than 2 failures";
             return check;
         }
+        if (entry.kind.empty() || entry.context.empty()) {
+            check.ok = false;
+            check.detail = "blocked entry has no kind or context";
+            return check;
+        }
+        if (!entry.retry_after.empty() && epoch_from_iso(entry.retry_after) <= 0) {
+            check.ok = false;
+            check.detail = "blocked entry " + entry.kind + " has an invalid retry_after";
+            return check;
+        }
+    }
+    for (const HistoryEntry& entry : memory.history) {
+        if (entry.kind.empty() || entry.context.empty() || entry.ts.empty()) {
+            check.ok = false;
+            check.detail = "history entry is missing ts, kind or context";
+            return check;
+        }
     }
     check.ok = true;
     check.detail = "valid memory, " + std::to_string(memory.history.size()) + " history entries, " +
                    std::to_string(memory.stats.size()) + " kinds, " +
-                   std::to_string(context_count) + " contexts";
+                   std::to_string(context_count) + " contexts, " +
+                   std::to_string(memory.cycles) + " cycles";
     return check;
 }
 
@@ -1416,6 +1623,75 @@ Check check_ci_workflows(const fs::path& root) {
     }
     check.ok = true;
     check.detail = "ci.yml and release.yml present";
+    return check;
+}
+
+bool is_hex_sha(const std::string& text) {
+    if (text.size() != 40) return false;
+    for (const char c : text) {
+        const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                         (c >= 'A' && c <= 'F');
+        if (!hex) return false;
+    }
+    return true;
+}
+
+Check check_workflows_pinned(const fs::path& root, FileCache& cache) {
+    Check check;
+    check.name = "workflows_pinned";
+    const fs::path dir = root / ".github" / "workflows";
+    std::vector<fs::path> files;
+    std::error_code ec;
+    if (fs::is_directory(dir, ec)) {
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const std::string ext = lower_ascii(path_text(it->path().extension()));
+            if (ext == ".yml" || ext == ".yaml") files.push_back(it->path());
+        }
+    }
+    if (files.empty()) {
+        check.ok = false;
+        check.detail = ".github/workflows has no yml files";
+        return check;
+    }
+    std::sort(files.begin(), files.end());
+    int pinned = 0;
+    std::vector<std::string> problems;
+    for (const fs::path& file : files) {
+        const auto& text = cache.read(file);
+        const std::string label = path_text(file.filename());
+        if (!text) {
+            problems.push_back(label + " could not be read");
+            continue;
+        }
+        bool has_permissions = false;
+        for (const std::string& raw : split_lines(*text)) {
+            const std::string line = trim(raw);
+            if (starts_with(line, "permissions:")) has_permissions = true;
+            if (!starts_with(line, "- uses:") && !starts_with(line, "uses:")) continue;
+            const size_t uses_at = line.find("uses:");
+            std::string value = line.substr(uses_at + 5);
+            const size_t comment = value.find('#');
+            if (comment != std::string::npos) value.resize(comment);
+            value = trim(value);
+            if (value.empty() || starts_with(value, "./")) continue;
+            const size_t at = value.rfind('@');
+            if (at == std::string::npos || !is_hex_sha(value.substr(at + 1))) {
+                problems.push_back(label + " uses " + value);
+            } else {
+                ++pinned;
+            }
+        }
+        if (!has_permissions) problems.push_back(label + " has no permissions block");
+    }
+    if (!problems.empty()) {
+        check.ok = false;
+        check.detail = join_list(problems, "; ");
+        return check;
+    }
+    check.ok = true;
+    check.detail = std::to_string(pinned) + " pinned actions in " +
+                   std::to_string(files.size()) + " workflows with permissions";
     return check;
 }
 
@@ -1474,12 +1750,14 @@ std::vector<Check> run_checks(const fs::path& root, const MemoryFileState& memor
     checks.push_back(check_render_count(root, cache));
     checks.push_back(check_docs_index(root, cache));
     checks.push_back(check_docs_links(root, cache));
+    checks.push_back(check_readme_flags(root, cache));
     checks.push_back(check_english(root));
     checks.push_back(check_signatures(root, cache));
     checks.push_back(check_fixtures(root));
     checks.push_back(check_settings());
     checks.push_back(check_memory(memory_state));
     checks.push_back(check_ci_workflows(root));
+    checks.push_back(check_workflows_pinned(root, cache));
     checks.push_back(check_deps(root, deps, cache));
     return checks;
 }
@@ -1972,6 +2250,168 @@ bool fix_docs_links(const fs::path& root, const std::string& context, bool dry_r
     return true;
 }
 
+struct FlagDoc {
+    const char* flag;
+    const char* args;
+    const char* note;
+};
+
+const std::vector<FlagDoc>& agent_flag_docs() {
+    static const std::vector<FlagDoc> docs = {
+        {"--agent-run", "", "observe, decide, act the best action, learn"},
+        {"--agent-status", "", "hit rate, per-kind stats, blocked list, last outcome"},
+        {"--agent-json", "", "print the cycle or status as json"},
+        {"--agent-dry-run", "", "report what would change without writing files or memory"},
+        {"--agent-reset", "", "archive memory and start fresh"},
+        {"--agent-root", " <dir>", "point at another checkout"},
+        {"--agent-cooldown", " <sec>", "blocked retry cooldown, default 21600"},
+    };
+    return docs;
+}
+
+std::string readme_flag_line(const std::string& flag) {
+    std::string args;
+    std::string note = "repo agent flag";
+    for (const FlagDoc& doc : agent_flag_docs()) {
+        if (flag == doc.flag) {
+            args = doc.args;
+            note = doc.note;
+            break;
+        }
+    }
+    std::string head = "caesium.exe " + flag + args;
+    const size_t width = 38;
+    if (head.size() < width) head.append(width - head.size(), ' ');
+    else head += "  ";
+    return head + "rem " + note;
+}
+
+bool fix_readme_flags(const fs::path& root, bool dry_run, ActionResult& result) {
+    const auto main_cpp = read_file(root / "src" / "ui" / "main.cpp");
+    if (!main_cpp) {
+        result = {false, false, "src/ui/main.cpp missing"};
+        return false;
+    }
+    const std::vector<std::string> flags = agent_cli_flags_in_source(*main_cpp);
+    if (flags.empty()) {
+        result = {false, false, "no --agent-* flags found in src/ui/main.cpp"};
+        return false;
+    }
+    const auto readme = read_file(root / "README.md");
+    if (!readme) {
+        result = {false, false, "README.md missing"};
+        return false;
+    }
+    const std::vector<std::string> listed = readme_command_flags(*readme);
+    std::vector<std::string> missing;
+    for (const std::string& flag : flags) {
+        if (std::find(listed.begin(), listed.end(), flag) == listed.end()) missing.push_back(flag);
+    }
+    if (missing.empty()) {
+        result = {true, false, "all " + std::to_string(flags.size()) +
+                                   " agent CLI flags are documented in README"};
+        return true;
+    }
+    std::vector<std::string> lines = split_lines(*readme);
+    const bool trailing = !readme->empty() && readme->back() == '\n';
+    const std::string eol = line_ending_of(lines);
+    for (std::string& line : lines) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+    }
+    size_t insert_at = 0;
+    bool found_block = false;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (starts_with(trim(lines[i]), "caesium.exe --agent-")) {
+            insert_at = i + 1;
+            found_block = true;
+        }
+    }
+    if (!found_block) {
+        result = {false, false, "README has no caesium.exe --agent-* command lines"};
+        return false;
+    }
+    for (const std::string& flag : missing) {
+        lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at),
+                     readme_flag_line(flag) + eol);
+        ++insert_at;
+    }
+    if (dry_run) {
+        result = {true, true, "dry run: would add " + join_list(missing, ", ") +
+                                  " to the README command list"};
+        return true;
+    }
+    std::string error;
+    if (!write_file_atomic(root / "README.md", join_lines(lines, trailing), error)) {
+        result = {false, false, error};
+        return false;
+    }
+    result = {true, true, "added " + join_list(missing, ", ") + " to the README command list"};
+    return true;
+}
+
+std::string check_for_kind(const std::string& kind) {
+    if (kind == "bump_version_consistency") return "version_consistency";
+    if (kind == "init_memory") return "memory";
+    if (kind == "fix_readme_render_count") return "render_count";
+    if (kind == "fix_docs_index") return "docs_index";
+    if (kind == "fix_docs_links") return "docs_links";
+    if (kind == "fix_readme_flags") return "readme_flags";
+    return {};
+}
+
+bool check_passes(const std::vector<Check>& checks, const std::string& name) {
+    for (const Check& check : checks) {
+        if (check.name == name) return check.ok;
+    }
+    return false;
+}
+
+bool clear_stale_blocks(const fs::path& root, const ActionOptions& resolved, bool dry_run,
+                        ActionResult& result) {
+    const MemoryFileState mem_state = read_memory_file(resolved.memory_path);
+    if (!mem_state.valid) {
+        result = {false, false,
+                  mem_state.error.empty() ? "agent-memory.json is not valid" : mem_state.error};
+        return false;
+    }
+    if (mem_state.memory.blocked.empty()) {
+        result = {true, false, "no blocked actions"};
+        return true;
+    }
+    DepsInfo deps;
+    FileCache cache;
+    const std::vector<Check> checks = run_checks(root, mem_state, cae::version(), deps, cache);
+    std::vector<std::string> cleared;
+    std::vector<Blocked> kept;
+    for (const Blocked& entry : mem_state.memory.blocked) {
+        const std::string check_name = check_for_kind(entry.kind);
+        if (!check_name.empty() && check_passes(checks, check_name)) {
+            cleared.push_back(entry.kind + " (" + entry.context + ")");
+        } else {
+            kept.push_back(entry);
+        }
+    }
+    if (cleared.empty()) {
+        result = {true, false, "no stale blocked actions"};
+        return true;
+    }
+    if (dry_run) {
+        result = {true, true, "dry run: would clear " + std::to_string(cleared.size()) +
+                                  " stale blocked action(s): " + join_list(cleared, ", ")};
+        return true;
+    }
+    Memory memory = mem_state.memory;
+    memory.blocked = kept;
+    std::string error;
+    if (!save_memory(resolved.memory_path, memory, error)) {
+        result = {false, false, error};
+        return false;
+    }
+    result = {true, true, "cleared " + std::to_string(cleared.size()) +
+                              " stale blocked action(s): " + join_list(cleared, ", ")};
+    return true;
+}
+
 bool ensure_memory_file(const ActionOptions& options, bool dry_run, ActionResult& result) {
     if (options.memory_path.empty()) {
         result = {false, false, "no memory path"};
@@ -2067,6 +2507,8 @@ std::string kind_title(const std::string& kind) {
     if (kind == "fix_readme_render_count") return "update the render count in README and BUILD";
     if (kind == "fix_docs_index") return "update the README round docs index";
     if (kind == "fix_docs_links") return "fix broken docs links";
+    if (kind == "fix_readme_flags") return "document missing agent CLI flags in README";
+    if (kind == "clear_stale_blocks") return "clear stale blocked actions";
     if (kind == "verify_repo") return "verify repo checks";
     return kind.empty() ? "nothing to do" : kind;
 }
@@ -2140,14 +2582,40 @@ double recent_rate(const Memory& memory, const std::string& kind) {
     return (wins + 1.0) / (wins + losses + 2.0);
 }
 
+double context_recent_rate(const Memory& memory, const std::string& kind,
+                           const std::string& context) {
+    double wins = 0.0;
+    double losses = 0.0;
+    int seen = 0;
+    double weight = 1.0;
+    for (auto it = memory.history.rbegin(); it != memory.history.rend() && seen < 12; ++it) {
+        if (it->kind != kind || it->context != context) continue;
+        if (it->ok) wins += weight;
+        else losses += weight;
+        weight *= 0.75;
+        ++seen;
+    }
+    if (seen == 0) return context_rate(memory, kind, context);
+    return (wins + 1.0) / (wins + losses + 2.0);
+}
+
 double learned_rate(const Memory& memory, const std::string& kind, const std::string& context) {
-    return 0.40 * kind_rate(memory, kind) + 0.25 * recent_rate(memory, kind) +
-           0.35 * context_rate(memory, kind, context);
+    return 0.35 * kind_rate(memory, kind) + 0.20 * recent_rate(memory, kind) +
+           0.30 * context_rate(memory, kind, context) +
+           0.15 * context_recent_rate(memory, kind, context);
 }
 
 double stat_confidence(const Stat& stat) {
     if (stat.tries <= 0) return 0.0;
     return static_cast<double>(stat.tries) / (static_cast<double>(stat.tries) + 2.0);
+}
+
+long long cooldown_for_failures(int failures, long long base_cooldown) {
+    if (base_cooldown <= 0) base_cooldown = kDefaultCooldownSeconds;
+    int extra = failures - 2;
+    if (extra < 0) extra = 0;
+    if (extra > kMaxBackoffSteps) extra = kMaxBackoffSteps;
+    return base_cooldown * (1LL << extra);
 }
 
 bool is_blocked(const Memory& memory, const std::string& kind, const std::string& context) {
@@ -2165,7 +2633,7 @@ long long block_retry_epoch(const Blocked& entry, long long cooldown_seconds) {
         if (parsed > 0) return parsed;
     }
     const long long since = epoch_from_iso(entry.since);
-    if (since > 0) return since + cooldown_seconds;
+    if (since > 0) return since + cooldown_for_failures(entry.failures, cooldown_seconds);
     return 0;
 }
 
@@ -2206,6 +2674,10 @@ bool save_memory(const std::string& path, const Memory& memory, std::string& err
     }
     json::Value root = json::Value::object();
     root.set("version", json::Value(1));
+    root.set("cycles", json::Value(memory.cycles));
+    if (!memory.last_observation.ts.empty()) {
+        root.set("last_observation", last_observation_json(memory.last_observation));
+    }
     auto stat_value = [](const Stat& stat) {
         json::Value item = json::Value::object();
         item.set("wins", json::Value(stat.wins));
@@ -2257,9 +2729,16 @@ bool save_memory(const std::string& path, const Memory& memory, std::string& err
 
 MemorySummary summarize_memory(const Memory& memory) {
     MemorySummary summary;
+    summary.cycles = memory.cycles;
+    summary.last_observation = memory.last_observation;
     summary.per_kind = memory.stats;
     summary.contexts = memory.contexts;
     summary.blocked = memory.blocked;
+    for (const auto& [kind, stat] : memory.stats) {
+        (void)stat;
+        summary.recent[kind] = recent_rate(memory, kind);
+        summary.learned[kind] = learned_rate(memory, kind, "");
+    }
     for (const auto& [kind, stat] : memory.stats) {
         (void)kind;
         summary.wins += stat.wins;
@@ -2289,6 +2768,7 @@ Observation observe(const ActionOptions& options) {
     obs.timestamp = iso_utc_now();
     obs.version = cae::version();
     obs.ci = "unknown";
+    obs.git = "unknown";
     obs.tests.command = "repo checks";
     if (resolved.repo_root.empty()) {
         Check missing;
@@ -2302,6 +2782,7 @@ Observation observe(const ActionOptions& options) {
         return obs;
     }
     const fs::path root = to_path(resolved.repo_root);
+    obs.git = read_git_head(root);
     FileCache cache;
     const auto& cmake = cache.read(root / "CMakeLists.txt");
     const std::string cmake_version = cmake ? extract_cmake_version(*cmake) : std::string();
@@ -2407,6 +2888,24 @@ std::vector<Candidate> decide_with_memory(const Observation& observation, const 
             }
         }
     }
+    if (const Check* check = failed("readme_flags")) {
+        add("fix_readme_flags", "README CLI", "document missing agent CLI flags in README",
+            check->detail, 0.72,
+            "every --agent-* flag in src/ui/main.cpp is listed in the README command block");
+    }
+    std::vector<std::string> stale_blocks;
+    for (const Blocked& entry : memory.blocked) {
+        const std::string check_name = check_for_kind(entry.kind);
+        if (check_name.empty()) continue;
+        if (check_passes(observation.checks, check_name)) {
+            stale_blocks.push_back(entry.kind + " (" + entry.context + ")");
+        }
+    }
+    if (!stale_blocks.empty()) {
+        add("clear_stale_blocks", "blocked", "clear stale blocked actions",
+            "check passes for " + join_list(stale_blocks, ", "), 0.45,
+            "blocked list keeps only actions whose check still fails");
+    }
     bool all_ok = !observation.checks.empty();
     for (const Check& check : observation.checks) all_ok = all_ok && check.ok;
     if (all_ok) {
@@ -2453,6 +2952,14 @@ ActionResult act(const Candidate& candidate, const ActionOptions& options) {
     }
     if (candidate.kind == "fix_docs_links") {
         fix_docs_links(root, candidate.context, resolved.dry_run, result);
+        return result;
+    }
+    if (candidate.kind == "fix_readme_flags") {
+        fix_readme_flags(root, resolved.dry_run, result);
+        return result;
+    }
+    if (candidate.kind == "clear_stale_blocks") {
+        clear_stale_blocks(root, resolved, resolved.dry_run, result);
         return result;
     }
     if (candidate.kind == "init_memory") {
@@ -2553,7 +3060,9 @@ MemorySummary learn(const Candidate& candidate, const ActionResult& result,
         context_stat.losses += 1;
         context_stat.streak += 1;
         if (context_stat.streak >= 2) {
-            const long long retry_epoch = now_epoch_seconds() + resolved.cooldown_seconds;
+            const long long retry_epoch =
+                now_epoch_seconds() +
+                cooldown_for_failures(context_stat.streak, resolved.cooldown_seconds);
             const std::string retry_after = iso_utc_from_epoch(retry_epoch);
             bool found = false;
             for (Blocked& item : memory.blocked) {
@@ -2581,6 +3090,30 @@ MemorySummary learn(const Candidate& candidate, const ActionResult& result,
     return summarize_memory(memory);
 }
 
+namespace {
+
+MemorySummary record_cycle(const Observation& observation, const std::string& top,
+                           const ActionOptions& resolved) {
+    const MemoryFileState state = read_memory_file(resolved.memory_path);
+    if (!state.valid) return summarize_memory(state.memory);
+    Memory memory = state.memory;
+    memory.cycles += 1;
+    LastObservation last;
+    last.ts = observation.timestamp;
+    last.version = observation.version;
+    last.checks = observation.tests.total;
+    last.passed = observation.tests.passed;
+    last.failed = observation.tests.failed;
+    last.duration_ms = observation.duration_ms;
+    last.top = top;
+    memory.last_observation = last;
+    std::string error;
+    if (!save_memory(resolved.memory_path, memory, error)) return summarize_memory(state.memory);
+    return summarize_memory(memory);
+}
+
+} // namespace
+
 CycleReport run_cycle(const ActionOptions& options) {
     ActionOptions resolved = resolve_options(options);
     CycleReport report;
@@ -2603,13 +3136,20 @@ CycleReport run_cycle(const ActionOptions& options) {
             report.memory.report_line =
                 format_report_line(report.chosen->title, report.memory);
         } else {
-            report.memory = learn(*report.chosen, report.result, resolved);
+            learn(*report.chosen, report.result, resolved);
+            report.memory = record_cycle(report.observation,
+                                         report.chosen->kind + ":" + report.chosen->context,
+                                         resolved);
             report.memory.report_line = format_report_line(report.chosen->title, report.memory);
         }
         report.report_line = report.memory.report_line;
     } else {
         report.result = {false, false, "nothing to do"};
-        report.memory = summarize_memory(memory);
+        if (resolved.dry_run) {
+            report.memory = summarize_memory(memory);
+        } else {
+            report.memory = record_cycle(report.observation, "nothing to do", resolved);
+        }
         report.memory.report_line = format_report_line("nothing to do", report.memory);
         report.report_line = report.memory.report_line;
     }
@@ -2620,9 +3160,16 @@ StatusSummary status(const ActionOptions& options) {
     const ActionOptions resolved = resolve_options(options);
     const Memory memory = load_memory(resolved.memory_path);
     StatusSummary summary;
+    summary.cycles = memory.cycles;
+    summary.last_observation = memory.last_observation;
     summary.per_kind = memory.stats;
     summary.contexts = memory.contexts;
     summary.blocked = memory.blocked;
+    for (const auto& [kind, stat] : memory.stats) {
+        (void)stat;
+        summary.recent[kind] = recent_rate(memory, kind);
+        summary.learned[kind] = learned_rate(memory, kind, "");
+    }
     for (const auto& [kind, stat] : memory.stats) {
         (void)kind;
         summary.wins += stat.wins;
@@ -2703,6 +3250,7 @@ std::string observation_json(const Observation& observation) {
     root.set("deps", deps);
     root.set("timestamp", json::Value(observation.timestamp));
     root.set("duration_ms", json::Value(static_cast<double>(observation.duration_ms)));
+    root.set("git", json::Value(observation.git));
     return json::dump(root, true);
 }
 
@@ -2758,12 +3306,22 @@ std::string status_json(const StatusSummary& summary) {
     root.set("hit_rate", json::Value(summary.hit_rate));
     root.set("wins", json::Value(summary.wins));
     root.set("tries", json::Value(summary.tries));
+    root.set("cycles", json::Value(summary.cycles));
+    if (!summary.last_observation.ts.empty()) {
+        root.set("last_observation", last_observation_json(summary.last_observation));
+    } else {
+        root.set("last_observation", json::Value(nullptr));
+    }
     MemorySummary temp;
     temp.hit_rate = summary.hit_rate;
     temp.wins = summary.wins;
     temp.tries = summary.tries;
+    temp.cycles = summary.cycles;
+    temp.last_observation = summary.last_observation;
     temp.per_kind = summary.per_kind;
     temp.contexts = summary.contexts;
+    temp.recent = summary.recent;
+    temp.learned = summary.learned;
     temp.blocked = summary.blocked;
     temp.report_line = summary.report_line;
     const json::Value memory = memory_summary_json(temp);

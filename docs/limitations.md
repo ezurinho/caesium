@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.129.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.130.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -121,12 +121,15 @@ agent does not call `gh`). The English check is a short Spanish word and
 punctuation heuristic, not a translator: it catches common leftovers and can
 miss unusual text. The agent fixes only safe, idempotent things (version
 strings, render count, round docs index, broken doc links that have a unique
-basename match, fresh memory) and reports every other failing check as an
-error without guessing. A `(kind, context)` pair that fails twice is blocked
-for six hours (the code constant `kDefaultCooldownSeconds`); after the cooldown
-the action comes back once as an explore candidate with a lower score, and a
-second failure blocks it again.
-A success clears the block and resets the failure streak. History keeps the
-newest 200 rows. The sidebar row and panel need a repo checkout near the
+basename match, missing CLI flag lines in the README, stale blocks, fresh
+memory) and reports every other failing check as an error without guessing.
+A `(kind, context)` pair that fails twice is blocked; the cooldown starts at
+six hours (`kDefaultCooldownSeconds`, change it with `--agent-cooldown`) and
+doubles for each extra failure up to 48 hours. After the cooldown the action
+comes back once as an explore candidate with a lower score, and a second
+failure blocks it again. A success clears the block and resets the failure
+streak; a blocked action whose check passes is cleared by `clear_stale_blocks`.
+History keeps the newest 200 rows, and memory keeps the cycle count and the
+last observation. The sidebar row and panel need a repo checkout near the
 executable (for example `build\bin\Release` inside the repo); the installed app
 without a checkout shows `agent: no repo checkout`.

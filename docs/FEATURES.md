@@ -6,6 +6,16 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.130.0 - Sharper repo agent checks and learning
+
+- Observation (`observe`): 14 checks now, adding `readme_flags` (every `--agent-*` flag in `src/ui/main.cpp` is listed in the README command block) and `workflows_pinned` (every `uses:` is pinned to a 40-hex commit SHA and each workflow has a `permissions:` block). The observation records the git branch and short commit read from `.git` (no subprocess) as `git`, plus `duration_ms`.
+- Decision rules (`decide`): `clear_stale_blocks` (base 0.45) runs when a blocked action's check passes, ahead of `verify_repo` (base 0.25); `fix_readme_flags` (base 0.72) runs when a CLI flag is missing from the README.
+- Actions (`act`): new `fix_readme_flags` inserts the missing flag lines in the README command block; new `clear_stale_blocks` removes blocked entries whose mapped check now passes. Both are idempotent and support `dry_run`.
+- Learning (`learn`, `agent-memory.json`): `learned_rate` blends the Laplace kind rate (0.35), a recency-weighted kind rate over the last 12 outcomes (0.20), the Laplace context rate (0.30) and a recency-weighted context rate over the last 12 outcomes of that pair (0.15). A block's cooldown doubles for each failure past the second (6 h, 12 h, 24 h, 48 h cap); `--agent-cooldown <sec>` overrides the base. Memory now stores `cycles` and `last_observation` (version, checks, passed, failed, duration_ms, top), updated on every real cycle.
+- Status: `status()`, `status_json`, `--agent-status` and the Repo agent panel show the learned rate per kind, the cycle count and the last observation line; the `memory` check is sharper (valid `retry_after`, context tries within kind tries, history rows complete).
+- Tests: `test-portable` 78/78 adds `agent_readme_flags_check_and_fix`, `agent_workflows_pinned_and_sharper_memory_check`, `agent_stale_blocks_and_idle_cycle` and `agent_backoff_context_recency_and_git_head`; `test-ui` 184/184; `test-common` 112/112, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, `test-vm-hook` 6/6, ctest 7/7.
+- Renders: refreshed the 588 hidden renders at six sizes, including `-agent` and `-agentlight`.
+
 ## 0.129.0 - Repo agent learns faster
 
 - Observation (`observe`): 12 checks now, adding `docs_links` (relative markdown links in README, `docs/*.md` and `docs/research/*.md` resolve and use `/`). One shared file cache reads README, CMakeLists, BUILD and docs once per observation, memory is read once, and the observation and its JSON carry `duration_ms`.

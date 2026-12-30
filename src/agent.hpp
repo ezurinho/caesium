@@ -2,12 +2,14 @@
 
 // Caesium repo agent: observe, decide, act and learn with rules, no LLM.
 // The loop runs on the repository's own light checks (version strings, README
-// links, docs links, render count, docs index, English, signatures, fixtures,
-// settings, memory, workflows and pinned dependencies) and saves every
-// outcome in agent-memory.json so the next decision ranks better actions
-// first. 0.129.0 adds context-aware rates, a recency-weighted rate, a failure
-// streak that resets on success, a cooldown before a blocked action is tried
-// again, and per-kind confidence in status.
+// links, docs links, CLI flags in README, pinned workflow actions, render
+// count, docs index, English, signatures, fixtures, settings, memory,
+// workflows and pinned dependencies) and saves every outcome in
+// agent-memory.json so the next decision ranks better actions first.
+// 0.130.0 adds the readme_flags and workflows_pinned checks, the
+// fix_readme_flags and clear_stale_blocks actions, context-aware recency in
+// the learned rate, a growing cooldown for repeated failures, the git head in
+// the observation and a cycle counter with the last observation in memory.
 
 #include <cstddef>
 #include <map>
@@ -20,6 +22,7 @@ namespace cae::agent {
 inline constexpr size_t kMaxHistory = 200;
 inline constexpr long long kDefaultCooldownSeconds = 6 * 3600;
 inline constexpr double kExploreFactor = 0.6;
+inline constexpr int kMaxBackoffSteps = 3;
 
 struct Check {
     std::string name;
@@ -51,6 +54,7 @@ struct Observation {
     DepsInfo deps;
     std::string timestamp;
     long long duration_ms = 0;
+    std::string git;
 };
 
 struct Candidate {
@@ -105,8 +109,20 @@ struct HistoryEntry {
     std::string detail;
 };
 
+struct LastObservation {
+    std::string ts;
+    std::string version;
+    int checks = 0;
+    int passed = 0;
+    int failed = 0;
+    long long duration_ms = 0;
+    std::string top;
+};
+
 struct Memory {
     int version = 1;
+    int cycles = 0;
+    LastObservation last_observation;
     std::map<std::string, Stat> stats;
     std::map<std::string, std::map<std::string, Stat>> contexts;
     std::vector<Blocked> blocked;
@@ -117,8 +133,12 @@ struct MemorySummary {
     double hit_rate = 0.0;
     int wins = 0;
     int tries = 0;
+    int cycles = 0;
+    LastObservation last_observation;
     std::map<std::string, Stat> per_kind;
     std::map<std::string, std::map<std::string, Stat>> contexts;
+    std::map<std::string, double> recent;
+    std::map<std::string, double> learned;
     std::vector<Blocked> blocked;
     std::string report_line;
 };
@@ -127,8 +147,12 @@ struct StatusSummary {
     double hit_rate = 0.0;
     int wins = 0;
     int tries = 0;
+    int cycles = 0;
+    LastObservation last_observation;
     std::map<std::string, Stat> per_kind;
     std::map<std::string, std::map<std::string, Stat>> contexts;
+    std::map<std::string, double> recent;
+    std::map<std::string, double> learned;
     std::vector<Blocked> blocked;
     std::optional<HistoryEntry> last;
     std::string report_line;
@@ -164,8 +188,10 @@ bool save_memory(const std::string& path, const Memory& memory, std::string& err
 double kind_rate(const Memory& memory, const std::string& kind);
 double context_rate(const Memory& memory, const std::string& kind, const std::string& context);
 double recent_rate(const Memory& memory, const std::string& kind);
+double context_recent_rate(const Memory& memory, const std::string& kind, const std::string& context);
 double learned_rate(const Memory& memory, const std::string& kind, const std::string& context);
 double stat_confidence(const Stat& stat);
+long long cooldown_for_failures(int failures, long long base_cooldown = kDefaultCooldownSeconds);
 bool is_blocked(const Memory& memory, const std::string& kind, const std::string& context);
 bool block_active(const Memory& memory, const std::string& kind, const std::string& context,
                   long long now_epoch = 0, long long cooldown_seconds = kDefaultCooldownSeconds);
