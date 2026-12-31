@@ -2293,8 +2293,8 @@ TEST(agent_actions_fix_version_docs_and_memory) {
     result = act(candidates[1], options);
     CHECK(result.ok && !result.changed);
 
-    agent_write(repo.root / "docs" / "research" / "round-0.131.0.md",
-                "# Round 0.131.0 - Test round\n\nTest notes.\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.132.0.md",
+                "# Round 0.132.0 - Test round\n\nTest notes.\n");
     obs = observe(options);
     const Check* docs_check = agent_check(obs, "docs_index");
     CHECK(docs_check && !docs_check->ok);
@@ -2311,10 +2311,10 @@ TEST(agent_actions_fix_version_docs_and_memory) {
     result = act(docs_candidate, options);
     CHECK(result.ok && result.changed);
     const std::string readme = agent_read(repo.root / "README.md");
-    CHECK(readme.find("[docs/research/round-0.131.0.md](docs/research/round-0.131.0.md)") !=
+    CHECK(readme.find("[docs/research/round-0.132.0.md](docs/research/round-0.132.0.md)") !=
           std::string::npos);
     CHECK(readme.find("Test round") != std::string::npos);
-    CHECK(readme.find("round-0.131.0.md") < readme.find("## License"));
+    CHECK(readme.find("round-0.132.0.md") < readme.find("## License"));
     obs = observe(options);
     docs_check = agent_check(obs, "docs_index");
     CHECK(docs_check && docs_check->ok);
@@ -2742,8 +2742,8 @@ TEST(agent_cooldown_explore_and_blocked_fallback) {
     std::error_code remove_ec;
     agent_fs::remove(repo.root / "docs" / "renders" / "caesium-1024x768.png", remove_ec);
     CHECK(!remove_ec);
-    agent_write(repo.root / "docs" / "research" / "round-0.131.0.md",
-                "# Round 0.131.0 - Test round\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.132.0.md",
+                "# Round 0.132.0 - Test round\n");
 
     Memory memory;
     memory.stats["fix_readme_render_count"] = Stat{0, 2, 2, 2, "2026-12-29T20:00:00Z"};
@@ -3228,7 +3228,7 @@ TEST(agent_docs_anchors_check_and_fix) {
     obs = observe(options);
     anchors = agent_check(obs, "docs_anchors");
     CHECK(anchors && anchors->ok);
-    if (anchors) CHECK(anchors->detail.find("2 anchors resolve in 2 docs") != std::string::npos);
+    if (anchors) CHECK(anchors->detail.find("3 anchors resolve in 3 docs") != std::string::npos);
 
     // An anchor with no matching heading fails honestly and blocks the file
     // after two failures.
@@ -3342,8 +3342,8 @@ TEST(agent_streak_penalty_and_close_second_explore) {
     std::error_code remove_ec;
     agent_fs::remove(repo.root / "docs" / "renders" / "caesium-1024x768.png", remove_ec);
     CHECK(!remove_ec);
-    agent_write(repo.root / "docs" / "research" / "round-0.131.0.md",
-                "# Round 0.131.0 - Test round\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.132.0.md",
+                "# Round 0.132.0 - Test round\n");
 
     CHECK(save_memory(options.memory_path, memory, error));
     Observation obs = observe(options);
