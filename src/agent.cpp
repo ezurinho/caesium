@@ -1062,8 +1062,12 @@ Check check_docs_index(const fs::path& root, FileCache& cache) {
 
 struct DocLink {
     std::string target;
+    std::string anchor;
     size_t start = 0;
     size_t length = 0;
+    size_t anchor_start = 0;
+    size_t anchor_length = 0;
+    bool anchor_only = false;
 };
 
 std::vector<fs::path> doc_link_files(const fs::path& root) {
@@ -1089,7 +1093,7 @@ std::vector<fs::path> doc_link_files(const fs::path& root) {
     return files;
 }
 
-std::vector<DocLink> scan_doc_links(const std::string& text) {
+std::vector<DocLink> scan_all_doc_links(const std::string& text) {
     std::vector<DocLink> out;
     bool in_fence = false;
     size_t line_start = 0;
@@ -1125,18 +1129,28 @@ std::vector<DocLink> scan_doc_links(const std::string& text) {
                 const bool angle = raw.size() >= 2 && raw.front() == '<' && raw.back() == '>';
                 if (angle) raw = raw.substr(1, raw.size() - 2);
                 const size_t hash = raw.find('#');
-                std::string target = hash == std::string::npos ? raw : raw.substr(0, hash);
-                target = trim(target);
-                const bool external = target.empty() || target.front() == '#' ||
-                                      starts_with(target, "http://") ||
+                const std::string target =
+                    trim(hash == std::string::npos ? raw : raw.substr(0, hash));
+                const std::string anchor_raw =
+                    hash == std::string::npos ? std::string() : raw.substr(hash + 1);
+                const size_t anchor_lead = anchor_raw.find_first_not_of(" \t");
+                const std::string anchor =
+                    anchor_lead == std::string::npos ? std::string() : trim(anchor_raw);
+                const bool external = starts_with(target, "http://") ||
                                       starts_with(target, "https://") ||
                                       starts_with(target, "mailto:") ||
                                       starts_with(target, "data:");
-                if (!external) {
+                if (!external && (!target.empty() || !anchor.empty())) {
                     DocLink link;
                     link.target = target;
+                    link.anchor = anchor;
+                    link.anchor_only = target.empty();
                     link.start = line_start + pos + 2 + lead + (angle ? 1 : 0);
                     link.length = target.size();
+                    if (!anchor.empty() && hash != std::string::npos) {
+                        link.anchor_start = link.start + hash + 1 + anchor_lead;
+                        link.anchor_length = anchor.size();
+                    }
                     out.push_back(link);
                 }
             }
@@ -1146,6 +1160,168 @@ std::vector<DocLink> scan_doc_links(const std::string& text) {
         line_start = line_end + 1;
     }
     return out;
+}
+
+std::vector<DocLink> scan_doc_links(const std::string& text) {
+    std::vector<DocLink> out;
+    for (const DocLink& link : scan_all_doc_links(text)) {
+        if (link.anchor_only) continue;
+        out.push_back(link);
+    }
+    return out;
+}
+
+std::string heading_slug(const std::string& heading) {
+    std::string slug;
+    for (const char raw : heading) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        if (c == ' ' || c == '\t') {
+            slug += '-';
+        } else if (c == '-' || c == '_') {
+            slug += static_cast<char>(c);
+        } else if (c >= 'A' && c <= 'Z') {
+            slug += static_cast<char>(c - 'A' + 'a');
+        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80) {
+            slug += static_cast<char>(c);
+        }
+    }
+    return slug;
+}
+
+std::vector<std::string> markdown_heading_slugs(const std::string& text) {
+    std::vector<std::string> slugs;
+    std::map<std::string, int> seen;
+    bool in_fence = false;
+    for (const std::string& raw_line : split_lines(text)) {
+        std::string line = raw_line;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string stripped = trim(line);
+        if (starts_with(stripped, "```") || starts_with(stripped, "~~~")) {
+            in_fence = !in_fence;
+            continue;
+        }
+        if (in_fence) continue;
+        size_t i = 0;
+        while (i < line.size() && i < 3 && line[i] == ' ') ++i;
+        size_t hashes = 0;
+        while (i + hashes < line.size() && line[i + hashes] == '#') ++hashes;
+        if (hashes == 0 || hashes > 6) continue;
+        if (i + hashes < line.size() && line[i + hashes] != ' ' && line[i + hashes] != '\t') {
+            continue;
+        }
+        std::string title = trim(line.substr(i + hashes));
+        while (!title.empty() && title.back() == '#') title.pop_back();
+        title = trim(title);
+        if (title.empty()) continue;
+        const std::string base = heading_slug(title);
+        if (base.empty()) continue;
+        const int count = seen[base]++;
+        slugs.push_back(count == 0 ? base : base + "-" + std::to_string(count));
+    }
+    return slugs;
+}
+
+bool anchor_resolves(const std::vector<std::string>& slugs, const std::string& anchor) {
+    return std::find(slugs.begin(), slugs.end(), anchor) != slugs.end();
+}
+
+std::string match_anchor_slug(const std::vector<std::string>& slugs, const std::string& anchor) {
+    const std::string want = lower_ascii(anchor);
+    std::string match;
+    int count = 0;
+    for (const std::string& slug : slugs) {
+        if (lower_ascii(slug) != want) continue;
+        match = slug;
+        ++count;
+    }
+    return count == 1 ? match : std::string();
+}
+
+struct AnchorIssue {
+    fs::path file;
+    std::string label;
+    std::string target;
+    std::string anchor;
+    bool anchor_only = false;
+    size_t start = 0;
+    size_t length = 0;
+    std::string fixed;
+};
+
+struct AnchorScan {
+    int anchors = 0;
+    int docs = 0;
+    std::vector<AnchorIssue> broken;
+};
+
+AnchorScan scan_doc_anchors(const fs::path& root, const std::vector<fs::path>& files,
+                            FileCache& cache) {
+    AnchorScan scan;
+    std::map<std::string, std::vector<std::string>> slug_cache;
+    auto slugs_for = [&](const fs::path& path) -> const std::vector<std::string>& {
+        const std::string key = path_text(path);
+        const auto found = slug_cache.find(key);
+        if (found != slug_cache.end()) return found->second;
+        const auto& text = cache.read(path);
+        std::vector<std::string> slugs;
+        if (text) slugs = markdown_heading_slugs(*text);
+        return slug_cache.emplace(key, std::move(slugs)).first->second;
+    };
+    for (const fs::path& file : files) {
+        const auto& text = cache.read(file);
+        if (!text) continue;
+        std::error_code rel_ec;
+        const std::string label = path_text(fs::relative(file, root, rel_ec));
+        bool has_anchor = false;
+        for (const DocLink& link : scan_all_doc_links(*text)) {
+            if (link.anchor.empty()) continue;
+            fs::path target_file = file;
+            if (!link.anchor_only) {
+                target_file = file.parent_path() / to_path(link.target);
+                std::error_code target_ec;
+                // A missing target file is reported by docs_links.
+                if (!fs::is_regular_file(target_file, target_ec)) continue;
+            }
+            ++scan.anchors;
+            has_anchor = true;
+            const std::vector<std::string>& slugs = slugs_for(target_file);
+            if (anchor_resolves(slugs, link.anchor)) continue;
+            AnchorIssue issue;
+            issue.file = file;
+            issue.label = label;
+            issue.target = link.anchor_only ? std::string() : link.target;
+            issue.anchor = link.anchor;
+            issue.anchor_only = link.anchor_only;
+            issue.start = link.anchor_start;
+            issue.length = link.anchor_length;
+            issue.fixed = match_anchor_slug(slugs, link.anchor);
+            scan.broken.push_back(std::move(issue));
+        }
+        if (has_anchor) ++scan.docs;
+    }
+    return scan;
+}
+
+std::string anchor_issue_text(const AnchorIssue& issue) {
+    return issue.label + " -> " + (issue.anchor_only ? std::string() : issue.target) + "#" +
+           issue.anchor;
+}
+
+Check check_docs_anchors(const fs::path& root, FileCache& cache) {
+    Check check;
+    check.name = "docs_anchors";
+    const AnchorScan scan = scan_doc_anchors(root, doc_link_files(root), cache);
+    if (scan.broken.empty()) {
+        check.ok = true;
+        check.detail = std::to_string(scan.anchors) + " anchors resolve in " +
+                       std::to_string(scan.docs) + " docs";
+    } else {
+        check.ok = false;
+        std::vector<std::string> broken;
+        for (const AnchorIssue& issue : scan.broken) broken.push_back(anchor_issue_text(issue));
+        check.detail = "broken: " + join_list(broken, "; ");
+    }
+    return check;
 }
 
 bool doc_link_broken(const fs::path& file, const std::string& target) {
@@ -1180,6 +1356,120 @@ Check check_docs_links(const fs::path& root, FileCache& cache) {
     } else {
         check.ok = false;
         check.detail = "broken: " + join_list(broken, "; ");
+    }
+    return check;
+}
+
+Check check_release_inputs(const fs::path& root) {
+    Check check;
+    check.name = "release_inputs";
+    static const std::vector<std::string> required = {
+        "scripts/make-installer.ps1",      "scripts/verify-update.py",
+        "scripts/installer/install.cmd",   "scripts/installer/run.vbs",
+        "scripts/installer/uninstall.cmd", "caesium-signatures.json",
+        "LICENSE",                         "README.md",
+        "docs/limitations.md",
+    };
+    int present = 0;
+    std::vector<std::string> missing;
+    for (const std::string& rel : required) {
+        std::error_code ec;
+        const fs::path path = root / to_path(rel);
+        if (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) == 0) {
+            missing.push_back(rel);
+            continue;
+        }
+        ++present;
+    }
+    int scripts = 0;
+    std::error_code ec;
+    const fs::path scripts_dir = root / "scripts";
+    if (fs::is_directory(scripts_dir, ec)) {
+        for (fs::directory_iterator it(scripts_dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code item_ec;
+            if (!it->is_regular_file(item_ec)) continue;
+            if (lower_ascii(path_text(it->path().extension())) != ".lua") continue;
+            if (it->file_size(item_ec) == 0) continue;
+            ++scripts;
+        }
+    }
+    if (scripts == 0) {
+        missing.push_back("scripts/*.lua");
+    } else {
+        present += scripts;
+    }
+    if (missing.empty()) {
+        check.ok = true;
+        check.detail = std::to_string(present) + " release inputs present";
+    } else {
+        check.ok = false;
+        check.detail = "missing: " + join_list(missing, ", ");
+    }
+    return check;
+}
+
+Check check_render_refs(const fs::path& root, FileCache& cache) {
+    Check check;
+    check.name = "render_refs";
+    const auto& build = cache.read(root / "docs" / "BUILD.md");
+    if (!build) {
+        check.ok = false;
+        check.detail = "docs/BUILD.md missing";
+        return check;
+    }
+    std::vector<std::string> names;
+    for (const std::string& raw_line : split_lines(*build)) {
+        if (raw_line.find("frames across") == std::string::npos) continue;
+        size_t pos = 0;
+        while ((pos = raw_line.find('`', pos)) != std::string::npos) {
+            const size_t end = raw_line.find('`', pos + 1);
+            if (end == std::string::npos) break;
+            const std::string token = raw_line.substr(pos + 1, end - pos - 1);
+            pos = end + 1;
+            if (token.size() < 2 || token.front() != '-') continue;
+            const bool valid = std::all_of(token.begin() + 1, token.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+            });
+            if (!valid) continue;
+            if (std::find(names.begin(), names.end(), token) == names.end()) {
+                names.push_back(token);
+            }
+        }
+    }
+    if (names.empty()) {
+        check.ok = false;
+        check.detail = "no render names found in the docs/BUILD.md render paragraph";
+        return check;
+    }
+    std::vector<std::string> renders;
+    std::error_code ec;
+    const fs::path dir = root / "docs" / "renders";
+    if (fs::is_directory(dir, ec)) {
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code item_ec;
+            if (!it->is_regular_file(item_ec)) continue;
+            if (lower_ascii(path_text(it->path().extension())) != ".png") continue;
+            renders.push_back(path_text(it->path().filename()));
+        }
+    }
+    std::vector<std::string> missing;
+    for (const std::string& token : names) {
+        const std::string suffix = token + ".png";
+        bool found = false;
+        for (const std::string& file : renders) {
+            if (starts_with(file, "caesium-") && ends_with(file, suffix)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) missing.push_back(token);
+    }
+    if (missing.empty()) {
+        check.ok = true;
+        check.detail = std::to_string(names.size()) + " named renders exist in docs/renders";
+    } else {
+        check.ok = false;
+        check.detail = "missing from docs/renders: " + join_list(missing, ", ");
     }
     return check;
 }
@@ -1319,7 +1609,7 @@ bool skip_english_dir(const std::string& name) {
            name == "update_staging" || name == "__pycache__";
 }
 
-Check check_english(const fs::path& root) {
+Check check_english(const fs::path& root, FileCache& cache) {
     Check check;
     check.name = "english";
     int files = 0;
@@ -1343,7 +1633,7 @@ Check check_english(const fs::path& root) {
         const std::string rel = path_text(fs::relative(path, root, rel_ec));
         if (rel_ec || rel.empty()) continue;
         if (rel == "src/agent.cpp") continue;  // holds the detector word list
-        const auto text = read_file(path);
+        const auto& text = cache.read(path);
         if (!text) continue;
         ++files;
         const std::vector<std::string> lines = split_lines(*text);
@@ -1743,22 +2033,40 @@ Check check_deps(const fs::path& root, DepsInfo& deps, FileCache& cache) {
 }
 
 std::vector<Check> run_checks(const fs::path& root, const MemoryFileState& memory_state,
-                              const std::string& built_version, DepsInfo& deps, FileCache& cache) {
+                              const std::string& built_version, DepsInfo& deps, FileCache& cache,
+                              std::string* slowest_name = nullptr,
+                              long long* slowest_ms = nullptr) {
     std::vector<Check> checks;
-    checks.push_back(check_version_consistency(root, built_version, cache));
-    checks.push_back(check_readme_truth(root, cache));
-    checks.push_back(check_render_count(root, cache));
-    checks.push_back(check_docs_index(root, cache));
-    checks.push_back(check_docs_links(root, cache));
-    checks.push_back(check_readme_flags(root, cache));
-    checks.push_back(check_english(root));
-    checks.push_back(check_signatures(root, cache));
-    checks.push_back(check_fixtures(root));
-    checks.push_back(check_settings());
-    checks.push_back(check_memory(memory_state));
-    checks.push_back(check_ci_workflows(root));
-    checks.push_back(check_workflows_pinned(root, cache));
-    checks.push_back(check_deps(root, deps, cache));
+    if (slowest_ms) *slowest_ms = -1;
+    auto timed = [&](const std::function<Check()>& run) {
+        const auto started = std::chrono::steady_clock::now();
+        Check check = run();
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - started)
+                                 .count();
+        if (slowest_name && slowest_ms && ms > *slowest_ms) {
+            *slowest_name = check.name;
+            *slowest_ms = ms;
+        }
+        checks.push_back(std::move(check));
+    };
+    timed([&] { return check_version_consistency(root, built_version, cache); });
+    timed([&] { return check_readme_truth(root, cache); });
+    timed([&] { return check_render_count(root, cache); });
+    timed([&] { return check_docs_index(root, cache); });
+    timed([&] { return check_docs_links(root, cache); });
+    timed([&] { return check_docs_anchors(root, cache); });
+    timed([&] { return check_readme_flags(root, cache); });
+    timed([&] { return check_english(root, cache); });
+    timed([&] { return check_signatures(root, cache); });
+    timed([&] { return check_fixtures(root); });
+    timed([&] { return check_settings(); });
+    timed([&] { return check_memory(memory_state); });
+    timed([&] { return check_ci_workflows(root); });
+    timed([&] { return check_workflows_pinned(root, cache); });
+    timed([&] { return check_deps(root, deps, cache); });
+    timed([&] { return check_release_inputs(root); });
+    timed([&] { return check_render_refs(root, cache); });
     return checks;
 }
 
@@ -2250,6 +2558,89 @@ bool fix_docs_links(const fs::path& root, const std::string& context, bool dry_r
     return true;
 }
 
+bool fix_docs_anchors(const fs::path& root, const std::string& context, bool dry_run,
+                      ActionResult& result) {
+    std::vector<fs::path> files;
+    const std::string ctx = clean_doc_context(context);
+    if (!ctx.empty()) {
+        const fs::path file = root / to_path(ctx);
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec)) {
+            result = {false, false, "docs file not found: " + ctx};
+            return false;
+        }
+        files.push_back(file);
+    } else {
+        files = doc_link_files(root);
+    }
+    FileCache cache;
+    const AnchorScan scan = scan_doc_anchors(root, files, cache);
+    if (scan.broken.empty()) {
+        result = {true, false,
+                  ctx.empty() ? "doc anchors already resolve"
+                              : "anchors in " + ctx + " already resolve"};
+        return true;
+    }
+    struct FileEdit {
+        fs::path path;
+        std::string text;
+    };
+    std::map<std::string, std::vector<const AnchorIssue*>> by_file;
+    std::vector<std::string> fixed;
+    std::vector<std::string> unresolved;
+    for (const AnchorIssue& issue : scan.broken) {
+        if (issue.fixed.empty()) {
+            unresolved.push_back(anchor_issue_text(issue));
+            continue;
+        }
+        by_file[path_text(issue.file)].push_back(&issue);
+        fixed.push_back(issue.label + " -> #" + issue.fixed);
+    }
+    std::vector<FileEdit> writes;
+    for (const auto& [key, issues] : by_file) {
+        (void)key;
+        const fs::path& file = issues.front()->file;
+        const auto& text = cache.read(file);
+        if (!text) continue;
+        std::string next = *text;
+        std::vector<const AnchorIssue*> ordered = issues;
+        std::sort(ordered.begin(), ordered.end(), [](const AnchorIssue* a, const AnchorIssue* b) {
+            return a->start > b->start;
+        });
+        for (const AnchorIssue* issue : ordered) {
+            if (issue->start + issue->length <= next.size()) {
+                next.replace(issue->start, issue->length, issue->fixed);
+            }
+        }
+        writes.push_back({file, std::move(next)});
+    }
+    if (dry_run) {
+        if (!unresolved.empty()) {
+            std::string detail = "dry run: cannot resolve " + join_list(unresolved, ", ");
+            if (!fixed.empty()) detail += "; would fix " + join_list(fixed, ", ");
+            result = {false, false, detail};
+            return false;
+        }
+        result = {true, true, "dry run: would fix " + join_list(fixed, ", ")};
+        return true;
+    }
+    std::string error;
+    for (const FileEdit& edit : writes) {
+        if (!write_file_atomic(edit.path, edit.text, error)) {
+            result = {false, false, error};
+            return false;
+        }
+    }
+    if (!unresolved.empty()) {
+        std::string detail = "cannot resolve " + join_list(unresolved, ", ");
+        if (!fixed.empty()) detail = "fixed " + join_list(fixed, ", ") + "; " + detail;
+        result = {false, !fixed.empty(), detail};
+        return false;
+    }
+    result = {true, true, "fixed " + join_list(fixed, ", ")};
+    return true;
+}
+
 struct FlagDoc {
     const char* flag;
     const char* args;
@@ -2355,6 +2746,7 @@ std::string check_for_kind(const std::string& kind) {
     if (kind == "fix_readme_render_count") return "render_count";
     if (kind == "fix_docs_index") return "docs_index";
     if (kind == "fix_docs_links") return "docs_links";
+    if (kind == "fix_docs_anchors") return "docs_anchors";
     if (kind == "fix_readme_flags") return "readme_flags";
     return {};
 }
@@ -2507,6 +2899,7 @@ std::string kind_title(const std::string& kind) {
     if (kind == "fix_readme_render_count") return "update the render count in README and BUILD";
     if (kind == "fix_docs_index") return "update the README round docs index";
     if (kind == "fix_docs_links") return "fix broken docs links";
+    if (kind == "fix_docs_anchors") return "fix broken doc anchors";
     if (kind == "fix_readme_flags") return "document missing agent CLI flags in README";
     if (kind == "clear_stale_blocks") return "clear stale blocked actions";
     if (kind == "verify_repo") return "verify repo checks";
@@ -2599,15 +2992,45 @@ double context_recent_rate(const Memory& memory, const std::string& kind,
     return (wins + 1.0) / (wins + losses + 2.0);
 }
 
+double streak_factor(const Memory& memory, const std::string& kind, const std::string& context) {
+    int streak = 0;
+    bool found = false;
+    const auto kind_it = memory.contexts.find(kind);
+    if (kind_it != memory.contexts.end()) {
+        const auto it = kind_it->second.find(context);
+        if (it != kind_it->second.end()) {
+            streak = it->second.streak;
+            found = true;
+        }
+    }
+    if (!found) {
+        const auto it = memory.stats.find(kind);
+        if (it != memory.stats.end()) streak = it->second.streak;
+    }
+    if (streak <= 0) return 1.0;
+    if (streak > 2) streak = 2;
+    return 1.0 - kStreakPenalty * static_cast<double>(streak);
+}
+
 double learned_rate(const Memory& memory, const std::string& kind, const std::string& context) {
-    return 0.35 * kind_rate(memory, kind) + 0.20 * recent_rate(memory, kind) +
-           0.30 * context_rate(memory, kind, context) +
-           0.15 * context_recent_rate(memory, kind, context);
+    const double blend = 0.35 * kind_rate(memory, kind) + 0.20 * recent_rate(memory, kind) +
+                         0.30 * context_rate(memory, kind, context) +
+                         0.15 * context_recent_rate(memory, kind, context);
+    return blend * streak_factor(memory, kind, context);
 }
 
 double stat_confidence(const Stat& stat) {
     if (stat.tries <= 0) return 0.0;
     return static_cast<double>(stat.tries) / (static_cast<double>(stat.tries) + 2.0);
+}
+
+double explore_factor(int failures) {
+    int extra = failures - 2;
+    if (extra < 0) extra = 0;
+    if (extra > 2) extra = 2;
+    double factor = kExploreFactor;
+    for (int i = 0; i < extra; ++i) factor *= 0.8;
+    return factor;
 }
 
 long long cooldown_for_failures(int failures, long long base_cooldown) {
@@ -2616,6 +3039,13 @@ long long cooldown_for_failures(int failures, long long base_cooldown) {
     if (extra < 0) extra = 0;
     if (extra > kMaxBackoffSteps) extra = kMaxBackoffSteps;
     return base_cooldown * (1LL << extra);
+}
+
+int blocked_failures(const Memory& memory, const std::string& kind, const std::string& context) {
+    for (const Blocked& entry : memory.blocked) {
+        if (entry.kind == kind && entry.context == context) return entry.failures;
+    }
+    return 0;
 }
 
 bool is_blocked(const Memory& memory, const std::string& kind, const std::string& context) {
@@ -2789,7 +3219,9 @@ Observation observe(const ActionOptions& options) {
     if (!cmake_version.empty()) obs.version = cmake_version;
     const std::string built = cae::version();
     const MemoryFileState mem_state = read_memory_file(resolved.memory_path);
-    obs.checks = run_checks(root, mem_state, built, obs.deps, cache);
+    obs.checks = run_checks(root, mem_state, built, obs.deps, cache, &obs.slowest_check,
+                            &obs.slowest_check_ms);
+    if (obs.slowest_check_ms < 0) obs.slowest_check_ms = 0;
     const bool ci_ok = [&] {
         for (const Check& check : obs.checks) {
             if (check.name == "ci_workflows") return check.ok;
@@ -2842,7 +3274,7 @@ std::vector<Candidate> decide_with_memory(const Observation& observation, const 
         candidate.reason = reason;
         candidate.base = base;
         const double rate = learned_rate(memory, kind, context);
-        const double factor = explore ? kExploreFactor : 1.0;
+        const double factor = explore ? explore_factor(blocked_failures(memory, kind, context)) : 1.0;
         candidate.score = base * factor * (0.25 + 0.75 * rate);
         candidate.expected = expected;
         candidate.explore = explore;
@@ -2893,6 +3325,27 @@ std::vector<Candidate> decide_with_memory(const Observation& observation, const 
             check->detail, 0.72,
             "every --agent-* flag in src/ui/main.cpp is listed in the README command block");
     }
+    if (const Check* check = failed("docs_anchors")) {
+        std::map<std::string, std::vector<std::string>> by_file;
+        const std::string prefix = "broken: ";
+        if (starts_with(check->detail, prefix)) {
+            for (const std::string& item : split_by(check->detail.substr(prefix.size()), "; ")) {
+                const size_t pos = item.find(" -> ");
+                if (pos == std::string::npos) continue;
+                by_file[item.substr(0, pos)].push_back(item.substr(pos + 4));
+            }
+        }
+        if (by_file.empty()) {
+            add("fix_docs_anchors", "docs anchors", "fix broken doc anchors", check->detail, 0.76,
+                "every markdown anchor in the docs resolves to a heading");
+        } else {
+            for (const auto& [file, anchors] : by_file) {
+                add("fix_docs_anchors", file, "fix broken doc anchors in " + file,
+                    "broken anchor: " + join_list(anchors, ", "), 0.76,
+                    "every markdown anchor in " + file + " resolves to a heading");
+            }
+        }
+    }
     std::vector<std::string> stale_blocks;
     for (const Blocked& entry : memory.blocked) {
         const std::string check_name = check_for_kind(entry.kind);
@@ -2920,6 +3373,29 @@ std::vector<Candidate> decide_with_memory(const Observation& observation, const 
         if (a.kind != b.kind) return a.kind < b.kind;
         return a.context < b.context;
     });
+    if (out.size() >= 2 && memory.cycles > 0 &&
+        memory.cycles % kExploreEveryCycles == kExploreEveryCycles - 1) {
+        const Candidate& top = out[0];
+        Candidate& second = out[1];
+        const Stat* top_stat = nullptr;
+        const auto kind_it = memory.contexts.find(top.kind);
+        if (kind_it != memory.contexts.end()) {
+            const auto it = kind_it->second.find(top.context);
+            if (it != kind_it->second.end()) top_stat = &it->second;
+        }
+        if (!top_stat) {
+            const auto it = memory.stats.find(top.kind);
+            if (it != memory.stats.end()) top_stat = &it->second;
+        }
+        const bool confident =
+            top_stat && stat_confidence(*top_stat) >= kExploreConfidence;
+        if (!top.explore && !second.explore && confident &&
+            second.score >= kExploreMargin * top.score) {
+            second.explore = true;
+            second.reason += "; exploring a close second action to learn";
+            std::swap(out[0], out[1]);
+        }
+    }
     return out;
 }
 
@@ -2952,6 +3428,10 @@ ActionResult act(const Candidate& candidate, const ActionOptions& options) {
     }
     if (candidate.kind == "fix_docs_links") {
         fix_docs_links(root, candidate.context, resolved.dry_run, result);
+        return result;
+    }
+    if (candidate.kind == "fix_docs_anchors") {
+        fix_docs_anchors(root, candidate.context, resolved.dry_run, result);
         return result;
     }
     if (candidate.kind == "fix_readme_flags") {
@@ -3251,6 +3731,8 @@ std::string observation_json(const Observation& observation) {
     root.set("timestamp", json::Value(observation.timestamp));
     root.set("duration_ms", json::Value(static_cast<double>(observation.duration_ms)));
     root.set("git", json::Value(observation.git));
+    root.set("slowest_check", json::Value(observation.slowest_check));
+    root.set("slowest_check_ms", json::Value(static_cast<double>(observation.slowest_check_ms)));
     return json::dump(root, true);
 }
 

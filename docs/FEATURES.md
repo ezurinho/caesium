@@ -6,6 +6,15 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.131.0 - Sharper and faster repo agent
+
+- Observation (`observe`): 17 checks now, adding `docs_anchors` (every markdown anchor in README and docs resolves to a heading slug in the same file or the linked file; GitHub-style lowercase slugs, `-1` suffixes for duplicate headings, fenced code skipped), `release_inputs` (installer scripts, updater, signatures, licence, README, limitations and at least one `scripts/*.lua` exist and are not empty) and `render_refs` (every `-name` capture listed in the render paragraph of `docs/BUILD.md` has a PNG in `docs/renders`). The English scan now reads through the same shared file cache as the other checks, and the observation and its JSON record the slowest check (`slowest_check`, `slowest_check_ms`).
+- Decision rules (`decide`): `fix_docs_anchors` (base 0.76) emits one candidate per broken file. `learned_rate` is multiplied by `streak_factor` (1.0 with no failures, 0.92 after one, 0.84 after two or more). The explore factor after a cooldown shrinks with the failure count: `explore_factor(2) = 0.6`, `explore_factor(3) = 0.48`, `explore_factor(4+) = 0.384`. Every fifth cycle (`kExploreEveryCycles = 5`), when the top action has confidence >= 0.75 and the second candidate scores at least 70% of the top score, the close second action is marked `explore` and tried first.
+- Actions (`act`): new `fix_docs_anchors` rewrites a broken anchor to the exact heading slug when a heading matches ignoring case and is unique; otherwise it reports `cannot resolve` honestly. Idempotent and dry-run safe.
+- Learning (`learn`, `agent-memory.json`): `streak_factor`, `explore_factor` and `blocked_failures` are public helpers; the memory schema is unchanged and old files load fine.
+- Tests: `test-portable` 81/81 adds `agent_docs_anchors_check_and_fix`, `agent_release_inputs_render_refs_and_slowest_check` and `agent_streak_penalty_and_close_second_explore`; `test-ui` 184/184; `test-common` 112/112, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, `test-vm-hook` 6/6, ctest 7/7.
+- Renders: refreshed the 588 hidden renders at six sizes, including `-agent` and `-agentlight`.
+
 ## 0.130.0 - Sharper repo agent checks and learning
 
 - Observation (`observe`): 14 checks now, adding `readme_flags` (every `--agent-*` flag in `src/ui/main.cpp` is listed in the README command block) and `workflows_pinned` (every `uses:` is pinned to a 40-hex commit SHA and each workflow has a `permissions:` block). The observation records the git branch and short commit read from `.git` (no subprocess) as `git`, plus `duration_ms`.

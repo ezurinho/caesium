@@ -1,22 +1,29 @@
 {
   "version": 1,
-  "cycles": 4,
+  "cycles": 8,
   "last_observation": {
-    "ts": "2026-12-30T07:43:22Z",
-    "version": "0.130.0",
-    "checks": 14,
-    "passed": 14,
+    "ts": "2026-12-31T01:03:53Z",
+    "version": "0.131.0",
+    "checks": 17,
+    "passed": 17,
     "failed": 0,
-    "duration_ms": 424,
+    "duration_ms": 986,
     "top": "verify_repo:repo"
   },
   "stats": {
-    "fix_docs_index": {
-      "wins": 2,
+    "fix_docs_anchors": {
+      "wins": 1,
       "losses": 0,
-      "tries": 2,
+      "tries": 1,
       "streak": 0,
-      "last": "2026-12-29T23:24:22Z"
+      "last": "2026-12-31T01:03:43Z"
+    },
+    "fix_docs_index": {
+      "wins": 3,
+      "losses": 0,
+      "tries": 3,
+      "streak": 0,
+      "last": "2026-12-31T01:03:36Z"
     },
     "fix_readme_flags": {
       "wins": 1,
@@ -40,21 +47,30 @@
       "last": "2026-12-29T21:27:30Z"
     },
     "verify_repo": {
-      "wins": 7,
+      "wins": 9,
       "losses": 0,
-      "tries": 7,
+      "tries": 9,
       "streak": 0,
-      "last": "2026-12-30T07:43:23Z"
+      "last": "2026-12-31T01:03:55Z"
     }
   },
   "contexts": {
+    "fix_docs_anchors": {
+      "docs/research/round-0.131.0.md": {
+        "wins": 1,
+        "losses": 0,
+        "tries": 1,
+        "streak": 0,
+        "last": "2026-12-31T01:03:43Z"
+      }
+    },
     "fix_docs_index": {
       "README docs": {
-        "wins": 2,
+        "wins": 3,
         "losses": 0,
-        "tries": 2,
+        "tries": 3,
         "streak": 0,
-        "last": "2026-12-29T23:24:22Z"
+        "last": "2026-12-31T01:03:36Z"
       }
     },
     "fix_readme_flags": {
@@ -68,11 +84,11 @@
     },
     "verify_repo": {
       "repo": {
-        "wins": 7,
+        "wins": 9,
         "losses": 0,
-        "tries": 7,
+        "tries": 9,
         "streak": 0,
-        "last": "2026-12-30T07:43:23Z"
+        "last": "2026-12-31T01:03:55Z"
       }
     }
   },
@@ -173,6 +189,38 @@
       "score": 0.22235565270083102,
       "ok": true,
       "detail": "14 checks passed"
+    },
+    {
+      "ts": "2026-12-31T01:03:36Z",
+      "kind": "fix_docs_index",
+      "context": "README docs",
+      "score": 0.6465,
+      "ok": true,
+      "detail": "updated the README docs index: added 0.131.0"
+    },
+    {
+      "ts": "2026-12-31T01:03:43Z",
+      "kind": "fix_docs_anchors",
+      "context": "docs/research/round-0.131.0.md",
+      "score": 0.475,
+      "ok": true,
+      "detail": "fixed docs/research/round-0.131.0.md -> #repo-agent"
+    },
+    {
+      "ts": "2026-12-31T01:03:53Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.22445243758095493,
+      "ok": true,
+      "detail": "17 checks passed"
+    },
+    {
+      "ts": "2026-12-31T01:03:55Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.2260928047643962,
+      "ok": true,
+      "detail": "17 checks passed"
     }
   ]
 }

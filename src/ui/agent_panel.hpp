@@ -3,7 +3,8 @@
 // Pure text helpers for the repo agent row and panel. Header-only so the
 // window-free UI tests can check the labels without ImGui or Windows.
 // 0.130.0 adds the learned rate on each kind row, the cycle count and the
-// last saved observation line.
+// last saved observation line. 0.131.0 keeps the same rows and shows the new
+// docs_anchors, release_inputs and render_refs check lines as they come.
 
 #include "agent.hpp"
 

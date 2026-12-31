@@ -2,14 +2,16 @@
 
 // Caesium repo agent: observe, decide, act and learn with rules, no LLM.
 // The loop runs on the repository's own light checks (version strings, README
-// links, docs links, CLI flags in README, pinned workflow actions, render
-// count, docs index, English, signatures, fixtures, settings, memory,
-// workflows and pinned dependencies) and saves every outcome in
-// agent-memory.json so the next decision ranks better actions first.
-// 0.130.0 adds the readme_flags and workflows_pinned checks, the
-// fix_readme_flags and clear_stale_blocks actions, context-aware recency in
-// the learned rate, a growing cooldown for repeated failures, the git head in
-// the observation and a cycle counter with the last observation in memory.
+// links, docs links, doc anchors, CLI flags in README, pinned workflow
+// actions, render count, docs index, English, signatures, fixtures, settings,
+// memory, workflows, pinned dependencies, release inputs and render names in
+// BUILD) and saves every outcome in agent-memory.json so the next decision
+// ranks better actions first.
+// 0.131.0 adds the docs_anchors, release_inputs and render_refs checks, the
+// fix_docs_anchors action, a failure-streak penalty in the learned rate, a
+// smaller explore factor after failed retries, a close-second exploration on
+// every fifth cycle, a shared file cache for the English scan and the slowest
+// check in the observation.
 
 #include <cstddef>
 #include <map>
@@ -23,6 +25,10 @@ inline constexpr size_t kMaxHistory = 200;
 inline constexpr long long kDefaultCooldownSeconds = 6 * 3600;
 inline constexpr double kExploreFactor = 0.6;
 inline constexpr int kMaxBackoffSteps = 3;
+inline constexpr double kStreakPenalty = 0.08;
+inline constexpr int kExploreEveryCycles = 5;
+inline constexpr double kExploreConfidence = 0.75;
+inline constexpr double kExploreMargin = 0.70;
 
 struct Check {
     std::string name;
@@ -55,6 +61,8 @@ struct Observation {
     std::string timestamp;
     long long duration_ms = 0;
     std::string git;
+    std::string slowest_check;
+    long long slowest_check_ms = 0;
 };
 
 struct Candidate {
@@ -189,9 +197,12 @@ double kind_rate(const Memory& memory, const std::string& kind);
 double context_rate(const Memory& memory, const std::string& kind, const std::string& context);
 double recent_rate(const Memory& memory, const std::string& kind);
 double context_recent_rate(const Memory& memory, const std::string& kind, const std::string& context);
+double streak_factor(const Memory& memory, const std::string& kind, const std::string& context);
 double learned_rate(const Memory& memory, const std::string& kind, const std::string& context);
 double stat_confidence(const Stat& stat);
+double explore_factor(int failures);
 long long cooldown_for_failures(int failures, long long base_cooldown = kDefaultCooldownSeconds);
+int blocked_failures(const Memory& memory, const std::string& kind, const std::string& context);
 bool is_blocked(const Memory& memory, const std::string& kind, const std::string& context);
 bool block_active(const Memory& memory, const std::string& kind, const std::string& context,
                   long long now_epoch = 0, long long cooldown_seconds = kDefaultCooldownSeconds);

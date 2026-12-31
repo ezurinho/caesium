@@ -1,9 +1,10 @@
 // Repo agent panel (0.128.0, learning rows 0.129.0, cycles and learned rate
-// 0.130.0): the modal behind the sidebar row, the palette entry and the Ctrl+K
-// command. It shows the real observation checks, the learned per-kind stats
-// with the blended learned rate, confidence and streak, the per-context
-// rates, blocked actions with their retry time, the last outcome and the last
-// saved observation, and can run one real cycle or a dry run.
+// 0.130.0, anchor and release checks 0.131.0): the modal behind the sidebar
+// row, the palette entry and the Ctrl+K command. It shows the real
+// observation checks, the learned per-kind stats with the blended learned
+// rate, confidence and streak, the per-context rates, blocked actions with
+// their retry time, the last outcome and the last saved observation, and can
+// run one real cycle or a dry run.
 
 #include "ui/app.hpp"
 #include "ui/agent_panel.hpp"
