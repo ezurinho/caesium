@@ -1,6 +1,6 @@
 # CAESIUM
 
-[![Download Caesium 0.131.0](https://img.shields.io/badge/Download-Caesium%200.131.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.131.0-setup.exe)
+[![Download Caesium 0.132.0](https://img.shields.io/badge/Download-Caesium%200.132.0-3BE8C8?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest/download/caesium-0.132.0-setup.exe)
 [![Latest release](https://img.shields.io/badge/All%20releases-GitHub-0B1118?style=for-the-badge&logo=github)](https://github.com/ezurinho/caesium/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-0B1118?style=for-the-badge)](LICENSE)
 
@@ -17,14 +17,14 @@ core reads player data and reports diagnostics. See
 
 ## Install
 
-Download `caesium-0.131.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
+Download `caesium-0.132.0-setup.exe` from the [latest release](https://github.com/ezurinho/caesium/releases/latest)
 and run it. Caesium lives in `%LOCALAPPDATA%\Caesium`, keeps its settings in
 `%APPDATA%\Caesium`, and checks for updates at open and every 10 minutes.
 It downloads the new files, checks every SHA-256, backs up the old files,
 installs, restarts, and puts the old files back if the copy or the new start
 fails.
 
-Prefer the zip? Grab `caesium-0.131.0.zip` and check `SHA256SUMS.txt` from the
+Prefer the zip? Grab `caesium-0.132.0.zip` and check `SHA256SUMS.txt` from the
 same release.
 
 ## What it does
@@ -197,13 +197,14 @@ same release.
   [docs/limitations.md](docs/limitations.md) for what is and is not proven.
 - Repo agent: a self-learning repo agent with no LLM (observe, decide, act,
   learn) that runs the repo's light checks (version strings, README truth,
-  docs links, doc anchors, CLI flags in README, render count, docs index,
-  simple English, signatures, fixtures, settings, memory, workflows, pinned
-  workflow actions, pinned dependencies, release inputs and named renders in
-  BUILD), fixes the safe failures and learns from every outcome in
-  `agent-memory.json` with kind, context and recency rates, a failure streak
-  penalty, a growing cooldown, stale block cleanup, a close-second explore
-  cycle, cycle history and per-kind confidence. See [Repo agent](#repo-agent).
+  docs links, doc anchors, doc paths, CLI flags in README, render count, docs
+  index, simple English, signatures, fixtures, settings, memory, workflows,
+  pinned workflow actions, pinned dependencies, release inputs and named
+  renders in BUILD), fixes the safe failures and learns from every outcome in
+  `agent-memory.json` with kind, context and time-aware recency rates, a
+  failure streak penalty, a growing cooldown, stale block cleanup, a
+  close-second explore cycle, cycle history and per-kind confidence. See
+  [Repo agent](#repo-agent).
 - Updates only appear when a newer release exists, with a short changelog.
   The updater checks `caesium.exe`, `caesium-core.dll`, `caesium-sandbox.exe`
   and `caesium-signatures.json` against `SHA256SUMS.txt` before install and
@@ -218,34 +219,39 @@ same release.
 Caesium ships its own self-learning repo agent (no LLM, not a chatbot). It runs
 the same loop as the ezur-bot research agent:
 
-- **OBSERVE** - 17 light repo checks through one shared file cache (the
+- **OBSERVE** - 18 light repo checks through one shared file cache (the
   English scan reuses the files the other checks already read): version
   strings across README, release notes, changelog, limitations and features;
   README links; relative links in README and docs; markdown anchors in README
   and docs (a `#fragment` must match a heading slug in the same file or in the
-  linked file, with `-1` suffixes for duplicate headings); every `--agent-*`
-  CLI flag listed in the README; render count; docs index (every round note
-  linked, in order, without duplicates and with a description); simple
-  English; signatures; fixtures; settings; memory (stats, contexts, blocks
-  and history); workflows; pinned workflow actions (every `uses:` is a 40-hex
-  commit SHA and each workflow has a `permissions:` block); pinned
-  dependencies; release inputs (installer scripts, updater, signatures,
-  licence, README, limitations and the example Lua scripts exist and are not
-  empty); and render names (every `-name` capture listed in the render
-  paragraph of `docs/BUILD.md` has a real PNG in `docs/renders`). The
-  observation also records `duration_ms`, the git branch and short commit read
-  from `.git` without a subprocess, and the slowest check with its time in
-  milliseconds (`slowest_check`, `slowest_check_ms`). No native build runs
-  inside a cycle.
+  linked file, with `-1` suffixes for duplicate headings); repo paths in
+  backticks in README and docs (every `src/...`, `docs/...`, `scripts/...`,
+  `tests/...`, `.github/...` or `portable/...` path with a known extension
+  must exist); every `--agent-*` CLI flag listed in the README; render count;
+  docs index (every round note linked, in order, without duplicates and with a
+  description); simple English; signatures; fixtures; settings; memory (stats,
+  contexts, blocks and history); workflows; pinned workflow actions (every
+  `uses:` is a 40-hex commit SHA and each workflow has a `permissions:`
+  block); pinned dependencies; release inputs (installer scripts, updater,
+  signatures, licence, README, limitations and the example Lua scripts exist
+  and are not empty); and render names (every `-name` capture listed in the
+  render paragraph of `docs/BUILD.md` has a real PNG in `docs/renders`). The
+  observation records `duration_ms`, the git branch and short commit read
+  from `.git` without a subprocess, the time of every check in `check_times`,
+  and the slowest check with its time in milliseconds (`slowest_check`,
+  `slowest_check_ms`). No native build runs inside a cycle.
 - **DECIDE** - rules rank safe actions with
   `score = base * (0.25 + 0.75 * learned_rate)`. `learned_rate` blends the
   Laplace kind rate `(wins + 1) / (wins + losses + 2)` (0.35), a
   recency-weighted kind rate over the last 12 outcomes (0.20), the Laplace
   rate for `(kind, context)` (0.30) and a recency-weighted rate for that same
   pair (0.15), then multiplies by a failure-streak factor (1.0 with no
-  failures, 0.92 after one, 0.84 after two or more). A blocked action is
-  skipped while its cooldown runs; the cooldown doubles with each extra
-  failure (6 h, 12 h, 24 h, 48 h cap) and can be changed with
+  failures, 0.92 after one, 0.84 after two or more). Both recency-weighted
+  rates are time-aware: each history row is multiplied by
+  `0.5^(age / 3 days)` (`kRecencyHalfLifeSeconds`), so a fresh outcome
+  matters more than an old one and a month-old loss barely counts. A blocked
+  action is skipped while its cooldown runs; the cooldown doubles with each
+  extra failure (6 h, 12 h, 24 h, 48 h cap) and can be changed with
   `--agent-cooldown`. After the cooldown the action comes back once as an
   explore candidate with a smaller factor: 0.6 at two failures, 0.48 at
   three, 0.384 at four or more. Every fifth cycle (`kExploreEveryCycles = 5`),
@@ -257,22 +263,24 @@ the same loop as the ezur-bot research agent:
   count, update the README round docs index (add missing notes, sort, drop
   duplicates, fill empty descriptions), repair broken doc links that have a
   unique basename match or a backslash separator, rewrite a broken doc anchor
-  to the exact heading slug when the heading matches ignoring case (otherwise
-  it reports `cannot resolve`), add missing `--agent-*` flag lines to the
-  README command block, clear blocked actions whose check now passes, write
-  fresh memory, or verify the repo checks. Every action is idempotent and
-  supports a dry run.
+  to the exact heading slug when the heading matches ignoring case, repair a
+  broken repo path in backticks when its basename matches one file in the
+  repo (otherwise it reports `cannot resolve`), add missing `--agent-*` flag
+  lines to the README command block, clear blocked actions whose check now
+  passes, write fresh memory, or verify the repo checks. Every action is
+  idempotent and supports a dry run.
 - **LEARN** - every outcome lands in `agent-memory.json` with per-kind stats
   (wins, losses, tries, failure streak, last), per-context stats, blocked
   entries with a retry time, the last 200 history rows, the cycle count and
-  the last observation (version, checks passed, duration and chosen action).
+  the last observation (version, checks passed, duration, chosen action and
+  the slowest check with its time).
   Two failures in a row for the same kind and context block the action; a
   success clears the block and resets the streak. Status shows the Laplace
   rate, the learned rate and a confidence `tries / (tries + 2)` per kind,
   plus the cycle count and the last saved observation.
 
 The workspace shows one line in the sidebar and the Settings panel
-(`agent: verify repo checks · hit rate 100% (16/16) · 0 blocked`). Click it, or
+(`agent: verify repo checks · hit rate 100% (20/20) · 0 blocked`). Click it, or
 run `repo agent...` from Ctrl+P / Ctrl+K, to open the panel with the checks,
 the learned stats with learned rate, confidence and streak, the context
 rates, the blocked retry times, the last outcome, the last observation and
@@ -294,7 +302,7 @@ caesium.exe --agent-cooldown <sec>    rem blocked retry cooldown, default 21600
 Memory lives in `agent-memory.json` at the repo root. One-line report:
 
 ```
-agent: verify repo checks · hit rate 100% (16/16) · 0 blocked
+agent: verify repo checks · hit rate 100% (20/20) · 0 blocked
 ```
 
 ## Build
@@ -381,6 +389,8 @@ Outputs land in `build\bin\Release`: `caesium.exe`, `caesium-core.dll`,
   changes for the Sharper repo agent checks and learning round.
 - [docs/research/round-0.131.0.md](docs/research/round-0.131.0.md) - sources and
   changes for the Sharper and faster repo agent round.
+- [docs/research/round-0.132.0.md](docs/research/round-0.132.0.md) - sources and
+  changes for the Sharper repo agent checks and time-aware learning round.
 
 ## License
 

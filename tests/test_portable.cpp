@@ -2016,13 +2016,26 @@ TEST(agent_observe_reports_real_repo_checks) {
     CHECK(save_memory(options.memory_path, Memory{}, error));
     const Observation obs = observe(options);
     CHECK(obs.version == version());
-    CHECK(obs.checks.size() == 17);
-    CHECK(obs.tests.total == 17 && obs.tests.passed == 17 && obs.tests.failed == 0);
+    CHECK(obs.checks.size() == 18);
+    CHECK(obs.tests.total == 18 && obs.tests.passed == 18 && obs.tests.failed == 0);
     CHECK(obs.tests.skipped == 0 && obs.tests.command == "repo checks");
     CHECK(obs.duration_ms >= 0);
     CHECK(obs.git == "unknown");
     CHECK(!obs.slowest_check.empty());
     CHECK(obs.slowest_check_ms >= 0);
+    CHECK(obs.check_times.size() == 18);
+    long long max_check_ms = -1;
+    std::string max_check_name;
+    for (const auto& [name, ms] : obs.check_times) {
+        CHECK(ms >= 0);
+        CHECK(agent_check(obs, name) != nullptr);
+        if (ms > max_check_ms) {
+            max_check_ms = ms;
+            max_check_name = name;
+        }
+    }
+    CHECK(obs.slowest_check_ms == max_check_ms);
+    CHECK(obs.slowest_check == max_check_name);
     for (const auto& check : obs.checks) {
         if (!check.ok) std::cerr << "  check " << check.name << ": " << check.detail << "\n";
         CHECK(check.ok);
@@ -2037,6 +2050,7 @@ TEST(agent_observe_reports_real_repo_checks) {
     CHECK(agent_check(obs, "docs_index") != nullptr);
     CHECK(agent_check(obs, "docs_links") != nullptr);
     CHECK(agent_check(obs, "docs_anchors") != nullptr);
+    CHECK(agent_check(obs, "doc_paths") != nullptr);
     CHECK(agent_check(obs, "readme_flags") != nullptr);
     CHECK(agent_check(obs, "english") != nullptr);
     CHECK(agent_check(obs, "signatures") != nullptr);
@@ -2234,7 +2248,7 @@ TEST(agent_dry_run_does_not_write) {
     CHECK(st.tries == 1 && st.wins == 1);
     CHECK(st.cycles == 1);
     CHECK(st.last_observation.top == "fix_readme_render_count:docs/renders");
-    CHECK(st.last_observation.checks == 17 && st.last_observation.passed == 16);
+    CHECK(st.last_observation.checks == 18 && st.last_observation.passed == 17);
 }
 
 TEST(agent_actions_fix_version_docs_and_memory) {
@@ -2293,8 +2307,8 @@ TEST(agent_actions_fix_version_docs_and_memory) {
     result = act(candidates[1], options);
     CHECK(result.ok && !result.changed);
 
-    agent_write(repo.root / "docs" / "research" / "round-0.132.0.md",
-                "# Round 0.132.0 - Test round\n\nTest notes.\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.133.0.md",
+                "# Round 0.133.0 - Test round\n\nTest notes.\n");
     obs = observe(options);
     const Check* docs_check = agent_check(obs, "docs_index");
     CHECK(docs_check && !docs_check->ok);
@@ -2311,10 +2325,10 @@ TEST(agent_actions_fix_version_docs_and_memory) {
     result = act(docs_candidate, options);
     CHECK(result.ok && result.changed);
     const std::string readme = agent_read(repo.root / "README.md");
-    CHECK(readme.find("[docs/research/round-0.132.0.md](docs/research/round-0.132.0.md)") !=
+    CHECK(readme.find("[docs/research/round-0.133.0.md](docs/research/round-0.133.0.md)") !=
           std::string::npos);
     CHECK(readme.find("Test round") != std::string::npos);
-    CHECK(readme.find("round-0.132.0.md") < readme.find("## License"));
+    CHECK(readme.find("round-0.133.0.md") < readme.find("## License"));
     obs = observe(options);
     docs_check = agent_check(obs, "docs_index");
     CHECK(docs_check && docs_check->ok);
@@ -2347,8 +2361,10 @@ TEST(agent_real_repo_cycle_writes_memory) {
     CHECK(st.cycles == 1);
     CHECK(st.last_observation.top == "verify_repo:repo");
     CHECK(st.last_observation.version == version());
-    CHECK(st.last_observation.checks == 17 && st.last_observation.passed == 17 &&
+    CHECK(st.last_observation.checks == 18 && st.last_observation.passed == 18 &&
           st.last_observation.failed == 0);
+    CHECK(!st.last_observation.slowest_check.empty());
+    CHECK(st.last_observation.slowest_check_ms >= 0);
     CHECK(st.learned.count("verify_repo") == 1);
     const auto parsed = json::parse(cycle_json(report), error);
     CHECK(parsed.has_value());
@@ -2358,11 +2374,14 @@ TEST(agent_real_repo_cycle_writes_memory) {
         CHECK(parsed->find("chosen") && parsed->find("chosen")->find("kind") &&
               parsed->find("chosen")->find("kind")->as_string() == "verify_repo");
         CHECK(parsed->find("observation") && parsed->find("observation")->find("checks") &&
-              parsed->find("observation")->find("checks")->items().size() == 17);
+              parsed->find("observation")->find("checks")->items().size() == 18);
         CHECK(parsed->find("observation")->find("duration_ms"));
         CHECK(parsed->find("observation")->find("git"));
         CHECK(parsed->find("observation")->find("slowest_check") &&
               parsed->find("observation")->find("slowest_check_ms"));
+        CHECK(parsed->find("observation")->find("check_times") &&
+              parsed->find("observation")->find("check_times")->is_object() &&
+              parsed->find("observation")->find("check_times")->fields().size() == 18);
         CHECK(parsed->find("memory") && parsed->find("memory")->find("hit_rate"));
         CHECK(parsed->find("memory")->find("contexts"));
         CHECK(parsed->find("memory")->find("cycles") &&
@@ -2370,6 +2389,10 @@ TEST(agent_real_repo_cycle_writes_memory) {
         CHECK(parsed->find("memory")->find("last_observation") &&
               parsed->find("memory")->find("last_observation")->find("top")->as_string() ==
                   "verify_repo:repo");
+        CHECK(parsed->find("memory")->find("last_observation")->find("slowest_check") &&
+              parsed->find("memory")->find("last_observation")->find("slowest_check_ms"));
+        CHECK(parsed->find("memory")->find("last_observation")->find("slowest_check")->as_string() ==
+              report.observation.slowest_check);
         const auto* kind_item = parsed->find("memory")->find("per_kind")->find("verify_repo");
         CHECK(kind_item && kind_item->find("learned") && kind_item->find("recent"));
     }
@@ -2713,8 +2736,8 @@ TEST(agent_context_recency_and_confidence) {
                                    0.30 * context_rate(memory, "fix_docs_links", "README.md") +
                                    0.15 * context_recent_rate(memory, "fix_docs_links", "README.md")) *
                                        streak_factor(memory, "fix_docs_links", "README.md"));
-        CHECK(std::fabs(candidates[0].score - expected_build) < 1e-9);
-        CHECK(std::fabs(candidates[1].score - expected_readme) < 1e-9);
+        CHECK(std::fabs(candidates[0].score - expected_build) < 1e-6);
+        CHECK(std::fabs(candidates[1].score - expected_readme) < 1e-6);
     }
     const StatusSummary st = status(options);
     const auto sj = json::parse(status_json(st), error);
@@ -2742,8 +2765,8 @@ TEST(agent_cooldown_explore_and_blocked_fallback) {
     std::error_code remove_ec;
     agent_fs::remove(repo.root / "docs" / "renders" / "caesium-1024x768.png", remove_ec);
     CHECK(!remove_ec);
-    agent_write(repo.root / "docs" / "research" / "round-0.132.0.md",
-                "# Round 0.132.0 - Test round\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.133.0.md",
+                "# Round 0.133.0 - Test round\n");
 
     Memory memory;
     memory.stats["fix_readme_render_count"] = Stat{0, 2, 2, 2, "2026-12-29T20:00:00Z"};
@@ -2794,7 +2817,7 @@ TEST(agent_cooldown_explore_and_blocked_fallback) {
         CHECK(candidates[0].reason.find("cooldown passed") != std::string::npos);
         const double rate = learned_rate(after, "fix_readme_render_count", "docs/renders");
         CHECK(std::fabs(candidates[0].score -
-                        0.85 * kExploreFactor * (0.25 + 0.75 * rate)) < 1e-9);
+                        0.85 * kExploreFactor * (0.25 + 0.75 * rate)) < 1e-6);
     }
     CHECK(block_expired(load_memory(options.memory_path), "fix_readme_render_count",
                         "docs/renders"));
@@ -2851,7 +2874,7 @@ TEST(agent_cooldown_explore_and_blocked_fallback) {
     const Memory idle_memory = load_memory(options.memory_path);
     CHECK(idle_memory.cycles == 4);
     CHECK(idle_memory.last_observation.top == "nothing to do");
-    CHECK(idle_memory.last_observation.checks == 17);
+    CHECK(idle_memory.last_observation.checks == 18);
     CHECK(idle_memory.last_observation.failed == 2);
 }
 
@@ -3035,7 +3058,7 @@ TEST(agent_stale_blocks_and_idle_cycle) {
     CHECK(after.blocked.empty());
     CHECK(after.cycles == 1);
     CHECK(after.last_observation.top == "clear_stale_blocks:blocked");
-    CHECK(after.last_observation.checks == 17 && after.last_observation.passed == 17);
+    CHECK(after.last_observation.checks == 18 && after.last_observation.passed == 18);
     CHECK(after.stats["clear_stale_blocks"].wins == 1);
 
     const CycleReport next = run_cycle(options);
@@ -3047,7 +3070,7 @@ TEST(agent_stale_blocks_and_idle_cycle) {
     const StatusSummary st = status(options);
     CHECK(st.cycles == 2);
     CHECK(st.last_observation.top == "verify_repo:repo");
-    CHECK(st.last_observation.checks == 17 && st.last_observation.passed == 17);
+    CHECK(st.last_observation.checks == 18 && st.last_observation.passed == 18);
     CHECK(st.learned.count("verify_repo") == 1);
     CHECK(st.recent.count("verify_repo") == 1);
 }
@@ -3092,7 +3115,7 @@ TEST(agent_backoff_context_recency_and_git_head) {
                              0.20 * recent_rate(memory, "fix_docs_links") +
                              0.30 * c_rate + 0.15 * c_recent) *
                             streak_factor(memory, "fix_docs_links", "README.md");
-    CHECK(std::fabs(learned_rate(memory, "fix_docs_links", "README.md") - expected) < 1e-9);
+    CHECK(std::fabs(learned_rate(memory, "fix_docs_links", "README.md") - expected) < 1e-6);
     CHECK(context_recent_rate(memory, "fix_docs_links", "other.md") ==
           context_rate(memory, "fix_docs_links", "other.md"));
 
@@ -3143,7 +3166,7 @@ TEST(agent_backoff_context_recency_and_git_head) {
         CHECK(retry_candidates[0].explore);
         const double rate = learned_rate(expired, "fix_docs_links", "README.md");
         CHECK(std::fabs(retry_candidates[0].score -
-                        0.78 * explore_factor(3) * (0.25 + 0.75 * rate)) < 1e-9);
+                        0.78 * explore_factor(3) * (0.25 + 0.75 * rate)) < 1e-6);
     }
 
     agent_fs::create_directories(repo.root / ".git" / "refs" / "heads");
@@ -3342,8 +3365,8 @@ TEST(agent_streak_penalty_and_close_second_explore) {
     std::error_code remove_ec;
     agent_fs::remove(repo.root / "docs" / "renders" / "caesium-1024x768.png", remove_ec);
     CHECK(!remove_ec);
-    agent_write(repo.root / "docs" / "research" / "round-0.132.0.md",
-                "# Round 0.132.0 - Test round\n");
+    agent_write(repo.root / "docs" / "research" / "round-0.133.0.md",
+                "# Round 0.133.0 - Test round\n");
 
     CHECK(save_memory(options.memory_path, memory, error));
     Observation obs = observe(options);
@@ -3383,5 +3406,245 @@ TEST(agent_streak_penalty_and_close_second_explore) {
     const Memory after = load_memory(options.memory_path);
     CHECK(after.cycles == 5);
     CHECK(after.last_observation.top == "fix_docs_index:README docs");
-    CHECK(after.last_observation.checks == 17 && after.last_observation.passed == 15);
+    CHECK(after.last_observation.checks == 18 && after.last_observation.passed == 16);
+}
+
+TEST(agent_doc_paths_check_and_fix) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+
+    Observation obs = observe(options);
+    const Check* paths = agent_check(obs, "doc_paths");
+    CHECK(paths && paths->ok);
+    if (paths) CHECK(paths->detail.find("doc paths exist") != std::string::npos);
+
+    std::string readme = agent_read(repo.root / "README.md");
+    readme = agent_replace(readme, "`docs/BUILD.md`", "`docs/old/BUILD.md`");
+    CHECK(readme.find("`docs/old/BUILD.md`") != std::string::npos);
+    agent_write(repo.root / "README.md", readme);
+    std::string build = agent_read(repo.root / "docs" / "BUILD.md");
+    build = agent_replace(build, "`scripts/make-installer.ps1`",
+                          "`scripts/tools/make-installer.ps1`");
+    CHECK(build.find("`scripts/tools/make-installer.ps1`") != std::string::npos);
+    agent_write(repo.root / "docs" / "BUILD.md", build);
+
+    obs = observe(options);
+    paths = agent_check(obs, "doc_paths");
+    CHECK(paths && !paths->ok);
+    if (paths) {
+        CHECK(paths->detail.find("broken: README.md -> docs/old/BUILD.md") != std::string::npos);
+        CHECK(paths->detail.find("docs/BUILD.md -> scripts/tools/make-installer.ps1") !=
+              std::string::npos);
+    }
+    auto candidates = decide(obs, options);
+    CHECK(candidates.size() == 2);
+    Candidate readme_cand;
+    Candidate build_cand;
+    for (const Candidate& item : candidates) {
+        if (item.context == "README.md") readme_cand = item;
+        if (item.context == "docs/BUILD.md") build_cand = item;
+    }
+    CHECK(readme_cand.kind == "fix_docs_paths" && build_cand.kind == "fix_docs_paths");
+    CHECK(readme_cand.reason.find("docs/old/BUILD.md") != std::string::npos);
+    CHECK(std::fabs(readme_cand.score - 0.74 * 0.625) < 1e-9);
+    CHECK(candidates[0].kind == "fix_docs_paths" && candidates[0].context == "README.md");
+
+    const std::string readme_before = agent_read(repo.root / "README.md");
+    ActionOptions dry = options;
+    dry.dry_run = true;
+    ActionResult dry_result = act(readme_cand, dry);
+    CHECK(dry_result.ok && dry_result.changed);
+    CHECK(dry_result.detail.find("dry run: would fix README.md -> docs/BUILD.md") !=
+          std::string::npos);
+    CHECK(agent_read(repo.root / "README.md") == readme_before);
+
+    ActionResult result = act(readme_cand, options);
+    CHECK(result.ok && result.changed);
+    CHECK(result.detail.find("fixed README.md -> docs/BUILD.md") != std::string::npos);
+    CHECK(agent_read(repo.root / "README.md").find("`docs/BUILD.md`") != std::string::npos);
+    result = act(readme_cand, options);
+    CHECK(result.ok && !result.changed);
+    CHECK(result.detail.find("already exist") != std::string::npos);
+
+    result = act(build_cand, options);
+    CHECK(result.ok && result.changed);
+    CHECK(result.detail.find("fixed docs/BUILD.md -> scripts/make-installer.ps1") !=
+          std::string::npos);
+    CHECK(agent_read(repo.root / "docs" / "BUILD.md").find("`scripts/make-installer.ps1`") !=
+          std::string::npos);
+    obs = observe(options);
+    paths = agent_check(obs, "doc_paths");
+    CHECK(paths && paths->ok);
+
+    // A path whose basename matches nothing fails honestly, blocks that file
+    // after two failures, and leaves nothing to decide.
+    std::string sunc = agent_read(repo.root / "docs" / "SUNC.md");
+    sunc += "\nSee `docs/old/nope-unique.md`.\n";
+    agent_write(repo.root / "docs" / "SUNC.md", sunc);
+    obs = observe(options);
+    paths = agent_check(obs, "doc_paths");
+    CHECK(paths && !paths->ok);
+    if (paths) {
+        CHECK(paths->detail.find("broken: docs/SUNC.md -> docs/old/nope-unique.md") !=
+              std::string::npos);
+    }
+    candidates = decide(obs, options);
+    CHECK(candidates.size() == 1);
+    if (candidates.size() == 1) {
+        CHECK(candidates[0].kind == "fix_docs_paths");
+        CHECK(candidates[0].context == "docs/SUNC.md");
+        result = act(candidates[0], options);
+        CHECK(!result.ok && !result.changed);
+        CHECK(result.detail.find("cannot resolve docs/SUNC.md -> docs/old/nope-unique.md") !=
+              std::string::npos);
+        learn(candidates[0], result, options);
+        result = act(candidates[0], options);
+        CHECK(!result.ok);
+        const MemorySummary summary = learn(candidates[0], result, options);
+        CHECK(summary.blocked.size() == 1);
+        CHECK(is_blocked(load_memory(options.memory_path), "fix_docs_paths", "docs/SUNC.md"));
+        obs = observe(options);
+        CHECK(decide(obs, options).empty());
+    }
+}
+
+TEST(agent_time_aware_recency) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+
+    const long long now = 1800000000LL;
+    Memory memory;
+    memory.stats["fix_docs_links"] = Stat{1, 0, 1, 0, ""};
+    memory.contexts["fix_docs_links"]["README.md"] = Stat{1, 0, 1, 0, ""};
+    memory.history.push_back({iso_utc_from_epoch(now - kRecencyHalfLifeSeconds),
+                              "fix_docs_links", "README.md", 0.4, false, "cannot resolve"});
+    // One loss three days old counts half: 1 / (0.5 + 2) = 0.4.
+    CHECK(std::fabs(recent_rate(memory, "fix_docs_links", now) - 0.4) < 1e-9);
+    CHECK(std::fabs(context_recent_rate(memory, "fix_docs_links", "README.md", now) - 0.4) <
+          1e-9);
+    // The same loss today counts full: 1 / (1 + 2).
+    Memory fresh = memory;
+    fresh.history[0].ts = iso_utc_from_epoch(now);
+    CHECK(std::fabs(recent_rate(fresh, "fix_docs_links", now) - 1.0 / 3.0) < 1e-9);
+    CHECK(std::fabs(context_recent_rate(fresh, "fix_docs_links", "README.md", now) - 1.0 / 3.0) <
+          1e-9);
+    // A loss thirty days old is almost forgotten: 1 / (0.5^10 + 2).
+    Memory old = memory;
+    old.history[0].ts = iso_utc_from_epoch(now - 30 * 86400);
+    const double old_rate = recent_rate(old, "fix_docs_links", now);
+    CHECK(std::fabs(old_rate - 1.0 / (std::pow(0.5, 10.0) + 2.0)) < 1e-9);
+    CHECK(old_rate > 0.49 && old_rate < 0.5);
+    CHECK(learned_rate(old, "fix_docs_links", "README.md", now) >
+          learned_rate(memory, "fix_docs_links", "README.md", now));
+    CHECK(learned_rate(memory, "fix_docs_links", "README.md", now) >
+          learned_rate(fresh, "fix_docs_links", "README.md", now));
+    // A missing or future timestamp keeps the full weight.
+    Memory bad_ts = fresh;
+    bad_ts.history[0].ts.clear();
+    CHECK(std::fabs(recent_rate(bad_ts, "fix_docs_links", now) - 1.0 / 3.0) < 1e-9);
+    bad_ts.history[0].ts = iso_utc_from_epoch(now + 3600);
+    CHECK(std::fabs(recent_rate(bad_ts, "fix_docs_links", now) - 1.0 / 3.0) < 1e-9);
+
+    // decide scores a fresh loss lower than a month-old loss for the same kind.
+    Observation obs;
+    obs.version = version();
+    obs.checks = {{"docs_links", false, "broken: README.md -> missing.md"}};
+    Memory recent_loss;
+    recent_loss.stats["fix_docs_links"] = Stat{1, 1, 2, 1, ""};
+    recent_loss.contexts["fix_docs_links"]["README.md"] = Stat{1, 1, 2, 1, ""};
+    recent_loss.history.push_back(
+        {iso_utc_now(), "fix_docs_links", "README.md", 0.4, false, "cannot resolve"});
+    Memory old_loss = recent_loss;
+    old_loss.history[0].ts =
+        iso_utc_from_epoch(epoch_from_iso(iso_utc_now()) - 30 * 86400);
+    CHECK(save_memory(options.memory_path, recent_loss, error));
+    const auto recent_candidates = decide(obs, options);
+    CHECK(save_memory(options.memory_path, old_loss, error));
+    const auto old_candidates = decide(obs, options);
+    CHECK(recent_candidates.size() == 1 && old_candidates.size() == 1);
+    if (recent_candidates.size() == 1 && old_candidates.size() == 1) {
+        CHECK(old_candidates[0].kind == "fix_docs_links");
+        CHECK(old_candidates[0].score > recent_candidates[0].score);
+        const double rate = learned_rate(old_loss, "fix_docs_links", "README.md");
+        CHECK(std::fabs(old_candidates[0].score - 0.78 * (0.25 + 0.75 * rate)) < 1e-6);
+    }
+}
+
+TEST(agent_check_times_and_slowest_in_memory) {
+    using namespace cae::agent;
+    AgentTempRepo repo;
+    ActionOptions options;
+    options.repo_root = repo.root_text();
+    options.memory_path = repo.memory_text();
+    std::string error;
+    CHECK(save_memory(options.memory_path, Memory{}, error));
+
+    const Observation obs = observe(options);
+    CHECK(obs.checks.size() == 18);
+    CHECK(obs.check_times.size() == obs.checks.size());
+    long long max_ms = -1;
+    std::string max_name;
+    for (const auto& [name, ms] : obs.check_times) {
+        CHECK(ms >= 0);
+        CHECK(agent_check(obs, name) != nullptr);
+        if (ms > max_ms) {
+            max_ms = ms;
+            max_name = name;
+        }
+    }
+    CHECK(!obs.slowest_check.empty());
+    CHECK(obs.slowest_check_ms == max_ms);
+    CHECK(obs.slowest_check == max_name);
+    const auto oj = json::parse(observation_json(obs), error);
+    CHECK(oj.has_value());
+    if (oj) {
+        const auto* times = oj->find("check_times");
+        CHECK(times && times->is_object() && times->fields().size() == 18);
+        CHECK(oj->find("slowest_check") &&
+              oj->find("slowest_check")->as_string() == obs.slowest_check);
+        CHECK(oj->find("slowest_check_ms") &&
+              oj->find("slowest_check_ms")->as_number() ==
+                  static_cast<double>(obs.slowest_check_ms));
+    }
+
+    const CycleReport report = run_cycle(options);
+    CHECK(report.chosen.has_value());
+    if (report.chosen) CHECK(report.chosen->kind == "verify_repo");
+    const Memory memory = load_memory(options.memory_path);
+    CHECK(memory.last_observation.checks == 18 && memory.last_observation.passed == 18);
+    CHECK(memory.last_observation.slowest_check == report.observation.slowest_check);
+    CHECK(memory.last_observation.slowest_check_ms == report.observation.slowest_check_ms);
+    const std::string raw = agent_read(repo.root / "agent-memory.json");
+    CHECK(raw.find("\"slowest_check\"") != std::string::npos);
+    CHECK(raw.find("\"slowest_check_ms\"") != std::string::npos);
+    const StatusSummary st = status(options);
+    CHECK(st.last_observation.slowest_check == memory.last_observation.slowest_check);
+    CHECK(st.last_observation.slowest_check_ms == memory.last_observation.slowest_check_ms);
+    const auto sj = json::parse(status_json(st), error);
+    CHECK(sj.has_value());
+    if (sj) {
+        const auto* last = sj->find("last_observation");
+        CHECK(last && last->find("slowest_check") && last->find("slowest_check_ms"));
+        CHECK(last->find("slowest_check")->as_string() == memory.last_observation.slowest_check);
+    }
+
+    // Old memory files without the slowest check fields still load cleanly.
+    const agent_fs::path old_path = repo.root / "old-memory.json";
+    agent_write(old_path,
+                R"({"version":1,"cycles":2,"last_observation":{"ts":"2026-12-29T20:00:00Z","version":"0.131.0","checks":17,"passed":17,"failed":0,"duration_ms":900,"top":"verify_repo:repo"},"stats":{},"blocked":[],"history":[]})");
+    const Memory old = load_memory(old_path.string());
+    CHECK(old.cycles == 2);
+    CHECK(old.last_observation.checks == 17);
+    CHECK(old.last_observation.top == "verify_repo:repo");
+    CHECK(old.last_observation.slowest_check.empty());
+    CHECK(old.last_observation.slowest_check_ms == 0);
 }

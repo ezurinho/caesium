@@ -5,6 +5,8 @@
 // 0.130.0 adds the learned rate on each kind row, the cycle count and the
 // last saved observation line. 0.131.0 keeps the same rows and shows the new
 // docs_anchors, release_inputs and render_refs check lines as they come.
+// 0.132.0 adds the slowest check and its time to the observation line and
+// shows the new doc_paths check line as it comes.
 
 #include "agent.hpp"
 
@@ -38,9 +40,14 @@ inline std::string stat_line(const std::string& kind, const cae::agent::Stat& st
 
 inline std::string observation_line(const cae::agent::LastObservation& seen) {
     if (seen.ts.empty()) return "no cycle saved yet";
-    return "last cycle \xC2\xB7 " + std::to_string(seen.passed) + "/" +
-           std::to_string(seen.checks) + " checks in " + std::to_string(seen.duration_ms) +
-           " ms \xC2\xB7 " + (seen.top.empty() ? std::string("nothing to do") : seen.top);
+    std::string line = "last cycle \xC2\xB7 " + std::to_string(seen.passed) + "/" +
+                       std::to_string(seen.checks) + " checks in " +
+                       std::to_string(seen.duration_ms) + " ms";
+    if (!seen.slowest_check.empty()) {
+        line += " \xC2\xB7 slowest " + seen.slowest_check + " " +
+                std::to_string(seen.slowest_check_ms) + " ms";
+    }
+    return line + " \xC2\xB7 " + (seen.top.empty() ? std::string("nothing to do") : seen.top);
 }
 
 inline std::string context_line(const std::string& kind, const std::string& context,

@@ -1,14 +1,16 @@
 {
   "version": 1,
-  "cycles": 8,
+  "cycles": 12,
   "last_observation": {
-    "ts": "2026-12-31T01:03:53Z",
-    "version": "0.131.0",
-    "checks": 17,
-    "passed": 17,
+    "ts": "2026-12-31T03:27:46Z",
+    "version": "0.132.0",
+    "checks": 18,
+    "passed": 18,
     "failed": 0,
-    "duration_ms": 986,
-    "top": "verify_repo:repo"
+    "duration_ms": 817,
+    "top": "verify_repo:repo",
+    "slowest_check": "english",
+    "slowest_check_ms": 459
   },
   "stats": {
     "fix_docs_anchors": {
@@ -19,11 +21,18 @@
       "last": "2026-12-31T01:03:43Z"
     },
     "fix_docs_index": {
-      "wins": 3,
+      "wins": 4,
       "losses": 0,
-      "tries": 3,
+      "tries": 4,
       "streak": 0,
-      "last": "2026-12-31T01:03:36Z"
+      "last": "2026-12-31T03:26:48Z"
+    },
+    "fix_docs_paths": {
+      "wins": 1,
+      "losses": 0,
+      "tries": 1,
+      "streak": 0,
+      "last": "2026-12-31T03:27:00Z"
     },
     "fix_readme_flags": {
       "wins": 1,
@@ -47,11 +56,11 @@
       "last": "2026-12-29T21:27:30Z"
     },
     "verify_repo": {
-      "wins": 9,
+      "wins": 11,
       "losses": 0,
-      "tries": 9,
+      "tries": 11,
       "streak": 0,
-      "last": "2026-12-31T01:03:55Z"
+      "last": "2026-12-31T03:27:48Z"
     }
   },
   "contexts": {
@@ -66,11 +75,20 @@
     },
     "fix_docs_index": {
       "README docs": {
-        "wins": 3,
+        "wins": 4,
         "losses": 0,
-        "tries": 3,
+        "tries": 4,
         "streak": 0,
-        "last": "2026-12-31T01:03:36Z"
+        "last": "2026-12-31T03:26:48Z"
+      }
+    },
+    "fix_docs_paths": {
+      "docs/SUNC.md": {
+        "wins": 1,
+        "losses": 0,
+        "tries": 1,
+        "streak": 0,
+        "last": "2026-12-31T03:27:00Z"
       }
     },
     "fix_readme_flags": {
@@ -84,11 +102,11 @@
     },
     "verify_repo": {
       "repo": {
-        "wins": 9,
+        "wins": 11,
         "losses": 0,
-        "tries": 9,
+        "tries": 11,
         "streak": 0,
-        "last": "2026-12-31T01:03:55Z"
+        "last": "2026-12-31T03:27:48Z"
       }
     }
   },
@@ -221,6 +239,38 @@
       "score": 0.2260928047643962,
       "ok": true,
       "detail": "17 checks passed"
+    },
+    {
+      "ts": "2026-12-31T03:26:48Z",
+      "kind": "fix_docs_index",
+      "context": "README docs",
+      "score": 0.6691205394627673,
+      "ok": true,
+      "detail": "updated the README docs index: added 0.132.0"
+    },
+    {
+      "ts": "2026-12-31T03:27:00Z",
+      "kind": "fix_docs_paths",
+      "context": "docs/SUNC.md",
+      "score": 0.4625,
+      "ok": true,
+      "detail": "fixed docs/SUNC.md -> src/common/player_memory.hpp"
+    },
+    {
+      "ts": "2026-12-31T03:27:40Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.22648660998373368,
+      "ok": true,
+      "detail": "18 checks passed"
+    },
+    {
+      "ts": "2026-12-31T03:27:48Z",
+      "kind": "verify_repo",
+      "context": "repo",
+      "score": 0.22782094877925158,
+      "ok": true,
+      "detail": "18 checks passed"
     }
   ]
 }

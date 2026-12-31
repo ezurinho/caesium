@@ -1,6 +1,6 @@
 # Limitations
 
-Caesium 0.131.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
+Caesium 0.132.0 is a foundation. The limits below are deliberate and visible in the code; none of them is hidden behind a fake success.
 
 ## Workspace pipe
 
@@ -121,22 +121,29 @@ agent does not call `gh`). The English check is a short Spanish word and
 punctuation heuristic, not a translator: it catches common leftovers and can
 miss unusual text. The agent fixes only safe, idempotent things (version
 strings, render count, round docs index, broken doc links that have a unique
-basename match, broken doc anchors whose heading matches ignoring case, missing
+basename match, broken doc anchors whose heading matches ignoring case, broken
+repo paths in backticks whose basename matches one file in the repo, missing
 CLI flag lines in the README, stale blocks, fresh memory) and reports every
 other failing check as an error without guessing. Anchors are matched against
 GitHub-style heading slugs (lowercase, spaces to `-`, punctuation dropped,
 `-1` suffixes for repeated headings); an anchor with no matching heading stays
-broken and is reported as `cannot resolve`. A `(kind, context)` pair that
-fails twice is blocked; the cooldown starts at six hours
+broken and is reported as `cannot resolve`. `doc_paths` only scans `README.md`
+and `docs/*.md`, skips the historical `docs/research/*.md` notes and skips
+shorthand tokens with `/.`, wildcards, backslashes, colons or parentheses, so
+it is a targeted check, not a general link checker. A `(kind, context)` pair
+that fails twice is blocked; the cooldown starts at six hours
 (`kDefaultCooldownSeconds`, change it with `--agent-cooldown`) and doubles for
 each extra failure up to 48 hours. After the cooldown the action comes back
 once as an explore candidate with a smaller factor (0.6, 0.48, 0.384) and a
 second failure blocks it again. A success clears the block and resets the
 failure streak; the learned rate also drops with a failure streak (0.92 after
 one failure, 0.84 after two or more), and every fifth cycle the agent tries a
-close second action when the top one is proven, to learn about it. A blocked
-action whose check passes is cleared by `clear_stale_blocks`. History keeps
-the newest 200 rows, and memory keeps the cycle count and the last
-observation. The sidebar row and panel need a repo checkout near the
+close second action when the top one is proven, to learn about it. The recent
+kind rate and the recent context rate weigh each history row by
+`0.5^(age / 3 days)`, so an old outcome fades instead of counting forever. A
+blocked action whose check passes is cleared by `clear_stale_blocks`. History
+keeps the newest 200 rows, and memory keeps the cycle count and the last
+observation with its slowest check. The sidebar row and panel need a repo
+checkout near the
 executable (for example `build\bin\Release` inside the repo); the installed app
 without a checkout shows `agent: no repo checkout`.

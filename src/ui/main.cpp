@@ -940,9 +940,13 @@ int run_agent_cli(const cae::agent::ActionOptions& base, bool run, bool status, 
                 std::printf("  cycles %d, no observation saved yet\n", summary.cycles);
             } else {
                 const cae::agent::LastObservation& last = summary.last_observation;
-                std::printf("  cycles %d, last observe %d/%d checks in %lld ms on %s (%s) via %s\n",
-                            summary.cycles, last.passed, last.checks, last.duration_ms,
-                            last.version.c_str(), last.ts.c_str(),
+                std::printf("  cycles %d, last observe %d/%d checks in %lld ms",
+                            summary.cycles, last.passed, last.checks, last.duration_ms);
+                if (!last.slowest_check.empty()) {
+                    std::printf(" (slowest %s %lld ms)", last.slowest_check.c_str(),
+                                last.slowest_check_ms);
+                }
+                std::printf(" on %s (%s) via %s\n", last.version.c_str(), last.ts.c_str(),
                             last.top.empty() ? "nothing to do" : last.top.c_str());
             }
             if (summary.last) {

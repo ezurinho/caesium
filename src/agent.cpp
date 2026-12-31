@@ -550,6 +550,12 @@ Memory parse_memory(const std::string& text) {
         if (const auto* field = last->find("top"); field && field->is_string()) {
             seen.top = field->as_string();
         }
+        if (const auto* field = last->find("slowest_check"); field && field->is_string()) {
+            seen.slowest_check = field->as_string();
+        }
+        if (const auto* field = last->find("slowest_check_ms"); field && field->is_number()) {
+            seen.slowest_check_ms = static_cast<long long>(field->as_number());
+        }
         memory.last_observation = seen;
     }
     auto parse_stat = [](const json::Value& value) {
@@ -708,6 +714,8 @@ json::Value last_observation_json(const LastObservation& seen) {
     item.set("failed", json::Value(seen.failed));
     item.set("duration_ms", json::Value(static_cast<double>(seen.duration_ms)));
     item.set("top", json::Value(seen.top));
+    item.set("slowest_check", json::Value(seen.slowest_check));
+    item.set("slowest_check_ms", json::Value(static_cast<double>(seen.slowest_check_ms)));
     return item;
 }
 
@@ -1070,26 +1078,41 @@ struct DocLink {
     bool anchor_only = false;
 };
 
+void add_markdown_files(const fs::path& dir, std::vector<fs::path>& files) {
+    std::error_code local;
+    if (!fs::is_directory(dir, local)) return;
+    for (fs::directory_iterator it(dir, local), end; !local && it != end; it.increment(local)) {
+        if (!it->is_regular_file(local)) continue;
+        if (lower_ascii(path_text(it->path().extension())) != ".md") continue;
+        files.push_back(it->path());
+    }
+}
+
+void sort_doc_files(const fs::path& root, std::vector<fs::path>& files) {
+    std::sort(files.begin(), files.end(), [&](const fs::path& a, const fs::path& b) {
+        std::error_code local;
+        return path_text(fs::relative(a, root, local)) < path_text(fs::relative(b, root, local));
+    });
+}
+
 std::vector<fs::path> doc_link_files(const fs::path& root) {
     std::vector<fs::path> files;
     std::error_code ec;
     const fs::path readme = root / "README.md";
     if (fs::is_regular_file(readme, ec)) files.push_back(readme);
-    auto add_dir = [&](const fs::path& dir) {
-        std::error_code local;
-        if (!fs::is_directory(dir, local)) return;
-        for (fs::directory_iterator it(dir, local), end; !local && it != end; it.increment(local)) {
-            if (!it->is_regular_file(local)) continue;
-            if (lower_ascii(path_text(it->path().extension())) != ".md") continue;
-            files.push_back(it->path());
-        }
-    };
-    add_dir(root / "docs");
-    add_dir(root / "docs" / "research");
-    std::sort(files.begin(), files.end(), [&](const fs::path& a, const fs::path& b) {
-        std::error_code local;
-        return path_text(fs::relative(a, root, local)) < path_text(fs::relative(b, root, local));
-    });
+    add_markdown_files(root / "docs", files);
+    add_markdown_files(root / "docs" / "research", files);
+    sort_doc_files(root, files);
+    return files;
+}
+
+std::vector<fs::path> doc_path_files(const fs::path& root) {
+    std::vector<fs::path> files;
+    std::error_code ec;
+    const fs::path readme = root / "README.md";
+    if (fs::is_regular_file(readme, ec)) files.push_back(readme);
+    add_markdown_files(root / "docs", files);
+    sort_doc_files(root, files);
     return files;
 }
 
@@ -1355,6 +1378,149 @@ Check check_docs_links(const fs::path& root, FileCache& cache) {
                        std::to_string(files) + " docs";
     } else {
         check.ok = false;
+        check.detail = "broken: " + join_list(broken, "; ");
+    }
+    return check;
+}
+
+struct DocPath {
+    std::string path;
+    size_t start = 0;
+    size_t length = 0;
+};
+
+bool doc_path_token(const std::string& token) {
+    if (token.empty()) return false;
+    if (token.find_first_of(" \t") != std::string::npos) return false;
+    static const std::vector<std::string> prefixes = {"src/", "docs/", "scripts/",
+                                                      "tests/", ".github/", "portable/"};
+    bool prefix_ok = false;
+    for (const std::string& prefix : prefixes) {
+        if (starts_with(token, prefix)) {
+            prefix_ok = true;
+            break;
+        }
+    }
+    if (!prefix_ok) return false;
+    static const std::vector<std::string> extensions = {
+        ".cpp", ".hpp", ".h", ".md", ".lua", ".py", ".ps1", ".cmd", ".vbs",
+        ".yml", ".yaml", ".json", ".txt", ".bat", ".ico", ".rc", ".manifest"};
+    const std::string lower = lower_ascii(token);
+    bool ext_ok = false;
+    for (const std::string& ext : extensions) {
+        if (ends_with(lower, ext)) {
+            ext_ok = true;
+            break;
+        }
+    }
+    if (!ext_ok) return false;
+    for (const char c : token) {
+        if (c == '*' || c == '\\' || c == ':' || c == '(' || c == ')') return false;
+    }
+    return token.find("/.") == std::string::npos;
+}
+
+std::vector<DocPath> scan_doc_path_tokens(const std::string& text) {
+    std::vector<DocPath> out;
+    bool in_fence = false;
+    size_t line_start = 0;
+    while (line_start <= text.size()) {
+        size_t line_end = text.find('\n', line_start);
+        if (line_end == std::string::npos) line_end = text.size();
+        std::string line = text.substr(line_start, line_end - line_start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string stripped = trim(line);
+        if (starts_with(stripped, "```") || starts_with(stripped, "~~~")) {
+            in_fence = !in_fence;
+            line_start = line_end + 1;
+            continue;
+        }
+        if (in_fence) {
+            line_start = line_end + 1;
+            continue;
+        }
+        size_t pos = 0;
+        while (pos < line.size() && (pos = line.find('`', pos)) != std::string::npos) {
+            const size_t close = line.find('`', pos + 1);
+            if (close == std::string::npos) break;
+            const std::string raw = line.substr(pos + 1, close - pos - 1);
+            if (raw.empty() || raw.find_first_of(" \t") != std::string::npos) {
+                ++pos;
+                continue;
+            }
+            size_t length = raw.size();
+            while (length > 0 && (raw[length - 1] == '.' || raw[length - 1] == ',' ||
+                                  raw[length - 1] == ';' || raw[length - 1] == ':')) {
+                --length;
+            }
+            const std::string token = raw.substr(0, length);
+            if (doc_path_token(token)) {
+                DocPath item;
+                item.path = token;
+                item.start = line_start + pos + 1;
+                item.length = length;
+                out.push_back(std::move(item));
+            }
+            pos = close + 1;
+        }
+        if (line_end >= text.size()) break;
+        line_start = line_end + 1;
+    }
+    return out;
+}
+
+struct DocPathIssue {
+    fs::path file;
+    std::string label;
+    std::string path;
+    size_t start = 0;
+    size_t length = 0;
+};
+
+struct DocPathScan {
+    int paths = 0;
+    std::vector<DocPathIssue> broken;
+};
+
+DocPathScan scan_doc_paths(const fs::path& root, const std::vector<fs::path>& files,
+                           FileCache& cache) {
+    DocPathScan scan;
+    for (const fs::path& file : files) {
+        const auto& text = cache.read(file);
+        if (!text) continue;
+        std::error_code rel_ec;
+        const std::string label = path_text(fs::relative(file, root, rel_ec));
+        for (const DocPath& item : scan_doc_path_tokens(*text)) {
+            ++scan.paths;
+            std::error_code exists_ec;
+            if (fs::exists(root / to_path(item.path), exists_ec)) continue;
+            DocPathIssue issue;
+            issue.file = file;
+            issue.label = label;
+            issue.path = item.path;
+            issue.start = item.start;
+            issue.length = item.length;
+            scan.broken.push_back(std::move(issue));
+        }
+    }
+    return scan;
+}
+
+std::string doc_path_issue_text(const DocPathIssue& issue) {
+    return issue.label + " -> " + issue.path;
+}
+
+Check check_doc_paths(const fs::path& root, FileCache& cache) {
+    Check check;
+    check.name = "doc_paths";
+    const DocPathScan scan = scan_doc_paths(root, doc_path_files(root), cache);
+    if (scan.broken.empty()) {
+        check.ok = true;
+        check.detail = std::to_string(scan.paths) + " doc paths exist";
+    } else {
+        check.ok = false;
+        std::vector<std::string> broken;
+        for (const DocPathIssue& issue : scan.broken) broken.push_back(doc_path_issue_text(issue));
         check.detail = "broken: " + join_list(broken, "; ");
     }
     return check;
@@ -2035,7 +2201,8 @@ Check check_deps(const fs::path& root, DepsInfo& deps, FileCache& cache) {
 std::vector<Check> run_checks(const fs::path& root, const MemoryFileState& memory_state,
                               const std::string& built_version, DepsInfo& deps, FileCache& cache,
                               std::string* slowest_name = nullptr,
-                              long long* slowest_ms = nullptr) {
+                              long long* slowest_ms = nullptr,
+                              std::vector<std::pair<std::string, long long>>* times = nullptr) {
     std::vector<Check> checks;
     if (slowest_ms) *slowest_ms = -1;
     auto timed = [&](const std::function<Check()>& run) {
@@ -2048,6 +2215,7 @@ std::vector<Check> run_checks(const fs::path& root, const MemoryFileState& memor
             *slowest_name = check.name;
             *slowest_ms = ms;
         }
+        if (times) times->emplace_back(check.name, ms);
         checks.push_back(std::move(check));
     };
     timed([&] { return check_version_consistency(root, built_version, cache); });
@@ -2056,6 +2224,7 @@ std::vector<Check> run_checks(const fs::path& root, const MemoryFileState& memor
     timed([&] { return check_docs_index(root, cache); });
     timed([&] { return check_docs_links(root, cache); });
     timed([&] { return check_docs_anchors(root, cache); });
+    timed([&] { return check_doc_paths(root, cache); });
     timed([&] { return check_readme_flags(root, cache); });
     timed([&] { return check_english(root, cache); });
     timed([&] { return check_signatures(root, cache); });
@@ -2641,6 +2810,101 @@ bool fix_docs_anchors(const fs::path& root, const std::string& context, bool dry
     return true;
 }
 
+bool fix_docs_paths(const fs::path& root, const std::string& context, bool dry_run,
+                    ActionResult& result) {
+    std::vector<fs::path> files;
+    const std::string ctx = clean_doc_context(context);
+    if (!ctx.empty()) {
+        const fs::path file = root / to_path(ctx);
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec)) {
+            result = {false, false, "docs file not found: " + ctx};
+            return false;
+        }
+        files.push_back(file);
+    } else {
+        files = doc_path_files(root);
+    }
+    FileCache cache;
+    const DocPathScan scan = scan_doc_paths(root, files, cache);
+    if (scan.broken.empty()) {
+        result = {true, false,
+                  ctx.empty() ? "doc paths already exist" : "paths in " + ctx + " already exist"};
+        return true;
+    }
+    struct FileEdit {
+        fs::path path;
+        std::string text;
+    };
+    struct Fix {
+        size_t start = 0;
+        size_t length = 0;
+        std::string target;
+    };
+    std::map<std::string, std::vector<Fix>> fixes_by_file;
+    std::vector<std::string> fixed;
+    std::vector<std::string> unresolved;
+    for (const DocPathIssue& issue : scan.broken) {
+        const size_t slash = issue.path.find_last_of('/');
+        const std::string base =
+            slash == std::string::npos ? issue.path : issue.path.substr(slash + 1);
+        std::string next_path;
+        if (const auto match = unique_repo_file(root, base)) {
+            std::error_code rel_ec;
+            const std::string rel = path_text(fs::relative(to_path(*match), root, rel_ec));
+            if (!rel_ec && !rel.empty()) next_path = rel;
+        }
+        if (next_path.empty() || next_path == issue.path) {
+            unresolved.push_back(doc_path_issue_text(issue));
+            continue;
+        }
+        fixes_by_file[path_text(issue.file)].push_back({issue.start, issue.length, next_path});
+        fixed.push_back(issue.label + " -> " + next_path);
+    }
+    std::vector<FileEdit> writes;
+    for (const auto& [key, fixes] : fixes_by_file) {
+        (void)key;
+        const fs::path file = to_path(key);
+        const auto& text = cache.read(file);
+        if (!text) continue;
+        std::string next = *text;
+        std::vector<Fix> ordered = fixes;
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const Fix& a, const Fix& b) { return a.start > b.start; });
+        for (const Fix& fix : ordered) {
+            if (fix.start + fix.length <= next.size()) {
+                next.replace(fix.start, fix.length, fix.target);
+            }
+        }
+        writes.push_back({file, std::move(next)});
+    }
+    if (dry_run) {
+        if (!unresolved.empty()) {
+            std::string detail = "dry run: cannot resolve " + join_list(unresolved, ", ");
+            if (!fixed.empty()) detail += "; would fix " + join_list(fixed, ", ");
+            result = {false, false, detail};
+            return false;
+        }
+        result = {true, true, "dry run: would fix " + join_list(fixed, ", ")};
+        return true;
+    }
+    std::string error;
+    for (const FileEdit& edit : writes) {
+        if (!write_file_atomic(edit.path, edit.text, error)) {
+            result = {false, false, error};
+            return false;
+        }
+    }
+    if (!unresolved.empty()) {
+        std::string detail = "cannot resolve " + join_list(unresolved, ", ");
+        if (!fixed.empty()) detail = "fixed " + join_list(fixed, ", ") + "; " + detail;
+        result = {false, !fixed.empty(), detail};
+        return false;
+    }
+    result = {true, true, "fixed " + join_list(fixed, ", ")};
+    return true;
+}
+
 struct FlagDoc {
     const char* flag;
     const char* args;
@@ -2747,6 +3011,7 @@ std::string check_for_kind(const std::string& kind) {
     if (kind == "fix_docs_index") return "docs_index";
     if (kind == "fix_docs_links") return "docs_links";
     if (kind == "fix_docs_anchors") return "docs_anchors";
+    if (kind == "fix_docs_paths") return "doc_paths";
     if (kind == "fix_readme_flags") return "readme_flags";
     return {};
 }
@@ -2900,6 +3165,7 @@ std::string kind_title(const std::string& kind) {
     if (kind == "fix_docs_index") return "update the README round docs index";
     if (kind == "fix_docs_links") return "fix broken docs links";
     if (kind == "fix_docs_anchors") return "fix broken doc anchors";
+    if (kind == "fix_docs_paths") return "fix broken doc paths";
     if (kind == "fix_readme_flags") return "document missing agent CLI flags in README";
     if (kind == "clear_stale_blocks") return "clear stale blocked actions";
     if (kind == "verify_repo") return "verify repo checks";
@@ -2959,15 +3225,28 @@ double context_rate(const Memory& memory, const std::string& kind, const std::st
            (static_cast<double>(stat.wins + stat.losses) + 2.0);
 }
 
-double recent_rate(const Memory& memory, const std::string& kind) {
+namespace {
+
+double recency_age_factor(const std::string& ts, long long now_epoch) {
+    const long long at = epoch_from_iso(ts);
+    if (at <= 0 || now_epoch <= at) return 1.0;
+    const double age = static_cast<double>(now_epoch - at);
+    return std::pow(0.5, age / static_cast<double>(kRecencyHalfLifeSeconds));
+}
+
+} // namespace
+
+double recent_rate(const Memory& memory, const std::string& kind, long long now_epoch) {
+    if (now_epoch <= 0) now_epoch = now_epoch_seconds();
     double wins = 0.0;
     double losses = 0.0;
     int seen = 0;
     double weight = 1.0;
     for (auto it = memory.history.rbegin(); it != memory.history.rend() && seen < 12; ++it) {
         if (it->kind != kind) continue;
-        if (it->ok) wins += weight;
-        else losses += weight;
+        const double row_weight = weight * recency_age_factor(it->ts, now_epoch);
+        if (it->ok) wins += row_weight;
+        else losses += row_weight;
         weight *= 0.75;
         ++seen;
     }
@@ -2976,15 +3255,17 @@ double recent_rate(const Memory& memory, const std::string& kind) {
 }
 
 double context_recent_rate(const Memory& memory, const std::string& kind,
-                           const std::string& context) {
+                           const std::string& context, long long now_epoch) {
+    if (now_epoch <= 0) now_epoch = now_epoch_seconds();
     double wins = 0.0;
     double losses = 0.0;
     int seen = 0;
     double weight = 1.0;
     for (auto it = memory.history.rbegin(); it != memory.history.rend() && seen < 12; ++it) {
         if (it->kind != kind || it->context != context) continue;
-        if (it->ok) wins += weight;
-        else losses += weight;
+        const double row_weight = weight * recency_age_factor(it->ts, now_epoch);
+        if (it->ok) wins += row_weight;
+        else losses += row_weight;
         weight *= 0.75;
         ++seen;
     }
@@ -3012,10 +3293,12 @@ double streak_factor(const Memory& memory, const std::string& kind, const std::s
     return 1.0 - kStreakPenalty * static_cast<double>(streak);
 }
 
-double learned_rate(const Memory& memory, const std::string& kind, const std::string& context) {
-    const double blend = 0.35 * kind_rate(memory, kind) + 0.20 * recent_rate(memory, kind) +
+double learned_rate(const Memory& memory, const std::string& kind, const std::string& context,
+                    long long now_epoch) {
+    const double blend = 0.35 * kind_rate(memory, kind) +
+                         0.20 * recent_rate(memory, kind, now_epoch) +
                          0.30 * context_rate(memory, kind, context) +
-                         0.15 * context_recent_rate(memory, kind, context);
+                         0.15 * context_recent_rate(memory, kind, context, now_epoch);
     return blend * streak_factor(memory, kind, context);
 }
 
@@ -3220,7 +3503,7 @@ Observation observe(const ActionOptions& options) {
     const std::string built = cae::version();
     const MemoryFileState mem_state = read_memory_file(resolved.memory_path);
     obs.checks = run_checks(root, mem_state, built, obs.deps, cache, &obs.slowest_check,
-                            &obs.slowest_check_ms);
+                            &obs.slowest_check_ms, &obs.check_times);
     if (obs.slowest_check_ms < 0) obs.slowest_check_ms = 0;
     const bool ci_ok = [&] {
         for (const Check& check : obs.checks) {
@@ -3273,7 +3556,7 @@ std::vector<Candidate> decide_with_memory(const Observation& observation, const 
         candidate.title = title;
         candidate.reason = reason;
         candidate.base = base;
-        const double rate = learned_rate(memory, kind, context);
+        const double rate = learned_rate(memory, kind, context, now);
         const double factor = explore ? explore_factor(blocked_failures(memory, kind, context)) : 1.0;
         candidate.score = base * factor * (0.25 + 0.75 * rate);
         candidate.expected = expected;
@@ -3343,6 +3626,27 @@ std::vector<Candidate> decide_with_memory(const Observation& observation, const 
                 add("fix_docs_anchors", file, "fix broken doc anchors in " + file,
                     "broken anchor: " + join_list(anchors, ", "), 0.76,
                     "every markdown anchor in " + file + " resolves to a heading");
+            }
+        }
+    }
+    if (const Check* check = failed("doc_paths")) {
+        std::map<std::string, std::vector<std::string>> by_file;
+        const std::string prefix = "broken: ";
+        if (starts_with(check->detail, prefix)) {
+            for (const std::string& item : split_by(check->detail.substr(prefix.size()), "; ")) {
+                const size_t pos = item.find(" -> ");
+                if (pos == std::string::npos) continue;
+                by_file[item.substr(0, pos)].push_back(item.substr(pos + 4));
+            }
+        }
+        if (by_file.empty()) {
+            add("fix_docs_paths", "docs paths", "fix broken doc paths", check->detail, 0.74,
+                "every backticked repo path in the docs exists");
+        } else {
+            for (const auto& [file, paths] : by_file) {
+                add("fix_docs_paths", file, "fix broken doc paths in " + file,
+                    "broken path: " + join_list(paths, ", "), 0.74,
+                    "every backticked repo path in " + file + " exists");
             }
         }
     }
@@ -3432,6 +3736,10 @@ ActionResult act(const Candidate& candidate, const ActionOptions& options) {
     }
     if (candidate.kind == "fix_docs_anchors") {
         fix_docs_anchors(root, candidate.context, resolved.dry_run, result);
+        return result;
+    }
+    if (candidate.kind == "fix_docs_paths") {
+        fix_docs_paths(root, candidate.context, resolved.dry_run, result);
         return result;
     }
     if (candidate.kind == "fix_readme_flags") {
@@ -3586,6 +3894,8 @@ MemorySummary record_cycle(const Observation& observation, const std::string& to
     last.failed = observation.tests.failed;
     last.duration_ms = observation.duration_ms;
     last.top = top;
+    last.slowest_check = observation.slowest_check;
+    last.slowest_check_ms = observation.slowest_check_ms;
     memory.last_observation = last;
     std::string error;
     if (!save_memory(resolved.memory_path, memory, error)) return summarize_memory(state.memory);
@@ -3733,6 +4043,11 @@ std::string observation_json(const Observation& observation) {
     root.set("git", json::Value(observation.git));
     root.set("slowest_check", json::Value(observation.slowest_check));
     root.set("slowest_check_ms", json::Value(static_cast<double>(observation.slowest_check_ms)));
+    json::Value check_times = json::Value::object();
+    for (const auto& [name, ms] : observation.check_times) {
+        check_times.set(name, json::Value(static_cast<double>(ms)));
+    }
+    root.set("check_times", check_times);
     return json::dump(root, true);
 }
 

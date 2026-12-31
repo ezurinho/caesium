@@ -62,7 +62,7 @@ set.
   same function. `HttpPost` honours identity 7 (same rule as `HttpGet`).
 - `game.PlaceId`, `game.GameId` and `Players.LocalPlayer` are seeded from the
   live player when the engine calls `apply_player_context()` with values read
-  through the live offsets (`src/core/player_memory.hpp`). In the plain sandbox
+  through the live offsets (`src/common/player_memory.hpp`). In the plain sandbox
   they keep the offline defaults (`PlaceId 0`, `JobId "caesium-sandbox"`).
 - **0.51.0:** `debug.getstack(level, index)` and `debug.setstack(level, index, value)` are real (line at index 0, then arguments, locals and temporaries read from the Luau call frame); `getscriptfromthread(thread)` maps a coroutine back to the script whose closure it runs. `getnamecallmethod()` still returns nil because the sandbox has no userdata `__namecall` path.
 - **Player mode has no script context in this build.** The core reads the

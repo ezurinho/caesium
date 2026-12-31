@@ -6,6 +6,15 @@ public listings checked on 2026-12-19; they are not measured here. Where a
 number is unknown it says unknown. The honest limits of the attach path live in
 `docs/ATTACH_RESEARCH.md`, `docs/SUNC.md` and `docs/OFFSETS.md`.
 
+## 0.132.0 - Sharper repo agent checks and time-aware learning
+
+- Observation (`observe`): 18 checks now, adding `doc_paths` (every backticked repo path in `README.md` and `docs/*.md` outside fenced code that starts with `src/`, `docs/`, `scripts/`, `tests/`, `.github/` or `portable/` and ends with a known extension must exist; 215 in this repo). `run_checks` times every check; the observation and its JSON carry `check_times` (name -> ms) next to `slowest_check` and `slowest_check_ms`.
+- Decision rules (`decide`): `fix_docs_paths` (base 0.74) emits one candidate per file with broken paths. `recent_rate`, `context_recent_rate` and `learned_rate` are time-aware: each history row weighs `0.5^(age / kRecencyHalfLifeSeconds)` with a three-day half-life, so a fresh loss lowers the score more than an old one.
+- Actions (`act`): new `fix_docs_paths` rewrites a broken path to the repo-relative path of the one file with the same basename; otherwise it reports `cannot resolve` honestly. Idempotent and dry-run safe.
+- Learning (`learn`, `agent-memory.json`): `last_observation` now keeps `slowest_check` and `slowest_check_ms`; old memory files without them load cleanly. `--agent-status` and the panel observation line show the slowest check.
+- Tests: `test-portable` 84/84 adds `agent_doc_paths_check_and_fix`, `agent_time_aware_recency` and `agent_check_times_and_slowest_in_memory`; `test-ui` 184/184; `test-common` 112/112, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, `test-vm-hook` 6/6, ctest 7/7.
+- Renders: refreshed the 588 hidden renders at six sizes, including `-agent` and `-agentlight`.
+
 ## 0.131.0 - Sharper and faster repo agent
 
 - Observation (`observe`): 17 checks now, adding `docs_anchors` (every markdown anchor in README and docs resolves to a heading slug in the same file or the linked file; GitHub-style lowercase slugs, `-1` suffixes for duplicate headings, fenced code skipped), `release_inputs` (installer scripts, updater, signatures, licence, README, limitations and at least one `scripts/*.lua` exist and are not empty) and `render_refs` (every `-name` capture listed in the render paragraph of `docs/BUILD.md` has a PNG in `docs/renders`). The English scan now reads through the same shared file cache as the other checks, and the observation and its JSON record the slowest check (`slowest_check`, `slowest_check_ms`).

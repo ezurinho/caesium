@@ -2,21 +2,20 @@
 
 // Caesium repo agent: observe, decide, act and learn with rules, no LLM.
 // The loop runs on the repository's own light checks (version strings, README
-// links, docs links, doc anchors, CLI flags in README, pinned workflow
-// actions, render count, docs index, English, signatures, fixtures, settings,
-// memory, workflows, pinned dependencies, release inputs and render names in
-// BUILD) and saves every outcome in agent-memory.json so the next decision
-// ranks better actions first.
-// 0.131.0 adds the docs_anchors, release_inputs and render_refs checks, the
-// fix_docs_anchors action, a failure-streak penalty in the learned rate, a
-// smaller explore factor after failed retries, a close-second exploration on
-// every fifth cycle, a shared file cache for the English scan and the slowest
-// check in the observation.
+// links, docs links, doc anchors, doc paths, CLI flags in README, pinned
+// workflow actions, render count, docs index, English, signatures, fixtures,
+// settings, memory, workflows, pinned dependencies, release inputs and render
+// names in BUILD) and saves every outcome in agent-memory.json so the next
+// decision ranks better actions first.
+// 0.132.0 adds the doc_paths check and the fix_docs_paths action, time-aware
+// recency in the recent and learned rates (three-day half-life), per-check
+// timings in the observation and the slowest check saved in memory.
 
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cae::agent {
@@ -29,6 +28,7 @@ inline constexpr double kStreakPenalty = 0.08;
 inline constexpr int kExploreEveryCycles = 5;
 inline constexpr double kExploreConfidence = 0.75;
 inline constexpr double kExploreMargin = 0.70;
+inline constexpr long long kRecencyHalfLifeSeconds = 3 * 24 * 3600;
 
 struct Check {
     std::string name;
@@ -63,6 +63,7 @@ struct Observation {
     std::string git;
     std::string slowest_check;
     long long slowest_check_ms = 0;
+    std::vector<std::pair<std::string, long long>> check_times;
 };
 
 struct Candidate {
@@ -125,6 +126,8 @@ struct LastObservation {
     int failed = 0;
     long long duration_ms = 0;
     std::string top;
+    std::string slowest_check;
+    long long slowest_check_ms = 0;
 };
 
 struct Memory {
@@ -195,10 +198,12 @@ Memory load_memory(const std::string& path);
 bool save_memory(const std::string& path, const Memory& memory, std::string& error);
 double kind_rate(const Memory& memory, const std::string& kind);
 double context_rate(const Memory& memory, const std::string& kind, const std::string& context);
-double recent_rate(const Memory& memory, const std::string& kind);
-double context_recent_rate(const Memory& memory, const std::string& kind, const std::string& context);
+double recent_rate(const Memory& memory, const std::string& kind, long long now_epoch = 0);
+double context_recent_rate(const Memory& memory, const std::string& kind, const std::string& context,
+                           long long now_epoch = 0);
 double streak_factor(const Memory& memory, const std::string& kind, const std::string& context);
-double learned_rate(const Memory& memory, const std::string& kind, const std::string& context);
+double learned_rate(const Memory& memory, const std::string& kind, const std::string& context,
+                    long long now_epoch = 0);
 double stat_confidence(const Stat& stat);
 double explore_factor(int failures);
 long long cooldown_for_failures(int failures, long long base_cooldown = kDefaultCooldownSeconds);

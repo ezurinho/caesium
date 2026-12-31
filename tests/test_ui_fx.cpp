@@ -3078,21 +3078,25 @@ TEST(agent_panel_formats_status_rows) {
     blocked.retry_after = "2026-12-29T22:00:00Z";
     CHECK(blocked_line(blocked) ==
           "fix_docs_index \xC2\xB7 README docs \xC2\xB7 2 failures \xC2\xB7 retry after 2026-12-29T22:00:00Z");
-    cae::agent::Check check{"version_consistency", true, "all files name 0.131.0"};
-    CHECK(check_line(check) == "ok \xC2\xB7 version_consistency \xC2\xB7 all files name 0.131.0");
+    cae::agent::Check check{"version_consistency", true, "all files name 0.132.0"};
+    CHECK(check_line(check) == "ok \xC2\xB7 version_consistency \xC2\xB7 all files name 0.132.0");
     CHECK(check_badge(false) == "fail");
     cae::agent::HistoryEntry entry{"2026-12-29T20:00:00Z", "verify_repo", "repo", 0.3, true,
-                                   "17 checks passed"};
-    CHECK(history_line(entry) == "ok \xC2\xB7 verify_repo \xC2\xB7 17 checks passed");
-    cae::agent::LastObservation seen{"2026-12-29T20:00:00Z", "0.131.0", 17, 17, 0, 320,
-                                     "verify_repo:repo"};
+                                   "18 checks passed"};
+    CHECK(history_line(entry) == "ok \xC2\xB7 verify_repo \xC2\xB7 18 checks passed");
+    cae::agent::LastObservation seen{"2026-12-29T20:00:00Z", "0.132.0", 18, 18, 0, 320,
+                                     "verify_repo:repo", "english", 120};
     CHECK(observation_line(seen) ==
-          "last cycle \xC2\xB7 17/17 checks in 320 ms \xC2\xB7 verify_repo:repo");
+          "last cycle \xC2\xB7 18/18 checks in 320 ms \xC2\xB7 slowest english 120 ms \xC2\xB7 verify_repo:repo");
+    seen.slowest_check.clear();
+    seen.slowest_check_ms = 0;
+    CHECK(observation_line(seen) ==
+          "last cycle \xC2\xB7 18/18 checks in 320 ms \xC2\xB7 verify_repo:repo");
     CHECK(observation_line(cae::agent::LastObservation{}) == "no cycle saved yet");
     cae::agent::StatusSummary summary;
     summary.report_line = "agent: verify repo checks \xC2\xB7 hit rate 100% (1/1) \xC2\xB7 0 blocked";
     CHECK(panel_line(summary) == summary.report_line);
-    CHECK(checks_summary(17, 17) == "17/17 checks ok");
+    CHECK(checks_summary(18, 18) == "18/18 checks ok");
     const auto lines = stat_lines({{"verify_repo", stat}});
     CHECK(lines.size() == 1 && lines[0].find("verify_repo") == 0);
     const auto ctx_lines =
