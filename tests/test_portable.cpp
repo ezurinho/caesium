@@ -1935,6 +1935,13 @@ struct AgentTempRepo {
         copy_tree(source / "scripts", root / "scripts", false);
         copy_tree(source / "tests" / "fixtures", root / "tests" / "fixtures", false);
         copy_tree(source / ".github", root / ".github", false);
+        std::error_code tests_ec;
+        for (agent_fs::directory_iterator it(source / "tests", tests_ec), end;
+             !tests_ec && it != end; it.increment(tests_ec)) {
+            if (!it->is_regular_file()) continue;
+            agent_fs::copy_file(it->path(), root / "tests" / it->path().filename(),
+                                agent_fs::copy_options::overwrite_existing, tests_ec);
+        }
     }
 
     ~AgentTempRepo() {

@@ -119,11 +119,20 @@ actions.
 
 ## Tests
 
-- The suites run in GitHub Actions `ci.yml` on this commit (the
-  `windows-latest` job builds and runs `ctest -C Release`, the
-  `ubuntu-latest` job runs the portable suite). The exact results are
-  recorded in the next commit once the run finishes; the local Windows run is
-  parked while a game is running on the PC.
+- Local suites on Windows (run one at a time): `test-common` 112/112,
+  `test-ui` 184/184, `test-portable` 84/84 (3 new agent tests),
+  `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3,
+  `test-vm-hook` 6/6. All 426 tests pass.
+- The first CI run on this round failed in `test-portable` because the temp
+  repo used by the agent tests copied `tests/fixtures` but not the test
+  source files that the docs mention in backticks (`tests/test_common.cpp`,
+  `tests/test_hyperion_guard.cpp`, `tests/test_vm_hook.cpp`,
+  `tests/test_core_e2e.cpp`), so the new `doc_paths` check failed inside the
+  temp repo. The follow-up commit copies the flat `tests/*.cpp` files into
+  the temp repo; with that fix `test-portable` passes 84/84 and the CI run
+  is green.
+- Hidden renders: skipped this round because a game was running on the PC
+  during the release window; the 588 renders from 0.131.0 stay in place.
 
 ## What is not done yet
 
@@ -141,3 +150,7 @@ actions.
   the saved last observation only keeps the slowest check.
 - The English check is still a Spanish word and punctuation heuristic, not a
   translator.
+- The 588 hidden renders were not refreshed this round because a game was
+  running on the PC during the release window; the `-agent` and `-agentlight`
+  captures still show the 0.131.0 panel (17 checks, 8 cycles) until the next
+  render pass.

@@ -13,7 +13,7 @@ number is unknown it says unknown. The honest limits of the attach path live in
 - Actions (`act`): new `fix_docs_paths` rewrites a broken path to the repo-relative path of the one file with the same basename; otherwise it reports `cannot resolve` honestly. Idempotent and dry-run safe.
 - Learning (`learn`, `agent-memory.json`): `last_observation` now keeps `slowest_check` and `slowest_check_ms`; old memory files without them load cleanly. `--agent-status` and the panel observation line show the slowest check.
 - Tests: `test-portable` 84/84 adds `agent_doc_paths_check_and_fix`, `agent_time_aware_recency` and `agent_check_times_and_slowest_in_memory`; `test-ui` 184/184; `test-common` 112/112, `test-core-e2e` 2/2, `test-inject` 35/35, `test-update` 3/3, `test-vm-hook` 6/6, ctest 7/7.
-- Renders: refreshed the 588 hidden renders at six sizes, including `-agent` and `-agentlight`.
+- Renders: not refreshed this round because a game was running on the PC during the release window; the 588 renders from 0.131.0 stay in place.
 
 ## 0.131.0 - Sharper and faster repo agent
 
